@@ -33,6 +33,7 @@
 //                                      list row rejected instead of allowed                             => (1) (3) red
 //   fence-table.js with the old 409 sentence ("a copy of a copy does not exist", wrong since a copy may be the template)
 //                                                                                                       => (2b) (3) red
+//   stacks/routes.js                   a request through the fence without inEnglish                      => (3) red (also stacks-remove (4b))
 //   `baseInstance` goes from the main through the fence to the route (2a) (3).
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -276,10 +277,15 @@ test("(3) dispatcher: the copy token creates nothing (409), the main token reach
       assert.equal(r.data.copy.name, "k1");
       r = await rest(ctx.base, "GET", `${base}/k9`, { token });
       assert.equal(r.status, 404, "the route judges the name");
+      assert.match(r.data.error, /^no copy "k9" in project /, "a tool hears English, whatever the UI speaks");
       r = await rest(ctx.base, "DELETE", `${base}/k9`, { token, body: {} });
       assert.equal(r.status, 404, JSON.stringify(r.data));
+      assert.match(r.data.error, /^no live copy "k9" in project /);
       r = await rest(ctx.base, "POST", `${base}/k9/fetch`, { token, body: {} });
       assert.equal(r.status, 404, JSON.stringify(r.data));
+      assert.match(r.data.error, /^no live copy "k9" in project /);
+      r = await rest(ctx.base, "POST", `${base}/k9/fetch`, { body: {} });
+      assert.match(r.data.error, /^keine lebende Kopie „k9“/, "a human their own language");
       // Without a row: 403 (no pass-through).
       r = await rest(ctx.base, "PUT", base, { token, body: {} });
       assert.equal(r.status, 403);

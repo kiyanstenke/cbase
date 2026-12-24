@@ -87,15 +87,15 @@ test("visibility: same workspace, coding chats without child chats - an old mana
     // The predicate takes no third argument; a passed one changes nothing.
     const opts = { scheduleId: "s1" };
     assert.equal(readable(reader, other, opts), true, "coding chat of the same workspace");
-    assert.match(readableReason(reader, foreign, opts), /anderen Workspace/);
+    assert.equal(readableReason(reader, foreign, opts), "This chat belongs to another workspace.", "English in every UI language: only agents read it");
     assert.equal(readable(reader, store.getChat("admin"), opts), false, "special chat administrator");
     assert.equal(readable(reader, service, opts), false, "app-agent chat");
     assert.equal(readable(reader, administrator, opts), false);
     // visibility: child chat
-    assert.match(readableReason(reader, store.getChat("kind"), opts), /Kind-Chat/, "a graph child chat appears only under its run");
+    assert.match(readableReason(reader, store.getChat("kind"), opts), /child chat is only readable through its run/, "a graph child chat appears only under its run");
     // An old manager chat - never.
     assert.equal(readable(reader, mgrChat, opts), false, "manager chat");
-    assert.match(readableReason(reader, mgrChat, opts), /kein Coding-Chat/);
+    assert.match(readableReason(reader, mgrChat, opts), /no coding chat/);
     // A run of an old schedule no longer reads an earlier run of the same schedule.
     const run1 = chat("run1", { kind: "manager", agentId: null, scheduleId: "s1" });
     const run2 = chat("run2", { kind: "manager", agentId: null, scheduleId: "s1" });

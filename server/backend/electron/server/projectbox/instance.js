@@ -121,7 +121,7 @@ import { DockerError, docker, dockerIn } from "./docker.js";
 import { procedureAlive, setInstanceState, withProcedure } from "./instances.js";
 import { dnsNameOf, bringAlongNames } from "./names.js";
 import { networkSeparation } from "./network-marker.js";
-import { T } from "../i18n.js";
+import { T, inUiLanguage } from "../i18n.js";
 
 export const CREATION_CAP_MS = 120_000;
 export const TICK_MS = 1_000;
@@ -555,7 +555,7 @@ let occupancyEnd = null;
 export function setOccupancyEnd(fn) { occupancyEnd = typeof fn === "function" ? fn : null; }
 function reportOccupancyEnd(pid, instance, what) {
   if (!occupancyEnd) return;
-  try { occupancyEnd(pid, instance, what); }
+  try { inUiLanguage(() => occupancyEnd(pid, instance, what)); } // what it wakes outlives a tool's request, which answers in English
   catch (e) { console.error(`[projectbox] end of the occupancy ${pid}${instance ? `/${instance}` : ""} (${what}):`, e?.message || e); }
 }
 

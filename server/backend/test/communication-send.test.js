@@ -115,7 +115,7 @@ test("send route: coding main agent to chat:<id> free and straight into the targ
     const f = await makeChat(base, ws2.id);
     const rf = await send(base, a.id, { to: `chat:${f.id}`, message: "Hello", from: "agent" });
     assert.equal(rf.status, 403, JSON.stringify(rf.body));
-    assert.match(rf.body.error, /anderen Workspace/);
+    assert.match(rf.body.error, /^rejected: This chat belongs to another workspace\.$/);
     // The subagent route stays as it was: without a run 409 "No active run".
     const rs = await send(base, a.id, { to: "agent-1", message: "Hello", from: "agent" });
     assert.equal(rs.status, 409, JSON.stringify(rs.body));

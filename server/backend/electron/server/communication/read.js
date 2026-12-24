@@ -249,7 +249,7 @@ export async function chatView(reader, q) {
   const targetId = String(q.chatId || "").trim();
   if (!targetId) return error(400, T("chatId missing"));
   const target = store.getChat(targetId);
-  if (!target) return error(404, T("Chat not found"));
+  if (!target) return error(404, "Chat not found");
   const reason = readableReason(reader, target);
   if (reason) return error(403, reason);
   // The summarizer's newest note stands in the header — foreign text like the lines.

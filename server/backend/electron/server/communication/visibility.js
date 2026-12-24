@@ -10,19 +10,18 @@
 // From a project network the fence applies in addition (routes.js/read.js through ctx.fence) — it is no matter of this predicate.
 
 import * as store from "../store.js";
-import { T } from "../i18n.js";
 import { isChildChat } from "../chats/genus.js";
 
-/** → `null` (readable) or the reason why not. `target` is a chat row (or null). */
+/** → `null` (readable) or the reason why not, in English: only agents read it. `target` is a chat row (or null). */
 export function readableReason(reader, target) {
-  if (!reader || !target) return T("Chat not found");
-  if (target.workspaceId !== reader.workspaceId) return T("This chat belongs to another workspace.");
+  if (!reader || !target) return "Chat not found";
+  if (target.workspaceId !== reader.workspaceId) return "This chat belongs to another workspace.";
   if (target.kind === "normal" && !target.specialRole) {
     return isChildChat(target)
-      ? T("A graph workflow's child chat is only readable through its run.")
+      ? "A graph workflow's child chat is only readable through its run."
       : null;
   }
-  return T("Not a readable chat (no coding chat).");
+  return "Not a readable chat (no coding chat).";
 }
 
 /** The predicate as a boolean. */

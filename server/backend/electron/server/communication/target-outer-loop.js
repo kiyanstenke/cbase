@@ -62,7 +62,7 @@ export function sendAsOuterLoop({ chat, marker, chatId, text, files }) {
   if (!target) return denied(404, T("rejected: chat not found"));
   if (target.id !== chat.id) {
     const reason = readableReason(chat, target);
-    if (reason) return denied(403, `${T("rejected")}: ${reason}`);
+    if (reason) return denied(403, `rejected: ${reason}`);
   }
   if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
   if (openAskOf(target.id)) {

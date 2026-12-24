@@ -86,7 +86,7 @@ test("read: coding chats yes, child chats never, manager chats never, foreign wo
     const f = await makeChat(base, ws2.id);
     const rf = await read(base, a.id, { view: "chat", chatId: f.id });
     assert.equal(rf.status, 403);
-    assert.match(rf.body.error, /anderen Workspace/);
+    assert.match(rf.body.error, /^This chat belongs to another workspace\.$/);
     assert.equal((await read(base, a.id, { view: "nonexistent" })).status, 400);
   });
 });

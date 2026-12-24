@@ -552,7 +552,7 @@ test("(4) main seam: writing as main agent, rights, cap, stream, reading foreign
     // Foreign workspace: 403 with the reason; unknown chat 404.
     const f = await request(base, "GET", `/api/chats/${foreign.id}/agenda?chatId=${chat.id}`);
     assert.equal(f.status, 403);
-    assert.match(f.data.error, /anderen Workspace|another workspace/);
+    assert.match(f.data.error, /^This chat belongs to another workspace\.$/, "English in every UI language: only agents read it");
     assert.deepEqual((await request(base, "GET", `/api/chats/${foreign.id}/agenda?list=1`)).data.agendas, []);
     assert.equal((await request(base, "GET", `/api/chats/${b.id}/agenda?chatId=exists-not`)).status, 404);
 

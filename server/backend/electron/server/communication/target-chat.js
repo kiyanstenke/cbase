@@ -63,7 +63,7 @@ export async function sendToChat({ from, role, chatId, text, files }) {
   // any other chat gets the same 403 as an unreadable chat and learns nothing about the run.
   if (target.workspaceId === from.workspaceId && isChildChat(target)) {
     const start = store.graphStartOfChild(target.id);
-    if (start?.chatId !== from.id && !lastExchange(target, from.id)) return denied(403, `${T("rejected")}: ${readableReason(from, target) || T("not readable")}`);
+    if (start?.chatId !== from.id && !lastExchange(target, from.id)) return denied(403, `rejected: ${readableReason(from, target) || "not readable"}`);
     if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
     const ended = childChatEnd(target.id);
     if (ended) return denied(409, runningNotMore(ended.workflowName));
@@ -75,7 +75,7 @@ export async function sendToChat({ from, role, chatId, text, files }) {
     }
   }
   const reason = readableReason(from, target);
-  if (reason) return denied(403, `${T("rejected")}: ${reason}`);
+  if (reason) return denied(403, `rejected: ${reason}`);
   if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
 
   const r = deliverUserPrompt(target, { prompt, display: block, cause: "message", toolLimit: true });

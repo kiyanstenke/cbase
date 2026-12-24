@@ -398,7 +398,7 @@ test("(3) List, fetch, clear away on the real server: thisChat, fetch to copy/<n
       assert.deepEqual(refs(app), after, "fetching again changed refs");
       r = await call("cbase_copy_stack_fetch", { name: "exists-not" });
       assert.equal(r.isError, true);
-      assert.match(r.text, /keine lebende Kopie „exists-not“/);
+      assert.match(r.text, /no live copy "exists-not"/);
     });
 
     // The agent in the MAIN (the same copy of another chat): all four, thisChat false; it clears the copy away.
@@ -411,7 +411,7 @@ test("(3) List, fetch, clear away on the real server: thisChat, fetch to copy/<n
       assert.equal(r.isError, false, r.text);
       r = await call("cbase_copy_stack_remove", { name: "exists-not" });
       assert.equal(r.isError, true);
-      assert.match(r.text, /keine lebende Kopie „exists-not“/);
+      assert.match(r.text, /no live copy "exists-not"/);
       r = await call("cbase_copy_stack_remove", { name: "k1", retrieve: [] });
       assert.equal(r.isError, false, r.text);
       assert.match(r.data.hint, /accepted/);

@@ -81,7 +81,7 @@
 // server/backend/test/stacks-remove.test.js; the sub-slice in server/backend/test/dispatcher.test.js; the fence in
 // server/backend/test/fence-stacks.test.js, the tools in server/backend/test/copy-tools.test.js.
 import * as store from "../store.js";
-import { T, inEnglish } from "../i18n.js";
+import { T, inEnglish, inUiLanguage } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { ONLY_IN_OPS, projectboxOps } from "../projectbox/ops.js";
 import { submitCopyRequest } from "./request.js";
@@ -150,9 +150,13 @@ const errorResponse = (res, e, where) => {
 };
 
 export async function stackCopyProjectRoutes(ctx) {
-  const { req, res, url, m, pid, sub } = ctx;
-  const t = sub.match(/^\/stack-copies(?:\/([^/]+)(\/fetch|\/state)?)?$/);
+  const t = ctx.sub.match(/^\/stack-copies(?:\/([^/]+)(\/fetch|\/state)?)?$/);
   if (!t) return NEXT;
+  // Through the fence (`ctx.fence`, from a project container) it is always one of the tools: its answers go to the model, in English.
+  return ctx.fence ? inEnglish(() => stackCopyRoute(ctx, t)) : stackCopyRoute(ctx, t);
+}
+
+async function stackCopyRoute({ req, res, url, m, pid, fence }, t) {
   if (!projectboxOps()) return send(res, 404, { error: ONLY_IN_OPS });
   let name = null;
   try { name = t[1] ? decodeURIComponent(t[1]) : null; } catch { return send(res, 400, { error: T("Name of the copy: broken encoding") }); }
@@ -162,7 +166,7 @@ export async function stackCopyProjectRoutes(ctx) {
     try { a = requestFromBody(await readBody(req)); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
     try {
       const submit = () => submitCopyRequest({ projectId: pid, chatId: a.chatId, name: a.name, base: a.base, baseInstance: a.baseInstance });
-      const k = await (a.chatId ? inEnglish(submit) : submit()); // with a chat it is the tool: its refusals go to the model
+      const k = await (a.chatId ? inEnglish(submit) : submit()); // a request that names a chat is the tool as well
       // The queue wakes in the next microtask; only afterwards is it settled whether it has started.
       await Promise.resolve();
       return send(res, 202, { copy: withoutJournal(store.stackCopy(k.id) || k) });
@@ -209,15 +213,15 @@ export async function stackCopyProjectRoutes(ctx) {
   if (name !== null && m === "DELETE") {
     let a;
     try { a = removeFromBody(await readBody(req)); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
-    // A call through the fence (`ctx.fence`, from a project container) is the tool cbase_copy_stack_remove — its trigger
+    // A call through the fence is the tool cbase_copy_stack_remove — its trigger
     // is "tool" and its caller "agent" (stacks/remove.js); otherwise a human calls via REST or the UI.
-    const fromTool = Boolean(ctx.fence);
+    const fromTool = Boolean(fence);
     // Only the tool names the caller's chat, and it must be a chat of its token's instance (the fence context's
     // chatReason, the same check as `:chat` of the fence rows) — a token claims no foreign chat. Without the fence there
     // is no agent chat. The wording "Fence: …" belongs to the fence family of messages and stays as it is.
     if (a.chatId && !fromTool) return send(res, 400, { error: T("`chatId` is only named by the tool from a project container — a human clears away without a chat") });
     if (a.chatId) {
-      const reason = ctx.fence.chatReason(a.chatId);
+      const reason = fence.chatReason(a.chatId);
       if (reason) return send(res, 403, { error: `Fence: \`chatId\` — ${reason}` });
     }
     const k = store.liveStackCopy(pid, name);
@@ -233,7 +237,8 @@ export async function stackCopyProjectRoutes(ctx) {
       const never = neverBuilt(k); // read BEFORE the job: afterwards the row can already be `removed`
       const dismissed = waitingStill(k); // likewise: the request was waiting — the job dismisses it (head)
       const from = fromTool ? (a.chatId ? { who: "agent", chatId: a.chatId } : "agent") : "human";
-      removeCopy(k.id, { reason: fromTool ? "tool" : "rest", retrieve: a.retrieve, from, ...(a.anyway ? { anyway: true } : {}) })
+      // It outlives the answer: what it writes (hints, the reason on the row) stands in the UI.
+      inUiLanguage(() => removeCopy(k.id, { reason: fromTool ? "tool" : "rest", retrieve: a.retrieve, from, ...(a.anyway ? { anyway: true } : {}) }))
         .catch((e) => console.error(`[stacks] remove ${pid}/${name}:`, e?.message || e));
       await Promise.resolve();
       const now = store.stackCopy(k.id) || k;

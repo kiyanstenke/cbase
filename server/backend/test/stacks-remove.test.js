@@ -28,6 +28,7 @@
 //   (8) server.js: setters and the place in the restart-grace timer; NO registration on chatClosed/chatArchived any more.
 //
 // COUNTER-TESTS (each shown red, then reverted):
+//   routes.js: removeCopy without inUiLanguage => (4b) red (the hint in the creator's chat in the language of the tool's answer)
 //   runtime-location.js chatTraces also taking copy-worktrees                         => (1) red (the worktree fell)
 //   server.js setQueueWakeup(storageQueueSoon) without copiesRemoveWake               => (3) red (clone1 stayed after ready)
 //   remove.js decide without the idle check (`const reason = null`)                   => (4) red (cleared away under the turn)
@@ -350,6 +351,7 @@ test("(4) DELETE: a human over REST gets 409 without a job under the turn; the t
       const human = await withOps(fd, () => response(`${url}/k1`, { method: "DELETE", body: JSON.stringify({ retrieve: ["fresh/file.txt"] }) }));
       assert.equal(human.status, 409, JSON.stringify(human.body));
       assert.equal(human.body.code, "INSTANCE_WORKING");
+      assert.match(human.body.error, /läuft noch Arbeit/, "a human their own language");
       assert.deepEqual(human.body.chats.map((c) => [c.id, c.title]), [[chat.id, "Copy test"]]);
       assert.deepEqual(human.body.open, []);
       assert.equal(removeJob(store.stackCopy(k.id)), null, "the rejected DELETE wrote a job into the journal");
@@ -433,6 +435,7 @@ test("(4b) DELETE under the work of a foreign chat: the tool of another chat get
       const foreign = await convertedDuring(pid, () => withOps(fd, () => response(`${url}/k1`, { method: "DELETE", headers: { [TOKEN_HEADER]: tokenK }, body: JSON.stringify({ chatId: bChat.id }) })));
       assert.equal(foreign.status, 409, JSON.stringify(foreign.body));
       assert.equal(foreign.body.code, "INSTANCE_WORKING");
+      assert.match(foreign.body.error, /^Work is still running in instance copy-k1 — chat\(s\) /, "a tool hears English, whatever the UI speaks");
       assert.deepEqual(foreign.body.chats.map((c) => c.id), [a.id]);
       assert.equal(removeJob(store.stackCopy(k.id)), null, "the rejected DELETE wrote a job into the journal");
       assert.equal(store.stackCopy(k.id).state, "ready");
@@ -443,6 +446,7 @@ test("(4b) DELETE under the work of a foreign chat: the tool of another chat get
       // An agent never deletes over an incomplete backup.
       const over = await convertedDuring(pid, () => withOps(fd, () => response(`${url}/k1`, { method: "DELETE", headers: { [TOKEN_HEADER]: tokenK }, body: JSON.stringify({ anyway: true }) })));
       assert.deepEqual([over.status, over.body.code], [403, "HUMAN_ONLY"], JSON.stringify(over.body));
+      assert.match(over.body.error, /^Deleting a copy although its backup is incomplete is decided by a human/);
       assert.equal(removeJob(store.stackCopy(k.id)), null);
       assert.deepEqual(callsSince(n, k.id), []);
 
