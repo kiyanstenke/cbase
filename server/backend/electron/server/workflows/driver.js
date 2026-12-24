@@ -131,6 +131,17 @@ function finishWorkflow(chatId, status, note = "") {
   return run;
 }
 
+// The step the run stands on was taken out of the graph while it ran or waited (wf.stepGone). What came after it is unknown, so the
+// run has not reached its end — "done" would claim it had. ONE end for driver, gate, answer and skip.
+function finishStepGone(chatId) {
+  const run = store.getWorkflowRun(chatId);
+  // The row names the step only once it has begun — a loop may lead to one that is gone.
+  const name = run && run.nodeId === run.cursor?.at ? run.nodeTitle : "";
+  return finishWorkflow(chatId, "failed", name
+    ? T`The step “${name}” is no longer in the graph — the workflow was edited while it ran. The steps after it did not run.`
+    : T("The next step is no longer in the graph — the workflow was edited while it ran. The rest did not run."));
+}
+
 // Cut JSON out of a model response. The naive grab "from the first { to the last }" is greedy:
 // "Here: [\"a\"] and also [\"b\"]" yields garbage that way although both brackets are valid on
 // their own. Hence first the big grab, then each bracket group individually — from the back,
@@ -353,6 +364,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
     const { graph } = g;
     let cursor = run.cursor && "at" in run.cursor ? run.cursor : wf.initialCursor(graph, run.input);
     const node = wf.currentNode(graph, cursor);
+    if (wf.stepGone(graph, cursor)) { finishStepGone(chatId); return; }
     if (!node) { finishWorkflow(chatId, "done"); return; }
     const vars = cursor.vars || {};
     const loop = wf.loopContext(graph, cursor);
@@ -791,4 +803,4 @@ function workflowContinueHook({ chat }) {
   driveWorkflow(chat.id).catch((e) => console.error("[limit] Workflow", chat.id, "failed:", e?.message || e));
 }
 
-export { beginWorkflow, doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, providerDue, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };
+export { beginWorkflow, doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, jsonObject, judgeNodeDone, providerDue, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };

@@ -815,6 +815,8 @@ export function initialCursor(graph, input = "", opts = {}) {
   return { at, frames: [], visits: {}, grants: {}, vars: { input: clipWithAnnouncement(input, INPUT_MAX), ...extra } };
 }
 export const currentNode = (graph, cursor) => (cursor?.at ? nodeById(graph, cursor.at) : null);
+// The run stands on a step the graph no longer has (the workflow was edited meanwhile). Only `at === null` is the regular end.
+export const stepGone = (graph, cursor) => Boolean(cursor?.at) && !currentNode(graph, cursor);
 const topFrame = (cursor) => (cursor.frames.length ? cursor.frames[cursor.frames.length - 1] : null);
 
 // Current loop element (for prompt and display).

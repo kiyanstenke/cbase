@@ -3,6 +3,9 @@
 // The promises, each with the way that breaks it (each shown red once):
 //   (1) The step limit stops only what would COST a step: a run whose last allowed step is followed by a condition and the end is
 //       "done", one with another step or a start message ahead fails (counter-test: the check without its second half => red).
+//   (2) The step the run stands on is replaced in the editor: whether it runs, waits for an answer, holds at the completion gate,
+//       was stopped or asks a question card, and whether the human answers or skips — the run ends "failed" and names the step,
+//       never "done" with the rest left out (counter-tests: driver, gate, answer and skip without wf.stepGone => red each).
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -10,8 +13,9 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { fakeClaude, waitForTruthy, withAgentsServer } from "./agent-harness.mjs";
+import { fakeClaude, json, waitForTruthy, withAgentsServer } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
+import { getMonitorEvents } from "../electron/server/services.js";
 import { beginWorkflow } from "../electron/server/workflows/driver.js";
 import { WORKFLOW_MAX_STEPS } from "../electron/server/workflows/run-state.js";
 
@@ -66,5 +70,65 @@ test("(1) the step limit: behind the last allowed step a condition and the end s
     const command = await atTheLimit("command", message("MESSAGE-TOO-MANY"), loop);
     assert.equal(command.status, "failed");
     assert.ok(!/ONE-TOO-MANY|MESSAGE-TOO-MANY/.test(turns(root)), turns(root));
+  }, { claude });
+});
+
+test("(2) a step replaced while the run stands on it: the run fails and names the step, in every way it can stand there", async () => {
+  await withAgentsServer(async ({ base, ws, chat, root, gate, waitForIdle }) => {
+    const waiting = () => waitForTruthy(() => runOf(chat)?.status === "waiting", "the run waits");
+    const say = (text) => json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text }) });
+    const skip = () => json(`${base}/api/chats/${chat.id}/workflow/skip`, { method: "POST", body: "{}" });
+    let n = 0;
+    // `node` is the step the run stands on; `bring` brings it there, `on` is what happens after the edit.
+    const replaced = async (label, node, bring, on, run = {}) => {
+      const name = `W${++n}`;
+      const graph = (id) => ({ nodes: [START, { ...node(id), title: "Build" }, step("d", `DEPLOY-${name}`), END],
+        edges: [...chain("s", id, "d", "e"), ...(node(id).type === "review" ? [{ from: id, to: "d", branch: "issues" }] : [])] });
+      const w = workflow(ws, name, graph("x").nodes, graph("x").edges, run);
+      start(chat, w);
+      await bring(name);
+      const saved = await json(`${base}/api/workspaces/${ws.id}/workflows/${w.id}`, { method: "PUT", body: JSON.stringify({ graph: graph("y") }) });
+      assert.equal(saved.graph.nodes.some((k) => k.id === "x"), false);
+      await on(name);
+      const end = await ended(chat);
+      await waitForIdle();
+      assert.equal(end.status, "failed", `${label}: ${end.status} "${end.note}"`);
+      assert.match(end.note, /„Build“ steht nicht mehr im Graphen.*nicht gelaufen/, label);
+      assert.ok(!turns(root).includes(`DEPLOY-${name}`), `${label}: the step after it did not run`);
+    };
+    const at = (id) => step(id, `HALT:h${n}`);
+    await replaced("working", at, () => gate.reached(`h${n}`), () => gate.open(`h${n}`));
+    await replaced("question node", (id) => ({ id, type: "ask", text: "Deploy?" }), waiting, () => say("Yes, deploy"));
+    await replaced("question node, skipped", (id) => ({ id, type: "ask", text: "Deploy?" }), waiting, skip);
+    // Held at the completion gate, stopped by the human, at a question card: the hold as the gate writes it.
+    const held = (kind, extra = {}) => async () => {
+      await gate.reached(`h${n}`);
+      const run = runOf(chat);
+      store.updateWorkflowRun(chat.id, { status: "waiting", question: "?", cursor: { ...run.cursor, pending: { kind, node: "x", ...extra } } });
+      gate.open(`h${n}`);
+      await waitForIdle();
+    };
+    for (const kind of ["done", "stopped", "agent_ask", "dyn_approval"]) {
+      await replaced(kind, at, held(kind), () => say("continue"));
+    }
+    const review = (id) => ({ id, type: "review", text: `HALT:h${n}`, notify: true });
+    const atTheReview = async () => { gate.open(`h${n}`); await waiting(); };
+    const bell = () => getMonitorEvents(0).filter((k) => k.chatId === chat.id && k.kind === "review" && !k.resolved).length;
+    await replaced("review, answered", review, atTheReview, () => { assert.equal(bell(), 1); return say("sieht gut aus"); });
+    assert.equal(bell(), 0);
+    await replaced("review, skipped", review, atTheReview, skip);
+    assert.equal(bell(), 0, "nobody can give that review any more");
+
+    // The run stands on a step that is still there, but its loop leads back to one that is gone.
+    const graph = (body) => ({ nodes: [START, { id: "l", type: "loop", title: "Files", items: ["1", "2"] }, step(body, "first"), step("b", "HALT:loop"), END],
+      edges: [...chain("s", "l"), { from: "l", to: body, branch: "each" }, ...chain(body, "b"), { from: "l", to: "e", branch: "done" }] });
+    const w = workflow(ws, "Loop", graph("x").nodes, graph("x").edges);
+    start(chat, w);
+    await gate.reached("loop");
+    await json(`${base}/api/workspaces/${ws.id}/workflows/${w.id}`, { method: "PUT", body: JSON.stringify({ graph: graph("y") }) });
+    gate.open("loop");
+    const end = await ended(chat);
+    assert.deepEqual([end.status, /nächste Schritt steht nicht mehr im Graphen/.test(end.note)], ["failed", true], end.note);
+    await waitForIdle();
   }, { claude });
 });

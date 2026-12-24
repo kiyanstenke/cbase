@@ -12,7 +12,7 @@ import { cancelAutoContinue, emitAutoContinue, isLimitError, clearAwayJudgeRow, 
 import { clearAutoContinueTimer } from "../runs/limit-gate.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { doRun } from "../runs/do-run.js";
-import { doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, limitEndNote, providerDue, verdictOneshot } from "./driver.js";
+import { doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, jsonObject, judgeNodeDone, limitEndNote, providerDue, verdictOneshot } from "./driver.js";
 import { running, stopRun, waitForRunEnd, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { changeAgenda } from "../agenda/change.js";
 import { AgendaError } from "../agenda/operations.js";
@@ -91,6 +91,8 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
   // `let`: the completion gate below deletes its round counter from the cursor before advancing.
   let cursor = run.cursor && "at" in run.cursor ? run.cursor : wf.initialCursor(graph, run.input);
   const node = wf.currentNode(graph, cursor);
+  // Before everything that would hold at the step or advance from it.
+  if (wf.stepGone(graph, cursor)) { finishStepGone(chat.id); return; }
   // The title is rendered in history and strip, not as a raw placeholder — as in the driver.
   // The declaration sits NEXT TO `node`, not in a block further down: `nodeTitle: title` occurs
   // in four places in this function, and three of them lie outside any if.
@@ -371,7 +373,7 @@ async function answerCap(chat, run, graph, pending, text, { logged = false, over
   const node = wf.nodeById(graph, pending.node);
   const answer = String(text || "").slice(0, 4000);
   if (!logged) logRunStep(run, "answer", { nodeId: pending.node, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: answer.slice(0, 2000), cap: true } });
-  if (!node) { finishWorkflow(chat.id, "failed", T("That step is no longer in the graph.")); return true; }
+  if (!node) { finishStepGone(chat.id); return true; }
   let intent = wf.capIntent(answer);
   // Without a number the effective cap of the cycle counts as the portion — not the raw node number.
   let rounds = wf.capRounds(answer, wf.effectiveCap(graph, node, WORKFLOW_MAX_VISITS).cap);
@@ -561,7 +563,7 @@ async function answerReview(chat, run, graph, pending, text, { logged = false, o
   const answer = String(text || "").slice(0, 4000);
   const round = pending.round || 1;
   if (!logged) logRunStep(run, "answer", { nodeId: pending.node, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: answer.slice(0, 2000), review: true, round } });
-  if (!node) { finishWorkflow(chat.id, "failed", T("That step is no longer in the graph.")); return true; }
+  if (!node) { reviewClearAway(chat, run); finishStepGone(chat.id); return true; }
   let intent = wf.reviewIntent(answer);
   let why = "";
   if (intent === "unclear") {
@@ -628,6 +630,13 @@ async function answerWorkflow(chat, text) {
   // If the run waits for a human review, the answer is a VERDICT ("looks good" or findings),
   // not input for the next step.
   if (pending?.kind === "review") return answerReview(chat, run, graph, pending, text);
+  // The step that was waited at is no longer in the graph: no answer can continue it, and advancing from it would end the run as
+  // "done". This holds for a question node like for every other hold (completion gate, stopped step, question or approval card).
+  if (wf.stepGone(graph, run.cursor)) {
+    logRunStep(run, "answer", { nodeId: run.nodeId, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: String(text || "").slice(0, 2000) } });
+    finishStepGone(chat.id);
+    return true;
+  }
   // After a /stop the run holds at this node. "continue" executes it once more, anything else
   // is a job for the same step — just as at the completion gate.
   if (pending?.kind === "stopped") {
@@ -724,13 +733,6 @@ async function answerWorkflow(chat, text) {
   // Truncate WITH an announcement: otherwise neither the human nor the model could tell an
   // answer cut off at 4,000 characters in the follow-up prompt from a complete one.
   const cursor = { ...run.cursor, vars: { ...(run.cursor.vars || {}), answer: wf.clipWithAnnouncement(text, 4000) } };
-  // The node that was waited at is no longer in the graph (someone edited the workflow): the
-  // run must not end as "done" as if it had finished. It has not.
-  if (!wf.currentNode(graph, cursor)) {
-    logRunStep(run, "answer", { nodeId: run.nodeId, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: String(text || "").slice(0, 2000) } });
-    finishWorkflow(chat.id, "failed", T("That step is no longer in the graph."));
-    return true;
-  }
   const next = wf.advance(graph, cursor);
   store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "" });
   logRunStep(run, "answer", { nodeId: run.nodeId, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: String(text || "").slice(0, 2000) } });
@@ -786,6 +788,13 @@ async function skipWorkflowStepIntern(chat) {
   }
   let cursor = run.cursor && "at" in run.cursor ? run.cursor : wf.initialCursor(graph, run.input);
   const node = wf.currentNode(graph, cursor);
+  // Nothing leads on from a step that is no longer there.
+  if (wf.stepGone(graph, cursor)) {
+    reviewClearAway(chat, run);
+    logRunStep(run, "skip", { nodeId: run.nodeId || "", nodeTitle: run.nodeTitle || "", step: run.step });
+    finishStepGone(chat.id);
+    return true;
+  }
   // If the run waits at the round cap, "skip" means: leave out this step and continue behind
   // it. The open question is thereby answered — and a single round granted, to the WHOLE
   // cycle: the neighbours' counters are equally high, otherwise their cap would trip right
@@ -848,17 +857,18 @@ async function skipWorkflowStepIntern(chat) {
   driveWorkflow(chat.id).catch((e) => console.error("[workflow] skip failed:", e?.message || e));
   return true;
 }
+// A run that ends while waiting for a human review would otherwise leave both behind: the bell keeps prompting for it, and the
+// item "Request review" stays open in the agenda — for a run that no longer exists.
+function reviewClearAway(chat, run) {
+  if (wf.pendingOf(run.cursor)?.kind !== "review") return;
+  const point = reviewPointWrite(chat, String(run.cursor?.vars?.reviewPoint || ""));
+  if (point.error) logRunStep(run, "review", { nodeId: run.nodeId || "", nodeTitle: run.nodeTitle || "", step: run.step, detail: { verdict: "cancelled", ...agendaErrorDetail(point) } });
+  resolveNotices({ id: chat.id, kinds: ["review"] });
+}
 async function cancelWorkflowIntern(chat) {
   const run = store.getWorkflowRun(chat.id);
   if (!store.workflowOpen(run)) return false;
-  // If the run was waiting for a human review, both would otherwise be left behind: the bell
-  // keeps prompting for it, and the item "Request review" stays open in the agenda — for a
-  // run that no longer exists.
-  if (wf.pendingOf(run.cursor)?.kind === "review") {
-    const point = reviewPointWrite(chat, String(run.cursor?.vars?.reviewPoint || ""));
-    if (point.error) logRunStep(run, "review", { nodeId: run.nodeId || "", nodeTitle: run.nodeTitle || "", step: run.step, detail: { verdict: "cancelled", ...agendaErrorDetail(point) } });
-    resolveNotices({ id: chat.id, kinds: ["review"] });
-  }
+  reviewClearAway(chat, run);
   if (running.has(chat.id)) {
     workflowIntent.set(chat.id, "cancel");
     stopRun(chat.id, { by: "workflow" });
