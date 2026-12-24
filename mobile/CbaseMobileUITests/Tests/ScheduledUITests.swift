@@ -169,7 +169,7 @@ final class ScheduledUITests: CbaseUITestBase {
         XCTAssertEqual(sent()?["projectId"] as? String, Self.fixtureProjectId)
     }
 
-    /// A one-time job whose time has passed: changing its instructions leaves the time alone (the server refuses a past one).
+    /// A one-time job whose time has passed: its time is shown, and changing its instructions leaves it alone (the server refuses a past one).
     func testEditingAPastOneTimeJobKeepsItsTime() throws {
         let server = try requireFixture()
         let app = launchApp(server: server) {
@@ -192,6 +192,9 @@ final class ScheduledUITests: CbaseUITestBase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching: .any)["scheduled-moment"].firstMatch.waitForExistence(timeout: 8))
         attach(app, "Scheduled: a past one-time job")
+        // 1_700_000_000_000 is a day in November 2023; with the present as the lower bound the present stands there.
+        let day = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '2023' OR value CONTAINS '2023' OR label CONTAINS '11/14/23' OR value CONTAINS '11/14/23'")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5), "The time of the job is not the one shown")
         field.tap()
         field.typeText(" and more")
         app.buttons["scheduled-save"].tap()

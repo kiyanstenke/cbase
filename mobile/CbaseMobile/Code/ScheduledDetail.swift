@@ -298,6 +298,8 @@ struct JobDialog: View {
     @State private var outcome: (cadence: ScheduledCadence, plan: ScheduledPlan)?
 
     private var fresh: Bool { job == nil }
+    /// A new time lies ahead. The one of a job that has run may be past: a later bound would show the present in its place.
+    private var earliest: Date { min(Date(), job?.plan.at.flatMap { $0 > 0 ? locDate(fromServer: $0) : nil } ?? Date()) }
     /// From the live project list: a copy that is gone is no choice any more.
     private var instances: [InstancesTree.Option] {
         InstancesTree.chatInstanceOptions(state.activeWorkspace?.projects.first { $0.id == draft.projectId }?.instance?.treeField)
@@ -328,7 +330,7 @@ struct JobDialog: View {
                     }
                     .accessibilityIdentifier("scheduled-cadence")
                     if cadence == .oneTime {
-                        DatePicker(L("Date and time"), selection: $moment, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+                        DatePicker(L("Date and time"), selection: $moment, in: earliest..., displayedComponents: [.date, .hourAndMinute])
                             .accessibilityIdentifier("scheduled-moment")
                     } else {
                         DatePicker(L("Time"), selection: $clockTime, displayedComponents: .hourAndMinute)
