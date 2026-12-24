@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-24
+
 ### Added
 
 - A rebase, merge, cherry-pick or revert that stopped at a conflict shows a card in the Git bar and in the iOS app: which step and
@@ -865,7 +867,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/kiyanstenke/cbase/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kiyanstenke/cbase/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kiyanstenke/cbase/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kiyanstenke/cbase/compare/v0.9.0...v0.10.0
