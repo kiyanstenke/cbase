@@ -105,7 +105,7 @@ test("views (source): ProjectsPane asks for the page and has a way out; the bran
   const sheet = withoutComments(read("Code", "BranchSwitch.swift"));
   assert.match(sheet, /Picker\(L\("Repo"\)[^]*?\}\s*\.disabled\(running\)\s*\.accessibilityIdentifier\("branch-repo"\)/, "the repo picker is free during a request");
   assert.match(sheet, /private func changeOver\(_ branch: String, in repoRow: InstanceRepoRow\? = nil, keep: String\? = nil\) async \{\s*guard let r = repoRow \?\? selected else \{ return \}/);
-  const dismiss = sheet.slice(sheet.indexOf("private func dismiss()"), sheet.indexOf("private func stackRestart()"));
+  const dismiss = sheet.slice(sheet.indexOf("private func discard()"), sheet.indexOf("private func stackRestart()"));
   assert.match(dismiss, /guard let r = selected, let o = open/);
   assert.match(dismiss, /await changeOver\(o\.branch, in: r\)/, "after discarding, the switch happens in the currently chosen repo, not in the one of the discard");
 });

@@ -1714,4 +1714,68 @@ final class CodingUITests: CbaseUITestBase {
         XCTAssertTrue(app.buttons["git-view-file-src/till.ts"].waitForExistence(timeout: 5), "The changed files are missing from the detail")
         attach(app, "Git overview: detail")
     }
+
+    // ── Switching the branch of an instance ──────────────────────────────────
+
+    /// More open files than the server lists: discarding takes only the listed ones, so the button names their number instead of the
+    /// switch, and the next ones follow. With all of them listed it is "Discard and switch".
+    /// Counter-tests: the fixed label "Discard and switch" in `BranchSwitch` promises a switch that does not come (red); a function named
+    /// `dismiss` there is the sheet's own, and the question closes the sheet with nothing discarded (red).
+    func testBranchSheetPromisesOnlyWhatItDiscards() throws {
+        let server = try requireFixture()
+        let base = "/api/projects/\(Self.fixtureProjectId)/instances"
+        let open = { (names: Range<Int>, count: Int) -> [String: Any] in
+            ["error": "Files are open", "code": "OPEN_CHANGES", "files": names.map { "src/open-\($0).ts" }, "count": count]
+        }
+        let play = { (method: String, path: String, status: Int, json: [String: Any], times: Int) in
+            _ = self.fixturePost(server + "/fixture/answer", body: ["method": method, "path": path, "status": status, "json": json, "times": times])
+        }
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/gitView", body: ["on": true])
+            play("GET", base, 200, ["loaded": true, "ops": true, "asOf": 1, "instances": [[
+                "name": "main", "identifier": "\(Self.fixtureProjectId)/main", "state": "ready", "container": ["loaded": true, "list": []],
+                "repos": ["loaded": true, "list": [["rel": "shop", "branch": "main", "open": 53]]], "services": [], "chats": [],
+            ]]], 1000)
+            play("GET", base + "/main/repos", 200, ["loaded": true, "repos": [
+                ["rel": "shop", "name": "shop", "branch": "main", "open": [], "openCount": 53, "branches": ["main", "next"], "remotes": []],
+            ]], 1000)
+            // The last answer set is the first one given: 50 of 53, then the remaining three.
+            play("POST", base + "/main/branch", 409, open(50..<53, 3), 1)
+            play("POST", base + "/main/branch", 409, open(0..<50, 53), 1)
+            play("POST", base + "/main/dismiss", 200, [:], 1000)
+        })
+        normalizeToChatsOverview(app)
+        openCategory(app, "projects")
+        let project = app.buttons["project-\(Self.fixtureProjectId)"]
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        project.tap()
+        let segment = app.buttons["project-instances"]
+        XCTAssertTrue(segment.waitForExistence(timeout: 15), "The \"Instances\" segment is missing")
+        segment.tap()
+        let row = app.buttons["instance-row-main"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "The instance is missing")
+        row.tap()
+        let branch = app.buttons["Branch"].firstMatch
+        XCTAssertTrue(roleInSheet(app, branch), "\"Branch\" is missing at the repo")
+        branch.tap()
+        let next = app.buttons["branch-next"]
+        XCTAssertTrue(roleInSheet(app, next, attempts: 12), "The branch to switch to is missing")
+        next.tap()
+
+        let discard = app.buttons["branch-dismiss"]
+        XCTAssertTrue(roleInSheet(app, discard, attempts: 20), "The button to discard is missing")
+        XCTAssertEqual(discard.label, "Discard the 50 listed")
+        attach(app, "Branch sheet: more open files than listed")
+        app.swipeUp() // away from the bottom edge
+        discard.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Discard")).firstMatch
+        XCTAssertTrue(waitUntilHittable(confirm, timeout: 8), "No question before discarding")
+        attach(app, "Branch sheet: the question")
+        confirm.tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, "POST " + base + "/main/dismiss") == 1 }, "Nothing is discarded")
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, "POST " + base + "/main/branch") == 2 }, "The switch is not tried again")
+        XCTAssertTrue(waitUntil(timeout: 10) { discard.exists && discard.label == "Discard and switch" }, "The remaining files are not offered with the switch")
+        attach(app, "Branch sheet: the remaining files")
+        _ = fixturePost(server + "/fixture/reset-run", body: [:])
+    }
 }

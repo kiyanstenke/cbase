@@ -6,7 +6,8 @@ import SwiftUI
 //    `loaded: false` is a reason, not an empty list; a repo with `error` shows it, the rest stays selectable.
 //  – Switching is `POST …/branch {repo, branch}`. Open changes block it (409 OPEN_CHANGES with `files`, capped at 50, and
 //    `count`): the sheet shows the list and "Discard", after a confirmation, exactly the named files one by one
-//    (`POST …/dismiss {repo, files}`), then the same switch once more. Discarding exists ONLY here.
+//    (`POST …/dismiss {repo, files}`), then the same switch once more. With more open than listed the button promises only the
+//    listed ones; the repeated switch then names the next. Discarding exists ONLY here.
 //  – A remote branch (`origin/x`) creates the local one with `--track`; if `x` already exists locally, 409
 //    BRANCH_LOCAL_EXISTS names it and the button switches to the local one.
 //  – An IGNORED file that the target branch carries (such as `.env`) blocks as well (409 IGNORED_FILES with `files` and
@@ -144,7 +145,7 @@ struct BranchSwitchSheet: View {
                 }
             }
             .confirmationDialog(L("Discard changes?"), isPresented: $dismissQuestion, titleVisibility: .visible) {
-                Button(L("Dismiss"), role: .destructive) { Task { await dismiss() } }
+                Button(L("Discard"), role: .destructive) { Task { await discard() } }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
                 Text(L("The listed files are lost in “{instance}” — new, untracked ones too. This cannot be undone.", ["instance": instance]))
@@ -208,14 +209,16 @@ struct BranchSwitchSheet: View {
                     if o.count > o.files.count {
                         Text(L("and {n} more", ["n": o.count - o.files.count])).cbFont(13).foregroundStyle(CbColor.textMuted)
                     }
-                    Button(L("Discard and switch"), role: .destructive) { dismissQuestion = true }
+                    // Only listed files are ever discarded. If more are open, that alone does not lead to the switch, and the button says so.
+                    Button(o.count > o.files.count ? L("Discard the {n} listed", ["n": o.files.count]) : L("Discard and switch"), role: .destructive) { dismissQuestion = true }
                         .disabled(running)
                         .accessibilityIdentifier("branch-dismiss")
                 } header: {
                     // The identifier on the head text, not on the section: there it would overwrite `branch-dismiss` (identifier on the stack).
                     Text(L("Open changes block the switch")).accessibilityIdentifier("branch-open")
                 } footer: {
-                    Text(L("Or commit the changes first — in the Code tab or in a chat of this instance."))
+                    Text((o.count > o.files.count ? L("The next ones are listed after that; the switch follows once none is left open.") + " " : "")
+                         + L("Or commit the changes first — in the Code tab or in a chat of this instance."))
                 }
             }
             if let ig = ignored {
@@ -328,7 +331,8 @@ struct BranchSwitchSheet: View {
     }
 
     /// Discard exactly the reported files, then the same switch once more, in the SAME repo (`r`), not the meanwhile chosen one.
-    private func dismiss() async {
+    /// Not named `dismiss`: that is the sheet's own (`@Environment`), which then won and closed the sheet with nothing discarded.
+    private func discard() async {
         guard let r = selected, let o = open, !o.files.isEmpty else { return }
         struct Body: Encodable { let repo: String; let files: [String] }
         running = true
