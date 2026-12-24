@@ -204,11 +204,12 @@ test("chat: choice only with options, switch with `null` for main, preselection 
   assert.ok(/showInstances\(\{ workspaceId, projectId, createFrom: activeInstance \}\)/.test(hook),
     "\"Create copy …\" does not lead into the \"Instances\" tab — or without the current instance as base");
   const stage = withoutComments(read("src/components/chat/ChatStage.tsx"));
-  assert.equal((stage.match(/<ChatInstanceChoice [^\n]*onCopyCreate=\{copyCreate\}/g) ?? []).length, 2, "hero AND header offer \"Create copy …\"");
+  assert.equal((stage.match(/<ChatInstanceChoice [^\n]*onCopyCreate=\{copyCreate\}/g) ?? []).length, 2, "hero AND the line under the field offer \"Create copy …\"");
   const strip = stage.slice(stage.indexOf('className="cb-strip-bottom'));
   assert.ok(/<ChatInstanceChoice t=\{t\} location="hero"/.test(strip.slice(0, strip.indexOf("{activeId && !archived && !empty"))),
     "the instance choice is not in the strip under the field of the empty chat");
-  assert.ok(/<ChatInstanceChoice t=\{t\} location="header"/.test(stage), "the header has no instance switch");
+  assert.ok(/<ChatInstanceChoice t=\{t\} location="line"/.test(strip.slice(strip.indexOf("{activeId && !archived && !empty"))),
+    "the line with the context window has no instance switch");
   const pane = withoutComments(read("src/components/chat/ChatPane.tsx"));
   // On the instance switch in the stream (`chat_settings` with `instance`) ChatPane sets the instance in the list and reloads the
   // history — otherwise the divider "now working in …" (a notice message, not in the stream) would only be there after a reload.

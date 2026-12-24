@@ -329,10 +329,10 @@ export const popSurface = "cb-pop cb-pop-in-fast z-50 overflow-hidden rounded-xl
 /** The menu sheet itself — for menus that bring their own trigger (chat list, task row). With 6 px of inner padding all around:
  *  the rows (`menuRow`) do not touch the edge. */
 export const popClass = `${popSurface} p-1.5`;
-/** The same sheet for a menu IN the header (drag region): it fades in via opacity only. Electron computes the `no-drag` area from
+/** The same sheet for a menu IN the header (drag region): it unfolds without a transform. Electron computes the `no-drag` area from
  *  the layout, and the transform animation of `popClass` (12 px lower, 96 %) would not be seen by it — the region would stay at
  *  the start position (TopNav.tsx, at the centered slot). */
-export const popClassHeader = popClass.replace("cb-pop-in-fast", "cb-fade-in-fast");
+export const popClassHeader = popClass.replace("cb-pop-in-fast", "cb-unfold");
 
 /**
  * A menu behind three dots. For actions that are rarely needed or undo something — they do not belong as a button in a

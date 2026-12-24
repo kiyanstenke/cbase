@@ -1,8 +1,8 @@
 "use client";
 
 // Instance choice of a Coding chat: ONE component for both places on the stage. `hero` sits in the strip under the empty chat's
-// field (next to the project choice, picks the default for the next chat); `header` sits at the project label of the header (switches
-// the open chat from its next turn). State and computation live in chat/chatInstance.ts; this file is only the form: kit `Menu`
+// field (next to the project choice, picks the default for the next chat); `line` sits in the line under the field, before the
+// context window (switches the open chat from its next turn). State and computation live in chat/chatInstance.ts; this file is only the form: kit `Menu`
 // (sheet `cb-pop` on the body, click catcher via document mousedown), entries as a CHOICE with a check mark. Without options (no
 // converted project, field not read yet) there is no button. In every converted project it is shown, with `main` (the main
 // instance) alone and selected when there is no ready copy, and under a separator "Create copy …": the way into the project's
@@ -41,27 +41,27 @@ function stateWord(state: string, t: Translator): string {
 
 export function ChatInstanceChoice({ t, location, options, active, onPick, onCopyCreate, preamble }: {
   t: Translator;
-  location: "hero" | "header";
+  location: "hero" | "line";
   options: InstanceOption[];
   /** Name of the current instance (`main` or `copy-<name>`). */
   active: string;
   onPick: (name: string) => void;
   /** "Create copy …": into the project's "Instances" tab, with the current instance as base. */
   onCopyCreate: () => void;
-  /** In the header without project focus: the project name in front, since there is no other project label there. */
+  /** In the line without project focus: the project name in front, since no other label names the project. */
   preamble?: string;
 }) {
   if (!options.length) return null;
   const title = instanceTitle(active, t);
   const kind = location === "hero"
     ? "flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-dim transition-colors hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
-    : "flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11.5px] text-dim transition-colors hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg";
+    : "flex min-w-0 max-w-[220px] items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium text-dim transition-colors hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg";
   return (
     <Menu
       label={t("Choose instance · {instance}", { instance: title })}
       width={240}
-      alignment={location === "header" ? "right" : "left"}
-      shrinks={location === "header"}
+      alignment="left"
+      shrinks={location === "line"}
       button={{
         content: (
           <>

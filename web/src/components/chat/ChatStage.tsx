@@ -471,8 +471,7 @@ export function ChatStage(props: ChatStageProps) {
             adjusts both). It dates from the blurred veils: the card's `overflow-hidden rounded-[12px]` (ChatPane.tsx) did not clip a
             `backdrop-filter` round everywhere. The veils are opaque now and need no blur; the rounding stays as a safe edge. */}
         {/* Code tabs in the chat: above the title row the tab bar: `[Chat · Name]` (the run mark stands there, no longer before the
-            title), the open views, files and diffs, then the ... menu (Explorer · Browser · Terminal) and far right the instance
-            choice. The title row changes with the tab: in the chat the head as before, in the code area path and buttons; terminal
+            title), the open views, files and diffs, then the ... menu (Explorer · Browser · Terminal). The title row changes with the tab: in the chat the head as before, in the code area path and buttons; terminal
             and browser bring their own head. In the code area the veil is dropped: nothing scrolls under the head there. */}
         <div ref={headerRef} className="absolute inset-x-0 top-0 z-20">
           <div className={`cb-kit-veil-top pointer-events-none absolute inset-x-0 top-0 bottom-[-10px] rounded-t-[11px] ${codeFront ? "hidden" : ""}`} aria-hidden />
@@ -480,10 +479,6 @@ export function ChatStage(props: ChatStageProps) {
             t={t}
             tabs={chatTabs}
             chatName={activeChat?.title || t("New chat")}
-            right={activeChat && !archived && instanceOptions.length > 0 ? (
-              /* The open chat's instance: switch from the next turn on; without focus the button names the project itself. */
-              <ChatInstanceChoice t={t} location="header" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} preamble={focusProject ? undefined : heroProject?.name} />
-            ) : null}
           />
           {/* Terminal and browser as a tab bring their own head (the right bar's): no second title row above. */}
           {chatTabs.tabView.kind || chatTabs.mapVisible ? null : codeFront ? <ChatTabTitle t={t} tabs={chatTabs} workspace={workspace} /> : (
@@ -979,6 +974,8 @@ export function ChatStage(props: ChatStageProps) {
                `relative z-[2]`: the opacity makes the bar its own stacking context, and the auto menu in it (z-40) opens upward over the
                composer glass (z-[1]); without its own z-index it lay UNDER it, both lists covered (autocompact.mjs measures the hit). */
             <div className="relative z-[2] mb-2 flex w-full items-center gap-2 px-4 opacity-70 transition-opacity duration-200 hover:opacity-100">
+              {/* The open chat's instance: switch from the next turn on; without focus the button names the project itself. */}
+              <ChatInstanceChoice t={t} location="line" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} preamble={focusProject ? undefined : heroProject?.name} />
               {/* `relative` without overflow-hidden: the threshold mark protrudes 2 px beyond the track. */}
               <div className="relative h-[2px] flex-1 rounded-full bg-edge">
                 <div

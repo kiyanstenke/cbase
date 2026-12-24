@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Web: the workspace is switched at its name in the middle of the header; the sidebar for it is gone.
+- Web: the instance of a chat, main or a copy, is shown and switched in the line under the message field, beside the context window.
 - Removing a project keeps the attachments, outputs, sessions and browser logins of its chats. They used to be deleted with it.
 - "Restart stack" restarts the stacks that run or have crashed, including services behind profiles; stopped ones stay stopped.
 - Web search keeps one key per provider.

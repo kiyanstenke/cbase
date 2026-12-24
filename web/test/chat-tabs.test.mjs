@@ -626,7 +626,7 @@ const SOURCE_CHECKS = {
     assert.ok(hook.includes("return onlyInStorage.current.get(k) ?? readDraft(read(k));"), "draftRead does not read the memory first");
   },
   barAccessible(q) {
-    // ONE tab stop (roving tabIndex), the x is no tab stop and sits NEXT TO the role=tab, the instance choice beside the list.
+    // ONE tab stop (roving tabIndex), the x is no tab stop and sits NEXT TO the role=tab.
     const l = withoutComments(q.bar);
     assert.ok(l.includes("const r = tabKey(e.key, queue, k);"), "the bar does not ask the keys via tabKey");
     assert.ok(l.includes("tabIndex: carrier === k ? 0 : -1,"), "no roving tabIndex");
@@ -638,12 +638,11 @@ const SOURCE_CHECKS = {
     const tab = k.indexOf("{...tabProps}"), end = k.indexOf("</span>\n      <button", tab), x = k.indexOf("data-tab-close", tab);
     assert.ok(tab > 0 && end > tab && x > end, "the x is INSIDE the role=tab (a button in a tab)");
     assert.match(k.slice(end, x), /tabIndex=\{-1\}/, "the x is a tab stop");
-    // The + menu and the instance choice stand BEHIND the closed tab list: list and scroll strip are closed before the ... comes,
-    // and the instance choice follows only after it.
-    const list = l.indexOf('role="tablist"'), more = l.indexOf("<Menu"), right = l.indexOf("{right && ");
-    assert.ok(list > 0 && more > list && right > more, "order tab list, ..., instance choice is wrong");
+    // The + menu stands BEHIND the closed tab list: list and scroll strip are closed before it comes.
+    const list = l.indexOf('role="tablist"'), more = l.indexOf("<Menu");
+    assert.ok(list > 0 && more > list, "order tab list, + menu is wrong");
     // The + may stand in its own centring box (`data-chat-tab-more-box`), but only after both closings.
-    assert.match(l.slice(list, more), /<\/div>\s*<\/div>\s*(?:<div [^>]*data-chat-tab-more-box>\s*)?$/, "the + or the instance choice is INSIDE the tab list");
+    assert.match(l.slice(list, more), /<\/div>\s*<\/div>\s*(?:<div [^>]*data-chat-tab-more-box>\s*)?$/, "the + is INSIDE the tab list");
     assert.ok(q.bar.includes("Ctrl+Tab/Ctrl+Shift+Tab (chat/chatTabs.ts) never reaches the page in the BROWSER"), "the header does not say that Ctrl+Tab never arrives in the browser");
   },
   terminalOnlyOnce(q) {

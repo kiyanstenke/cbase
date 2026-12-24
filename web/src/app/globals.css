@@ -160,6 +160,10 @@
    area from the layout, and a transform animation (`pop-in`: 12 px lower, 96 %) bypasses the compositor, so the region would
    stay at the start position until some later layout comes. */
 .cb-fade-in-fast { animation: fade-in 150ms ease-out; }
+/* The menus of the header unfold downward from the name they belong to: opacity and `clip-path` only, neither moves the box. The
+   end value leaves room for the shadow and is not kept (no fill mode). */
+@keyframes unfold { from { opacity: 0; clip-path: inset(0 0 70% 0 round 16px); } to { opacity: 1; clip-path: inset(-40px -40px -60px -40px round 16px); } }
+.cb-unfold { animation: unfold 240ms cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* ── Effort slider in the composer (chat/EffortSlider.tsx) ─────────────────
    The word of the level glides in on a change; on ultracode the filled track flows in a cobalt → violet gradient, the knob
@@ -282,7 +286,7 @@
   /* The switch fade-in: the variables to `none` so the switchers' inline style (`var(--cb-switch)`) plays nothing either; inline
      style would beat any class rule here. The switchers also ask the preference themselves. */
   :root { --cb-switch: none; --cb-switch-fade: none; }
-  .cb-tab-enter, .cb-fade-in, .cb-fade-in-fast, .cb-overlay-in, .cb-pop-in, .cb-pop-in-fast, .cb-chat-in,
+  .cb-tab-enter, .cb-fade-in, .cb-fade-in-fast, .cb-unfold, .cb-overlay-in, .cb-pop-in, .cb-pop-in-fast, .cb-chat-in,
   .cb-send-dot, .cb-send-hop, .cb-effort-word, .cb-ultra-flow, .cb-ultra-text, .cb-ultra-puls,
   .cb-ultra-spark { animation: none; }
   /* The code map's loading graph stands drawn and lit; the sliding indexing bar rests at the left. */

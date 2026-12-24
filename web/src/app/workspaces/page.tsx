@@ -27,7 +27,7 @@ import { rememberWorkspace, setScopeProject } from "@/lib/active-scope";
 import { PROJECT_JUMP_EVENT, JUMP_PARAMETER, isProjectSubitem, rememberProjectTarget, takeProjectTarget, projectFromAddress, type ProjectJump } from "@/lib/project-jump";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { TabFade } from "@/components/TabFade";
-import { WorkspaceRail } from "@/components/WorkspaceRail";
+import { CaretMini, WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 import { SymbolRail } from "@/components/SymbolRail";
 import { HeadersMiddle } from "@/components/HeadersMiddle";
 import {
@@ -65,7 +65,7 @@ export default function WorkspacesPage() {
   });
   const list = listRead.value ?? NO_WORKSPACES, load = listRead.load;
   // "The list is settled" is a statement of its own: `list.length === 0` means "not there yet" before the first fetch, not "there
-  // is none". The rail needs the difference (see the comment on `WorkspaceRail.loaded`).
+  // is none".
   const loaded = listRead.value !== null;
   const [activeId, setActiveId] = useState<string | null>(null);
   // While another workspace is on its way the old overview stays (`old`), so the open chat is not torn down in between.
@@ -112,22 +112,23 @@ export default function WorkspacesPage() {
   // "Entered" a project: one level below the workspace. The breadcrumb then shows <Workspace> › <Project>, and the chat area is focused
   // on this project.
   const [enteredProject, setEnteredProject] = useState<{ id: string; name: string } | null>(null);
-  const [projSwitchOpen, setProjSwitchOpen] = useState(false);
+  // The open menu of the header: workspaces, projects, or none. Never both.
+  const [headerMenu, setHeaderMenu] = useState<"workspace" | "project" | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState(false);
   // The project menu in the header: on narrow windows the correction pushes it back into view (via the translate property).
-  const projSwitchRef = useEdgeClamp<HTMLDivElement>(projSwitchOpen);
-  // Escape and a pointer press outside close the project menu; a click catcher over the page would no longer work: the content area is
+  const projSwitchRef = useEdgeClamp<HTMLDivElement>(headerMenu === "project");
+  // Escape and a pointer press outside close the open menu; a click catcher over the page would no longer work: the content area is
   // a `@container`, and layout containment makes it the reference frame for `position: fixed` (see `Menu` in CbKit).
   useEffect(() => {
-    if (!projSwitchOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setProjSwitchOpen(false); };
+    if (!headerMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setHeaderMenu(null); };
     const beside = (e: MouseEvent) => {
-      if (!(e.target as Element | null)?.closest?.("[data-kit-pop]")) setProjSwitchOpen(false);
+      if (!(e.target as Element | null)?.closest?.("[data-kit-pop]")) setHeaderMenu(null);
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", beside);
     return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", beside); };
-  }, [projSwitchOpen]);
+  }, [headerMenu]);
   const [portConflicts, setPortConflicts] = useState<
     Record<string, { items: { port: number; name: string; owner: string }[] }>
   >({});
@@ -135,8 +136,8 @@ export default function WorkspacesPage() {
   // The one-shot tab wish from `?tab=` (mount effect below), consumed by the first `open()`.
   const tabWish = useRef<CodingTab | null>(null);
   // The navigation of this page sits in TWO places outside the content (see the render below): the tabs as an icon rail on the left
-  // (`SymbolRail`), Workspace › Project in the middle of the header (`HeadersMiddle`). The sidebar button of the workspace rail comes
-  // from the shared `WorkspaceRail`. The state pills (services, agent browser, VS Code) are rendered by the TopNav itself on every page;
+  // (`SymbolRail`), Workspace › Project in the middle of the header (`HeadersMiddle`, `WorkspaceSwitch`). The state pills (services,
+  // agent browser, VS Code) are rendered by the TopNav itself on every page;
   // this page only supplies the scope (see `rememberWorkspace`/`setScopeProject` below) and no longer queries the services itself.
 
   // Tabs that fill the full height and scroll INSIDE (instead of letting the frame grow).
@@ -304,10 +305,9 @@ export default function WorkspacesPage() {
     }
   }, [tab, openProject, activeId]);
 
-  /** Opens a workspace; its overview and its context follow `activeId`. The one already open is read again. */
+  /** Opens a workspace; its overview and its context follow `activeId`. */
   function open(id: string) {
     clearTimeout(searchTimer.current); // a word typed just now belonged to the search that is cleared here
-    if (id === activeId) void refreshDetail();
     setActiveId(id);
     setCtxCategory(null);
     setCtxSearch("");
@@ -332,7 +332,7 @@ export default function WorkspacesPage() {
       if (ep?.id && ep?.name) savedEntered = ep;
     } catch {}
     setEnteredProject(savedEntered);
-    setProjSwitchOpen(false);
+    setHeaderMenu(null);
     let savedTab: string | null = null;
     try { savedTab = localStorage.getItem(codingTabKey(id)); } catch { /* without storage: no remembered tab */ }
     // The whitelist derives from lib/coding-tabs.ts: "Projects" only without an entered project. A wish from the address (`?tab=`) takes
@@ -348,6 +348,13 @@ export default function WorkspacesPage() {
     let savedAgentsKind: string | null = null;
     try { savedAgentsKind = localStorage.getItem(`cbase-agents-kind:${id}`); } catch {}
     setAgentsKind(savedAgentKind(savedAgentsKind));
+  }
+
+  /** A choice in the header's menu. The workspace already open: out of the project one is in, and everything read again. */
+  function pick(id: string) {
+    if (id !== activeId) return open(id);
+    setEnteredProject(null);
+    void refreshDetail();
   }
 
   async function refreshDetail() {
@@ -380,7 +387,7 @@ export default function WorkspacesPage() {
   // Go one level deeper: "enter" a project and straight into its (focused) chat.
   function enterProject(p: { id: string; name: string }) {
     setEnteredProject({ id: p.id, name: p.name });
-    setProjSwitchOpen(false);
+    setHeaderMenu(null);
     setOpenProject(null);
     setTab("chats");
   }
@@ -536,99 +543,96 @@ export default function WorkspacesPage() {
   const pagePadding = "px-4 pb-4 pt-3.5 sm:px-5";
 
   return (
-    // The rail of the other pages (`WorkspaceRail`): the workspace is the FRAME around Coding, not a view beside it.
-    <WorkspaceRail
-      list={list}
-      loaded={loaded}
-      activeId={activeId}
-      onPick={open}
-      onNew={() => setWorkspaceDialog(true)}
-      showPath={!gw}
-      storageKey="cbase-coding-rail"
-    >
+    <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Unread of={listRead} name="workspaces" className="mx-4 mt-3 shrink-0" />
       {/* The overview of a workspace that is in the list: why it is not there. An address with an unknown workspace is no failure to tell. */}
       {!o && activeWs && <Unread of={overviewRead} name="overview" className="m-auto max-w-[520px]" />}
       {!o && loaded && !activeWs && (
         <div className="m-auto max-w-[420px] p-8 text-center">
           <div className="text-[14px] font-semibold">{list.length ? t("No workspace open") : t("No workspace yet")}</div>
-          <p className="mt-1 text-[12.5px] text-dim">{t("Create a workspace or select one on the left.")}</p>
+          <p className="mb-4 mt-1 text-[12.5px] text-dim">{list.length ? t("Choose one at the top, or create a new one.") : t("A workspace is a folder that holds your projects and chats.")}</p>
+          <button type="button" className={primary} onClick={() => setWorkspaceDialog(true)}>{t("New workspace")}</button>
         </div>
+      )}
+      {/* Workspace › Project in the MIDDLE of the header (`HeadersMiddle`), each half a button with its menu. `no-drag` is carried by the
+          content of `HeadersMiddle` itself, always (the header is a drag region, and the menus would inherit it otherwise).
+          `data-kit-pop` is the anchor of the click catcher above (`closest`). */}
+      {loaded && (
+        <HeadersMiddle data={{ "data-kit-pop": "" }}>
+          <span className="shrink-0 text-dim"><WorkspaceIcon /></span>
+          {/* A name that should shrink needs a minimum width BELOW its content width (otherwise truncate does not apply). In the entered
+              project the workspace name yields first (`quiet`, but never below its minimum, else it would vanish): the free band of the
+              header is narrow on a narrow window, and then the project is the more important half. The minimum widths are also the limit
+              at which the header puts the indicator in a line of its own instead of laying it over the usage rings (TopNav.tsx,
+              `overflows` — in client operation with rings at 1024–1150 px). */}
+          <WorkspaceSwitch
+            list={list}
+            active={activeWs ?? null}
+            open={headerMenu === "workspace"}
+            onOpen={(on) => setHeaderMenu(on ? "workspace" : null)}
+            onPick={pick}
+            onNew={() => setWorkspaceDialog(true)}
+            showPath={!gw}
+            quiet={!!enteredProject}
+          />
+          {o && (enteredProject || o.projects.length > 0) && (
+            <>
+              <span className="shrink-0 text-dim"><CrumbChevron /></span>
+              <button
+                onClick={() => setHeaderMenu((v) => (v === "project" ? null : "project"))}
+                title={enteredProject ? `${enteredProject.name} — ${t("Switch project")}` : t("Enter a project")}
+                // While another workspace is on its way, the projects at hand are still those of the one before.
+                disabled={!overviewRead.value}
+                aria-haspopup="menu"
+                aria-expanded={headerMenu === "project"}
+                className={`flex min-w-[3.5rem] max-w-[190px] items-center gap-1 rounded-full px-1.5 py-0.5 transition-colors hover:bg-hover aria-expanded:bg-hover ${
+                  enteredProject ? "text-fg" : "font-normal text-dim hover:text-fg aria-expanded:text-fg"
+                }`}
+              >
+                <span className="truncate">{enteredProject ? enteredProject.name : t("Entire workspace")}</span>
+                <span className="shrink-0 text-dim"><CaretMini /></span>
+              </button>
+            </>
+          )}
+          {o && !o.exists && <span className="shrink-0 pl-1 text-[11px] font-medium text-warn">{t("Path not found")}</span>}
+          {overviewRead.value && o && headerMenu === "project" && (
+            <div ref={projSwitchRef} role="menu" className={`${popClassHeader} absolute right-0 top-full mt-2 max-h-[50vh] w-[min(248px,calc(100vw-2rem))] overflow-y-auto text-[13px] font-normal tracking-normal`} onKeyDown={menuKeys}>
+              <div className={menuHeader}>
+                {t("Enter project")}
+              </div>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={!enteredProject}
+                onClick={() => { setEnteredProject(null); setHeaderMenu(null); }}
+                className={`${menuRow} ${enteredProject ? "" : "font-medium"}`}
+              >
+                {t("Entire workspace")}
+                {!enteredProject && <span className="ml-auto text-dim"><CheckMark /></span>}
+              </button>
+              {o.projects.length > 0 && <MenuSeparator />}
+              {o.projects.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={enteredProject?.id === p.id}
+                  onClick={() => enterProject({ id: p.id, name: p.name })}
+                  className={`${menuRow} ${enteredProject?.id === p.id ? "font-medium" : ""}`}
+                >
+                  <span className="truncate">{p.name}</span>
+                  {enteredProject?.id === p.id && <span className="ml-auto shrink-0 text-dim"><CheckMark /></span>}
+                </button>
+              ))}
+              {o.projects.length === 0 && (
+                <div className="px-2.5 py-2 text-[12px] text-dim">{t("No projects yet.")}</div>
+              )}
+            </div>
+          )}
+        </HeadersMiddle>
       )}
       {o && (
         <>
-          {/* Workspace › Project in the MIDDLE of the header (`HeadersMiddle`). Back and project menu are buttons: `no-drag` is carried by the
-              content of `HeadersMiddle` itself, always (the header is a drag region, and the menu would inherit it otherwise).
-              `data-kit-pop` is the anchor of the click catcher above (`closest`). */}
-          <HeadersMiddle data={{ "data-kit-pop": "" }}>
-            <span className="shrink-0 text-dim"><WorkspaceIcon /></span>
-            {/* A name that should shrink needs a minimum width BELOW its content width (otherwise truncate does not apply). In the entered
-                project the workspace name yields first (`shrink-[4]`, but never below 3rem, else it would vanish): the free band of the
-                header is narrow on a narrow window, and then the project is the more important half. The minimum widths (icon, 3rem,
-                caret) are also the limit at which the header puts the indicator in a line of its own instead of laying it over the usage
-                rings (TopNav.tsx, `overflows` — in client operation with rings at 1024–1150 px). `min-w-0` therefore stands only in the
-                branch without a project: next to `min-w-[3rem]` the order in the stylesheet used to decide. */}
-            <button
-              onClick={() => enteredProject && setEnteredProject(null)}
-              disabled={!enteredProject}
-              title={enteredProject ? `${o.name} — ${t("Back to the whole workspace")}` : (!gw ? o.path : undefined)}
-              className={`block max-w-[190px] truncate ${enteredProject ? "min-w-[3rem] shrink-[4] text-dim hover:text-fg" : "min-w-0 cursor-default"}`}
-            >
-              {o.name}
-            </button>
-            {enteredProject && <span className="shrink-0 text-dim"><CrumbChevron /></span>}
-            {(enteredProject || o.projects.length > 0) && (
-              <button
-                onClick={() => setProjSwitchOpen((v) => !v)}
-                title={enteredProject ? `${enteredProject.name} — ${t("Switch project")}` : t("Enter a project")}
-                aria-haspopup="menu"
-                aria-expanded={projSwitchOpen}
-                className={`flex min-w-0 items-center gap-1 rounded-full transition-colors hover:bg-hover ${
-                  enteredProject
-                    ? "max-w-[190px] px-1.5 py-0.5 text-fg"
-                    : "px-1.5 py-1 text-dim hover:text-fg"
-                }`}
-              >
-                {enteredProject && <span className="truncate">{enteredProject.name}</span>}
-                <span className="shrink-0"><CaretMini /></span>
-              </button>
-            )}
-            {!o.exists && <span className="shrink-0 pl-1 text-[11px] font-medium text-warn">{t("Path not found")}</span>}
-            {projSwitchOpen && (
-              <div ref={projSwitchRef} role="menu" className={`${popClassHeader} absolute left-0 top-full mt-2 max-h-[50vh] w-[min(248px,calc(100vw-2rem))] origin-top-left overflow-y-auto text-[13px] font-normal tracking-normal`} onKeyDown={menuKeys}>
-                <div className={menuHeader}>
-                  {t("Enter project")}
-                </div>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={!enteredProject}
-                  onClick={() => { setEnteredProject(null); setProjSwitchOpen(false); }}
-                  className={`${menuRow} ${enteredProject ? "" : "font-medium"}`}
-                >
-                  {t("Entire workspace")}
-                  {!enteredProject && <span className="ml-auto text-dim"><CheckMark /></span>}
-                </button>
-                {o.projects.length > 0 && <MenuSeparator />}
-                {o.projects.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={enteredProject?.id === p.id}
-                    onClick={() => enterProject({ id: p.id, name: p.name })}
-                    className={`${menuRow} ${enteredProject?.id === p.id ? "font-medium" : ""}`}
-                  >
-                    <span className="truncate">{p.name}</span>
-                    {enteredProject?.id === p.id && <span className="ml-auto shrink-0 text-dim"><CheckMark /></span>}
-                  </button>
-                ))}
-                {o.projects.length === 0 && (
-                  <div className="px-2.5 py-2 text-[12px] text-dim">{t("No projects yet.")}</div>
-                )}
-              </div>
-            )}
-          </HeadersMiddle>
           {/* The tabs as an icon rail on the left: the same list, the same choice as before in the tab row: the choice goes through only if it is a
               coding tab. Without numbers (see above); `data-tab` holds the identifier for the probes. */}
           <SymbolRail
@@ -1040,7 +1044,7 @@ export default function WorkspacesPage() {
           onClose={() => setWorkspaceDialog(false)}
         />
       )}
-    </WorkspaceRail>
+    </main>
   );
 }
 
@@ -1094,14 +1098,6 @@ function CrumbChevron() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M9 18l6-6-6-6" />
-    </svg>
-  );
-}
-
-function CaretMini() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M6 9l6 6 6-6" />
     </svg>
   );
 }

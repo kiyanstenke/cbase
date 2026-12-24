@@ -8,7 +8,7 @@ import { Section } from "@/components/CbKit";
 //
 // ONE component for all tabs with this pattern (agents, MCP, credentials, workflows); otherwise the same
 // distinction would look different in four places. The icons are the app's own: the folder for the project (as in the
-// chat list), the stacked layers for the workspace (as in the rail, WorkspaceRail.tsx). The project carries the
+// chat list), the stacked layers for the workspace (as in the header). The project carries the
 // accent, the workspace the neutral tone: what is the project's own comes first, what is inherited is one step quieter.
 //
 // The names come from a context that the Coding page sets ONCE (app/workspaces/page.tsx); no tab threads

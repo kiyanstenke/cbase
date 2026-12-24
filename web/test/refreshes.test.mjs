@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cases } from "./fixtures/chat-bench.mjs";
-import { bench } from "./fixtures/component-bench.mjs";
+import { bench, chooseWorkspace } from "./fixtures/component-bench.mjs";
 
 const PROMPT = 'export { PromptProvider } from "@/components/Prompts";\n';
 const EVENTS = "/api/events";
@@ -81,13 +81,12 @@ const account = row({
   routes: [[/\/gitlab\/accounts$/, () => ({ accounts: [{ id: "g1", host: "https://example.com", username: "x", name: "x" }] })]],
   happens: () => {}, done: (seen) => seen.some((x) => x.accountId === "g1"),
 });
-const railButton = (b) => b.until(() => b.doc.querySelector('nav button[title="/w"]'), "the workspace in the rail");
 const page = row({
   from: "@/app/workspaces/page", name: "default", props: () => ({}),
   routes: [[/^\/api\/workspaces$/, () => [WS]], [/\/w1\/overview$/, () => ({ ...WS, exists: true, hasClaudeMd: false, agents: [], categories: [], contextCount: 0, varsCount: 0 })],
     [/\/w1\/context\?/, () => []], [/^\/api\/chats\?/, () => []], [/^\/api\/chat-folders/, () => []]],
-  before: async (b) => { b.click(await railButton(b)); },
-  happens: async (b) => b.click(await railButton(b)), again: [/\/w1\/overview$/, /\/w1\/context\?/],
+  before: (b) => chooseWorkspace(b, "w1"),
+  happens: (b) => chooseWorkspace(b, "w1"), again: [/\/w1\/overview$/, /\/w1\/context\?/],
 });
 // The slash picker asks for the workflows at every opening: one created meanwhile has to be in it.
 const type = (b, text) => b.type(b.doc.querySelector("form textarea"), text);
@@ -107,6 +106,6 @@ cases(test, assert, {
   "the outer loop of a chat: its notes after a run": [sheet, { [SHEET]: [["{ void load(); void loadNotes(); }", "{ void load(); }"]] }],
   "the services of a project: the beat of the poll": [services, { [SERVICES]: [["setInterval(() => { void load(); }, interval)", "setInterval(() => {}, interval)"]] }],
   "the trigger of a workflow: the only account is chosen": [account, { [TRIGGER]: [["if (only) onChange({ accountId: only });", ""]] }],
-  "the workspace page: the open workspace is opened again": [page, { [PAGE]: [["if (id === activeId) void refreshDetail();", ""]] }],
+  "the workspace page: the open workspace is opened again": [page, { [PAGE]: [["setEnteredProject(null);\n    void refreshDetail();", "setEnteredProject(null);"]] }],
   "the slash picker: every opening": [picker, { [COMPOSER]: [["useRead(slashQ === null ? null : graphUrl,", "useRead(graphUrl,"]] }],
 });

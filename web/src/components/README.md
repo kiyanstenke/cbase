@@ -24,8 +24,8 @@ neighbour. The chat family lives in `chat/`; the shared chat set (below) stays a
 Header (`TopNav.tsx`) and a 52 px symbol rail on the left (slot `cbase-rail` in `app/layout.tsx`) share one colour
 (`bg-frame`, class `.cb-frame` in globals.css); the page stands beside them as a rounded card with a hairline edge.
 Two components fill the frame through a portal: `SymbolRail.tsx` (the tabs of a page as icons with a tooltip and up/down
-keys; Coding only) and `HeadersMiddle.tsx` (the page frame in the middle of the header: workspace › project, "All
-workspaces" on Apps). Its content ALWAYS carries no-drag, the header is a drag region, and the slot sits in the DOM AFTER
+keys; Coding only) and `HeadersMiddle.tsx` (the page frame in the middle of the header: workspace › project, each a
+button with its menu, the workspaces in `WorkspaceSwitch.tsx`; "All workspaces" on Apps). Its content ALWAYS carries no-drag, the header is a drag region, and the slot sits in the DOM AFTER
 the tab strip because Electron computes regions in DOM order; if it does not fit the free band at its minimum widths,
 `TopNav` puts it in a row of its own.
 

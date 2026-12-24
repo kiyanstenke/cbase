@@ -3,8 +3,7 @@
 // The tab bar and title row of the code area in the Coding chat. Like VS Code: `[Chat · Name]` fixed on the left (speech
 // bubble; while running, the run mark in its place), next to it the open views (Explorer, Browser, Terminal, Code map) and every
 // open file and diff in opening order (a preview tab in italics, unsaved content as a dot); the bar scrolls horizontally.
-// Directly after the last tab the ... menu "Explorer · Browser · Terminal", at the far right the instance choice
-// (`right`, rendered by the stage). State and actions come from chat/chatTabs.ts (`ChatTabsState`); this file only draws.
+// Directly after the last tab the ... menu "Explorer · Browser · Terminal". State and actions come from chat/chatTabs.ts (`ChatTabsState`); this file only draws.
 //
 // Form: views, file tabs and diff tabs are the SAME tiles as on the Files page (components/code/TabBar.tsx `TabTile`: as
 // in VS Code, the active one carries the editor surface and an accent line on top, preview in italics, name in git/problem
@@ -16,8 +15,8 @@
 //
 // KEYBOARD (WAI-ARIA "Tabs", manual activation, lib/chat-tabs.ts `tabKey`): ONE tab stop in the list (roving tabIndex: the
 // tab with focus, else the active one); Left/Right move around, Home/End to the edge, Enter/Space open, Delete closes every
-// tab except the chat. The X is no tab stop and sits NEXT TO the role=tab (no button inside a tab); the ... menu and the
-// instance choice sit beside the list, not in it (a tablist holds only tabs).
+// tab except the chat. The X is no tab stop and sits NEXT TO the role=tab (no button inside a tab); the ... menu
+// sits beside the list, not in it (a tablist holds only tabs).
 // Ctrl+Tab/Ctrl+Shift+Tab (chat/chatTabs.ts) never reaches the page in the BROWSER: Chrome, Safari and Firefox switch their
 // own tabs before the page sees the key; there Left/Right in the bar is the way, in the desktop client both work.
 import { useEffect, useRef, useState } from "react";
@@ -114,7 +113,7 @@ const tabClass = (active: boolean, width = "max-w-[280px]") =>
     active ? "bg-panel text-fg before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-accent" : "text-dim hover:text-fg"
   }`;
 
-export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsState; chatName: string; right: React.ReactNode }) {
+export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; chatName: string }) {
   const { status: state, character } = tabs;
   useDiagnosticTick();
   useRootsUpfront(state.tabs.filter(inTarget).map((x) => x.target.apiBase)); // "Copy path" writes without await
@@ -180,9 +179,9 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
     wrapper: { "data-chat-tab-wrapper": path ?? k }, close: { "data-chat-tab-close": "" }, point: { "data-chat-tab-unsaved": "" },
   });
   return (
-    // px-1 + px-2 on the tab = 12 px: the chat tab's icon aligns with the title below (px-3). The ... menu and the instance
-    // choice sit NEXT TO the tab list, not in it (a tablist holds only tabs); the list takes only its own width (scrolls
-    // in itself if it does not fit) so the ... sits directly behind the last tab; the rest of the row is a spacer.
+    // px-1 + px-2 on the tab = 12 px: the chat tab's icon aligns with the title below (px-3). The ... menu
+    // sits NEXT TO the tab list, not in it (a tablist holds only tabs); the list takes only its own width (scrolls
+    // in itself if it does not fit) so the ... sits directly behind the last tab.
     <div className={`relative flex h-[35px] items-stretch ${chatActive ? "" : "bg-bg shadow-[inset_0_-1px_0_var(--color-edge)]"}`} data-chat-tabs>
       <div
         ref={tabs.setBar}
@@ -310,8 +309,6 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
         ))}
       </Menu>
       </div>
-      <div className="min-w-0 flex-1" aria-hidden />
-      {right && <div className="mb-0.5 flex min-w-0 shrink items-center pl-1">{right}</div>}
     </div>
   );
 }

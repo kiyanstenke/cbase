@@ -3,8 +3,8 @@
 //   (1) `useRead` (lib/useRead.ts): another place drops the old value at once, `within` keeps it aside until the new answer; an older
 //       answer never replaces a newer one, but an older failure or a newer one takes nothing from it; a change on the spot is made to the
 //       answer on its way as well, a whole value outdates it; a try by hand tells its failure in any case
-//   (2) the panes: credentials of a project, the bell, the chat list (also of the next workspace), the rail and the page of the
-//       workspaces, the apps page, the servers of a project (one deleted, then another switched), the runs refreshed by hand
+//   (2) the panes: credentials of a project, the bell, the chat list (also of the next workspace), the page of the workspaces,
+//       the apps page, the servers of a project (one deleted, then another switched), the runs refreshed by hand
 //   (3) the slash picker over an unread skill list
 // The guard over all reads of the client: unread-lists.test.mjs. Counter-tests: each sabotage (in memory) is caught by its check.
 //
@@ -12,10 +12,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cases, down } from "./fixtures/chat-bench.mjs";
-import { bench, held } from "./fixtures/component-bench.mjs";
+import { bench, chooseWorkspace, held } from "./fixtures/component-bench.mjs";
 
 const READ = "lib/useRead.ts", KIT = "components/CbKit.tsx", VARS = "components/VarsPane.tsx", BELL = "components/NotificationBell.tsx",
-  PANE = "components/chat/ChatPane.tsx", LIST = "components/chat/ChatListPane.tsx", PAGE = "app/workspaces/page.tsx", RAIL = "components/WorkspaceRail.tsx",
+  PANE = "components/chat/ChatPane.tsx", LIST = "components/chat/ChatListPane.tsx", PAGE = "app/workspaces/page.tsx",
   APPS = "app/apps/page.tsx", SLASH = "components/SlashPalette.tsx", LISTS = "components/chat/chatLists.ts", FOLDER = "components/ChatFolderView.tsx";
 
 const PROBE = `
@@ -273,7 +273,8 @@ const workspaces = (replace) => {
       assert.doesNotMatch(s.text(), /No workspace yet/);
       list = () => [WS];
       s.again("workspaces");
-      b.click(await b.until(() => b.doc.querySelector('nav button[title="/w"]'), "the list after another try") && await b.until(() => /No workspace open/.test(s.text()) && b.doc.querySelector('nav button[title="/w"]'), "there is one, only none is open"));
+      await b.until(() => /No workspace open/.test(s.text()), "the list after another try: there is one, only none is open");
+      await chooseWorkspace(b, "w1");
       assert.ok(!s.unread("workspaces"));
       await b.until(() => s.unread("overview"), "the workspace itself could not be read");
       assert.doesNotMatch(s.text(), /No workspace yet|No workspace open/);
@@ -284,10 +285,9 @@ const workspaces = (replace) => {
 const search = (replace) => page(replace, `${PROMPT}export { default as Page } from "@/app/workspaces/page";`, inPrompts("Page"),
   [[/^\/api\/workspaces$/, () => [WS, { ...WS, id: "w2", path: "/w2" }]], [/^\/api\/workspaces\/(w\d)\/overview$/, (m) => ({ ...WS, id: m[1], exists: true, hasClaudeMd: false, agents: [], categories: [], contextCount: 0, varsCount: 0 })],
     [/^\/api\/workspaces\/w\d\/context\?/, () => []]], async (b) => {
-    const rail = (at) => b.until(() => b.doc.querySelector(`nav button[title="${at}"]`), at);
     b.w.localStorage.setItem("cbase-tab:w1", "context");
     b.w.localStorage.setItem("cbase-tab:w2", "context");
-    b.click(await rail("/w"));
+    await chooseWorkspace(b, "w1");
     const field = await b.until(() => b.doc.querySelector('input[type="search"], input[placeholder*="earch"]'), "the search");
     // The clock of the page: what was set for later is let go by the test.
     const later = [], real = globalThis.setTimeout, clear = globalThis.clearTimeout;
@@ -296,7 +296,7 @@ const search = (replace) => page(replace, `${PROMPT}export { default as Page } f
     try {
       b.type(field, "word");
       assert.equal(later.length, 1);
-      b.click(await rail("/w2"));
+      await chooseWorkspace(b, "w2");
       await b.until(() => b.calls.some((c) => c.path.startsWith("/api/workspaces/w2/context")), "the entries of the other one");
       later[0]?.();
       await b.settle();
@@ -339,7 +339,6 @@ cases(test, assert, {
   "(2) the runs refreshed by hand": [runs, { [KIT]: [["r.reason && (r.value === null || r.byHand)", "r.reason && r.value === null"]] }],
   "(2) an upload whose list could not be read again": [folder, { [FOLDER]: [["Promise.all([contextRead.again(), artifactsRead.again()])", "Promise.all([contextRead.load(), artifactsRead.load()])"]] }],
   "(2) a word typed just before the workspace changes": [search, { [PAGE]: [["clearTimeout(searchTimer.current); // a word", "// a word"]] }],
-  "(2) the rail and the page of the workspaces": [workspaces, { [RAIL]: [["{loaded && list.length === 0", "{list.length === 0"]] }],
   "(2) the page without the list": [workspaces, { [PAGE]: [["{!o && loaded && !activeWs && (", "{!o && !activeWs && ("]] }],
   "(2) the apps page": [apps, { [APPS]: [['projects && <Empty>{t("No projects yet.")}</Empty>', '<Empty>{t("No projects yet.")}</Empty>']] }],
   "(2) the count of the apps page": [apps, { [APPS]: [["{projects && (rows.length === 1", "{(rows.length === 1"]] }],

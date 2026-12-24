@@ -24,7 +24,7 @@ import { createPortal } from "react-dom";
 // resolves regions in DOM order, and the strip (`flex-1`, inherits `drag`) extends under the whole band. With the slot
 // before it, the strip's rectangle overrode `no-drag` and the frame was unclickable.
 //
-// A menu in here fades in via opacity only (`popClassHeader`, CbKit): a transform animation is invisible to Electron's
+// A menu in here opens without a transform (`popClassHeader`, CbKit): a transform animation is invisible to Electron's
 // region computation, so the `no-drag` area would stay at the start position (TopNav.tsx).
 //
 // Rule for the header: `no-drag` belongs on the control, not on a wide container.

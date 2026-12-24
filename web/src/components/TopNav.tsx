@@ -382,9 +382,8 @@ export function TopNav() {
     const ro = new ResizeObserver(measure);
     for (const el of [tabs, ctrl]) ro.observe(el);
     window.addEventListener("resize", measure);
-    // The content comes via portal and changes with the page (entering a workspace, project), and before the tabs each
-    // page puts the workspace rail's button (slot `cbase-topnav-tabs-start`): both shift edges without changing an
-    // observed box. Only children and text, no attributes — the measurement writes some on the slot itself.
+    // The content comes via portal and changes with the page (entering a workspace, project), which shifts edges without
+    // changing an observed box. Only children and text, no attributes — the measurement writes some on the slot itself.
     const mo = new MutationObserver(measure);
     for (const el of [slot, tabs]) mo.observe(el, { childList: true, subtree: true, characterData: true });
     wide.addEventListener("change", measure);
@@ -440,13 +439,8 @@ export function TopNav() {
         {/* no-drag sits on the TABS, not on the strip: the strip is flex-1 and would otherwise remove the drag region from
             the top window edge across its whole width — exactly where one usually grabs and double-clicks a window. */}
         <span ref={tabsRef} className="cb-strip flex min-w-[13rem] flex-1 items-center gap-1 overflow-x-auto sm:gap-2">
-          {/* Slot BEFORE the first tab (filled via portal, e.g. the sidebar button of the workspace page). display:contents —
-              the portal content becomes a direct flex child of the strip; empty, the slot takes no space. Like the other
-              slots, no-drag is set by the portal CONTENT, not the slot. */}
-          <span id="cbase-topnav-tabs-start" className="contents" />
           {/* "Coding" instead of "Workspace": the tab is named after what happens below it — the implementation and coding
-              agents run here. The WORKSPACE is no longer a level of the top navigation but the selection to the left (sidebar
-              button in the slot before). The route stays /workspaces — a rename is no reason to break bookmarks and deep links. */}
+              agents run here. The WORKSPACE is no level of the top navigation but chosen in the middle of the header (WorkspaceSwitch). The route stays /workspaces — a rename is no reason to break bookmarks and deep links. */}
           <Link style={noDrag} href="/workspaces" className={tabClass(pathname === "/" || pathname.startsWith("/workspaces"))}>
             Coding
           </Link>

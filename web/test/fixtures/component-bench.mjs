@@ -56,7 +56,7 @@ const SHORT_TIMER = 1000;
 
 export async function bench({ entry, replace, stub, url = "http://localhost/" }) {
   const { outfile, dir } = await bundle(entry, { replace, stub });
-  const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', { url, pretendToBeVisual: true });
+  const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="cbase-topnav-center"></div><div id="root"></div></body></html>', { url, pretendToBeVisual: true });
   const w = dom.window;
   const set = (k, v) => { Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
   for (const k of ["document", "navigator", "localStorage", "sessionStorage", "Element", "Node", "NodeFilter", "Text", "Range", "Event", "CustomEvent",
@@ -148,6 +148,12 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
 }
 
 /** A promise the test resolves itself: the answer comes when the test says so. */
+/** Chooses a workspace in the menu of the header (components/WorkspaceSwitch.tsx). */
+export async function chooseWorkspace(b, id) {
+  b.click(await b.until(() => b.doc.querySelector("[data-workspace-switch]"), "the workspace switch"));
+  b.click(await b.until(() => b.doc.querySelector(`[data-workspace="${id}"]`), `the workspace ${id} in the menu`));
+}
+
 export function held() {
   let give;
   const promise = new Promise((r) => { give = r; });
