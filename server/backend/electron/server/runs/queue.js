@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { cancelAutoContinue } from "./auto-continue.js";
-import { compacting, inputFitsIntoTheRun, pendingRunInputs, persistRunInputs, runChildren, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides } from "./state.js";
+import { abortedRuns, compacting, inputFitsIntoTheRun, pendingRunInputs, persistRunInputs, runChildren, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides } from "./state.js";
 import { injectionPreamble, toolsetOfRun, withTurnPreamble, startRun } from "./do-run.js";
 import { fireHooks } from "./hooks.js";
 import { runOverruled } from "./limit-gate.js";
@@ -267,6 +267,8 @@ function amendReport(chatId, change) {
 // Give ONE queue entry to the running process (only for the completion notice and tool-boundary inputs, see
 // deliverUserPrompt) — the same rows and events as injectNextRunInput, but for exactly this entry, not the head.
 function injectEntry(chatId, entry) {
+  // A process that is being stopped reads nothing any more: handed over, the message would count as delivered and be lost.
+  if (abortedRuns.has(chatId)) return false;
   // A completion notice does not go into the process of another instance either — it stays queued (see above).
   if (turnInstanceDifferent(chatId)) return false;
   // An open card also holds the tool boundary (with Claude a message would otherwise go directly behind cbase_ask).
@@ -357,6 +359,7 @@ export function headerBundle(queue) {
 // whether ITS entry went along (it may lie behind an event and stay while the bundle in front runs). An empty array
 // is never returned, so `if (injectNextRunInput(id))` stays valid.
 function injectNextRunInput(chatId) {
+  if (abortedRuns.has(chatId)) return false; // being stopped, like in injectEntry
   // A turn stays in the instance it began in. If the chat now stands in another one (the copy became ready or was
   // removed), the input does not go into its open process — it becomes the next turn (follow-up run) there.
   if (turnInstanceDifferent(chatId)) return false;
