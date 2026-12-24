@@ -17,7 +17,8 @@
 //                         full one (outerloop/track.js) — the stage of the next is computed from the last.
 //                         `calls`: the run's tool calls in order, compact (outerloop/calls.js) — what it did, readable
 //                         after an `error`; written with the end. `outside_cause` (state `error`): what ended the run
-//                         from outside, `stall` or `provider` — empty: its own work did (outerloop/track.js).
+//                         from outside, `stall` or `provider`, or `context`: its request did not fit into the model's
+//                         window — empty: its own work did (outerloop/track.js).
 //   outer_loop_notes     the output: one note per finished run, immutable, unbounded.
 //   outer_loop_notes_fts full text ONLY over notes of a summarizer — contentless FTS5, insert trigger with WHEN on
 //                         the agent row; without FTS5 or `contentless_delete` it is logged and the note search is
@@ -563,8 +564,9 @@ const outerLoopLastFinishedRun = (agentId, chatId) =>
 // the core has worked — it wrote something (`output` > 0) or called a tool (`calls`). Not `input`: a run stopped mid-turn may
 // know its input only later or never, and a start that failed at the gate, spawn or provider says nothing about the track.
 // Nor does a run that worked and was then ended from OUTSIDE (`outside_cause`: stall watchdog, provider or network error).
+// A request too long for the model's window (`context`) always counts, also as the very first one: it is the track that is too long.
 const outerLoopLastTrackRun = (agentId, chatId) =>
-  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND outside_cause = '' AND (output > 0 OR calls <> '[]')))
+  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND (outside_cause = 'context' OR (outside_cause = '' AND (output > 0 OR calls <> '[]')))))
     ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 const outerLoopRunningOn = (agentId, chatId) =>

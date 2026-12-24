@@ -22,8 +22,8 @@
 // work (no `output`, no logged call: gate, spawn, provider unreachable), and an end from OUTSIDE in the middle of the work — the
 // stall watchdog or a request the provider did not answer (network, HTTP error, overload, limit). That is not read from the
 // error text but from the row's `outside_cause`, which comes from the reason of the end (agent-runtime.js `outsideCause`,
-// contract.js `providerError`). The next run then has the same stage. Not told apart: a track the model refuses as too long is an
-// HTTP error like any other on OpenRouter and Codex (only the Claude CLI names it) — it counts there as from outside.
+// contract.js `providerError`). The next run then has the same stage. A track the model refuses as too long is the opposite of both:
+// it always counts, even if the very first request failed on it (`outside_cause` "context", from the connector's `tooLong`).
 import * as store from "../store.js";
 
 export const STAGE_MAX = 4;

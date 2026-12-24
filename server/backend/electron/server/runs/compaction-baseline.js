@@ -274,19 +274,8 @@ export function truncate(gs, gap, size) {
   return rest;
 }
 
-// "Prompt is too long" (Anthropic) — and what the other providers say at the same place. Read only for the compaction.
-export const PROMPT_TOO_LONG = "Prompt is too long";
-const TOO_LONG_PATTERN = [
-  /prompt is too long/i,                                // Anthropic / Claude-CLI
-  /context_length_exceeded/i,                           // OpenAI (Codex)
-  /maximum context length/i,                            // OpenAI-kompatibel (OpenRouter)
-  /exceeds the context window/i,                        // Codex-CLI
-  /input (?:is )?too long|too many (?:input )?tokens/i, // further OpenAI-compatible providers
-];
-export function isPromptTooLong(error) {
-  const t = String(error?.message ?? error ?? "");
-  return TOO_LONG_PATTERN.some((re) => re.test(t));
-}
+// "Prompt is too long" and what the other providers say at the same place.
+export { PROMPT_TOO_LONG, isPromptTooLong } from "../providers/too-long.js";
 /** The gap in tokens from the error message (the same pattern as the model), else undefined. */
 export function tokenGap(error) {
   const t = String(error?.message ?? error ?? "");

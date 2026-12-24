@@ -96,7 +96,9 @@ test("Truncation on \"Prompt is too long\": gap, else 20 %, at least one, never 
   assert.equal(v.tokenGap(new Error("Prompt is too long")), undefined);
   assert.equal(v.isPromptTooLong(new Error("prompt is too long")), true);
   assert.equal(v.isPromptTooLong(new Error("This model's maximum context length is 1000 tokens")), true);
+  assert.equal(v.isPromptTooLong("Codex ran out of room in the model's context window. Start a new thread"), true);
   assert.equal(v.isPromptTooLong(new Error("rate limit")), false);
+  assert.equal(v.isPromptTooLong("HTTP 429 — too many tokens per minute"), false, "a rate, not a length: the same request goes through later");
 });
 
 test("Formatting and message: <analysis> dropped, <summary> becomes \"Summary:\", sentences in the reference's order", () => {

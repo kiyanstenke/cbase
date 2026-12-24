@@ -888,7 +888,7 @@ export function createAgentRuntime({
     }
     rec.child = null;
     rec.turnError = ""; // error mark of THIS turn (makeForward sets it at the result event)
-    rec.outsideCause = ""; // what ended THIS turn from outside, "stall" | "provider" (onFinish passes it on)
+    rec.outsideCause = ""; // what ended THIS turn besides its own work, "stall" | "provider" | "context" (onFinish passes it on)
     rec.results = 0; // results of the running process (makeForward: a later one is a notice turn)
     rec.controlled = []; // what is delivered into the middle of THIS turn (see readjust, restart below)
     // Providers without a real --resume need the history; at the first turn possibly the chat's (fork). Computed ONCE
@@ -1017,7 +1017,8 @@ export function createAgentRuntime({
     create(rec); // turn end: session, report, consumption
     if (!rec.killRequested && (rec.turnError || (res && res.code !== 0))) {
       const stderrTail = String(res?.stderr || "").trim().split("\n").filter(Boolean).slice(-3).join("\n");
-      if (res?.providerError) rec.outsideCause = "provider";
+      if (res?.tooLong) rec.outsideCause = "context";
+      else if (res?.providerError) rec.outsideCause = "provider";
       const parts = [rec.turnError, stderrTail].filter((t, i, a) => t && a.indexOf(t) === i);
       throw new Error(parts.join("\n") || `Exit ${res?.code}`);
     }
@@ -1109,7 +1110,8 @@ export function createAgentRuntime({
         // Stopped (human, main agent, run end, deletion): the owner delivers no completion notice for it. A stall
         // abort ends through the same stop but is "failed" — its completion notice comes.
         stopped: rec.killRequested === true && rec.status === "stopped",
-        // Failed from outside, not through its work: "stall" (no sign of life) or "provider" (contract.js `providerError`).
+        // Failed from outside, not through its work: "stall" (no sign of life) or "provider" (contract.js `providerError`) — or "context", its
+        // request does not fit into the model's window (`tooLong`).
         ...(rec.status === "failed" && rec.outsideCause ? { outsideCause: rec.outsideCause } : {}),
       });
     } catch { /* the server must not topple the agent */ }

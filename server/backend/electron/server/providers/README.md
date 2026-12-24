@@ -113,6 +113,8 @@ contract (`contract.js`), not a byte proof.
   the tool list of a Codex subagent: without built-ins ⇒ `codexWithoutFileAccess` and read-only; only reading ones ⇒
   read-only sandbox (the shell stays); with a writing one ⇒ the mode of the caller.
 - `retired.js` — retired models and their successor: ONE table for the migration and for the runtime (leaf).
+- `too-long.js` — "does not fit into the context window", the wordings of all providers in ONE place (leaf): for the
+  compaction and for `tooLong` in the `RunResult` of every connector.
 
 ## The loop engine (`engine.js`)
 
@@ -302,7 +304,7 @@ the stream (`toolStart` → `ev.toolUseStart`) → `connectors/openai-chat.js` a
 provider, model reference, start gate, visibility/account kind, agent hosts, default model, default level, catalog
 level → `index.js` · model catalog, context window, effort levels per model, alias → `connectors/codex.js` and
 `connectors/claude.js` · which level runs → `index.js:effortRunning` · which level the wire sends →
-`preset-levels.js` · retired models and their successor → `retired.js` · loop engine, built-in tools, approvals,
+`preset-levels.js` · retired models and their successor → `retired.js` · request too long for the window → `too-long.js` · loop engine, built-in tools, approvals,
 monitors, transcript → `engine.js` and its neighbours · subagent core, readjusting, restart of an agent, stall rule
 per kind → `agent-runtime.js` · foreground deadline, wait edge of the MCP request, "the main agent never waits" →
 `agent-wait.js` · stall watchdog → `stall-watchdog.js` · prefix cache (`caps.prefixCache`) →

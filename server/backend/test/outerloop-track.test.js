@@ -13,12 +13,15 @@
 //       the failure counts for the track all the same, the late sum stands in the row, and usage_events carries it once
 //   (6) Who ended the run decides, over real runs of all three providers that each called a tool before: an end from OUTSIDE (the
 //       stall watchdog, a request the provider did not answer) leaves the stage as it is, an end through the run's own work (step
-//       cap, a crash of the CLI, a track the CLI names as too long) halves the track
+//       cap, a crash of the CLI, a track refused as too long) halves the track — the last one also when the very first request failed on it
 // Counter-test: without `stage` on the row and `nextStage`, (1) to (4) turn red. store outerLoopLastTrackRun with `input > 0` instead of
 // output or calls => (1) red; outerloop/run.js without `atLateConsumption` => (5) red (input 0 in the row).
 // outerLoopLastTrackRun without `outside_cause = ''` => (1) and (6) red; agent-runtime.js stallAbort without `outsideCause` => (6 stall) red;
 // engine.js, codex.js or claude.js without `providerError` => their case of (6) red; engine.js with `providerError` also at the step
-// cap => (6 step cap) red; claude.js claudeProviderError without OWN_REQUEST => (6 too long) red.
+// cap => (6 step cap) red; claude.js claudeProviderError without OWN_REQUEST => (6 too long) red;
+// engine.js, codex.js or claude.js without `tooLong` => "too long" or "too long at once" of that provider red; the store query without
+// `context` => every "too long at once" red; isRequestTooLong without the status => "a foreign status" red
+// (without RATE: compaction-baseline.test.js).
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_MAIN_AGENT_WAIT_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/outerloop-track.test.js
@@ -244,20 +247,26 @@ test("(5) stopped by the brake on a metered provider: the failure counts for the
 const CLAUDE_ENDS = {
   "request failed": { subtype: "success", is_error: true, result: "API Error: 503 upstream unavailable", terminal_reason: "api_error" },
   "too long": { subtype: "success", is_error: true, result: "Prompt is too long", terminal_reason: "prompt_too_long" },
+  "too long at once": { subtype: "success", is_error: true, result: "Prompt is too long", terminal_reason: "prompt_too_long" },
   "own error": { subtype: "error_during_execution", is_error: true, errors: ["something broke"] },
 };
 const ENDING_CLAUDE = `
   say({ type: "system", subtype: "init", session_id: "ol" });
-  say({ type: "assistant", message: { id: "w1", usage: { input_tokens: 30, output_tokens: 7 }, content: [{ type: "text", text: "Reading." }] } });
-  finished(); say({ type: "result", session_id: "ol", ...(${JSON.stringify(CLAUDE_ENDS)})[fs.readFileSync(path.join(LOCATION, "end"), "utf8")] });`;
+  const end = fs.readFileSync(path.join(LOCATION, "end"), "utf8");
+  if (!end.endsWith("at once")) say({ type: "assistant", message: { id: "w1", usage: { input_tokens: 30, output_tokens: 7 }, content: [{ type: "text", text: "Reading." }] } });
+  finished(); say({ type: "result", session_id: "ol", ...(${JSON.stringify(CLAUDE_ENDS)})[end] });`;
 const ENDING_CODEX = `#!/usr/bin/env node
 const fs = require("node:fs"), path = require("node:path");
 const say = (o) => console.log(JSON.stringify(o));
 say({ type: "thread.started", thread_id: "ol-codex" }); say({ type: "turn.started" });
+const end = fs.readFileSync(path.join(${JSON.stringify(LOCATION)}, "end"), "utf8");
+const FAILS = { "request failed": "stream disconnected before completion",
+  "too long": "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying." };
 const call = { id: "c1", type: "mcp_tool_call", server: "cbase", tool: "cbase_timeline", arguments: {} };
-say({ type: "item.started", item: { ...call, status: "in_progress" } });
-say({ type: "item.completed", item: { ...call, status: "completed", result: { content: [{ type: "text", text: "{}" }] } } });
-if (fs.readFileSync(path.join(${JSON.stringify(LOCATION)}, "end"), "utf8") === "request failed") say({ type: "turn.failed", error: { message: "stream disconnected before completion" } });
+if (!end.endsWith("at once")) say({ type: "item.started", item: { ...call, status: "in_progress" } });
+if (!end.endsWith("at once")) say({ type: "item.completed", item: { ...call, status: "completed", result: { content: [{ type: "text", text: "{}" }] } } });
+const message = FAILS[end.replace(" at once", "")];
+if (message) say({ type: "turn.failed", error: { message } });
 process.exitCode = 1;`;
 let engineRound = null;
 const READ = (n) => ({ toolCalls: [{ id: `call_read_${n}`, name: "mcp__cbase__cbase_chat_analysis", arguments: { action: "history" } }] });
@@ -280,7 +289,7 @@ test("(6) ended from outside in the middle of the work: the stage stays; through
       const run = store.outerLoopRun(r.runId);
       t.diagnostic(`${provider}, ${how}: ${run.calls.length} calls, output ${run.output}, ${run.error.split("\n")[0].slice(0, 80)}`);
       assert.equal(run.state, "error", `${provider}, ${how}`);
-      assert.ok(run.calls.length > 0 || run.output > 0, `${provider}, ${how}: it worked before it ended`);
+      assert.equal(run.calls.length > 0 || run.output > 0, !how.endsWith("at once"), `${provider}, ${how}: it worked before it ended`);
       assert.equal(nextStage(a, c), expected, `${provider}, ${how}: ${run.error}`);
     };
 
@@ -297,6 +306,20 @@ test("(6) ended from outside in the middle of the work: the stage stays; through
     await failed("openrouter", "step cap", 1);
     await failed("codex", "request failed", 0);
     await failed("codex", "crash", 1);
+    // The request does not fit into the window — each provider says it its own way.
+    const FULL = { status: 400, body: { error: { message: "This endpoint's maximum context length is 32768 tokens. However, you requested about 41210 tokens.", code: 400 } } };
+    n = 0;
+    engineRound = () => (++n === 1 ? READ(n) : FULL);
+    await failed("openrouter", "too long", 1);
+    engineRound = () => FULL;
+    await failed("openrouter", "too long at once", 1);
+    await failed("codex", "too long", 1);
+    await failed("codex", "too long at once", 1);
+    await failed("claude", "too long at once", 1);
+    // Another status that quotes the wording is an error like any other.
+    n = 0;
+    engineRound = () => (++n === 1 ? READ(n) : { status: 422, body: { error: { message: "upstream said: maximum context length" } } });
+    await failed("openrouter", "a foreign status", 0);
     await failed("claude", "request failed", 0);
     await failed("claude", "too long", 1);
     await failed("claude", "own error", 1);

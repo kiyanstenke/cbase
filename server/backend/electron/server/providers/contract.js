@@ -66,6 +66,8 @@
  * @property {boolean}     [providerError]   the turn failed because a request got no answer from the provider: network, HTTP
  *                                           error, overload, usage limit. Not set for an end of the run's own (step cap, a crash
  *                                           of the CLI) nor on an abort. Read where the difference matters (outerloop/track.js).
+ * @property {boolean}     [tooLong]         the turn failed because the request does not fit into the model's context window
+ *                                           (too-long.js) — then `providerError` stays away: the same request fails again.
  */
 
 /**
