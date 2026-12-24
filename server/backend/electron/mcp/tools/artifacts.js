@@ -4,6 +4,10 @@
 
 import { api, enc, int, needChat, obj, qs, str } from "../lib.js";
 
+/** The most one reading puts into a model's context (the descriptions name it). The routes give a viewer the whole file. */
+export const READ_MAX_BYTES = 1024 * 1024;
+const readSize = (n) => (Number(n) > READ_MAX_BYTES ? READ_MAX_BYTES : n);
+
 const artifactTools = [
   {
     name: "cbase_artifacts_list",
@@ -20,7 +24,7 @@ const artifactTools = [
       offset: int("Byte offset for piecewise reading (optional)"),
       maxBytes: int("Maximum bytes to read, at most 1 MiB (optional)"),
     }, ["path"]),
-    handler: async (a) => api("GET", `/api/chats/${enc(needChat())}/artifacts/file${qs({ path: a.path, chatId: a.chatId, offset: a.offset, maxBytes: a.maxBytes })}`),
+    handler: async (a) => api("GET", `/api/chats/${enc(needChat())}/artifacts/file${qs({ path: a.path, chatId: a.chatId, offset: a.offset, maxBytes: readSize(a.maxBytes) })}`),
   },
   {
     name: "cbase_artifacts_write",
@@ -58,7 +62,7 @@ const artifactTools = [
       offset: int("Byte offset for piecewise reading (optional)"),
       maxBytes: int("Maximum bytes to read, at most 1 MiB (optional)"),
     }, ["path"]),
-    handler: async (a) => api("GET", `/api/chats/${enc(needChat())}/folder-context/file${qs({ path: a.path, offset: a.offset, maxBytes: a.maxBytes })}`),
+    handler: async (a) => api("GET", `/api/chats/${enc(needChat())}/folder-context/file${qs({ path: a.path, offset: a.offset, maxBytes: readSize(a.maxBytes) })}`),
   },
 ];
 

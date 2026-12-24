@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 import {
   ArtifactError,
@@ -131,8 +134,8 @@ test("mixed line endings: an editor keeps the untouched lines, everyone else wri
   assert.equal(bytes("m.md"), sent);
 }));
 
-// Counter-tests: readsAsText by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at
-// the binary .txt.
+// Counter-tests: readsAsText by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at the binary .txt; the piece cut at the
+// byte limit instead of a character's border (artifacts.js characterEnd) => red at the pieces; MAX_READ_BYTES back to 1 MiB => red.
 test("the content decides between text and bytes, the name only the type", () => withArtifacts(() => {
   const read = (name, bytes) => { writeArtifact("chat-a", name, Buffer.from(bytes)); const r = readArtifact("chat-a", name); return [r.encoding, r.mime]; };
   for (const name of ["a.py", "b.toml", "c.tsv", "d.sh", "e.sql", "f.log", "g.jsonc", "h.diff", "i.ipynb", "LICENSE", "notes.unheard"]) {
@@ -144,3 +147,49 @@ test("the content decides between text and bytes, the name only the type", () =>
   assert.equal(read("old.csv", [0x4d, 0xfc, 0x6c, 0x0a])[0], "utf8", "a text in an old encoding stays readable (writing it back is refused)");
   assert.equal(readArtifact("chat-a", "old.csv").content, "M\ufffdl\n");
 }));
+
+test("a piece of a text ends at a character's border, and the pieces give the whole", () => withArtifacts(() => {
+  const text = "a\u00e4\u20ac\u{1f600}".repeat(5);
+  writeArtifact("chat-a", "t.md", text);
+  for (const maxBytes of [1, 2, 3, 4, 5, 7]) {
+    let all = "", offset = 0;
+    while (offset !== null) {
+      const r = readArtifact("chat-a", "t.md", { offset, maxBytes });
+      assert.ok(!r.content.includes("\ufffd"), `a cut character at ${offset} with ${maxBytes}`);
+      assert.ok(r.nextOffset === null || r.nextOffset > offset, "a reading gets on");
+      all += r.content;
+      offset = r.nextOffset;
+    }
+    assert.equal(all, text, `maxBytes ${maxBytes}`);
+  }
+}));
+
+test("a viewer gets the whole of a large text", () => withArtifacts(() => {
+  const text = "x".repeat(3 * 1024 * 1024);
+  writeArtifact("chat-a", "large.log", text);
+  const whole = readArtifact("chat-a", "large.log", { maxBytes: 20 * 1024 * 1024 });
+  assert.deepEqual([whole.content.length, whole.truncated], [text.length, false]);
+}));
+
+// Counter-test: mcp/tools/artifacts.js readSize handing `n` on unchanged => red.
+test("a model's reading tools ask for at most 1 MiB, however much the call names", async () => {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push(new URL(req.url, "http://x").searchParams.get("maxBytes"));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const program = `
+      const { artifactTools } = await import(${JSON.stringify(new URL("../electron/mcp/tools/artifacts.js", import.meta.url).href)});
+      for (const name of ["cbase_artifacts_read", "cbase_folder_context_read"]) {
+        const tool = artifactTools.find((t) => t.name === name);
+        for (const maxBytes of [20971520, 1000, undefined]) await tool.handler({ path: "large.log", maxBytes });
+      }`;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, CBASE_BASE_URL: `http://127.0.0.1:${server.address().port}`, CBASE_CHAT_ID: "chat-a" },
+    });
+  } finally { server.close(); }
+  assert.deepEqual(asked, ["1048576", "1000", null, "1048576", "1000", null]);
+});

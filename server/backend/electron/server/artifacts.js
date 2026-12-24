@@ -9,7 +9,9 @@ export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 export const MAX_CHAT_ARTIFACT_BYTES = 100 * 1024 * 1024;
 export const MAX_ARTIFACT_FILES = 1000;
 export const DEFAULT_READ_BYTES = 256 * 1024;
-export const MAX_READ_BYTES = 1024 * 1024;
+/** The most one reading returns: a whole artifact ("Load anyway" of the viewer). What a model may take into its context is the
+ *  tool's own, smaller limit (mcp/tools/artifacts.js READ_MAX_BYTES). */
+export const MAX_READ_BYTES = MAX_ARTIFACT_BYTES;
 
 let artifactsRoot = "";
 
@@ -168,6 +170,20 @@ function uniqueIn(base, artifactPath) {
   throw new ArtifactError(T("No free artifact path found"), 409);
 }
 
+/** Where a piece of text [start, end) ends without cutting a character: at the border before `end` — after it when not even one
+ *  character fits (a reading always gets on). Bytes that are no UTF-8 have no borders: `end`. */
+function characterEnd(bytes, start, end) {
+  if (end >= bytes.length) return bytes.length;
+  const inside = (i) => (bytes[i] & 0xc0) === 0x80;
+  let back = end;
+  while (end - back < 3 && inside(back)) back -= 1;
+  if (inside(back)) return end;
+  if (back > start) return back;
+  let on = end;
+  while (on < bytes.length && inside(on)) on += 1;
+  return on;
+}
+
 function readIn(base, artifactPath, { offset = 0, maxBytes = DEFAULT_READ_BYTES } = {}) {
   const { relative, target } = resolveIn(base, artifactPath);
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new ArtifactError(T("Artifact not found"), 404);
@@ -177,7 +193,7 @@ function readIn(base, artifactPath, { offset = 0, maxBytes = DEFAULT_READ_BYTES 
   const meta = artifactMeta(relative, target, all);
   // Decided over the WHOLE file: a piece may end in the middle of a character.
   const text = readsAsText(relative, all);
-  const slice = all.subarray(start, Math.min(all.length, start + limit));
+  const slice = all.subarray(start, text ? characterEnd(all, start, start + limit) : Math.min(all.length, start + limit));
   return {
     ...meta,
     offset: start,
