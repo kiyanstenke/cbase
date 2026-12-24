@@ -5,8 +5,8 @@ import { api, API_BASE } from "@/lib/api";
 import { GONE_STATE_START, ensureAfterGone, ensureTarget, responseApplies, countGone } from "@/lib/browser-stream";
 import { nativeAvailable, scopeFromApiBase } from "@/lib/browser-native";
 import {
-  PING_MS, SIZE_DEBOUNCE_MS, afterClose, displayDecodable, displaySink, keyMessage, readDisplay, readEvent, readFrame, shownSize,
-  streamUrl, toWindow, wheelPixels, type Display,
+  PING_MS, SILENT_PINGS_MAX, SIZE_DEBOUNCE_MS, afterClose, displayDecodable, displaySink, keyMessage, readDisplay, readEvent, readFrame,
+  realClock, shownSize, streamUrl, toWindow, wheelPixels, type Clock, type Display,
 } from "@/lib/browser-display";
 import { chatPath } from "@/lib/chat-instance";
 import { BrowserNative } from "@/components/BrowserNative";
@@ -39,6 +39,8 @@ export function BrowserPane(props: {
   browserId?: string;
   active?: boolean;
   variant?: "page" | "bar";
+  /** For a test. */
+  clock?: Clock;
 }) {
   // The switch stands BEFORE the hooks of the streamed pane, in a thin component of its own: an `if` in the middle of
   // BrowserStream would break the hook order as soon as the bridge appears. And it decides only AFTER mount — the SSR build has
@@ -65,6 +67,7 @@ function BrowserStream({
   browserId: fixedId,
   active = true,
   variant = "page",
+  clock = realClock,
 }: {
   apiBase?: string;
   chatId?: string | null;
@@ -72,6 +75,7 @@ function BrowserStream({
   browserId?: string;
   active?: boolean;
   variant?: "page" | "bar";
+  clock?: Clock;
 }) {
   const page = variant !== "bar";
   const t = useT();
@@ -85,6 +89,8 @@ function BrowserStream({
   const [starting, setStarting] = useState(false);
   const [gone, setGone] = useState(false);
   const [noDecoder, setNoDecoder] = useState(false);
+  const [lost, setLost] = useState(false); // the line broke: the picture is old, a new connection is on its way
+  const [round, setRound] = useState(0); // "Connect again" in a viewer
 
   // The elements enter the state through callback refs: the surface is rendered only after the start/error branch — an effect with
   // [] would never find it.
@@ -126,6 +132,7 @@ function BrowserStream({
     setHeld(false);
     setError("");
     setGone(false);
+    setLost(false);
     const c = canvasRef.current;
     c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
   }, [target, fixedId]);
@@ -177,7 +184,10 @@ function BrowserStream({
     let ended = false; // cleanup or "gone": no reconnect
     let failures = 0; // closes in a row that never opened
     let attempt = 0;
-    let retry: ReturnType<typeof setTimeout> | null = null;
+    let had = false; // this pane was connected once
+    let silent = 0; // pings in a row without a word from the server
+    let drop: () => void = () => {}; // give the current socket up without waiting for its close
+    let retry: (() => void) | null = null;
     let sink: ReturnType<typeof displaySink<VideoFrame>> | null = null;
 
     const draw = (frame: VideoFrame) => {
@@ -207,6 +217,7 @@ function BrowserStream({
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
       let opened = false;
+      silent = 0;
       sizeSent.current = "";
       sink = displaySink<VideoFrame>({
         Decoder: VideoDecoder,
@@ -217,11 +228,13 @@ function BrowserStream({
       const mySink = sink;
       ws.onopen = () => {
         opened = true;
+        had = true;
         failures = 0;
         attempt = 0;
         sendSize(boxRef.current);
       };
       ws.onmessage = (ev) => {
+        silent = 0; // any word counts, the pong is the one that comes when nothing else does
         if (typeof ev.data !== "string") {
           const f = readFrame(ev.data as ArrayBuffer);
           if (!f) return;
@@ -238,6 +251,7 @@ function BrowserStream({
           setLabel(typeof d.label === "string" ? d.label : "");
           setHeld(d.held === true);
           setGone(false);
+          setLost(false);
           applyDisplay(readDisplay(d.display));
         } else if (m.event === "display") {
           applyDisplay(readDisplay(d));
@@ -251,36 +265,49 @@ function BrowserStream({
           // Count first, then clear the id: the ensure effect reads the state in the same render.
           goneRef.current = countGone(goneRef.current, "gone");
           setGone(true);
+          setLost(false);
           setBrowserId(fixedId || "");
         }
-        // pong: the socket lives; the round trip is not shown.
       };
       ws.onclose = () => {
         mySink.close();
         if (wsRef.current === ws) wsRef.current = null;
         if (ended) return;
         if (!opened) failures++;
-        const next = afterClose(failures, attempt++);
-        if (next.action === "retry") { retry = setTimeout(connect, next.delay); return; }
+        const next = afterClose(failures, attempt++, had);
+        if (next.action === "retry") { setLost(had); retry = clock.after(next.delay, connect); return; }
         // Never opened, several times: the browser is not there (the backend lost the session) — the "gone" path.
         ended = true;
+        setLost(false);
         goneRef.current = countGone(goneRef.current, "gone");
         setGone(true);
         setBrowserId(fixedId || "");
       };
+      // The close of a dead line comes when the handshake times out, a minute later or never: its handler runs now, and only once.
+      drop = () => {
+        const closed = ws.onclose as (() => void) | null;
+        ws.onopen = ws.onmessage = ws.onclose = null;
+        ws.close();
+        closed?.();
+      };
     };
     connect();
-    const ping = setInterval(() => { send({ t: "ping", c: Date.now() }); }, PING_MS);
+    const stopPing = clock.every(PING_MS, () => {
+      if (!wsRef.current) return; // between two connections
+      if (silent >= SILENT_PINGS_MAX) { drop(); return; }
+      silent++;
+      send({ t: "ping", c: Date.now() });
+    });
     return () => {
       ended = true;
-      clearInterval(ping);
-      if (retry) clearTimeout(retry);
+      stopPing();
+      retry?.();
       sink?.close();
       const ws = wsRef.current;
       wsRef.current = null;
       ws?.close();
     };
-  }, [browserId, active, fixedId, send, sendSize]);
+  }, [browserId, active, fixedId, send, sendSize, clock, round]);
 
   // ── The box: measured on every change; `size` goes SIZE_DEBOUNCE_MS after the last one (the server resizes the window) ──
   useEffect(() => {
@@ -470,6 +497,16 @@ function BrowserStream({
         {noDecoder ? (
           <div className="absolute inset-0 flex items-center justify-center p-6">
             <div className="w-full max-w-[420px]"><Hint tone="warn">{t("This browser cannot play the stream (WebCodecs is missing).")}</Hint></div>
+          </div>
+        ) : gone && fixedId ? (
+          // A viewer has no browser to start: it says that the stream ended, and offers to look again.
+          <div data-browser-ended className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel/80 p-6">
+            <Placeholder title={t("The connection to the browser has ended.")} />
+            <button onClick={() => { setGone(false); setRound((n) => n + 1); }} className={ghostSm}>{t("Connect again")}</button>
+          </div>
+        ) : lost ? (
+          <div role="status" data-browser-lost className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
+            <span className="rounded-full bg-dark px-3 py-1.5 text-[12px] text-white">{t("Connection lost — connecting again …")}</span>
           </div>
         ) : !shown && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-dim">

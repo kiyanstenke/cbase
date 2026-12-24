@@ -69,8 +69,8 @@ test("(c) bindings: BrowserPane discards the old answer, resets on a target chan
     assert.ok(changeover.includes(z), `the target change does not reset: ${z}`);
   }
   // The stream hangs on browserId: it ends with the session (the cleanup closes the socket).
-  const stream = pane.slice(pane.indexOf("if (!browserId || !active) return;"), pane.indexOf("}, [browserId, active, fixedId, send, sendSize]);"));
-  assert.ok(stream.length > 0, "the stream effect does not hang on browserId (deps [browserId, active, fixedId, send, sendSize])");
+  const stream = pane.slice(pane.indexOf("if (!browserId || !active) return;"), pane.indexOf("}, [browserId, active, fixedId, send, sendSize, clock, round]);"));
+  assert.ok(stream.length > 0, "the stream effect does not hang on browserId (deps [browserId, active, fixedId, send, sendSize, clock, round])");
   assert.ok(/ws\?\.close\(\);\s*\};\s*$/.test(stream), "the stream effect's cleanup does not close the socket");
 
   const bar = readCode("src/components/chat/ChatRightSidebar.tsx");

@@ -527,6 +527,7 @@
     "browser-display.test.mjs",
     "browser-native.test.mjs",
     "browser-stream.test.mjs",
+    "browser-line.test.mjs",
     "browser-choice.test.mjs",
     "browser-window-presence.test.mjs",
     "chat-browser.test.mjs",

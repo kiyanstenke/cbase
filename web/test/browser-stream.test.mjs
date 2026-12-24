@@ -111,7 +111,7 @@ test("Binding: BrowserPane asks ensureAfterGone( in the ensure effect, counts go
   // A socket that never opens (the backend lost the session) takes the same path through the rule — not a reconnect forever.
   const onclose = pane.indexOf("ws.onclose = () => {");
   const close = pane.slice(onclose, pane.indexOf("    connect();", onclose));
-  assert.ok(onclose >= 0 && /afterClose\(failures, attempt\+\+\)/.test(close), "the close handler does not ask afterClose (lib/browser-display)");
+  assert.ok(onclose >= 0 && /afterClose\(failures, attempt\+\+, had\)/.test(close), "the close handler does not ask afterClose (lib/browser-display)");
   const giveUp = close.indexOf('countGone(goneRef.current, "gone")');
   assert.ok(giveUp > 0 && close.indexOf('setBrowserId(fixedId || "")', giveUp) > giveUp, "a socket that never opens does not count as gone before the id is emptied");
 });

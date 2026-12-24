@@ -3,7 +3,7 @@
 // keys and text back on the same socket. The picture carries Chrome's own interface (tabs, address bar, menus) — the pane draws no
 // rows of its own over it. The viewer sends its box size; the server sets the window to it, so the picture fits 1:1.
 //
-// Pure, no DOM and no clock: BrowserPane (components/BrowserPane.tsx, BrowserStream) calls in here; web/test/browser-display.test.mjs
+// Pure, no DOM and no clock of its own (`realClock` is handed to the pane, a test hands in another): BrowserPane (components/BrowserPane.tsx, BrowserStream) calls in here; web/test/browser-display.test.mjs
 // checks it with a stand-in decoder.
 //
 // Server → client: text `{"event", "data"}` (hello, display, held, gone, pong); binary per frame
@@ -21,13 +21,29 @@ export const KEY_ASK_EVERY = 30;
  *  the backend restarted and lost the session). The pane then takes the "gone" path; an open socket that drops reconnects. */
 export const CONNECT_FAILURES_MAX = 3;
 
+/** The same for a pane that already had its line: a network that is away for a moment (a laptop waking up, a restarting server) gets
+ *  about 18 s before the pane gives up. */
+export const RECONNECT_FAILURES_MAX = 8;
+
 /** What the pane does when its socket closes without "gone": `failures` counts the closes in a row that never opened (this one
- *  included; 0 = it was open). Reconnect after a growing pause, capped at 5 s — or, after CONNECT_FAILURES_MAX failures, give up as
- *  "gone". */
-export function afterClose(failures: number, attempt: number): { action: "retry"; delay: number } | { action: "gone" } {
-  if (failures >= CONNECT_FAILURES_MAX) return { action: "gone" };
+ *  included; 0 = it was open), `had` says whether this pane was ever connected. Reconnect after a growing pause, capped at 5 s — or,
+ *  after too many failures, give up as "gone". */
+export function afterClose(failures: number, attempt: number, had = false): { action: "retry"; delay: number } | { action: "gone" } {
+  if (failures >= (had ? RECONNECT_FAILURES_MAX : CONNECT_FAILURES_MAX)) return { action: "gone" };
   return { action: "retry", delay: Math.min(5000, 250 * 2 ** Math.max(0, attempt)) };
 }
+
+/** This many pings in a row without a word from the server (a pong, a frame, anything): the line is dead. A line that breaks without a
+ *  close (Wi-Fi changed, laptop asleep, a proxy that forgot it) never reports it; the socket stays "open". Counted in pings, not in time:
+ *  a hidden window's timers run slower, and that is no silence of the server. */
+export const SILENT_PINGS_MAX = 3;
+
+/** The time as the pane uses it: both return the way to stop. */
+export type Clock = { after: (ms: number, fn: () => void) => () => void; every: (ms: number, fn: () => void) => () => void };
+export const realClock: Clock = {
+  after: (ms, fn) => { const id = setTimeout(fn, ms); return () => clearTimeout(id); },
+  every: (ms, fn) => { const id = setInterval(fn, ms); return () => clearInterval(id); },
+};
 
 /** The window as the server reports it: CSS pixels (what input coordinates refer to) and the device scale of the video. */
 export type Display = { w: number; h: number; scale: number };

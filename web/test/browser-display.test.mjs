@@ -238,6 +238,9 @@ test("(e) a dropped socket reconnects with a growing pause capped at 5 s; three 
   assert.equal(D.afterClose(D.CONNECT_FAILURES_MAX - 1, 2).action, "retry");
   assert.deepEqual(D.afterClose(D.CONNECT_FAILURES_MAX, 3), { action: "gone" });
   assert.equal(D.CONNECT_FAILURES_MAX, 3);
+  // A pane that was connected before gets longer: a network that is away for a moment is no closed browser.
+  assert.equal(D.afterClose(D.CONNECT_FAILURES_MAX, 3, true).action, "retry");
+  assert.deepEqual(D.afterClose(D.RECONNECT_FAILURES_MAX, 8, true), { action: "gone" });
 });
 
 // ── (f) bindings by path ──
@@ -246,7 +249,7 @@ test("(f) BrowserPane takes the stream from @/lib/browser-display and drives it 
   const pane = readCode("src/components/BrowserPane.tsx");
   const imp = /import\s*\{([^}]*)\}\s*from\s*"@\/lib\/browser-display"/.exec(pane);
   assert.ok(imp, "BrowserPane.tsx does not import from @/lib/browser-display");
-  for (const name of ["streamUrl", "readEvent", "readFrame", "readDisplay", "displaySink", "toWindow", "shownSize", "wheelPixels", "keyMessage", "afterClose", "SIZE_DEBOUNCE_MS", "PING_MS"]) {
+  for (const name of ["streamUrl", "readEvent", "readFrame", "readDisplay", "displaySink", "toWindow", "shownSize", "wheelPixels", "keyMessage", "afterClose", "SIZE_DEBOUNCE_MS", "PING_MS", "SILENT_PINGS_MAX"]) {
     assert.ok(new RegExp(`\\b${name}\\b`).test(imp[1]), `BrowserPane.tsx does not import ${name} — a replica would drift`);
   }
   assert.match(pane, /new WebSocket\(streamUrl\(API_BASE, window\.location\.href, browserId, boxRef\.current\)\)/, "the socket does not go to streamUrl with the API base and the box");
@@ -258,7 +261,7 @@ test("(f) BrowserPane takes the stream from @/lib/browser-display and drives it 
   assert.match(pane, /send\(\{ t: "size", w: b\.w, h: b\.h \}\)/);
   // keyframe when the sink asks; ping on its beat.
   assert.match(pane, /onKeyNeeded: \(\) => \{ send\(\{ t: "keyframe" \}\); \}/, "the sink's request for a key frame does not reach the server");
-  assert.match(pane, /setInterval\(\(\) => \{ send\(\{ t: "ping", c: Date\.now\(\) \}\); \}, PING_MS\)/);
+  assert.match(pane, /clock\.every\(PING_MS, \(\) => \{[\s\S]*?send\(\{ t: "ping", c: Date\.now\(\) \}\);\s*\}\)/); // executed in browser-line.test.mjs
   // The wheel: native and non-passive (React's is passive — the page around would scroll along), summed per frame.
   assert.match(pane, /canvasEl\.addEventListener\("wheel", wheel, \{ passive: false \}\)/, "the wheel listener is not native and non-passive");
   assert.match(pane, /send\(\{ t: "wheel", \.\.\.s \}\)/);
