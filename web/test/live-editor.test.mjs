@@ -56,6 +56,10 @@ const SABOTAGES = {
   "the content drawn twice": { old: "if (n.from < drawnTo) continue;", fresh: "", catches: "html" },
   "a stretch inside another": { old: "first = Math.min(first, spans.pop()![0]);", fresh: "break;", catches: "html" },
   "an unclosed tag swallows the rest": { old: "      if (at < 0) continue;\n", fresh: "", catches: "html" },
+  "a wrapper around the document swallows it": { old: "< LONG_BLOCK || ", fresh: ">= 0 || ", catches: "wrapper" },
+  "what folds is drawn in pieces": { old: "tag === \"details\" // it folds", fresh: "false // it folds", catches: "wrapper" },
+  "a click lands at the first such words": { old: "for (let i = 0; i < line; i++)", fresh: "for (let i = 0; i < 0; i++)", catches: "place" },
+  "a click lands at the start of its text": { old: "return whole + Math.min(offset, text.length);", fresh: "return whole;", catches: "place" },
   "task always ticks": { old: "insert: marker[1] === \" \" ? \"x\" : \" \"", fresh: "insert: \"x\"", catches: "task" },
   "task anywhere": { old: "if (!/^\\[[ xX]\\]$/.test(marker)) return null;", fresh: "", catches: "task" },
   "prices as formulas": { old: "(?![$\\d])/g;", fresh: "(?![$])/g;", catches: "math" },
@@ -207,6 +211,24 @@ const CHECKS = {
     assert.equal(m.caretInto(d, d.line(7).from, "math"), d.line(8).from, "a click on a formula lands after its $$ line");
     assert.equal(m.caretInto(d, d.line(11).from, "alert"), d.line(12).from + 2, "a click on an alert lands in its text, after the \"> \"");
     assert.equal(m.caretInto(d, d.line(22).from, "rule"), d.line(22).from, "anything else at its start");
+  },
+  // A wrapper around most of a longer document is no block (a click would turn everything into source); what it holds stands for itself.
+  wrapper(m) {
+    const long = (tag, before = 0) => [...Array.from({ length: before }, () => "Text before it.\n"), `<${tag}>`, "", ...Array.from({ length: 20 }, (_, i) => `Paragraph ${i}.\n`), "<details>", "", "Folded.", "", "</details>", "", `</${tag}>`].join("\n");
+    const show = (source) => drawn(m, state(m, { reading: true, source }));
+    assert.deepEqual(show(long("div")), ["html@0", "html@42", "html@48"], "the two tags, and the block inside as one");
+    assert.deepEqual(show(long("details")), ["html@0"], "what folds is one, however long");
+    assert.deepEqual(show(long("div", 60)), ["html@120"], "less than half of the document");
+    assert.deepEqual(show("<div>\n\nA short one.\n\n</div>"), ["html@0"], "a short document");
+  },
+  place(m) {
+    const src = "<div>\n\nSame words here.\n\nSame words &amp; more **bold** here.\n\n</div>";
+    const second = src.lastIndexOf("Same");
+    assert.equal(m.placeIn(src, 2, "Same words here.", 5), src.indexOf("words"), "the character that was clicked");
+    assert.equal(m.placeIn(src, 4, "Same words & more ", 5), second + 5, "text that is written differently: the word, from its block's line on");
+    assert.equal(m.placeIn(src, 4, "bold", 2), src.indexOf("bold") + 2);
+    assert.equal(m.placeIn(src, 4, "\u2026", 0), second, "nothing to go by: the block's line");
+    assert.equal(m.placeIn(src, 99, "", 0), src.lastIndexOf("</div>"), "never outside the block");
   },
   links(m) {
     const ed = (reading, caretLine, focus = true) => state(m, { reading, focus, caretLine });

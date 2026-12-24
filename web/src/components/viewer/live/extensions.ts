@@ -8,7 +8,9 @@
 //   (images and links resolved against the file), components/viewer/enhance.ts fills code, formulas and diagrams. With the caret inside,
 //   the block shows its source. Tables stay the editor's own grid (MarkdownEditor `tablesField`).
 //   Raw HTML that opens in one block and closes in a later one (`<details>` with blank lines around its content, `<div align>`) is ONE
-//   block from the opening to the closing tag (`htmlSpans`): drawn piece by piece it would be an empty box above its content.
+//   block from the opening to the closing tag (`htmlSpans`): drawn piece by piece it would be an empty box above its content. Not when it
+//   wraps most of a longer document (`<div align="center">` around a README): a click would turn all of it into source.
+//   A click into such a block puts the caret where the clicked words stand in the source (`placeIn`), and that line stays under the pointer.
 //   Inline (a ViewPlugin, per visible line, not on the caret's line): an image becomes the picture, `$x$` the formula, a link shows its
 //   text only (a click opens it — in an editable file with ⌘/Ctrl), a task marker `[ ]`/`[x]` a checkbox that toggles the text.
 //
@@ -105,10 +107,15 @@ class RichWidget extends WidgetType {
       if (target.closest("a, button, input, summary")) return;
       if (!this.writable) return;
       e.preventDefault();
-      // Into the source: the caret there shows the block's text — at its first line of CONTENT (typing must not land before a fence).
-      const pos = caretInto(view.state.doc, view.posAtDOM(box), this.kind);
+      // Into the source: the caret there shows the block's text — in raw HTML at the clicked words, otherwise at its first line of
+      // CONTENT (typing must not land before a fence).
+      const start = view.posAtDOM(box);
+      const pos = Math.min(this.kind === "html" ? start + clickedPlace(box, e, this.src) : caretInto(view.state.doc, start, this.kind), view.state.doc.length);
       view.focus();
-      view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, scrollIntoView: false });
+      // The source is not as high as the drawing was: a longer block keeps the clicked line where it was. (On the iOS page the app scrolls.)
+      const stay = this.kind === "html" && !this.ctx.openOnTap
+        ? EditorView.scrollIntoView(pos, { y: "start", yMargin: Math.max(0, e.clientY - view.scrollDOM.getBoundingClientRect().top - view.defaultLineHeight / 2) }) : [];
+      view.dispatch({ selection: { anchor: pos }, effects: stay, scrollIntoView: false });
     });
     box.addEventListener("click", (e) => {
       const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-md-href]");
@@ -122,6 +129,34 @@ class RichWidget extends WidgetType {
   }
   destroy(dom: HTMLElement) { (dom as unknown as { cbStop?: () => void }).cbStop?.(); }
   ignoreEvent() { return true; }
+}
+
+/** Where the words at `offset` of the drawn `text` stand in a block's source: looked for from the source line `line` on; without them the
+ *  start of that line. */
+export function placeIn(src: string, line: number, text: string, offset: number): number {
+  let from = 0;
+  for (let i = 0; i < line; i++) { const next = src.indexOf("\n", from); if (next < 0) break; from = next + 1; }
+  // The whole text first, then the word that was clicked (an entity or a mark beside it is written differently in the source).
+  const whole = text.trim() ? src.indexOf(text, from) : -1;
+  if (whole >= 0) return whole + Math.min(offset, text.length);
+  const before = /\S*$/.exec(text.slice(0, offset))?.[0] ?? "", word = before + (/^\S*/.exec(text.slice(offset))?.[0] ?? "");
+  const at = word ? src.indexOf(word, from) : -1;
+  return at >= 0 ? at + before.length : from;
+}
+
+/** The same for a click: the renderer marks its blocks with their source line (`data-line`), the browser names the character. */
+function clickedPlace(box: HTMLElement, e: MouseEvent, src: string): number {
+  const target = e.target as HTMLElement;
+  let line = 0;
+  for (const b of box.querySelectorAll<HTMLElement>("[data-line]")) {
+    if (b !== target && !b.contains(target) && !(b.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    line = Number(b.dataset.line) || 0;
+  }
+  const range = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+  const place = range ? null : document.caretPositionFromPoint?.(e.clientX, e.clientY); // Firefox
+  const node = range?.startContainer ?? place?.offsetNode;
+  const words = node?.nodeType === Node.TEXT_NODE && box.contains(node) ? node.nodeValue ?? "" : "";
+  return placeIn(src, line, words, range?.startOffset ?? place?.offset ?? 0);
 }
 
 /** Where a click on a drawn block puts the caret: the first line of its content — after a code fence or a `$$` line, after an
@@ -157,11 +192,14 @@ function imagesOnly(state: EditorState, node: { from: number; to: number; firstC
   return !rest.trim();
 }
 
+/** From this many lines on a wrapper around more than half of the document is no block of its own. */
+const LONG_BLOCK = 30;
 const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][a-z0-9-]*)(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;
 
 /** Of a document's raw HTML blocks (in order), which belong together: [first, last] index of every stretch whose tags open in one block
- *  and close in a later one, outermost only. One pass; a tag that is never closed (`<br>`, a forgotten one) holds nothing. */
-export function htmlSpans(blocks: readonly string[]): Array<[number, number]> {
+ *  and close in a later one, outermost only. One pass; a tag that is never closed (`<br>`, a forgotten one) holds nothing. `joins`:
+ *  whether a stretch may be one block — otherwise those inside it stand for themselves. */
+export function htmlSpans(blocks: readonly string[], joins: (first: number, last: number, tag: string) => boolean = () => true): Array<[number, number]> {
   const open: Array<{ tag: string; block: number }> = [];
   const spans: Array<[number, number]> = [];
   blocks.forEach((html, block) => {
@@ -173,7 +211,7 @@ export function htmlSpans(blocks: readonly string[]): Array<[number, number]> {
       if (at < 0) continue;
       let first = open[at].block;
       open.length = at;
-      if (first === block) continue;
+      if (first === block || !joins(first, block, tag)) continue;
       while (spans.length && spans[spans.length - 1][1] >= first) first = Math.min(first, spans.pop()![0]);
       spans.push([first, block]);
     }
@@ -194,7 +232,9 @@ export function richDecorations(state: EditorState): DecorationSet {
   const html: Array<{ from: number; to: number }> = [];
   for (let n = top.firstChild; n; n = n.nextSibling) if (n.name === "HTMLBlock") html.push({ from: n.from, to: n.to });
   // Where a stretch of raw HTML starts → where it ends.
-  const spans = new Map(htmlSpans(html.map((h) => doc.sliceString(h.from, h.to))).map(([a, b]) => [html[a].from, html[b].to]));
+  const joins = (first: number, last: number, tag: string) => tag === "details" // it folds, however long it is
+    || doc.lineAt(html[last].to).number - doc.lineAt(html[first].from).number < LONG_BLOCK || html[last].to - html[first].from < doc.length / 2;
+  const spans = new Map(htmlSpans(html.map((h) => doc.sliceString(h.from, h.to)), joins).map(([a, b]) => [html[a].from, html[b].to]));
   let drawnTo = -1;
   for (let n = top.firstChild; n; n = n.nextSibling) {
     if (n.from < drawnTo) continue; // inside the stretch before

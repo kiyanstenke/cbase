@@ -647,6 +647,7 @@
     "ios-late-answers.test.mjs",
     "ios-carried-through.test.mjs",
     "files-beside.test.mjs",
+    "live-click.test.mjs",
     "live-editor.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",
