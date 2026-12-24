@@ -6,6 +6,47 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Agents see a project's services without a port too, can change and retire knowledge entries by their slug, and can put new agenda
+  items under each other in one call.
+- Agents can read a PDF by page: the images carry `poppler-utils`. The project containers are recreated once for it, each when its
+  project is idle.
+
+### Changed
+
+- cbase tools check their arguments before they run: unknown fields and values of the wrong type are refused with the names of the
+  fields, clear values such as `"true"` or `"900000"` are converted. They used to fall away silently, so a monitor could run for hours
+  instead of minutes.
+- Breaking: the routes that hide or adopt something in a project require `enabled` as a boolean and answer 400 without it. The API
+  level is 2 for that; level 1 is still served. The iOS app shows its dismissible "older cbase" notice on servers up to 0.11.0.
+- The MCP catalogue offers only remote servers that work with a token in a header, and says which header. Asana, Canva, Square,
+  Webflow, HubSpot, Vercel, Prisma and Simplescraper are no longer in it; servers already added stay as they are.
+- Agents know the rule against background processes up front, and prompts name only tools a run really has. The prompt text changes
+  once with this version, so the first turn of a running chat fills the provider's prompt cache anew.
+
+### Fixed
+
+- A subagent in its own Git worktree is told where it works and on which branch to commit. Whoever works in a worktree reads each memory
+  file once, in the version of that worktree, including imports of files Git ignores.
+- The guard against background shells no longer refuses a command because of text inside a here-document, for example `&` in a commit
+  message or a PowerShell script. A shell script written that way is still judged, however it is started.
+- After a stop, also of a cancelled workflow, the agent learns in its next turn that the last one was cut off, and is told not to take
+  the work up again by itself. Scheduled runs are not affected.
+- "Start service with an agent" uses the service of cbase instead of a detached shell, which cbase refuses.
+- An http MCP server that has forgotten its session is connected anew without a second approval, and a call may take longer than five
+  minutes.
+- The answer of an MCP server arrives even if the server leaves its event stream open, and a configured header no longer goes along
+  when the server redirects to another host.
+- Knowledge adopted from the workspace can be opened by agents, and workspace knowledge no longer carries its search vector along.
+- Errors about the agenda, copies and other chats reach agents in English with the real names of the fields. Glob and Grep of the loop engine say what they did
+  not search.
+- Usage: a background agent that is stopped in the middle of a turn or waits at a usage limit is counted exactly once, with its exact
+  tokens and cost, also when the server shuts down and restarts. Agents on Codex in workflows and the Outer Loop are no longer missing
+  after a shutdown.
+- Outer Loop: the timeline agent no longer reads the same stretch of a chat again and again after a run that was stopped; it takes a
+  smaller one. An outage of the provider does not shrink or skip a stretch. A refusal names the fields it ignored.
+
 ## [0.11.0] - 2026-12-24
 
 ### Changed
