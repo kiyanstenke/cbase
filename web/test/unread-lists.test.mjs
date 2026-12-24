@@ -69,14 +69,23 @@ export function BecomesEmptyInTry() { const [list, setList] = useState<Row[] | n
 export function Unseen() { const [list, setList] = useState<Row[] | null>(null); useEffect(() => { api<Row[]>("/api/x").then(setList).catch(console.error); }, []); return <p>{list?.length}</p>; }
 export function ReasonUnused() { const read = useRead("x", () => api<Row[]>("/api/x")); return <p>{read.value?.length}</p>; }
 export function ReasonLeftOut() { const { value } = useRead("x", () => api<Row[]>("/api/x")); return <p>{value?.length}</p>; }
+const NO_ROWS: Row[] = [];
+export function TakenForEmpty() { const read = useRead("x", () => api<Row[]>("/api/x")); const rows = read.value ?? []; return <div><Unread of={read} />{rows.length === 0 && "none"}</div>; }
+export function TakenByName() { const read = useRead("x", () => api<{ rows: Row[] }>("/api/x")); const rows = read.value?.rows ?? NO_ROWS; return <div><Unread of={read} />{rows.length ? rows.map((r) => r.id) : "none"}</div>; }
+export function TakenTogether() { const read = useRead("x", () => api<{ rows: Row[]; more: Row[] }>("/api/x")); const { rows, more } = read.value ?? { rows: [], more: [] }; return <div><Unread of={read} />{!rows.length && "none"}{more.length > 0 && "more"}</div>; }
+export function CaughtInside() { const read = useRead("x", () => api<Row[]>("/api/x").catch(() => [])); return <div><Unread of={read} />{read.value?.length}</div>; }
+export function CaughtInTry() { const read = useRead("x", async () => { try { return await api<Row[]>("/api/x"); } catch { return NO_ROWS; } }); return <div><Unread of={read} />{read.value?.length}</div>; }
+export function GoodBeside() { const read = useRead("x", () => api<Row[]>("/api/x")); const rows = read.value ?? [], loaded = read.value !== null; return <div><Unread of={read} />{loaded && rows.length === 0 && "none"}{read.value && <p>{rows.length ? "some" : "none"}</p>}{rows.length > 0 && "some"}</div>; }
+export function GoodReturned() { const read = useRead("x", () => api<Row[]>("/api/x")); const rows = read.value ?? NO_ROWS; if (!read.value) return <Unread of={read} />; return <p>{rows.length === 0 && "none"}</p>; }
 export function Good() { const read = useRead("x", () => api<Row[]>("/api/x")); return <div><Unread of={read} />{read.value?.length === 0 && "none"}</div>; }
 export function GoodByHand() { const [list, setList] = useState<Row[] | null>(null); const [e, setE] = useState(""); useEffect(() => { api<Row[]>("/api/x").then(setList).catch((x) => setE(String(x))); }, []); return <p>{e}{list?.length}</p>; }
 export function Writes() { const [ids, setIds] = useState<string[]>([]); const [e, setE] = useState(""); return <button onClick={() => { api("/api/x", { method: "POST" }).then(() => setIds(["a"])).catch((x) => setE(String(x))); }}>{e}{ids.length}</button>; }
 `;
 const SAMPLE_FOUND = [
   "BecomesEmpty:list failure becomes empty", "BecomesEmpty:list failure unseen", "BecomesEmptyInTry:list failure becomes empty", "BecomesEmptyInTry:list failure unseen",
+  "CaughtInTry:read failure becomes empty", "CaughtInside:read failure becomes empty",
   "ReasonLeftOut:- reason unused", "ReasonUnused:read reason unused",
-  "StartsAtZero:n starts empty", "StartsEmpty:list starts empty", "Unseen:list failure unseen",
+  "StartsAtZero:n starts empty", "StartsEmpty:list starts empty", "TakenByName:rows unread taken for empty", "TakenForEmpty:rows unread taken for empty", "TakenTogether:rows unread taken for empty", "Unseen:list failure unseen",
 ];
 // Real pages put back to how they were: found again.
 const back = (rel, ...pairs) => {
@@ -87,7 +96,8 @@ const back = (rel, ...pairs) => {
 const PUT_BACK = () => ({
   ...back("components/VarsPane.tsx", ["  const vars = ownRead.value, wsVars = wsRead.value;",
     "  const [vars, setVars] = useState<WorkspaceVar[]>([]), wsVars = wsRead.value;\n  useEffect(() => { api<WorkspaceVar[]>(`${basePath}/vars`).then(setVars).catch(console.error); }, [basePath]);"]),
-  ...back("components/NotificationBell.tsx", [`<Unread of={read} name="notifications" className="px-4" />`, ""]),
+  ...back("components/NotificationBell.tsx", [`<Unread of={read} name="notifications" className="px-4" />`, ""], ["value?.length === 0 ?", "events.length === 0 ?"]),
+  ...back("components/McpServersPane.tsx", ["{read.value && servers.length === 0 && (", "{servers.length === 0 && ("]),
 });
 
 const real = unreadLists(web);
@@ -105,5 +115,5 @@ test("counter-test: each shape is found, the good ones are not", () => {
 });
 test("counter-test: an unread list put back into the app is found", () => {
   const extra = broken.found.filter((f) => !f.at.startsWith("unread-lists-sample.tsx:") && !(f.at in ON_PURPOSE)).map((f) => `${f.at} ${f.why}`);
-  assert.deepEqual(extra.sort(), ["components/NotificationBell.tsx:NotificationBell:read reason unused", "components/VarsPane.tsx:VarsPane:vars failure unseen", "components/VarsPane.tsx:VarsPane:vars starts empty"]);
+  assert.deepEqual(extra.sort(), ["components/McpServersPane.tsx:McpServersPane:servers unread taken for empty", "components/NotificationBell.tsx:NotificationBell:events unread taken for empty", "components/NotificationBell.tsx:NotificationBell:read reason unused", "components/VarsPane.tsx:VarsPane:vars failure unseen", "components/VarsPane.tsx:VarsPane:vars starts empty"]);
 });
