@@ -80,13 +80,8 @@ extension ChatViewModel {
         // `start` has already created the job; any other caller gets its own here.
         if logJob == nil { loadHistory() }
         let id = chat.id
-        // The artifacts are a bonus: silent, and a failure leaves the old state (like `try?`).
-        Task { [weak self] in
-            guard let self else { return }
-            if let list: [ChatArtifact] = try? await self.client.get("/api/chats/\(id)/artifacts"), self.chat.id == id {
-                self.artifacts = list
-            }
-        }
+        // The artifacts are a bonus: silent, and a failure leaves the old state.
+        Task { [weak self] in await self?.loadArtifacts(quiet: true) }
         async let freshChat: Chat? = try? client.get("/api/chats/\(id)")
         async let providerData: ProvidersResponse? = try? client.get("/api/providers")
         if let updated = await freshChat, updated.id == chat.id {
@@ -132,7 +127,7 @@ extension ChatViewModel {
             // The state the next `connected` reconciles against (`ChatViewModel+Reconcile.swift`). Called here only without a
             // running turn (run end, instance switch) — there is no open bubble then.
             takeOverHistory(window.rows, beforeWindow: window.beforeWindow, older: window.older)
-            artifacts = (try? await client.get("/api/chats/\(chat.id)/artifacts")) ?? artifacts
+            await loadArtifacts(quiet: true)
             onChanged()
         } catch {
             self.error = error.localizedDescription

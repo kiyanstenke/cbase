@@ -27,6 +27,7 @@ struct ScheduledDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var job: ScheduledJob
     @State private var runs: [ScheduledRun] = []
+    @State private var runsLoad = FirstLoad()
     @State private var additional = 0
     @State private var error = ""
     @State private var working = false
@@ -123,7 +124,9 @@ struct ScheduledDetail: View {
                 }
 
                 Section(L("runs")) {
-                    if runs.isEmpty {
+                    if let unread = runsLoad.unread {
+                        CbUnread(reason: unread) { await loadRuns() }
+                    } else if runs.isEmpty {
                         Text(L("No run yet.")).foregroundStyle(.secondary)
                     }
                     ForEach(runs) { run in
@@ -263,12 +266,16 @@ struct ScheduledDetail: View {
     }
 
     private func loadRuns(before: Int = 0) async {
+        runsLoad.begin()
         do {
             let page = try await client.scheduledRuns(workspaceId: workspaceId, id: job.id, before: before)
             runs = before > 0 ? runs + page.items : page.items
             // A full page (20) may have more; a shorter one is the last.
             additional = page.items.count >= 20 ? page.next : 0
-        } catch { self.error = error.localizedDescription }
+            runsLoad.read()
+        } catch {
+            if let rest = runsLoad.failed(error) { self.error = rest }
+        }
     }
 }
 

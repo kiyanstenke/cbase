@@ -43,6 +43,7 @@ struct AgentsPane: View {
     /// `onDismiss`) open the editor or the confirmation.
     @State private var byDetail: ByDetail?
     @State private var infoOpen = false
+    @State private var list = FirstLoad()
     /// The model catalog (`/api/providers`), only for the display names in the short line. Empty while it is not loaded
     /// (or did not arrive): then the model appears without the provider in front (`agentModelName`).
     @State private var provider: [Provider] = []
@@ -70,6 +71,9 @@ struct AgentsPane: View {
 
                         if loading && workspaceAgents.isEmpty && projectAgents.isEmpty {
                             CbRowSkeleton(tile: true)
+                        } else if let unread = list.unread {
+                            CbUnread(reason: unread) { await load() }
+                                .padding(.horizontal, 8)
                         } else if projectId != nil {
                             if state.itemsSection == .own {
                                 CbTileHeader(origin: .project, name: state.enteredProject?.name, margin: true)
@@ -282,9 +286,10 @@ struct AgentsPane: View {
                 projectAgents = []
                 standard = nil
             }
+            list.read()
             error = ""
         } catch {
-            self.error = error.localizedDescription
+            if let rest = list.failed(error) { self.error = rest }
         }
     }
 

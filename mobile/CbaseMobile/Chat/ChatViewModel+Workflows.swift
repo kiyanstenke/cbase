@@ -21,14 +21,15 @@ extension ChatViewModel {
     /// and swallows the whole rest of the message. A stale list would thus not be
     /// an inaccuracy but a lost message.
     func loadSkills() async {
-        if isDraft {
-            slashSkills = (try? await client.get(
-                "/api/workspaces/\(chat.workspaceId)/effective-skills",
-                query: [URLQueryItem(name: "projectId", value: chat.projectId ?? "")]
-            )) ?? []
-            return
+        do {
+            slashSkills = isDraft
+                ? try await client.get("/api/workspaces/\(chat.workspaceId)/effective-skills", query: [URLQueryItem(name: "projectId", value: chat.projectId ?? "")])
+                : try await client.get("/api/chats/\(chat.id)/skills")
+            slashSkillsUnread = ""
+        } catch {
+            slashSkills = []
+            slashSkillsUnread = error.localizedDescription
         }
-        slashSkills = (try? await client.get("/api/chats/\(chat.id)/skills")) ?? []
     }
 
     /// The graph workflows of the slash picker — the same two-way split as with the skills: the
@@ -37,16 +38,16 @@ extension ChatViewModel {
     /// it is dropped (the picker would otherwise insert a guessed name that the server rejects).
     func loadSlashWorkflows() async {
         guard withDynWorkflows else { slashWorkflows = []; return }
-        let list: [WorkflowSummary]
-        if isDraft {
-            list = (try? await client.get(
-                "/api/workspaces/\(chat.workspaceId)/effective-workflows",
-                query: [URLQueryItem(name: "projectId", value: chat.projectId ?? "")]
-            )) ?? []
-        } else {
-            list = (try? await client.get("/api/chats/\(chat.id)/workflows")) ?? []
+        do {
+            let list: [WorkflowSummary] = isDraft
+                ? try await client.get("/api/workspaces/\(chat.workspaceId)/effective-workflows", query: [URLQueryItem(name: "projectId", value: chat.projectId ?? "")])
+                : try await client.get("/api/chats/\(chat.id)/workflows")
+            slashWorkflows = list.filter { $0.shortName != nil }
+            slashWorkflowsUnread = ""
+        } catch {
+            slashWorkflows = []
+            slashWorkflowsUnread = error.localizedDescription
         }
-        slashWorkflows = list.filter { $0.shortName != nil }
     }
 
     /// Is this chat waiting for the reset of a usage limit? Like `loadWorkflows`: the older server's route, and no answer changes nothing.

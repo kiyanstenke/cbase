@@ -31,6 +31,7 @@ struct OuterLoopPane: View {
     @State private var resetQuestion: OuterLoopAgent?
     @State private var toggles: String?
     @State private var infoOpen = false
+    @State private var list = FirstLoad()
 
     private var items: [OuterLoopAgent] { inventory?.items ?? [] }
     private var summarizer: OuterLoopAgent? { items.first { $0.summarizer } }
@@ -51,6 +52,9 @@ struct OuterLoopPane: View {
                             .padding(.bottom, error.isEmpty ? 0 : 8)
                         if loading && inventory == nil {
                             CbRowSkeleton(tile: true)
+                        } else if let unread = list.unread {
+                            CbUnread(reason: unread) { await load() }
+                                .padding(.horizontal, 8)
                         } else if inventory != nil {
                             if projectId == nil { workspaceList } else { projectList }
                         }
@@ -298,9 +302,10 @@ struct OuterLoopPane: View {
         do {
             inventory = try await OuterLoopAPI.inventory(client, workspaceId: workspaceId)
             if let projectId { projectWs = try await OuterLoopAPI.project(client, projectId: projectId) }
+            list.read()
             error = ""
         } catch {
-            self.error = error.localizedDescription
+            if let rest = list.failed(error) { self.error = rest }
         }
     }
 

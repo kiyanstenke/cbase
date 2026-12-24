@@ -229,7 +229,7 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertFalse(app.staticTexts["usage-equivalent"].exists, "The first response came before the switch — the delay is not enough")
         week.tap()
         // `firstMatch`: the label carries the identifier on image and text — `.label` on the query itself failed on two matches.
-        let error = app.descendants(matching: .any).matching(identifier: "usage-error").firstMatch
+        let error = app.descendants(matching: .any).matching(identifier: "unread-reason").firstMatch
         let appeared = error.waitForExistence(timeout: 3)
         attach(app, "After the window switch")
         XCTAssertFalse(appeared, "The aborted fetch shows as an error: \(appeared ? error.label : "")")

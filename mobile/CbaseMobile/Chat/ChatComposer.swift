@@ -690,6 +690,8 @@ struct ChatComposer: View {
                         skills: model.slashHits.skills,
                         workflows: model.slashHits.workflows,
                         prefix: "chat",
+                        unread: model.slashSkillsUnread.isEmpty ? model.slashWorkflowsUnread : model.slashSkillsUnread,
+                        again: { await model.loadSkills(); await model.loadSlashWorkflows() },
                         onChoice: { name in
                             model.insertSlash(name)
                             slashClose()

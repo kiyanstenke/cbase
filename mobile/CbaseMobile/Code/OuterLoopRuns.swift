@@ -16,7 +16,7 @@ struct OuterLoopRuns: View {
     @State private var items: [OuterLoopRun] = []
     @State private var additional = false
     @State private var sum: OuterLoopSum?
-    @State private var loaded = false
+    @State private var list = FirstLoad()
     @State private var error = ""
 
     var body: some View {
@@ -39,7 +39,9 @@ struct OuterLoopRuns: View {
                     }
                 }
                 Section {
-                    if loaded && items.isEmpty {
+                    if let unread = list.unread {
+                        CbUnread(reason: unread) { await load() }
+                    } else if items.isEmpty {
                         Text(L("No run yet.")).cbFont(13).foregroundStyle(.secondary)
                     }
                     ForEach(items) { l in row(l) }
@@ -130,16 +132,17 @@ struct OuterLoopRuns: View {
     }
 
     private func load() async {
+        list.begin()
         do {
             let s = try await OuterLoopAPI.runs(client, workspaceId: workspaceId, agentId: agent.id)
             items = s.items
             additional = s.additional
             sum = s.sum
+            list.read()
             error = ""
         } catch {
-            self.error = error.localizedDescription
+            if let rest = list.failed(error) { self.error = rest }
         }
-        loaded = true
     }
 
     private func more() async {

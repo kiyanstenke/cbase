@@ -284,6 +284,7 @@ final class AppState: ObservableObject {
     @Published var activeWorkspaceId: String?
     @Published var enteredProject: EnteredProject?
     @Published var overview: WorkspaceOverview?
+    @Published private(set) var overviewLoad = FirstLoad()
     @Published var loadingWorkspaces = true
     @Published var workspaceError = ""
 
@@ -316,7 +317,8 @@ final class AppState: ObservableObject {
     @Published var varsFilter: VarsFilter = .all
     @Published var contextCategory: String?
     /// Categories of the project context (reported by the ProjectContextPane, for the drawer).
-    @Published var projectContextCounts: [ContextCategory] = []
+    /// `nil` = not read; the context page says why.
+    @Published var projectContextCounts: [ContextCategory]?
     @Published var projectsSelected: String?
 
     // ── Chat selection ──
@@ -783,6 +785,7 @@ final class AppState: ObservableObject {
     func enterProject(_ project: Project) {
         opening += 1
         enteredProject = EnteredProject(id: project.id, name: project.name)
+        projectContextCounts = nil
         category = .chats
         selectedChatId = nil
         leaveDraft()
@@ -910,13 +913,16 @@ final class AppState: ObservableObject {
             overview = nil
             return
         }
+        if overview == nil { overviewLoad = FirstLoad() }
         do {
             let fresh: WorkspaceOverview = try await client.get("/api/workspaces/\(id)/overview")
             // Another workspace was entered meanwhile: its overview is not overwritten by a late answer.
             guard id == activeWorkspaceId else { return }
             overview = fresh
+            overviewLoad.read()
         } catch {
-            // The overview is display only; errors must not block navigation.
+            // The overview is display only; errors must not block navigation. Where its numbers stand, the reason does (`LeftDrawerBody`).
+            if id == activeWorkspaceId { overviewLoad.failed(error) }
         }
     }
 

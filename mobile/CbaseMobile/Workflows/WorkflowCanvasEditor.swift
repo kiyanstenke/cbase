@@ -1610,6 +1610,7 @@ struct WorkflowNodeSheet: View {
     /// The effective skills, fetched on OPENING the picker (as in the composer: a "/name" the
     /// CLI does not know swallows the whole message — an old list would be no cosmetic flaw).
     @State private var skills: [SkillSummary] = []
+    @State private var skillsUnread = ""
 
     init(
         node: WorkflowNode,
@@ -1762,7 +1763,7 @@ struct WorkflowNodeSheet: View {
             // the two harness commands and the skills. NOT the chat's client commands
             // (goal, model, effort, …) — the CLI would run them on the step itself.
             if slashQuery != nil {
-                SlashPicker(commands: hits.commands, skills: hits.skills, prefix: "workflow-node") { name in
+                SlashPicker(commands: hits.commands, skills: hits.skills, prefix: "workflow-node", unread: skillsUnread, again: loadSkills) { name in
                     node.command = "/\(name) "
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -1908,9 +1909,12 @@ struct WorkflowNodeSheet: View {
     /// The effective skills of the workspace or project — the same route as the draft chat
     /// (`ChatViewModel.loadSkills`).
     private func loadSkills() async {
-        skills = (try? await client.get(
-            "/api/workspaces/\(workspaceId)/effective-skills",
-            query: [URLQueryItem(name: "projectId", value: projectId ?? "")]
-        )) ?? []
+        do {
+            skills = try await client.get("/api/workspaces/\(workspaceId)/effective-skills", query: [URLQueryItem(name: "projectId", value: projectId ?? "")])
+            skillsUnread = ""
+        } catch {
+            skills = []
+            skillsUnread = error.localizedDescription
+        }
     }
 }

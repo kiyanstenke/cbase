@@ -17,6 +17,8 @@ struct OuterLoopChatPage: View {
 
     @State private var snapshot: OuterLoopChatState?
     @State private var notes: [OuterLoopNote] = []
+    @State private var agentsLoad = FirstLoad()
+    @State private var notesLoad = FirstLoad()
     @State private var additional = false
     @State private var filter = ""
     @State private var error = ""
@@ -109,7 +111,7 @@ struct OuterLoopChatPage: View {
                         .accessibilityIdentifier("outerloop-chat-new")
                 }
             } else {
-                ProgressView()
+                CbUnread(reason: agentsLoad.unread ?? "") { await load() }
             }
         } header: {
             Text(L("Agents"))
@@ -127,7 +129,9 @@ struct OuterLoopChatPage: View {
                     ForEach(snapshot.agents) { a in Text(a.agent.name).tag(a.id) }
                 }
             }
-            if notes.isEmpty {
+            if let unread = notesLoad.unread {
+                CbUnread(reason: unread) { await loadNotes() }
+            } else if notes.isEmpty {
                 Text(L("No note on this chat yet.")).cbFont(13).foregroundStyle(.secondary)
             }
             ForEach(notes) { n in
@@ -163,22 +167,26 @@ struct OuterLoopChatPage: View {
     }
 
     private func load() async {
+        agentsLoad.begin()
         do {
             snapshot = try await OuterLoopAPI.chat(client, chatId: chatId)
+            agentsLoad.read()
             error = ""
         } catch {
-            self.error = error.localizedDescription
+            if let rest = agentsLoad.failed(error) { self.error = rest }
         }
         await loadNotes()
     }
 
     private func loadNotes() async {
+        notesLoad.begin()
         do {
             let s = try await OuterLoopAPI.chatNotes(client, chatId: chatId, agentId: filter)
             notes = s.items
             additional = s.additional
+            notesLoad.read()
         } catch {
-            self.error = error.localizedDescription
+            if let rest = notesLoad.failed(error) { self.error = rest }
         }
     }
 

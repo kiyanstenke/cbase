@@ -82,7 +82,8 @@ final class AppsModel: ObservableObject {
     /// services show without stacks.
     @Published var projects: [AppsProject]?
     /// The project list did not arrive on the first fetch: a remembered copy then counts as "unchecked" (main) instead of waiting forever.
-    @Published private(set) var projectsError = false
+    private var projectsError: Bool { projectsLoad.unread?.isEmpty == false }
+    @Published private(set) var projectsLoad = FirstLoad()
     /// The load per project and instance (`GET /api/project-resources?disk=0`); `nil` = no measurement yet.
     @Published var resources: [ProjectResourceRow]?
     @Published var loading = true
@@ -326,13 +327,10 @@ final class AppsModel: ObservableObject {
     func load() async {
         loading = true
         defer { loading = false }
-        do {
-            workspaces = try await client.get("/api/workspaces")
-            await refreshServices(strict: true)
-            error = ""
-        } catch {
-            self.error = error.localizedDescription
-        }
+        error = ""
+        projectsLoad.begin()
+        do { workspaces = try await client.get("/api/workspaces") } catch { self.error = error.localizedDescription }
+        await refreshServices(strict: true)
         await refreshResources()
     }
 
@@ -340,14 +338,15 @@ final class AppsModel: ObservableObject {
     /// with it and keeps the last state.
     func refreshServices(strict: Bool = false) async {
         if let k: [String: PortConflictGroup] = try? await client.get("/api/ports/conflicts") { conflicts = k }
-        if let p: [AppsProject] = try? await client.get("/api/projects") {
+        do {
+            let p: [AppsProject] = try await client.get("/api/projects")
             projects = p
-            projectsError = false
+            projectsLoad.read()
             choicesBringAlong()
             fallbacksBringAlong()
             clearAwayAccepted = clearAwayAccepted.filter { k in p.contains { $0.instance?.copies.contains { $0.identifier == k && $0.state == "ready" } ?? false } }
-        } else if projects == nil {
-            projectsError = true
+        } catch {
+            projectsLoad.failed(error)
         }
         let queried = Date()
         if let rows: [ProjectServiceRow] = try? await client.get("/api/project-services") {
@@ -856,7 +855,9 @@ private struct AppsPageContent: View {
         if model.loading && model.groups.isEmpty {
             ListLoadingSkeleton(rows: 3)
         }
-        if model.groups.isEmpty && !model.loading {
+        if model.groups.isEmpty, !model.loading, let unread = model.projectsLoad.unread {
+            CbUnread(reason: unread) { await model.load() }
+        } else if model.groups.isEmpty && !model.loading {
             EmptyPaneState(
                 title: L("No projects yet."),
                 message: L("Open a project and start the service scan."),

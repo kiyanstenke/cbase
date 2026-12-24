@@ -26,6 +26,7 @@ final class CodemapQuestionsModel: ObservableObject {
     @Published private(set) var activeProvider = ""
     @Published private(set) var marks: [String: Int] = [:]
     @Published private(set) var threads: [CodemapQuestions.Thread] = []
+    @Published private(set) var listLoad = FirstLoad()
     @Published var archived = false
     @Published var search = ""
     /// The function filter (from "Ask about it" on a function that has threads); nil = all threads.
@@ -96,12 +97,13 @@ final class CodemapQuestionsModel: ObservableObject {
         do {
             let raw: JSONValue = try await client.get(base, query: CodemapQuestions.listQuery(archived: archived, q: search, fn: fn))
             threads = CodemapQuestions.threads(raw)
+            listLoad.read()
             if let id = openId, let t = threads.first(where: { $0.id == id }) { opened = t }
             error = nil
         } catch is CancellationError {
             return
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled, let rest = listLoad.failed(error) { self.error = rest }
         }
         // A thread that answers in the background (not the open one, that one is polled): read the list again until it is done.
         listTask?.cancel()
@@ -300,7 +302,10 @@ private struct CodemapThreadList: View {
                 .listRowBackground(Color.clear)
             }
             Section {
-                if q.threads.isEmpty {
+                if let unread = q.listLoad.unread {
+                    CbUnread(reason: unread) { await q.reloadList() }
+                        .listRowBackground(Color.clear)
+                } else if q.threads.isEmpty {
                     Text(q.archived ? L("Nothing archived.") : (!q.search.isEmpty || q.fn != nil) ? L("No matches") : L("No questions yet."))
                         .cbFont(13)
                         .foregroundStyle(CbColor.textMuted)

@@ -22,11 +22,17 @@ struct ArtifactBrowserSheet: View {
                 if model.artifacts.isEmpty {
                     CbList {
                         OutputsEntryPoint(model: model)
-                        ContentUnavailableView(
-                            L("No artifacts yet"),
-                            systemImage: "doc.on.doc",
-                            description: Text(L("Skills can store specifications, tickets, and other durable files for this chat here — or you upload files yourself."))
-                        )
+                        Group {
+                            if !model.isDraft, let unread = model.artifactsLoad.unread {
+                                CbUnread(reason: unread) { await model.loadArtifacts() }
+                            } else {
+                                ContentUnavailableView(
+                                    L("No artifacts yet"),
+                                    systemImage: "doc.on.doc",
+                                    description: Text(L("Skills can store specifications, tickets, and other durable files for this chat here — or you upload files yourself."))
+                                )
+                            }
+                        }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }

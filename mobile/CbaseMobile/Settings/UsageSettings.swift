@@ -559,13 +559,6 @@ struct UsageHistoryGroup: View {
 
 /// The state of a subpage while nothing is there: loading, error (with the server's wording), or empty.
 @ViewBuilder
-func usageLoadRow(error: String) -> some View {
-    if error.isEmpty {
-        CbLoading(compact: true)
-    } else {
-        Label(error, systemImage: "exclamationmark.circle")
-            .font(.caption)
-            .foregroundStyle(.red)
-            .accessibilityIdentifier("usage-error")
-    }
+func usageLoadRow(error: String, again: @escaping () async -> Void) -> some View {
+    CbUnread(reason: error, again: again)
 }

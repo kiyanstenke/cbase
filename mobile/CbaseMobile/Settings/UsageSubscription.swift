@@ -21,7 +21,9 @@ struct UsageSubscriptionView: View {
     @State private var consumption: [String: UsageConsumption] = [:]
     @State private var error = ""
     @State private var history: UsageHistory?
+    @State private var historyLoad = FirstLoad()
     @State private var limits: ClaudeLimits?
+    @State private var limitsLoad = FirstLoad()
     @State private var claudeUsage: ClaudeUsage?
 
     var body: some View {
@@ -47,11 +49,13 @@ struct UsageSubscriptionView: View {
                     }
                 }
             } else {
-                Section { usageLoadRow(error: error) }
+                Section { usageLoadRow(error: error) { await loadConsumption() } }
             }
 
             if let history {
                 UsageHistoryGroup(provider: provider, history: history)
+            } else if let unread = historyLoad.unread {
+                Section { CbUnread(reason: unread) { await loadRest() } }
             }
 
             if provider == "claude" {
@@ -82,7 +86,7 @@ struct UsageSubscriptionView: View {
                 }
                 ForEach(limits.window) { f in limitRow(f) }
             } else {
-                CbLoading(compact: true)
+                CbUnread(reason: limitsLoad.unread ?? "") { await loadRest() }
             }
             creditRow
         }
@@ -181,9 +185,17 @@ struct UsageSubscriptionView: View {
     /// above with it.
     private func loadRest() async {
         guard let client = session.client else { return }
-        if let v = try? await client.loadHistory(provider: provider) { history = v }
+        historyLoad.begin()
+        do {
+            history = try await client.loadHistory(provider: provider)
+            historyLoad.read()
+        } catch { historyLoad.failed(error) }
         guard provider == "claude" else { return }
-        if let l = try? await client.loadClaudeLimits() { limits = l }
+        limitsLoad.begin()
+        do {
+            limits = try await client.loadClaudeLimits()
+            limitsLoad.read()
+        } catch { limitsLoad.failed(error) }
         if let u: ClaudeUsage = try? await client.get("/api/usage") { claudeUsage = u }
     }
 }

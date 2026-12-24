@@ -19,6 +19,7 @@ struct UsageOpenRouterView: View {
     @State private var credit: OpenRouterCredit?
     @State private var creditError = false
     @State private var history: UsageHistory?
+    @State private var historyLoad = FirstLoad()
     /// Prices per upstream, key "provider::model"; `nil` = not there yet (no row).
     @State private var prices: [String: ModelPrices]?
 
@@ -49,11 +50,13 @@ struct UsageOpenRouterView: View {
                     }
                 }
             } else {
-                Section { usageLoadRow(error: error) }
+                Section { usageLoadRow(error: error) { await loadConsumption() } }
             }
 
             if let history {
                 UsageHistoryGroup(provider: provider, history: history)
+            } else if let unread = historyLoad.unread {
+                Section { CbUnread(reason: unread) { await loadRest() } }
             }
         }
         .navigationTitle(usageSubpageWord(provider))
@@ -165,7 +168,11 @@ struct UsageOpenRouterView: View {
         } catch {
             creditError = credit == nil
         }
-        if let v = try? await client.loadHistory(provider: provider) { history = v }
+        historyLoad.begin()
+        do {
+            history = try await client.loadHistory(provider: provider)
+            historyLoad.read()
+        } catch { historyLoad.failed(error) }
         if let p = try? await client.loadOpenRouterPrices() {
             prices = Dictionary(p.models.map { ("\($0.provider)::\($0.model)", $0) }, uniquingKeysWith: { a, _ in a })
         } else if prices == nil {

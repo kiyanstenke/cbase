@@ -17,12 +17,15 @@ extension ChatViewModel {
         client.captureFileURL(chatId: chat.id, captureId: captureId, name: name)
     }
 
-    func loadArtifacts() async {
+    /// `quiet`: beside the history, where a failure is not said in the chat; the artifacts sheet says it (`artifactsLoad`).
+    func loadArtifacts(quiet: Bool = false) async {
         guard !isDraft else { artifacts = []; return }
+        artifactsLoad.begin()
         do {
             artifacts = try await client.get("/api/chats/\(chat.id)/artifacts")
+            artifactsLoad.read()
         } catch {
-            self.error = error.localizedDescription
+            if let rest = artifactsLoad.failed(error), !quiet { self.error = rest }
         }
     }
 

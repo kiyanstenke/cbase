@@ -121,7 +121,7 @@ struct GitlabSettingsView: View {
     @EnvironmentObject private var session: SessionStore
 
     @State private var accounts: [GitlabAccount] = []
-    @State private var loading = true
+    @State private var list = FirstLoad()
     @State private var error = ""
     /// "" = free, "add" = currently creating, otherwise the id of the account being worked on.
     @State private var busy = ""
@@ -134,9 +134,6 @@ struct GitlabSettingsView: View {
 
     var body: some View {
         CbList {
-            if loading {
-                Section { CbLoading(label: L("Loading accounts…")) }
-            }
             if !error.isEmpty {
                 Section {
                     Label(error, systemImage: "exclamationmark.circle")
@@ -151,7 +148,9 @@ struct GitlabSettingsView: View {
                 title: L("Accounts"),
                 hint: L("For workflow triggers.")
             ) {
-                if accounts.isEmpty && !loading {
+                if let unread = list.unread {
+                    CbUnread(reason: unread) { await load() }
+                } else if accounts.isEmpty {
                     Text(L("No GitLab account connected yet."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -302,15 +301,16 @@ struct GitlabSettingsView: View {
     }
 
     private func load() async {
-        guard let client = session.client else { loading = false; return }
+        guard let client = session.client else { return }
+        list.begin()
         do {
             let response: GitlabAccountsResponse = try await client.get("/api/gitlab/accounts", timeout: 20)
             accounts = response.accounts
+            list.read()
             error = ""
         } catch {
-            self.error = notice(error)
+            if let rest = list.failed(error, says: notice(error)) { self.error = rest }
         }
-        loading = false
     }
 
     /// Checking answers with 200 on failure too — `ok` decides. Afterwards always reload: the server writes `status`,

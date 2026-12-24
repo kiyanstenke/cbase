@@ -346,6 +346,8 @@ private struct ChatFolderDialogs: ViewModifier {
 struct ChatFolderPicker: View {
     let chat: Chat
     let folders: [ChatFolder]
+    /// Were the folders read at all? The list behind says why not.
+    let read: Bool
     let onPick: (String?) -> Void
 
     private var candidates: [ChatFolder] {
@@ -364,7 +366,7 @@ struct ChatFolderPicker: View {
                     Label(folder.name, systemImage: chat.folderId == folder.id ? "checkmark" : "folder")
                 }
             }
-            if candidates.isEmpty && chat.folderId == nil {
+            if candidates.isEmpty && chat.folderId == nil && read {
                 Text(L("No folders yet."))
             }
         } label: {

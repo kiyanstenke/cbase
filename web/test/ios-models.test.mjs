@@ -9,6 +9,8 @@
 //   (6) Settings/ProviderSettings.swift `LoginConsole`: a sign-in ends with its page, also one the server was still starting
 //   (7) Models/AccountModels.swift: hooks changed on both sides keep both changes; Settings/HooksExtras.swift: a key counts only for its provider
 //   (8) Kit/ModelSelection.swift `gone`: a set model that is not in the list is named
+//   (9) Kit/FirstLoad.swift: a list that was not read is not empty, one that was read keeps standing; and no load of the app turns a
+//       failure into an empty list
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-models.test.mjs
@@ -18,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { swiftSources } from "./lib/silent-writes-swift.mjs";
 import { caught, cut, read, replaced, runSwift, SHIMS, toldSource } from "./lib/swift-run.mjs";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -296,3 +299,46 @@ test("(8) a set model that the list no longer carries is named", () => {
   }
 });
 test("(8) counter-tests: each sabotage is caught", () => caught(GONE, GONE_EXPECTED, goneRun, [["!groups.isEmpty, ", ""], ["value(g, $0) == selection", "$0.id == selection"]]));
+
+// ── (9) Not read is not empty ──
+const FIRST = "import Foundation\n" + cut(read("Kit", "FirstLoad.swift"), "struct FirstLoad", "\n/// In place of a list");
+const FIRST_EXPECTED = { start: "|", failed: "down|", again: "|", cancelled: "down|", read: "nil|", later: "nil|gone", laterCancelled: "nil|", words: "ours|", wordsLater: "nil|ours" };
+const firstRun = (source) => runSwift({ "Shims.swift": SHIMS, "FirstLoad.swift": source }, main(`
+    // What stands in the list's place, and what is left for the page to say.
+    func says(_ l: FirstLoad, _ rest: String? = nil) -> String { "\\(l.unread ?? "nil")|\\(rest ?? "")" }
+    var l = FirstLoad(); l.begin(); out["start"] = says(l)
+    var rest = l.failed(Refused(text: "down")); out["failed"] = says(l, rest)
+    l.begin(); out["again"] = says(l)
+    rest = l.failed(CancellationError()); out["cancelled"] = says(l, rest)
+    l.begin(); l.read(); out["read"] = says(l)
+    l.begin(); rest = l.failed(Refused(text: "gone")); out["later"] = says(l, rest)
+    rest = l.failed(CancellationError()); out["laterCancelled"] = says(l, rest)
+    var w = FirstLoad(); rest = w.failed(Refused(text: "down"), says: "ours"); out["words"] = says(w, rest)
+    w.read(); rest = w.failed(Refused(text: "down"), says: "ours"); out["wordsLater"] = says(w, rest)`));
+test("(9) a list that was not read says so until it was", () => assert.deepEqual(firstRun(FIRST), FIRST_EXPECTED));
+test("(9) counter-tests: each sabotage is caught", () => caught(FIRST, FIRST_EXPECTED, firstRun, [
+  ['private(set) var unread: String? = ""', "private(set) var unread: String? = nil"],
+  ["guard unread != nil else { return cancelled ? nil : says ?? error.localizedDescription }", "guard unread != nil else { return nil }"],
+  ["unread = cancelled ? before : says ?? error.localizedDescription", "unread = says ?? error.localizedDescription"],
+  ["        before = unread\n", ""],
+]));
+
+// `(try? await client.get(…)) ?? []`: the failure is gone, "none" stands there. Allowed only where nothing is said about an empty list.
+const SWALLOWED = /\(\s*try\?\s*await\s+[\w.]*client\??\.get\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\)\s*\?\?\s*\[\]/g;
+const MAY = {
+  "Code/McpPane.swift": 1, // the catalog of suggestions: without it the section is missing
+  "Shell/AppsPage.swift": 1, // the drawer's list falls back to the projects with services; the page beside it says why
+};
+const swallowed = (files) => Object.entries(files).flatMap(([file, text]) => {
+  const n = [...text.matchAll(SWALLOWED)].length;
+  return n > (MAY[file] ?? 0) ? [`${file}: ${n}`] : [];
+});
+test("(9) no load of the app turns a failure into an empty list", () => {
+  const files = swiftSources(path.resolve(web, "..", "mobile", "CbaseMobile"));
+  assert.deepEqual(swallowed(files), []);
+  assert.deepEqual(Object.keys(MAY).filter((f) => ![...files[f].matchAll(SWALLOWED)].length), [], "an exception nobody needs");
+  const file = "Chat/ChatViewModel+Workflows.swift";
+  for (const bug of ["        rows = (try? await client.get(\"/api/chats/\\(chat.id)/skills\")) ?? []\n",
+    "        rows = (try? await self.client.get(\n            \"/api/x\",\n            query: [URLQueryItem(name: \"p\", value: chat.projectId ?? \"\")]\n        )) ?? []\n"])
+    assert.deepEqual(swallowed({ ...files, [file]: files[file] + bug }), [`${file}: 1`], bug);
+});

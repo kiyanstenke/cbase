@@ -28,6 +28,7 @@ final class ChatViewModel: ObservableObject {
     /// the text is known; in the history the card loads it once.
     @Published var pastedPreviews: [String: String] = [:]
     @Published var artifacts: [ChatArtifact] = []
+    @Published var artifactsLoad = FirstLoad()
     /// Where this chat's output location lies (Chat/OutputPaths.swift): paths into it are links in the chat text.
     @Published var outputPaths: OutputPaths?
     /// A tapped path — the artifacts sheet opens at it.
@@ -107,6 +108,9 @@ final class ChatViewModel: ObservableObject {
     /// which set applies is decided by the scope of the chat, not the device.
     @Published var slashQuery: String?
     @Published var slashSkills: [SkillSummary] = []
+    /// Why skills and workflows could not be fetched at the last opening of the picker; empty if they were.
+    @Published var slashSkillsUnread = ""
+    @Published var slashWorkflowsUnread = ""
     /// The third group: the graph workflows of this chat as
     /// `/workflow:<shortname>` — only in the Coding chat (`withDynWorkflows`; agent chats do not start them), fetched on EVERY
     /// open like the skills. A typed "/name" no longer starts a stored DYNAMIC workflow.

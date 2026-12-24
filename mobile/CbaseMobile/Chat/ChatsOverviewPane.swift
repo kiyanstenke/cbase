@@ -419,7 +419,7 @@ private struct ChatsOverviewList: View {
                     Task { await model.told { try await model.togglePin(chat) } }
                 }
                 Button(L("Notifications"), systemImage: "bell") { notifyFor = chat }
-                ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
+                ChatFolderPicker(chat: chat, folders: model.folders, read: model.foldersRead) { folderId in
                     Task {
                         await model.told { try await model.moveChat(chat, toFolder: folderId) }
                         if let folderId { state.revealChatFolder(folderId) }
@@ -836,7 +836,7 @@ struct ChatsSidebar: View {
             .contentShape(.contextMenuPreview, ChatRowStyle.form)
             .accessibilityIdentifier("sidebar-chat-\(chat.id)")
             .contextMenu {
-                ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
+                ChatFolderPicker(chat: chat, folders: model.folders, read: model.foldersRead) { folderId in
                     Task {
                         await model.told { try await model.moveChat(chat, toFolder: folderId) }
                         if let folderId { state.revealChatFolder(folderId) }

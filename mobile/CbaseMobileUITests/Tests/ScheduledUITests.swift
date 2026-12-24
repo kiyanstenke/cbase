@@ -169,6 +169,27 @@ final class ScheduledUITests: CbaseUITestBase {
         XCTAssertEqual(sent()?["projectId"] as? String, Self.fixtureProjectId)
     }
 
+    /// The runs of a job that were not read are not "No run yet." (Kit/FirstLoad.swift; counter-test there).
+    func testRunsThatWereNotReadSaySo() throws {
+        let server = try requireFixture()
+        let path = "/api/workspaces/\(Self.fixtureWorkspaceId)/scheduled/\(Self.scheduledId)/runs"
+        let app = launchApp(server: server) {
+            self.seedScheduled(server)
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": path, "status": 503, "json": ["error": "The server is starting"]])
+        }
+        normalizeToChatsOverview(app)
+        openCategory(app, "scheduled")
+        let row = app.buttons["scheduled-row-\(Self.scheduledId)"]
+        XCTAssertTrue(waitUntilHittable(row, timeout: 12))
+        row.tap()
+        let again = app.buttons["unread-again"]
+        XCTAssertTrue(scrollUntilHittable(app, again), "Nothing says that the runs are missing")
+        XCTAssertFalse(app.staticTexts["No run yet."].exists)
+        _ = fixturePost(server + "/fixture/answer", body: ["path": path, "json": ["items": [Any](), "next": 0]])
+        again.tap()
+        XCTAssertTrue(app.staticTexts["No run yet."].waitForExistence(timeout: 8))
+    }
+
     /// A one-time job whose time has passed: its time is shown, and changing its instructions leaves it alone (the server refuses a past one).
     func testEditingAPastOneTimeJobKeepsItsTime() throws {
         let server = try requireFixture()

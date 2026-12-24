@@ -41,6 +41,10 @@ final class GitModel: ObservableObject {
     @Published var messages: [String: String] = [:]
     @Published var branches: GitBranches?
     @Published var stashes: [GitStashEntry] = []
+    @Published private(set) var branchesLoad = FirstLoad()
+    @Published private(set) var stashesLoad = FirstLoad()
+    /// Which repo `branches` and `stashes` belong to: those of the one opened before are never offered for the next.
+    private var branchesOf = "", stashesOf = ""
     @Published var loading = true
     @Published var busy = false
     @Published var error = ""
@@ -251,18 +255,28 @@ final class GitModel: ObservableObject {
     }
 
     func loadBranches(_ r: GitRepo) async {
-        branches = try? await client.get(
-            "\(apiBase)/git/branches",
-            query: [URLQueryItem(name: "repo", value: r.relPath)] + chatQuery
-        )
+        if branchesOf != r.id { (branchesOf, branches, branchesLoad) = (r.id, nil, FirstLoad()) }
+        branchesLoad.begin()
+        do {
+            let fresh: GitBranches = try await client.get("\(apiBase)/git/branches", query: [URLQueryItem(name: "repo", value: r.relPath)] + chatQuery)
+            guard branchesOf == r.id else { return }
+            branches = fresh
+            branchesLoad.read()
+        } catch {
+            if branchesOf == r.id { branchesLoad.failed(error) }
+        }
     }
 
     func loadStashes(_ r: GitRepo) async {
-        if let response: GitStashList = try? await client.get(
-            "\(apiBase)/git/stashes",
-            query: [URLQueryItem(name: "repo", value: r.relPath)] + chatQuery
-        ) {
+        if stashesOf != r.id { (stashesOf, stashes, stashesLoad) = (r.id, [], FirstLoad()) }
+        stashesLoad.begin()
+        do {
+            let response: GitStashList = try await client.get("\(apiBase)/git/stashes", query: [URLQueryItem(name: "repo", value: r.relPath)] + chatQuery)
+            guard stashesOf == r.id else { return }
             stashes = response.stashes
+            stashesLoad.read()
+        } catch {
+            if stashesOf == r.id { stashesLoad.failed(error) }
         }
     }
 
@@ -1629,6 +1643,7 @@ private struct GitBranchesSheet: View {
                     }
                 }
                 Section(L("Local")) {
+                    if let unread = model.branchesLoad.unread { CbUnread(reason: unread) { await model.loadBranches(repo) } }
                     ForEach(model.branches?.locals ?? [], id: \.self) { branch in
                         Button {
                             Task { await model.checkout(repo, branch: branch, create: false) }
@@ -1685,7 +1700,9 @@ private struct GitStashSheet: View {
                     }
                 }
                 Section(L("Existing stashes")) {
-                    if model.stashes.isEmpty {
+                    if let unread = model.stashesLoad.unread {
+                        CbUnread(reason: unread) { await model.loadStashes(repo) }
+                    } else if model.stashes.isEmpty {
                         Text(L("No stashes")).font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(model.stashes) { stash in

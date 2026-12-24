@@ -111,12 +111,12 @@ struct ContextSidebar: View {
                             title: L("All"),
                             count: state.enteredProject == nil
                                 ? state.overview?.contextCount
-                                : categories.reduce(0) { $0 + $1.n },
+                                : categories.map { $0.reduce(0) { $0 + $1.n } },
                             active: state.contextCategory == nil
                         ) {
                             state.contextCategory = nil
                         }
-                        ForEach(categories, id: \.slug) { entry in
+                        ForEach(categories ?? [], id: \.slug) { entry in
                             drawerRow(
                                 title: entry.category,
                                 count: entry.n,
@@ -125,7 +125,9 @@ struct ContextSidebar: View {
                                 state.contextCategory = entry.slug
                             }
                         }
-                        if categories.isEmpty {
+                        if state.enteredProject == nil, state.overview == nil, let unread = state.overviewLoad.unread {
+                            CbUnread(reason: unread) { await state.reloadOverview() }
+                        } else if categories?.isEmpty == true {
                             Text(L("No categories yet."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -139,8 +141,9 @@ struct ContextSidebar: View {
         }
     }
 
-    private var categories: [ContextCategory] {
-        state.enteredProject != nil ? state.projectContextCounts : (state.overview?.categories ?? [])
+    /// `nil` = not read.
+    private var categories: [ContextCategory]? {
+        state.enteredProject != nil ? state.projectContextCounts : state.overview?.categories
     }
 
     @ViewBuilder

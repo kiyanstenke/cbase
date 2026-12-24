@@ -20,7 +20,16 @@ struct IntegrationsSettingsView: View {
     /// `false` after a 404: the server does not know the ngrok routes — the row is omitted.
     @State private var ngrokAvailable = true
 
+    /// The rows say why their state is not known; their pages offer the next try.
+    @State private var gitlabLoad = FirstLoad()
+    @State private var ngrokLoad = FirstLoad()
+
     private enum Tone { case ok, off, error, open }
+
+    private func unknown(_ load: FirstLoad) -> (text: String, tone: Tone) {
+        guard let reason = load.unread, !reason.isEmpty else { return (L("Loading…"), .open) }
+        return (reason, .error)
+    }
 
     var body: some View {
         CbList {
@@ -97,14 +106,14 @@ struct IntegrationsSettingsView: View {
     }
 
     private var gitlabSituation: (text: String, tone: Tone) {
-        guard let accounts else { return (L("Loading…"), .open) }
+        guard let accounts else { return unknown(gitlabLoad) }
         if accounts.contains(where: { !$0.status.isEmpty }) { return (L("Error on an account"), .error) }
         if accounts.isEmpty { return (L("not connected"), .off) }
         return (accounts.count == 1 ? L("1 account connected") : L("{n} accounts connected", ["n": accounts.count]), .ok)
     }
 
     private var ngrokSituation: (text: String, tone: Tone) {
-        guard let access else { return (L("Loading…"), .open) }
+        guard let access else { return unknown(ngrokLoad) }
         if !access.error.isEmpty { return (L("Access error"), .error) }
         if !access.authtoken { return (L("not connected"), .off) }
         return (access.mode == .names ? L("own name per link") : L("dev address only"), .ok)
@@ -112,9 +121,10 @@ struct IntegrationsSettingsView: View {
 
     private func load() async {
         guard let client = session.client else { return }
-        if let response: GitlabAccountsResponse = try? await client.get("/api/gitlab/accounts", timeout: 20) {
+        do {
+            let response: GitlabAccountsResponse = try await client.get("/api/gitlab/accounts", timeout: 20)
             accounts = response.accounts
-        }
+        } catch { gitlabLoad.failed(error) }
         do {
             let response: NgrokAccess = try await client.get("/api/integrations/ngrok", timeout: 20)
             access = response
@@ -122,7 +132,7 @@ struct IntegrationsSettingsView: View {
         } catch let e as APIError where e.status == 404 {
             ngrokAvailable = false
         } catch {
-            // Any other error leaves the row; its page shows the error itself on opening.
+            ngrokLoad.failed(error)
         }
     }
 }

@@ -20,6 +20,9 @@ struct SlashPicker: View {
     var workflows: [WorkflowSummary] = []
     /// Prefix of the accessibility identifiers (in the coding chat "chat").
     let prefix: String
+    /// Why the skills or workflows are missing here; empty if they are not.
+    var unread = ""
+    var again: () async -> Void = {}
     let onChoice: (String) -> Void
 
     /// Height of the scroll area. Just under three rows: more would hide the history, less would make the list look like a
@@ -29,7 +32,9 @@ struct SlashPicker: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if commands.isEmpty && skills.isEmpty && workflows.isEmpty {
+                if !unread.isEmpty {
+                    CbUnread(reason: unread, again: again).padding(10)
+                } else if commands.isEmpty && skills.isEmpty && workflows.isEmpty {
                     // An empty box would look like a load error. After a typo it should say that a search
                     // happened and found nothing.
                     Text(L("No command and no skill matches."))

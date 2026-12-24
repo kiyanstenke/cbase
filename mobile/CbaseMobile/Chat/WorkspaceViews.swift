@@ -10,6 +10,7 @@ final class WorkspaceChatsViewModel: ObservableObject {
     @Published var folders: [ChatFolder] = []
     @Published var loading = true
     @Published var error = ""
+    @Published private(set) var foldersRead = false
 
     let client: APIClient
     let workspaceId: String
@@ -59,18 +60,28 @@ final class WorkspaceChatsViewModel: ObservableObject {
                 query: [URLQueryItem(name: "workspaceId", value: workspaceId)],
                 timeout: 20
             )
-            // An old server without the folder route must not take the chat list down with it; then there are simply no folders.
-            async let foldersResponse: [ChatFolder]? = try? await client.get(
+            // Folders that did not come must not take the chat list down with them.
+            async let foldersResponse: [ChatFolder] = client.get(
                 "/api/chat-folders",
                 query: [URLQueryItem(name: "workspaceId", value: workspaceId)],
                 timeout: 20
             )
             chats = try await chatsResponse
-            folders = (await foldersResponse) ?? []
+            var reason = ""
+            do {
+                folders = try await foldersResponse
+                foldersRead = true
+            } catch let e as APIError where e.status == 404 {
+                // An old server without the route: there are simply none.
+                folders = []
+                foldersRead = true
+            } catch {
+                reason = error.localizedDescription
+            }
             sortFolders()
             sortChats()
             loaded = true
-            error = ""
+            error = reason
         } catch is CancellationError {
             return
         } catch {
