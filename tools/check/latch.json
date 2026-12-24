@@ -368,6 +368,7 @@
     "service-probe.test.js",
     "sessionBeginning.test.js",
     "compaction-baseline.test.js",
+    "settings-values.test.js",
     "session-transfer.test.js",
     "skills-area-migration.test.js",
     "skills-write.test.js",

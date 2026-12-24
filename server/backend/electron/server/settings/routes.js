@@ -288,8 +288,10 @@ export async function settingsRoutes(ctx) {
       }
       if (p === "/api/web-search" && m === "PUT") {
         const b = await readBody(req);
+        // A missing or unknown provider is no choice: read as DuckDuckGo it would replace the configured one with a 200.
+        if (!WEB_SEARCH_PROVIDERS.includes(b.provider)) return send(res, 400, { error: T`“provider” must be one of ${WEB_SEARCH_PROVIDERS.join(", ")}` });
         const cur = loadWebSearchConfig();
-        const provider = WEB_SEARCH_PROVIDERS.includes(b.provider) ? b.provider : "duckduckgo";
+        const { provider } = b;
         // An empty apiKey means "keep" (the UI never shows it); an explicit null deletes it.
         const apiKey = b.apiKey === null ? "" : (typeof b.apiKey === "string" && b.apiKey ? b.apiKey : cur.apiKey);
         const next = { provider, apiKey, baseUrl: String(b.baseUrl ?? cur.baseUrl ?? "") };
@@ -433,6 +435,9 @@ export async function autocompactNotifyRoutes(ctx) {
       }
       if (p === "/api/notify" && m === "PUT") {
         const b = await readBody(req);
+        // Before anything is written: a key nobody reads would otherwise be confirmed with "ok".
+        const foreign = Object.keys(b || {}).filter((k) => !notifications.KINDS.some((a) => a.key === k));
+        if (foreign.length) return send(res, 400, { error: T`Unknown notification kind: ${foreign.join(", ").slice(0, 200)}` });
         for (const a of notifications.KINDS) {
           if (!(a.key in (b || {}))) continue;
           store.setSetting(`push.${a.key}`, b[a.key] ? "1" : "0");
