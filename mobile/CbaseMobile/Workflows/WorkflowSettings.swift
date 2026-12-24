@@ -56,6 +56,8 @@ struct WorkflowSettings: View {
     @State private var activeProvider = ""
     /// Stages and global values of autocompact (`GET /api/autocompact`).
     @State private var compaction = AutocompactDoc()
+    @State private var providersLoad = FirstLoad()
+    @State private var compactionLoad = FirstLoad()
 
     var body: some View {
         NavigationStack {
@@ -95,12 +97,27 @@ struct WorkflowSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { SheetClose(identifier: "workflow-meta-done", label: L("Done")) { dismiss() } }
             .task {
-                let r: ProvidersResponse? = try? await client.get("/api/providers", timeout: 20)
-                providers = r?.providers ?? []
-                activeProvider = r?.active ?? ""
-                if let doc: AutocompactDoc = try? await client.get("/api/autocompact") { compaction = doc }
+                await loadProviders()
+                await loadCompaction()
             }
         }
+    }
+
+    private func loadProviders() async {
+        providersLoad.begin()
+        do {
+            let r: ProvidersResponse = try await client.get("/api/providers", timeout: 20)
+            (providers, activeProvider) = (r.providers, r.active)
+            providersLoad.read()
+        } catch { providersLoad.failed(error) }
+    }
+
+    private func loadCompaction() async {
+        compactionLoad.begin()
+        do {
+            compaction = try await client.get("/api/autocompact")
+            compactionLoad.read()
+        } catch { compactionLoad.failed(error) }
     }
 
     @ViewBuilder
@@ -109,11 +126,11 @@ struct WorkflowSettings: View {
         case .general:
             WfeGeneral(name: $name, description: $description, problems: problems, steps: steps)
         case .execution:
-            WfeExecution(run: $run, providers: providers, activeProvider: activeProvider)
+            WfeExecution(run: $run, providers: providers, activeProvider: activeProvider, unread: providersLoad.unread, again: loadProviders)
         case .context:
-            WfeContext(run: $run, doc: compaction)
+            WfeContext(run: $run, doc: compaction, unread: compactionLoad.unread, again: loadCompaction)
         case .check:
-            WfeCheck(run: $run, providers: providers, limits: limits)
+            WfeCheck(run: $run, providers: providers, limits: limits, unread: providersLoad.unread, again: loadProviders)
         case .concurrency:
             WfeConcurrency(lock: $lock, holding: holding)
         case .trigger:
@@ -222,11 +239,14 @@ private struct WfeExecution: View {
     let activeProvider: String
     // The filter sits at the CHOICE, not at loading: only a connected provider is selectable, while the
     // effort levels query the whole list (web/test/effort-ios.test.mjs).
+    let unread: String?
+    let again: () async -> Void
     private var connected: [Provider] { providers.filter(\.connected) }
 
     var body: some View {
         CbForm {
             Section {
+                if let unread { CbUnread(reason: unread, again: again) }
                 Picker(L("Provider"), selection: $run.provider) {
                     Text(L("Default (global)")).tag("")
                     ForEach(connected) { p in Text(p.label).tag(p.id) }
@@ -279,6 +299,9 @@ private struct WfeExecution: View {
 private struct WfeContext: View {
     @Binding var run: WorkflowRunSettings
     let doc: AutocompactDoc
+    /// The global values were not read (`FirstLoad`): then "Default" names none.
+    let unread: String?
+    let again: () async -> Void
     /// Sentinel value for "Default" in the picker: an `Int?` tag would be a trap (SwiftUI compares the
     /// tag type exactly). Same pattern as `AutocompactMenu` in the chat.
     private static let standardTag = -1
@@ -293,6 +316,8 @@ private struct WfeContext: View {
         return parts.joined(separator: " · ")
     }
 
+    private func standard(_ value: String) -> String { unread == nil ? "\(L("Default")) · \(value)" : L("Default") }
+
     private func choice(_ value: Binding<Int?>) -> Binding<Int> {
         Binding(get: { value.wrappedValue ?? Self.standardTag }, set: { value.wrappedValue = $0 == Self.standardTag ? nil : $0 })
     }
@@ -300,14 +325,15 @@ private struct WfeContext: View {
     var body: some View {
         CbForm {
             Section {
+                if let unread { CbUnread(reason: unread, again: again) }
                 Picker(L("Share of the window"), selection: choice($run.autocompact)) {
-                    Text("\(L("Default")) · \(doc.percent > 0 ? "\(doc.percent) %" : L("off"))").tag(Self.standardTag)
+                    Text(standard(doc.percent > 0 ? "\(doc.percent) %" : L("off"))).tag(Self.standardTag)
                     Text(L("Off")).tag(0)
                     ForEach(doc.stages, id: \.self) { s in Text("\(s) %").tag(s) }
                 }
                 .accessibilityIdentifier("workflow-autocompact-share")
                 Picker(L("No later than"), selection: choice($run.autocompactMax)) {
-                    Text("\(L("Default")) · \(doc.maxTokens > 0 ? ChatViewModel.formatTokens(doc.maxTokens) : L("off"))").tag(Self.standardTag)
+                    Text(standard(doc.maxTokens > 0 ? ChatViewModel.formatTokens(doc.maxTokens) : L("off"))).tag(Self.standardTag)
                     Text(L("Off")).tag(0)
                     ForEach(doc.maxStages, id: \.self) { s in Text(ChatViewModel.formatTokens(s)).tag(s) }
                 }
@@ -328,11 +354,14 @@ private struct WfeCheck: View {
     @Binding var run: WorkflowRunSettings
     let providers: [Provider]
     let limits: WorkflowLimits
+    let unread: String?
+    let again: () async -> Void
     private var connected: [Provider] { providers.filter(\.connected) }
 
     var body: some View {
         CbForm {
             Section {
+                if let unread { CbUnread(reason: unread, again: again) }
                 Toggle(L("Check every work step"), isOn: $run.doneAll)
                     .accessibilityIdentifier("workflow-done-all")
                 // The judge model of the completion gate: its own oneshot with its own model. ONE picker

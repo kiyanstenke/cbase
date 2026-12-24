@@ -47,7 +47,8 @@ final class CodemapQuestionsModel: ObservableObject {
     let instance: String?
     private var pollTask: Task<Void, Never>?
     private var listTask: Task<Void, Never>?
-    private var metaLoaded = false
+    /// Prefs and models, once per sheet; after a failure the next try reads them.
+    @Published private(set) var metaLoad = FirstLoad()
 
     init(client: APIClient, projectId: String, instance: String?) {
         self.client = client
@@ -83,14 +84,17 @@ final class CodemapQuestionsModel: ObservableObject {
     }
 
     func loadMeta() async {
-        guard !metaLoaded else { return }
-        metaLoaded = true
-        if let raw: JSONValue = try? await client.get("/api/questions/prefs") { prefs = CodemapQuestions.prefs(raw) }
-        if let r: ProviderInfoResponse = try? await client.get("/api/providers") {
+        guard metaLoad.unread != nil else { return }
+        metaLoad.begin()
+        do {
+            let raw: JSONValue = try await client.get("/api/questions/prefs")
+            let r: ProviderInfoResponse = try await client.get("/api/providers")
+            prefs = CodemapQuestions.prefs(raw)
             providers = r.providers.filter { $0.connected && !$0.models.isEmpty }
             effortCatalog = r.effortCatalog
             activeProvider = r.active
-        }
+            metaLoad.read()
+        } catch { metaLoad.failed(error) }
     }
 
     func reloadList() async {
@@ -540,6 +544,7 @@ private struct CodemapQuestionComposer: View {
                 }
                 .accessibilityIdentifier("codemap-suggestions")
             }
+            if let reason = q.metaLoad.unread, !reason.isEmpty { CbUnread(reason: reason) { await q.loadMeta() } }
             head
             if !q.chips.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

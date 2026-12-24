@@ -197,6 +197,7 @@ let LocDEMobile: [String: String] = [
 
     // ── Errors / states ──
     "Could not be loaded": "Konnte nicht geladen werden",
+    "Could not be loaded: {error}": "Konnte nicht geladen werden: {error}",
     "No entries": "Keine Einträge",
     "Nothing found": "Nichts gefunden",
     "continuing": "setzt fort",

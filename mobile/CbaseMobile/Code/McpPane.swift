@@ -28,6 +28,7 @@ struct McpPane: View {
     @State private var servers: [McpServer] = []
     @State private var adoptable: [McpServer] = []
     @State private var catalog: [McpCatalogEntry] = []
+    @State private var catalogLoad = FirstLoad()
     @State private var loading = true
     /// True only after a successful response — an error on the first load shows the error, not "No own MCP servers yet." with
     /// "Create" (empty is not unknown; the same flag as `WorkflowsPane.loaded`). One route carries both lists in a project, so
@@ -88,10 +89,11 @@ struct McpPane: View {
                             .padding(.top, 16)
                         builtinSection
 
-                        if !catalog.isEmpty {
+                        // Before its answer nothing: the skeletons above say that the page loads.
+                        if !catalog.isEmpty || catalogLoad.unread?.isEmpty == false {
                             CbTileHeader(symbol: "square.grid.2x2", title: L("Catalog"), margin: true)
                                 .padding(.top, 16)
-                            catalogSection
+                            if let reason = catalogLoad.unread { CbUnread(reason: reason) { await loadCatalog() } } else { catalogSection }
                         }
                     }
                 }
@@ -360,12 +362,21 @@ struct McpPane: View {
                 servers = try await client.get("/api/workspaces/\(workspaceId)/mcp-servers")
                 adoptable = []
             }
-            catalog = (try? await client.get("/api/mcp-catalog")) ?? []
             loaded = true
             error = ""
         } catch {
             self.error = error.localizedDescription
         }
+        await loadCatalog()
+    }
+
+    /// Suggestions beside the list: a later failure leaves them as they are, without a word.
+    private func loadCatalog() async {
+        catalogLoad.begin()
+        do {
+            catalog = try await client.get("/api/mcp-catalog")
+            catalogLoad.read()
+        } catch { catalogLoad.failed(error) }
     }
 
     private func toggleServer(_ server: McpServer) async {

@@ -722,13 +722,12 @@ struct ChatsSidebar: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
-                .accessibilityIdentifier("sidebar-error")
             }
 
             if model.loading && model.chats.isEmpty {
                 CbLoading(label: L("Loading chats…"))
                 Spacer()
-            } else if chats.isEmpty && folders.isEmpty {
+            } else if chats.isEmpty && folders.isEmpty && model.error.isEmpty {
                 EmptyPaneState(
                     title: searching ? L("Nothing found") : L("No chats yet"),
                     systemImage: "bubble.left.and.bubble.right"

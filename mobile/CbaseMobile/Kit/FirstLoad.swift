@@ -41,7 +41,7 @@ struct CbUnread: View {
             CbLoading(compact: true)
         } else {
             VStack(spacing: 8) {
-                InlineError(message: reason)
+                InlineError(message: L("Could not be loaded: {error}", ["error": reason]))
                     .accessibilityIdentifier("unread-reason")
                 PillButton(title: L("Try again"), systemImage: "arrow.clockwise") { Task { await again() } }
                     .accessibilityIdentifier("unread-again")

@@ -833,8 +833,9 @@ private struct AppsPageContent: View {
     /// The key figures as a half sentence under the title (instead of the four tiles).
     private var metrics: String {
         let groups = model.groups
-        var parts = [groups.count == 1 ? L("1 project") : L("{n} projects", ["n": groups.count])]
+        var parts: [String] = []
         if model.projects != nil {
+            parts.append(groups.count == 1 ? L("1 project") : L("{n} projects", ["n": groups.count]))
             let stacks = groups.flatMap(\.stacks)
             let running = stacks.filter { $0.status.tone == .ok }.count
             parts.append(running == 1 ? L("1 stack running") : L("{n} stacks running", ["n": running]))

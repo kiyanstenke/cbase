@@ -48,6 +48,7 @@ struct OuterLoopEditor: View {
     @State private var abortingTurn = false
     @State private var providers: [Provider] = []
     @State private var activeProvider = ""
+    @State private var providersLoad = FirstLoad()
     @State private var busy = false
     @State private var error = ""
     /// The saved agent has been copied into the fields (once per sheet).
@@ -271,6 +272,7 @@ struct OuterLoopEditor: View {
 
     private var modelSection: some View {
         Section {
+            if let reason = providersLoad.unread { CbUnread(reason: reason) { await loadProviders() } }
             Picker(L("Providers"), selection: $provider) {
                 Text(L("No provider — does not run")).tag("")
                 ForEach(availableProviders) { p in Text(p.connected ? p.label : "\(p.label) (\(L("signed out")))").tag(p.id) }
@@ -431,10 +433,17 @@ struct OuterLoopEditor: View {
             if let agent { takeOver(agent) }
             takenOver = true
         }
-        let r: ProvidersResponse? = try? await client.get("/api/providers", timeout: 20)
-        providers = r?.providers ?? []
-        activeProvider = r?.active ?? ""
+        await loadProviders()
         loaded = true
+    }
+
+    private func loadProviders() async {
+        providersLoad.begin()
+        do {
+            let r: ProvidersResponse = try await client.get("/api/providers", timeout: 20)
+            (providers, activeProvider) = (r.providers, r.active)
+            providersLoad.read()
+        } catch { providersLoad.failed(error) }
     }
 
     /// The tool list in CATALOG order (the server computes the set the same way; a click order would cost the prompt cache),

@@ -8,11 +8,14 @@ final class UnreadListsUITests: CbaseUITestBase {
     }
     private func fails(_ server: String, _ paths: String...) { for path in paths { answer(server, path, ["error": "The server is starting"], status: 503) } }
 
-    /// The reason instead of `empty`, then the answer `json` after "Try again".
+    /// The reason instead of the sentence `empty`, then the answer `json` after "Try again".
     private func check(_ app: XCUIApplication, _ server: String, path: String, json: Any, empty: String, _ name: String,
                        file: StaticString = #filePath, line: UInt = #line) {
-        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'unread-reason' AND label CONTAINS 'The server is starting'")).firstMatch
-        let sentence = app.staticTexts[empty].firstMatch
+        check(app, server, path: path, json: json, then: app.staticTexts[empty].firstMatch, name, file: file, line: line)
+    }
+    private func check(_ app: XCUIApplication, _ server: String, path: String, json: Any, then sentence: XCUIElement, _ name: String,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'unread-reason' AND label CONTAINS 'Could not be loaded: The server is starting'")).firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 12), "Nothing says why the list is missing", file: file, line: line)
         XCTAssertFalse(sentence.exists, "The unread list is called empty", file: file, line: line)
         attach(app, "Unread: \(name)")
@@ -70,6 +73,71 @@ final class UnreadListsUITests: CbaseUITestBase {
         XCTAssertTrue(waitUntil(timeout: 10) { row.label.contains("The server is starting") }, "The row says \"Loading…\" for ever: \(row.label)")
         row.tap()
         check(app, server, path: path, json: ["accounts": [Any]()], empty: "No GitLab account connected yet.", "GitLab accounts")
+    }
+
+    /// The suggestions below the MCP servers: without them there was no sign that any exist.
+    func testCatalogOfMcpServers() throws {
+        let server = try requireFixture(), path = "/api/mcp-catalog"
+        let app = launchApp(server: server, preparation: { self.fails(server, path) })
+        normalizeToChatsOverview(app)
+        openCategory(app, "mcp")
+        check(app, server, path: path, json: [["key": "files", "label": "Files", "description": "Reads files.", "command": "npx"]],
+              then: app.buttons["mcp-catalog-files"], "MCP catalog")
+    }
+
+    /// "0 projects" is a statement, too.
+    func testProjectsAndStacks() throws {
+        let server = try requireFixture(), path = "/api/projects"
+        let app = launchApp(server: server, preparation: { self.fails(server, path); self.answer(server, "/api/project-services", [Any]()) })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        selectLocation(app, "apps")
+        XCTAssertTrue(app.buttons["unread-again"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["0 projects"].exists, "Projects nobody read are counted")
+        check(app, server, path: path, json: [Any](), empty: "No projects yet.", "projects")
+    }
+
+    /// The models a workflow can run with, and the global values behind "Default".
+    func testModelsAndCompactionOfAWorkflow() throws {
+        let server = try requireFixture()
+        XCTAssertNotNil(fixturePost(server + "/fixture/workflows", body: [:]))
+        let app = launchApp(server: server)
+        normalizeToChatsOverview(app)
+        openCategory(app, "workflows")
+        let row = app.buttons["workflow-50000000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(waitUntilHittable(row, timeout: 12))
+        row.tap()
+        XCTAssertTrue(app.buttons["workflow-meta"].waitForExistence(timeout: 12))
+        fails(server, "/api/providers", "/api/autocompact")
+        app.buttons["workflow-meta"].tap()
+        let context = app.buttons["workflow-settings-context"]
+        XCTAssertTrue(waitUntilHittable(context, timeout: 8))
+        context.tap()
+        let share = app.descendants(matching: .any).matching(identifier: "workflow-autocompact-share").firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 8))
+        XCTAssertFalse("\(share.label) \(share.value ?? "")".contains("off"), "Values nobody read are called off")
+        let known = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '70 %' OR value CONTAINS '70 %'")).firstMatch
+        check(app, server, path: "/api/autocompact", json: ["percent": 70, "maxTokens": 0], then: known, "compaction")
+        app.navigationBars.buttons["Workflow"].firstMatch.tap()
+        let execution = app.buttons["workflow-settings-execution"]
+        XCTAssertTrue(waitUntilHittable(execution, timeout: 8))
+        execution.tap()
+        XCTAssertTrue(app.buttons["unread-again"].waitForExistence(timeout: 8), "Nothing says that the models are missing")
+    }
+
+    /// The chat list in the drawer beside an open chat.
+    func testChatsInTheDrawer() throws {
+        let server = try requireFixture(), path = "/api/chats"
+        let push = #"{"workspaceId":"\#(Self.fixtureWorkspaceId)","projectId":"","chatId":"\#(Self.fixtureChatId)"}"#
+        let app = launchApp(server: server, environment: ["CBASE_OPENED_PUSH": push], preparation: { self.fails(server, path) })
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        swipeRightAcrossScreen(app)
+        let again = app.buttons["sidebar-retry"]
+        XCTAssertTrue(waitUntilHittable(again, timeout: 25), "Nothing says that the chats are missing")
+        XCTAssertFalse(app.staticTexts["No chats yet"].exists, "The unread list is called empty")
+        attach(app, "Unread: drawer")
+        answer(server, path, [Any]())
+        again.tap()
+        XCTAssertTrue(app.staticTexts["No chats yet"].waitForExistence(timeout: 12))
     }
 
     /// Without the folders the chats stand there loose; that is said, and "Try again" brings the folders.

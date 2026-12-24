@@ -323,22 +323,26 @@ test("(9) counter-tests: each sabotage is caught", () => caught(FIRST, FIRST_EXP
   ["        before = unread\n", ""],
 ]));
 
-// `(try? await client.get(…)) ?? []`: the failure is gone, "none" stands there. Allowed only where nothing is said about an empty list.
+// `(try? await client.get(…)) ?? []`, or `let r = try? await client.get(…)` and then `r?.rows ?? []`: the failure is gone, "none" stands there.
+// Allowed only where nothing is said about an empty list.
+const IN_TWO = /(?<!guard |if )let (\w+)[^=\n]*=\s*try\?\s*await\s+[\w.]*client\??\.get\([^\n]*\n(?:[^\n]*\n){0,4}?[^\n]*\b\1\??\.\w+ \?\? \[\]/g;
 const SWALLOWED = /\(\s*try\?\s*await\s+[\w.]*client\??\.get\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\)\s*\?\?\s*\[\]/g;
+const count = (text) => [...text.matchAll(SWALLOWED), ...text.matchAll(IN_TWO)].length;
 const MAY = {
-  "Code/McpPane.swift": 1, // the catalog of suggestions: without it the section is missing
+  "Code/AgentsSkillsPanes.swift": 1, // names in the short lines and a button to choose from: without them the model is typed
   "Shell/AppsPage.swift": 1, // the drawer's list falls back to the projects with services; the page beside it says why
 };
 const swallowed = (files) => Object.entries(files).flatMap(([file, text]) => {
-  const n = [...text.matchAll(SWALLOWED)].length;
+  const n = count(text);
   return n > (MAY[file] ?? 0) ? [`${file}: ${n}`] : [];
 });
 test("(9) no load of the app turns a failure into an empty list", () => {
   const files = swiftSources(path.resolve(web, "..", "mobile", "CbaseMobile"));
   assert.deepEqual(swallowed(files), []);
-  assert.deepEqual(Object.keys(MAY).filter((f) => ![...files[f].matchAll(SWALLOWED)].length), [], "an exception nobody needs");
+  assert.deepEqual(Object.keys(MAY).filter((f) => !count(files[f])), [], "an exception nobody needs");
   const file = "Chat/ChatViewModel+Workflows.swift";
-  for (const bug of ["        rows = (try? await client.get(\"/api/chats/\\(chat.id)/skills\")) ?? []\n",
+  for (const bug of ["        let r: ProvidersResponse? = try? await client.get(\"/api/providers\", timeout: 20)\n        providers = r?.providers ?? []\n",
+    "        rows = (try? await client.get(\"/api/chats/\\(chat.id)/skills\")) ?? []\n",
     "        rows = (try? await self.client.get(\n            \"/api/x\",\n            query: [URLQueryItem(name: \"p\", value: chat.projectId ?? \"\")]\n        )) ?? []\n"])
     assert.deepEqual(swallowed({ ...files, [file]: files[file] + bug }), [`${file}: 1`], bug);
 });

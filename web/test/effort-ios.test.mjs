@@ -458,8 +458,8 @@ test("the LEVELS come from the unfiltered provider list, the MODELS from the con
   const editor = readIos(SOURCE_WORKFLOW_EDITOR);
 
   // 1. No cut at the LOADING path any more — there it hits both questions at once.
-  assert.ok(!/providers = r\?\.providers\.filter\(\\\.connected\)/.test(editor), "WorkflowSettings no longer filters on load");
-  assert.match(editor, /providers = r\?\.providers \?\? \[\]/, "… but keeps all");
+  assert.ok(!/r\??\.providers\.filter\(/.test(editor), "WorkflowSettings no longer filters on load");
+  assert.match(editor, /\(providers, activeProvider\) = \(r\.providers, r\.active\)/, "… but keeps all");
 
   // 2. The cut sits at the CHOICE.
   assert.match(editor, /private var connected: \[Provider\] \{ providers\.filter\(\\\.connected\) \}/, "the editor keeps both lists");

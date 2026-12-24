@@ -373,8 +373,9 @@ final class ProjectRetroactive: ObservableObject {
         questions.append(f)
         Task { [weak self] in
             struct Response: Decodable { struct S: Decodable { struct St: Decodable { let running: Bool? }; let name: String; let status: St? }; let services: [S]? }
-            let d: Response? = try? await client.get("/api/projects/\(pid)/services")
-            let names = (d?.services ?? []).filter { $0.status?.running == true }.map(\.name)
+            // Without an answer `services` stays nil: not known, not "none".
+            guard let d: Response = try? await client.get("/api/projects/\(pid)/services") else { return }
+            let names = (d.services ?? []).filter { $0.status?.running == true }.map(\.name)
             if let self, let i = self.questions.firstIndex(where: { $0.id == f.id }) { self.questions[i].services = names }
         }
         return await withCheckedContinuation { c in responses[f.id] = c }
