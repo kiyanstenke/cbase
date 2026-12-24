@@ -109,6 +109,8 @@ const oneList = run(async (_s, b) => {
   assert.deepEqual(Object.keys(leaf.normGitOperation(rebase())).sort(), [...OPERATION_FIELDS].sort(), "the web reads exactly what is sent");
   assert.deepEqual(leaf.normGitOperation(rebase()), rebase(), "and changes nothing about it");
   const swift = read("mobile/CbaseMobile/Models/GitOperation.swift");
+  const pane = read("mobile/CbaseMobile/Code/GitPane.swift");
+  assert.match(pane, /amend: kind == \.amend, confirm: confirm\), report: false\) \{ loss in\s*self\.operationQuestion = OperationQuestion\(repo: r, action: "commit", loss: loss, again: again\)/, "the app asks at \"Commit\" too, and sends the yes");
   assert.deepEqual([...new Set([...swift.matchAll(/raw\?\["(\w+)"\]/g)].map((m) => m[1]))].sort(), [...OPERATION_FIELDS].sort(), "the app too");
   const server = read("server/backend/electron/server/git-operation.js");
   assert.ok(server.includes('"OPERATION_LOSES"') && swift.includes('"OPERATION_LOSES"') && read("web/src/lib/git-operation.ts").includes('"OPERATION_LOSES"'), "the code of the question");

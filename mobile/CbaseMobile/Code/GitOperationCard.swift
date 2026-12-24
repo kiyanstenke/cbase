@@ -76,7 +76,9 @@ struct GitOperationQuestion: ViewModifier {
             presenting: model.operationQuestion
         ) { q in
             Button(L("Cancel"), role: .cancel) {}
-            Button(L(q.loss.yes(q.action)), role: .destructive) { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
+            Button(L(q.loss.yes(q.action)), role: .destructive) {
+                if let again = q.again { again(q.loss.confirm) } else { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
+            }
         } message: { q in
             Text(q.loss.text)
         }

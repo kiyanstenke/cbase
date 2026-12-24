@@ -76,7 +76,13 @@ final class GitModel: ObservableObject {
     @Published private(set) var operationErrors: [String: String] = [:]
     /// Work would be lost: the server's question, waiting for the answer (Code/GitOperationCard.swift).
     @Published var operationQuestion: OperationQuestion?
-    struct OperationQuestion { let repo: GitRepo; let action: String; let loss: GitOperation.Loss }
+    struct OperationQuestion {
+        let repo: GitRepo
+        let action: String
+        let loss: GitOperation.Loss
+        /// Who asked, if it was not the card: gets the yes to exactly this question (the commit field shows its own error).
+        var again: ((String) -> Void)? = nil
+    }
 
     enum CommitKind { case commit, push, all, amend }
 
@@ -263,7 +269,7 @@ final class GitModel: ObservableObject {
     /// An action: the server answers with the fresh tree. Returns the error (nil = succeeded); `report` additionally puts it
     /// at the top of the sheet (the commit field shows its own below itself).
     @discardableResult
-    private func run<Body: Encodable>(_ path: String, body: Body, report: Bool = true) async -> String? {
+    private func run<Body: Encodable>(_ path: String, body: Body, report: Bool = true, asked: ((GitOperation.Loss) -> Void)? = nil) async -> String? {
         busy = true
         defer { busy = false }
         do {
@@ -274,6 +280,7 @@ final class GitModel: ObservableObject {
             // Cancelled (the sheet closed), not failed — as in `load()`; the next fetch shows what the server did.
             return nil
         } catch {
+            if let asked, let loss = GitOperation.loss((error as? APIError)?.body.map(JSONValue.object)) { asked(loss); return "" }
             if report { self.error = error.localizedDescription }
             onError?(error)
             return error.localizedDescription
@@ -312,14 +319,17 @@ final class GitModel: ObservableObject {
     }
 
     /// Commit like the desktop's commit field (GitSidebar.tsx CommitArea): Commit = the staged ones, without staged all (smart commit);
-    /// Amend takes ONLY staged ones, without a message the last commit keeps its own. Returns the error.
-    func commit(_ r: GitRepo, kind: CommitKind) async -> String? {
-        struct Body: Encodable { let repo: String; let message: String; let push: Bool; let all: Bool; let amend: Bool }
+    /// Amend takes ONLY staged ones, without a message the last commit keeps its own. Returns the error. Conflict markers in the files: the
+    /// server's question stands in `operationQuestion`, its yes goes to `again`, and nothing is an error ("").
+    func commit(_ r: GitRepo, kind: CommitKind, confirm: String? = nil, again: @escaping (String) -> Void) async -> String? {
+        struct Body: Encodable { let repo: String; let message: String; let push: Bool; let all: Bool; let amend: Bool; let confirm: String? }
         let text = (messages[r.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if kind != .amend && text.isEmpty { return L("Please enter a commit message.") }
         let smartAll = r.staged.isEmpty
         let all = kind == .all || (kind != .amend && smartAll)
-        let error = await run("commit", body: Body(repo: r.relPath, message: text, push: kind == .push, all: all, amend: kind == .amend), report: false)
+        let error = await run("commit", body: Body(repo: r.relPath, message: text, push: kind == .push, all: all, amend: kind == .amend, confirm: confirm), report: false) { loss in
+            self.operationQuestion = OperationQuestion(repo: r, action: "commit", loss: loss, again: again)
+        }
         if error == nil { messages[r.id] = nil }
         return error
     }
@@ -1338,12 +1348,12 @@ struct GitCommitField: View {
         }
     }
 
-    private func commit(_ kind: GitModel.CommitKind) {
+    private func commit(_ kind: GitModel.CommitKind, confirm: String? = nil) {
         guard !running else { return }
         running = true
         error = ""
         Task {
-            let f = await model.commit(repo, kind: kind)
+            let f = await model.commit(repo, kind: kind, confirm: confirm) { commit(kind, confirm: $0) }
             error = f ?? ""
             running = false
         }
