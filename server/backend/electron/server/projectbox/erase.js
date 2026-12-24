@@ -104,6 +104,7 @@ import { locationFor, relocationHint } from "../runs/runtime-location.js";
 import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
 import { keepChatFiles } from "../runs/keep-chat-files.js";
 import { closeRuntimeFolder } from "../runs/runtime-write.js";
+import { closeCoresOfTheProject } from "../runs/agents.js";
 import { depositHint } from "../runs/hints.js";
 import { purgeProjectDir } from "../workspaces/git-auth.js";
 import { LABEL_PROJECT, STOP_DEADLINE_S, copyInstance, volumeName } from "./creation.js";
@@ -529,15 +530,16 @@ function rowsToError(plans, e) {
 }
 
 // From the first stop to the end nobody writes into the runtime folders any more (runs/runtime-write.js closeRuntimeFolder: 409) — a file
-// answered with success is one that is kept. After a deletion that took the folders along they stay closed.
+// answered with success is one that is kept. After a deletion that took the folders along they stay closed, with "gone" as the reason.
 async function removeAll(pids, o) {
-  const open = pids.map((pid) => closeRuntimeFolder(pid));
+  const ends = pids.map((pid) => closeRuntimeFolder(pid));
   let gone = false;
   try {
     const reports = await removeEach(pids, o);
     gone = o.purge;
+    if (gone) pids.forEach(closeCoresOfTheProject);
     return reports;
-  } finally { if (!gone) for (const f of open) f(); }
+  } finally { for (const end of ends) end(gone); }
 }
 
 async function removeEach(pids, { purge, sessionsToB }) {

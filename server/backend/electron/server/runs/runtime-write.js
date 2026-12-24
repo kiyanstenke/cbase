@@ -32,8 +32,9 @@
 //   createFolderInRuntimeFolder(folder)  mkdir -p in the area → true; false outside.
 //   closeRuntimeFolder(projectId)      while the project is being deleted: every function below that would create or change
 //                                        something in its folder throws `ERASING` (`status` 409) — what is answered with success has
-//                                        to be kept, and the folder goes. Returns the opener; after a deletion that took the folder
-//                                        along nobody calls it (a late writer must not create the folder again). Removing works.
+//                                        to be kept, and the folder goes. Returns `end(gone)`: open again, or — after a deletion that
+//                                        took the folder along — closed for good with `PROJECT_GONE` (410), as a late writer must not
+//                                        create the folder again. Removing works.
 //   copyInRuntimeFolder(from, to, { onlyIfMissing, times, link })   → "copied" | "present" (already there) | false (no side in
 //                                        a runtime folder). If the TARGET lies in one, the above applies; if only the
 //                                        SOURCE lies in one (back into the flat store, browser-profiles.js
@@ -127,17 +128,21 @@ function areaOf(filePath) {
   return anchor ? realRoots([anchor], [anchor]) : null;
 }
 
-const closed = new Set(); // project ids, see header closeRuntimeFolder
-/** Close the runtime folder of a project for the writers below (see header) → the opener. */
+const closed = new Map(); // project id → whether it is gone, see header closeRuntimeFolder
+/** Close the runtime folder of a project for the writers below (see header) → `end(gone)`. */
 export function closeRuntimeFolder(projectId) {
   const id = String(projectId);
-  closed.add(id);
-  return () => closed.delete(id);
+  closed.set(id, false);
+  return (gone) => { if (gone) closed.set(id, true); else closed.delete(id); };
 }
+const refusal = (gone) => (gone
+  ? Object.assign(new Error(T("The project this file belonged to has been deleted — nothing was saved.")), { code: "PROJECT_GONE", status: 410 })
+  : Object.assign(new Error(T("The project of this chat is being deleted — nothing was saved. Try again afterwards.")), { code: "ERASING", status: 409 }));
 /** `areaOf` for a writer. */
 function areaToWrite(filePath) {
   const anchor = runtimeFolderOf(filePath);
-  if (anchor && closed.has(path.basename(anchor))) throw Object.assign(new Error(T("The project of this chat is being deleted — nothing was saved. Try again afterwards.")), { code: "ERASING", status: 409 });
+  const gone = anchor ? closed.get(path.basename(anchor)) : undefined;
+  if (gone !== undefined) throw refusal(gone);
   return areaOf(filePath);
 }
 

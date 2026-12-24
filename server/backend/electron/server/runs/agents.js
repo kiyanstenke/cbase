@@ -29,7 +29,7 @@ import { codexIntersectionOfTheBuiltins } from "../providers/codex-builtins.js";
 import { agentToolset, codingSet, engineAllowlist, externAllowed, workflowAgentSet } from "./agent-set.js";
 import { AGENT_DEPTH_MAX, OUTER_LOOP_REJECTION, VIEW_BY_DEPTH, WORKFLOW_AGENT_REJECTION } from "../../mcp/visibility.js";
 import * as store from "../store.js";
-import { agentMcpFileIn, allLocations, removeTrace, createLocation, locationFor, locationForChat, locationForProject, playwrightProfileRoot, worktreeRoot } from "./runtime-location.js";
+import { afterRelocation, agentMcpFileIn, allLocations, removeTrace, createLocation, locationFor, locationForChat, locationForProject, playwrightProfileRoot, worktreeRoot } from "./runtime-location.js";
 import { instanceFromIdentifier, instanceForProject, instanceIdentifierOf, instanceOfChat, projectFromIdentifier, switchAfterTurn } from "./instance.js";
 import { gitInProject, withOpen, worktreeTeardown } from "./git-post-work.js";
 import { backendAccessFor } from "./backend-access.js";
@@ -906,6 +906,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     },
   });
 
+  // Its output file where the chat's files lie now: they moved if the chat switched projects or its project was deleted.
+  const pickUp = (image) => runtime.pickUp({ ...image, outputFile: afterRelocation(store.getChat(chatId) || chat, image.outputFile || "") });
   // Pick up an agent this core does not know from the records. Nothing stored ⇒ nothing picked up (the core answers
   // "unknown"). Without a stored session it cannot be continued — the call says so honestly instead of starting an
   // agent without memory with the message alone.
@@ -917,7 +919,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       throw new Error(`Subagent "${image.agentId}" can no longer be continued: no session of it is stored (it ended`
         + " before its provider reported one). Start it anew with cbase_agent if the subtask is still needed.");
     }
-    runtime.pickUp(image);
+    pickUp(image);
   }
 
   // cbase_agent calls in the subagents' streams: open at the tool_use, close at the result.
@@ -1111,7 +1113,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // afterwards it stands parked and live in the core, with its wakeup — as before the restart. Returns the public
     // record; if it is NOT parked afterwards (no continuation time), it only stays known.
     pickUpParked: (image) => {
-      const a = runtime.pickUp(image);
+      const a = pickUp(image);
       // The continuation of a picked-up agent is work from back then (see `coreSince` above).
       const began = Number(image?.startedAt);
       if (Number.isFinite(began) && began > 0) coreSince = Math.min(coreSince, began);
@@ -1872,6 +1874,11 @@ function coreClose(k) {
 
 /** How many idle deadlines are running right now — for guards. */
 export const idleCount = () => idleClocks.size;
+/** The runtime folder of project `projectId` is gone: close the inactive cores that were opened there. They remember it for their whole
+ *  life, and an agent continued in one could not start any more — picked up from the records it starts where its chat is now. */
+export function closeCoresOfTheProject(projectId) {
+  for (const k of [...open]) if (k.location?.projectId === String(projectId) && inactive(k)) coreClose(k);
+}
 /** Close every inactive core NOW — the test seam. Returns the number. */
 export function idleNow() {
   let n = 0;

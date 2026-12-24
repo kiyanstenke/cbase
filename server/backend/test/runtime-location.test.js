@@ -27,8 +27,10 @@
 //        new path. The agent cleans up at ITS place — checked at NO place instead of only at the old path.
 //   (4b) after a project switch (without a turn, and while the move is deferred) attachment GET and `/message` find the files at
 //        the old place.
-//   (4c) an old core that knows a finished agent defers the move; an agent continued from the inventory writes to its old path, and
-//        when merging the younger version wins.
+//   (4c) an old core that knows a finished agent defers the move; an agent continued from the inventory writes where the files of the
+//        chat lie now.
+//   (4e) the project is deleted with its folder: a finished agent can be continued, also if its core was still open, and writes its
+//        output file at the flat place and names it there. A late writer into the deleted folder is told that the project is gone.
 //   (4d) the job of an open approval card moves along; a decision before the move finds it at the old place.
 //   (5)  EACCES fallback: a root-owned remainder in the runtime folder goes to `docker exec -u root cbase-p-<id> rm -rf <path>` (the
 //        fake docker logs it, the remainder is gone); without an operation marker no docker call, the remainder stays. The remainder is
@@ -69,7 +71,10 @@
 //   chats/routes.js                                                                           => (4b) red
 //   runs/do-run.js without `coresElsewhereWithAgents`                                         => (4) and (4c) red: the move ran despite
 //                                                                                                 the old core
-//   runs/runtime-location.js move without the mtime rule                                      => (4c) and (6b) red: the older version won
+//   runs/runtime-location.js move without the mtime rule                                      => (6b) red: the older version won
+//   runs/agents.js pickUp without `afterRelocation`                                           => (4e) red
+//   projectbox/erase.js without closeCoresOfTheProject                                        => (4e) red: the agent does not start
+//   projectbox/erase.js `end(gone)` as `end(false)`                                          => (4e) red: the late writer gets through
 //   runs/runtime-location.js isConverted swallows every error                                 => (1c) red: no throw
 //   dynworkflows/approval.js without the old place                                            => (4d) red: 410 "job"
 //   runs/runtime-location.js chatTraces without the output place                              => (4d) red: "moved along"
@@ -101,6 +106,7 @@ import {
   isArchiveId, mcpFile, afterRelocation, locationFor, locationForProject, playwrightConfigFile, setRmSeam, relocationHint, worktreeRoot,
   bringAlongChat,
 } from "../electron/server/runs/runtime-location.js";
+import { writeInRuntimeFolder } from "../electron/server/runs/runtime-write.js";
 import { cleanUpOpenRoot } from "../electron/server/projectbox/cleanUp.js";
 import { docker } from "../electron/server/projectbox/docker.js";
 import { copyInstance } from "../electron/server/projectbox/creation.js";
@@ -689,18 +695,45 @@ test("(4c) an old core that knows a finished agent defers the move — and a con
     assert.match(fs.readFileSync(output(wb), "utf8"), /Finding two/, "the continued version has moved");
     assert.deepEqual(chatTraces(locationFor({ projectId: a.id, converted: true }), chat.id), []);
 
-    // The rest: X continued from the INVENTORY (its core is gone) writes to its stored, old path in A — the next move finds the younger
-    // version there and the older one in B. The younger wins (move, mtime).
+    // The rest: X continued from the INVENTORY (its core is gone) — its stored path in A has moved to B, and there it writes.
     const n = turns(root).length;
     fs.rmSync(path.join(root, "send-1"));
     await send(ctx, `SEND:${JSON.stringify({ agentId: x, message: "Once more {TAG:three}" })}`);
     assert.match(fs.readFileSync(path.join(root, "send-1"), "utf8"), /^(?!ERROR)/, "the continuation from the inventory was accepted");
     await waitForTruthy(() => turns(root).some((t, i) => i > n && t.text.includes("<task-notification>")), "turn of the second completion notice");
     await ctx.waitForQuiet();
-    await send(ctx, "last");
-    await ctx.waitForQuiet();
-    assert.match(fs.readFileSync(output(wb), "utf8"), /Finding three/, "the younger version wins when merging");
+    assert.match(fs.readFileSync(output(wb), "utf8"), /Finding three/, "the continued version lies where the files of the chat are");
     assert.deepEqual(chatTraces(locationFor({ projectId: a.id, converted: true }), chat.id), []);
+  }, { claude: CLAUDE });
+});
+
+test("(4e) the project is deleted: a continued agent writes its output where the files of the chat lie now", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { chat, dataRoot, root } = ctx;
+    const a = await project(ctx, "Goes");
+    const wa = path.join(dataRoot, "data", "projects", a.id);
+    await inChat(ctx, a.id);
+    await send(ctx, `AG:${JSON.stringify({ description: "Check", prompt: "Read {TAG:one}", run_in_background: false })}`);
+    const x = agentIdFrom(root, 1);
+    await ctx.waitForQuiet();
+    const old = path.join(wa, "outputs", chat.id, "agents", `${x}.output`);
+    assert.match(fs.readFileSync(old, "utf8"), /Finding one/);
+    const deleted = await fetch(`${ctx.base}/api/projects/${a.id}?purge=1`, { method: "DELETE", headers: { Connection: "close" } });
+    assert.equal(deleted.status, 200, await deleted.text());
+    assert.equal(fs.existsSync(wa), false);
+
+    const fresh = path.join(locationFor({}).outputs, chat.id, "agents", `${x}.output`);
+    const prior = turns(root).length;
+    await send(ctx, `SEND:${JSON.stringify({ agentId: x, message: "Continue {TAG:two}" })}`);
+    assert.match(fs.readFileSync(path.join(root, "send-1"), "utf8"), /^(?!ERROR)/, "the continuation was accepted");
+    await waitForTruthy(() => turns(root).some((t, i) => i > prior && t.text.includes("<task-notification>")), "turn of the completion notice");
+    await ctx.waitForQuiet();
+    const notice = turns(root).findLast((t) => t.text.includes("<task-notification>")).text;
+    assert.ok(notice.includes(fresh) && !notice.includes("not written"), notice);
+    assert.match(fs.readFileSync(fresh, "utf8"), /Finding two/);
+
+    assert.throws(() => writeInRuntimeFolder(old, "late"), { code: "PROJECT_GONE", status: 410 });
+    assert.equal(fs.existsSync(wa), false, "a late writer created the folder of the deleted project again");
   }, { claude: CLAUDE });
 });
 
