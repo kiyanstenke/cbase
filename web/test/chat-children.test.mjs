@@ -5,7 +5,8 @@
 //
 // Counter-tests: every case runs once more with the sabotage that stands beside it (in memory) and has to fail at a check:
 //   the row   a state without a sign gets one · the sign stays while the chat works · the tooltip without the report
-//   the bar   a button for one chat · an older server read as a failure · a failure without a button · "not read" shown as "none" ·
+//   the bar   a button for one chat · a chat without a family asked for · its first child overlooked · no family shown as "Loading" ·
+//             a child overlooked that the list does not carry · an older server read as a failure · a failure without a button · "not read" shown as "none" ·
 //             the level lost · every chat marked as the open one · the rows gone while the same tree is read · the click opens nothing ·
 //             "Show more" opens the chat · no reading after the list, after a run, after a gap · a foreign run read as well
 //   the role  a refusal closes the field · an archived chat offers it · the change not sent
@@ -38,9 +39,18 @@ const button = (b) => b.doc.querySelector('[data-bar-section="children"]');
 const rows = (b) => [...b.doc.querySelectorAll("[data-tree-member]")];
 const reads = (b) => b.calls.filter((c) => c.method === "GET" && TREE_OF.test(c.path)).length;
 const global = (b, evt) => b.stream("/api/events").emit(evt);
+/** The chat list as the server has it from now on; back when the last of the rows is nested or listed as told. */
+const family = async (b, ...chats) => {
+  b.on("GET", /^\/api\/chats\?/, () => chats);
+  await b.until(() => b.stream("/api/events"), "the event stream");
+  global(b, { type: "chat_meta", chatId: chats[0].id });
+  const last = chats.at(-1);
+  await b.until(() => b.doc.querySelector(`[data-tooltip-row="${last.id}"][data-tree-depth="${last.parentChatId ? 1 : 0}"]`), "the new list");
+};
 /** Chat A open, its tree answered by `answer(id)`, the section open. */
 const inBar = (answer, check) => run(async (s, b) => {
   b.on("GET", TREE_OF, (m) => answer(m[1]));
+  await family(b, chat("A"), chat("B", { parentChatId: "A" }));
   await s.go("B");
   await s.go("A");
   await b.until(() => button(b), "the button of the section");
@@ -50,6 +60,7 @@ const inBar = (answer, check) => run(async (s, b) => {
 
 const alone = run(async (s, b) => {
   b.on("GET", TREE_OF, (m) => tree(member(m[1])));
+  await family(b, chat("A"), chat("B", { parentChatId: "A" })); // the child chat of a graph workflow: a parent, no tree
   await s.go("B");
   await b.until(() => reads(b) > 0, "the tree asked for");
   await b.settle();
@@ -57,10 +68,37 @@ const alone = run(async (s, b) => {
 });
 const older = run(async (s, b) => {
   b.on("GET", TREE_OF, () => ({ status: 404, json: { error: "not found" } }));
+  await family(b, chat("A"), chat("B", { parentChatId: "A" }));
   await s.go("B");
   await b.until(() => reads(b) > 0, "the tree asked for");
   await b.settle();
   none(button(b), "an older server has no tree, and that is no failure");
+});
+const childless = run(async (s, b) => {
+  b.on("GET", TREE_OF, () => down);
+  await s.go("B");
+  await s.go("A");
+  await b.settle();
+  assert.equal(reads(b), 0, "no request for a chat without a family");
+  none(button(b), "also when a request would fail");
+});
+const first = inBar((id) => (id === "Z" ? tree(member("Z"), member("Y", "Z")) : TREE()), async (s, b) => {
+  await b.until(() => rows(b).length === 8, "the rows of A");
+  const others = [chat("A"), chat("B", { parentChatId: "A" })];
+  await family(b, ...others, chat("Z"));
+  b.click(b.doc.querySelector('[data-tooltip-row="Z"]'));
+  await b.until(() => s.stream("Z"), "the stream of Z");
+  await b.until(() => /has no child chats/.test(b.doc.body.textContent), "the sentence, without asking");
+  none(button(b), "no button without a family");
+  assert.ok(!b.calls.some((c) => c.path === "/api/chats/Z/tree"), "nothing asked");
+  await family(b, ...others, chat("Z"), chat("Y", { parentChatId: "Z" }));
+  await b.until(() => rows(b).length === 2 && button(b), "the section with the first child, the chat still open");
+});
+const archivedChild = run(async (_s, b) => {
+  b.on("GET", TREE_OF, () => tree(member("A"), member("X", "A", { archived: true })));
+  b.on("GET", /^\/api\/chats\/X$/, () => chat("X", { parentChatId: "A", archivedAt: 5, kind: "normal" }));
+  b.w.dispatchEvent(new b.w.CustomEvent("cbase-open-chat", { detail: "X" }));
+  await b.until(() => button(b), "the section of a chat the list does not carry");
 });
 let broken = true;
 const failure = async (replace) => {
@@ -80,7 +118,7 @@ const loading = async (replace) => {
   await inBar((id) => (id === "A" ? TREE() : late.promise), async (s, b) => {
     await b.until(() => rows(b).length === 8, "the rows of A");
     b.on("GET", TREE_OF, () => late.promise);
-    b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B"), chat("Z")]);
+    b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B", { parentChatId: "A" }), chat("Z"), chat("Y", { parentChatId: "Z" })]);
     global(b, { type: "chat_created", chatId: "Z" });
     await b.until(() => b.doc.querySelector('[data-tooltip-row="Z"]'), "a chat outside the tree");
     b.click(b.doc.querySelector('[data-tooltip-row="Z"]'));
@@ -158,7 +196,7 @@ const again = (happens, more = true) => async (replace) => {
     })(replace);
   } finally { globalThis.setTimeout = real; }
 };
-const list = again((b) => { b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B")]); global(b, { type: "chat_meta", chatId: "B" }); });
+const list = again((b) => { b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B", { parentChatId: "A" })]); global(b, { type: "chat_meta", chatId: "B" }); });
 const runs = again((b) => global(b, { type: "run", chatId: "C", running: true }));
 const gap = again((b) => global(b, { type: "init", running: [] }));
 const foreign = again((b) => global(b, { type: "run", chatId: "nobody", running: true }), false);
@@ -309,6 +347,10 @@ cases(test, assert, {
   "a row: running wins": [sign, { [WORDS]: [["if (running || !chat.parentChatId)", "if (!chat.parentChatId)"]] }],
   "a row: the text in its tooltip": [tooltip, { [LIST]: [["report: rowReport(c, chatWorking(id, runningChats, workflowChats)),", ""]] }],
   "the bar: one chat alone has no section": [alone, { [FAMILY]: [["tree.value.length > 1", "tree.value.length > 0"]] }],
+  "the bar: a chat without a family is not asked for": [childless, { [FAMILY]: [["row?.parentChatId || chats.some((c) => c.parentChatId === chatId) ? chatId : null", "chatId"]] }],
+  "the bar: the first child brings the section": [first, { [FAMILY]: [["chats.some((c) => c.parentChatId === chatId)", "false"]] }],
+  "the bar: no family is known without asking": [first, { [FAMILY]: [["(row ? NONE : null)", "null"]] }],
+  "the bar: a child the list does not carry": [archivedChild, { [FAMILY]: [["row?.parentChatId ||", ""]] }],
   "the bar: an older server has no section": [older, { [API]: [["if (missing(e)) return [];", ""]] }],
   "the bar: a failure has its button and its reason": [failure, { [FAMILY]: [['tree.reason !== ""', "false"]] }],
   "the bar: not read is not none (failure)": [failure, { [PANEL]: [["const members = tree.value;", "const members = tree.value ?? [];"]] }],
@@ -318,7 +360,7 @@ cases(test, assert, {
   "the bar: a click opens the chat": [opens, { [PANEL]: [['new CustomEvent("cbase-open-chat", { detail: member.id })', 'new CustomEvent("x")']] }],
   "the bar: the rows stand while the same tree is read": [opens, { [FAMILY]: [["read.value ?? (read.old?.some((m) => m.id === chatId) ? read.old : null)", "read.value"]] }],
   "the bar: a long text whole, without opening the chat": [long, { [PANEL]: [["onClick={(e) => { e.stopPropagation(); setOpen(!open); }}", "onClick={() => setOpen(!open)}"]] }],
-  "the bar: read again with the list": [list, { [FAMILY]: [["    listed.current = chats;\n    reload.nudge();", "    listed.current = chats;"]] }],
+  "the bar: read again with the list": [list, { [FAMILY]: [["before.place === place) reload.nudge();", "before.place === place) void 0;"]] }],
   "the bar: read again when a member runs": [runs, { [FAMILY]: [['evt.type === "run" && members.length > 1', "false"]] }],
   "the bar: read again after a gap": [gap, { [FAMILY]: [["? !replayed :", "? false :"]] }],
   "the bar: a foreign run reads nothing": [foreign, { [FAMILY]: [[" && members.some((m) => m.id === evt.chatId)", ""]] }],

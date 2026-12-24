@@ -1823,6 +1823,7 @@ export function ChatPane({
         t={t}
         activeId={activeId}
         chats={chats}
+        activeChat={activeChat}
         chatInstance={chatInstance}
         wsId={wsId}
         focusProjectId={focusProjectId}

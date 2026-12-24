@@ -112,6 +112,7 @@ export type ChatRightSidebarProps = {
   t: (key: string, params?: Record<string, string | number>) => string;
   activeId: string | null;
   chats: Chat[]; // the workspace's chat list; whenever it changed, the tree of the open chat is read again (chat/chatFamily.ts)
+  activeChat: Chat | null | undefined; // the row of the open chat, also one the list does not carry (archived)
   chatInstance: string | null; // binding of the open chat (`chats.instance`, null = main); the git choice's signature carries it (lib/bar-instance.ts)
   wsId: string; // workspace: terminal and browser without a project
   focusProjectId: string | null; // entered project: git section and own browser; without a chat AND without focus the rail is 0 px wide
@@ -194,7 +195,7 @@ const CARDS_EDGE = 2;
 
 export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const {
-    t, activeId, chats, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
+    t, activeId, chats, activeChat, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
     rightSidebarOpen, rightSidebarTab, setRightSidebarTab, setRightSidebarOpen, openRightSidebar,
     artifacts, artifactsUnread, artifactSelected, selectArtifact, loadArtifacts, addError,
     agents, dynTree, agentSelected, setAgentSelected, workflowChoice, taskSequence, graphRuns, stopGraphStart, respondGraph, waitTasks, waitMonitors, archived,
@@ -224,7 +225,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   });
 
   // The open chat and the chats around it (section "Child chats"); the rail asks it whether there is a button.
-  const family = useChatFamily(activeId, chats);
+  const family = useChatFamily(activeId, chats, activeChat);
 
   // Git scope: the entered project, else the chat's project. ONE poller (lib/git-state.ts) for the icon's badge AND the git
   // panel; two `git status` every six seconds would be double the load.
