@@ -109,10 +109,41 @@ export function resolveRef(file, href) {
 /** Every image path the text refers to: Markdown `![…](x)`/`[…](x)`, reference definitions `[id]: x`, HTML `src=`/`href=`. */
 export function referencedImages(text, file) {
   const refs = new Set();
+// A link target as the page's Markdown reads it (markdown-it in web/src/lib/viewer/markdown.ts): `<…>` with blanks in it, or without
+// blanks and with brackets in pairs; a backslash before punctuation and an entity stand for the character. This file has no packages, so
+// it reads targets itself — web/test/file-kinds.test.mjs draws the same samples with the page's renderer and compares.
+const PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lpar: "(", rpar: ")", lowbar: "_", num: "#", auml: "\u00e4", ouml: "\u00f6", uuml: "\u00fc", Auml: "\u00c4", Ouml: "\u00d6", Uuml: "\u00dc", szlig: "\u00df", eacute: "\u00e9" };
+const entities = (s) => s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]*));/g, (whole, dec, hex, name) => {
+  if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : whole;
+  const code = dec ? Number(dec) : parseInt(hex, 16);
+  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : "\ufffd";
+});
+/** The raw target that starts at `at` in `text` (blanks before it skipped), or "". */
+function targetAt(text, at) {
+  let i = at;
+  while (/[ \t\n]/.test(text[i] ?? "")) i += 1;
+  const from = i;
+  if (text[i] === "<") {
+    for (i += 1; i < text.length && text[i] !== "\n" && text[i] !== "<"; i += 1) {
+      if (text[i] === "\\") i += 1;
+      else if (text[i] === ">") return text.slice(from + 1, i);
+    }
+    return "";
+  }
+  for (let deep = 0; i < text.length && text[i] > " "; i += 1) {
+    if (text[i] === "\\" && text[i + 1] > " ") i += 1;
+    else if (text[i] === "(") deep += 1;
+    else if (text[i] === ")" && deep-- === 0) break;
+  }
+  return text.slice(from, i);
+}
+const target = (raw) => entities(raw.replace(PUNCTUATION, (_, c) => `&#${c.charCodeAt(0)};`)).replace(/%(?![0-9a-fA-F]{2})/g, "%25"); // a lone % is one
+
   const add = (href) => { const p = resolveRef(file, href); if (p && isImagePath(p)) refs.add(p); };
-  for (const m of text.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+["'(][^)]*)?\)/g)) add(m[1]);
-  for (const m of text.matchAll(/^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm)) add(m[1]);
-  for (const m of text.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) add(m[1] ?? m[2]);
+  for (const m of text.matchAll(/\]\(/g)) add(target(targetAt(text, m.index + 2)));
+  for (const m of text.matchAll(/^[\s>]{0,12}\[[^\]\n]+\]:/gm)) add(target(targetAt(text, m.index + m[0].length)));
+  for (const m of text.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)) add(entities(m[1] ?? m[2] ?? m[3]));
   return refs;
 }
 

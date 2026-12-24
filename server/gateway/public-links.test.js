@@ -61,6 +61,15 @@ test("(2) a link reaches the file and the images its text refers to — nothing 
   assert.equal(fileAllowed(s, null, "docs/img/chart.png"), false, "without the text, nothing next to it");
 });
 
+// What the page draws with such names is compared in web/test/file-kinds.test.mjs; here what stays out.
+test("(2b) image names with brackets, blanks, entities and escapes — and still only named images", () => {
+  const doc = '![a](image%20(1).png) ![b](<my image.png> "t") ![c](a\\_b.png) ![d](x&amp;y.png) ![e](100%.png) <img src=bare.png alt=x>\n[r]: <ref (2).png>';
+  assert.deepEqual([...referencedImages(doc, "docs/r.md")].sort(),
+    ["100%.png", "a_b.png", "bare.png", "image (1).png", "my image.png", "ref (2).png", "x&y.png"].map((n) => `docs/${n}`).sort());
+  for (const p of ["docs/image.png", "docs/image (2).png", "docs/image (1", "image (1).png", "docs/y.png"]) assert.equal(fileAllowed({ path: "docs/r.md" }, doc, p), false, p);
+  assert.deepEqual([...referencedImages("![x](<../../up (1).png>) ![y](&#46;&#46;/&#46;&#46;/up.png) <img src=../../up.png>", "docs/r.md")], [], "nothing above the root, however it is written");
+});
+
 // ── A gateway slice over real HTTP: the routes of public-links.js, a fake store and a fake backend ──
 function fakeBackend(files) {
   const server = http.createServer((req, res) => {
