@@ -800,6 +800,31 @@ final class CodingUITests: CbaseUITestBase {
         back.tap()
     }
 
+    /// A workflow without a name is not saved, and says so; the server is not even asked.
+    /// Counter-test: without the check in `WorkflowCanvasEditor.save` the PUT goes out (red).
+    func testAWorkflowWithoutANameIsNotSaved() throws {
+        let server = try requireFixture()
+        XCTAssertNotNil(fixturePost(server + "/fixture/workflows", body: [:]), "The fixture did not accept the reset")
+        let id = "50000000-0000-4000-8000-000000000001"
+        let app = launchApp(server: server)
+        normalizeToChatsOverview(app)
+        openCategory(app, "workflows")
+        openWorkflowEditor(app, index: 0)
+        app.buttons["workflow-meta"].tap()
+        openSetting(app, "general")
+        let name = app.textFields["workflow-meta-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        clearAndType(name, " ")
+        closeSettings(app)
+        let save = app.buttons["workflow-save"]
+        XCTAssertTrue(getsOperable(save))
+        save.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'The workflow needs a name.'")).firstMatch.waitForExistence(timeout: 8),
+                      "Nothing says what is missing")
+        XCTAssertEqual(fixtureSeen(server, "PUT /api/workspaces/\(Self.fixtureWorkspaceId)/workflows/\(id)"), 0)
+        attach(app, "A workflow without a name")
+    }
+
     /// The saved workflow in the fixture (by id) or the raw body of the last PUT.
     func fixtureWorkflow(_ server: String, _ id: String) -> [String: Any]? {
         (fixtureJSON(server + "/fixture/workflows")?["workflows"] as? [[String: Any]])?.first { $0["id"] as? String == id }

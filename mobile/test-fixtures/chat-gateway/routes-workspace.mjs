@@ -364,6 +364,7 @@ export async function routesWorkspace(ctx) {
         if (method === "PUT") {
           const request = await body(req);
           S.lastWorkflowPut = request;
+          if (typeof request.name === "string" && !request.name.trim()) return json(res, 400, { error: "Name required" });
           // Arming as on the real server (definitions.js): only with a fully configured trigger — otherwise 400, and NOTHING is
           // stored.
           if (typeof request.active === "boolean" && request.active) {
@@ -381,7 +382,7 @@ export async function routesWorkspace(ctx) {
             list[index].lock = lock;
           }
           if (typeof request.active === "boolean") list[index].active = request.active;
-          if (typeof request.name === "string" && request.name.trim()) list[index].name = request.name.trim();
+          if (typeof request.name === "string") list[index].name = request.name.trim();
           if (typeof request.description === "string") list[index].description = request.description;
           // As on the real server: without `run` the run settings stay; if it comes, the body applies over the stock — the
           // test for the meta sheet measures that.

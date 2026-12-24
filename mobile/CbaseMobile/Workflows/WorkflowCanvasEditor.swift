@@ -619,6 +619,12 @@ struct WorkflowCanvasEditor: View {
             let base: Int?
         }
         let sent = (meta: metaState, graph: graph)
+        // The server refuses a blank name; one from before that kept the old name and answered as if it had saved.
+        guard !sent.meta.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = L("The workflow needs a name.")
+            if activate != nil { armError = error }
+            return
+        }
         saving = true
         defer { saving = false }
         do {

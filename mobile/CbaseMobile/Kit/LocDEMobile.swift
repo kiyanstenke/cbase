@@ -954,4 +954,5 @@ let LocDEMobile: [String: String] = [
     "Not known yet": "Noch nicht bekannt",
     "No longer available — please choose again.": "Nicht mehr verfügbar — bitte neu wählen.",
     "{voice} (no longer available)": "{voice} (nicht mehr verfügbar)",
+    "The workflow needs a name.": "Der Workflow braucht einen Namen.",
 ]
