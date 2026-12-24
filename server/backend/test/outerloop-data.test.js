@@ -443,6 +443,17 @@ test("(6) runs: watermark, only open rows change, abort at start and per agent (
     assert.deepEqual(s.get(d.id), ["sid-6"]);
     assert.deepEqual(store.outerLoopSessionsOf(null).get(c.id), ["sid-1"]);
     assert.deepEqual(store.outerLoopSessionsOf([]), new Map());
+    // What a run reports after its end replaces the sum of a finished or failed row — never that of an open or an aborted one
+    // (red without the state filter in outerLoopRunConsumption).
+    const late = { billing: "metered", input: 30, output: 9, cached: 0, cost: 0.7 };
+    const sums = (runId) => { const l = store.outerLoopRun(runId); return [l.state, l.input, l.output, l.cost]; };
+    assert.equal(store.outerLoopRunConsumption("l1", late), true);
+    assert.deepEqual(sums("l1"), ["finished", 30, 9, 0.7]);
+    store.createOuterLoopRun({ id: "l-late", agentId: a.id, chatId: c.id, trigger: "quiet", startedAt: 1500 });
+    assert.equal(store.outerLoopRunConsumption("l-late", late), false, "still running: its end writes the sum");
+    store.outerLoopRunState("l-late", "aborted", { at: 1600 });
+    assert.equal(store.outerLoopRunConsumption("l-late", late), false, "aborted: the row stays as the abort left it");
+    assert.deepEqual(sums("l-late"), ["aborted", 0, 0, null]);
   });
 });
 

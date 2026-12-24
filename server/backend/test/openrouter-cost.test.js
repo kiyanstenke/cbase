@@ -580,6 +580,24 @@ test("core (metered): stopped mid-turn, the end books nothing and names the lowe
   } finally { rt.close(); }
 });
 
+// An image from before the core knew the metered providers from the start carries "subscription" also on OpenRouter.
+// COUNTER-TEST: agent-runtime.js pickUp without `|| metered(…)` => red (the stream's 5 output tokens booked at the end, on the subscription).
+test("core (metered): an old image that says subscription, continued and stopped mid-turn => metered, the exact sum once", async () => {
+  const reports = [];
+  const late = [];
+  const { rt } = costCore([{ hangs: true, atAbort: { input: 100, output: 5, cached: 0, cost: 0.0001 } }], reports,
+    { events: () => engineRound(5), metered: (p) => p === "or", atLateConsumption: (rec, info) => late.push(info) });
+  try {
+    rt.pickUp({ agentId: "agent-old", provider: "or", model: "m", state: "finished", status: "completed", sessionId: "s", billing: "subscription", usage: { input: 0, output: 40, cached: 0 } });
+    await rt.send({ agentId: "agent-old", message: "Something else" });
+    while (rt.get("agent-old").tokens < 5) await nextTick();
+    rt.stop("agent-old");
+    assert.deepEqual([reports[0].billing, reports[0].increase.input, reports[0].increase.output], ["metered", 0, 0], "nothing to book yet");
+    await reports[0].late;
+    assert.deepEqual(late.map((i) => [i.billing, counts(i.increase)]), [["metered", { input: 100, output: 5, cost: 0.0001 }]]);
+  } finally { rt.close(); }
+});
+
 // COUNTER-TEST: agent-runtime.js drive with `turnFold` behind the finally instead of in it => red (nothing booked).
 for (const [kind, turn, events, expected] of [
   ["metered", { hangs: true, atAbort: { input: 100, output: 5, cached: 0, cost: 0.0001 } }, () => [], ["metered", 100, 5]],

@@ -19,6 +19,7 @@
 //      contains what the stream showed => ONE metered row, not an additional subscription row with the output tokens.
 //   8. The same, stopped before any round reported something => no row.
 //   9. The same at the orderly end of the server PROCESS (SIGTERM): the process waits for the late booking => ONE metered row.
+//  10. The chat of an OpenRouter subagent is deleted mid-turn: its core is silenced, its exact sum is booked all the same => ONE row.
 //
 // Counter-tests (each shown red once):
 //   - the old state (agent-runtime.js: settle without `if (rec.inTurn && rec.billing !== "metered") counterFold(rec);` AND drive
@@ -32,6 +33,7 @@
 //   - runs/agents.js without `metered` (the runtime folds the counter in settle again) => (7) red (2 rows instead of 1).
 //   - runs/server-end.js endServer without waiting for `held` => (9) red (0 rows).
 //   - runs/agents.js onFinish with the old `if (still) { live.delete(rec.agentId); return; }` => (6) red (0 instead of 1).
+//   - runs/agents.js atLateConsumption with `if (silenced) return;` in front => (10) red (no row).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -318,6 +320,23 @@ test("(9) OpenRouter subagent at the orderly end of the server process => the pr
     try {
       assert.deepEqual(d.prepare("SELECT billing, input, output, cost_usd AS cost FROM usage_events WHERE agent_id = ?").all(agentId).map((z) => ({ ...z })),
         [{ billing: "metered", input: 13, output: 6, cost: HARNESS_AMOUNT }]);
+    } finally { d.close(); }
+  }, { claude: fake, engine, childProcess: true });
+});
+
+test("(10) the chat is deleted while its OpenRouter subagent is mid-turn => its exact sum is booked on the old chatId, one row", async () => {
+  const { engine, stands } = standsAfter(1);
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, db, signal } = ctx;
+    const agentId = await startMetered(ctx, "g1");
+    await stands;
+    const r = await fetch(`${base}/api/chats/${chat.id}`, { method: "DELETE", headers: { Connection: "close" } });
+    assert.equal(r.status, 200, await r.text());
+    await signal("SIGTERM").ended; // waits for the late booking (9) — after it nothing can come any more
+    const d = db();
+    try {
+      assert.deepEqual(d.prepare("SELECT chat_id AS chat, billing, input, output, cost_usd AS cost FROM usage_events WHERE agent_id = ?").all(agentId).map((z) => ({ ...z })),
+        [{ chat: chat.id, billing: "metered", input: 13, output: 6, cost: HARNESS_AMOUNT }]);
     } finally { d.close(); }
   }, { claude: fake, engine, childProcess: true });
 });
