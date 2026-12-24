@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
-- Project files named in an answer, such as `src/app.ts:42`, open at their line.
+- Web: project files named in an answer, such as `src/app.ts:42`, open at their line.
 
 ### Changed
 
