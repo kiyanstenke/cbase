@@ -23,8 +23,10 @@
 //                                        the assignment gives it to; without an assignment it is in the report (one project's state is
 //                                        not readable for another). An existing target stays (once at relocation; a second run overwrites
 //                                        nothing) — and it is always a WHOLE one: `cp` fills `.<name>.cbase-part` next to it, which
-//                                        takes its name only after `cp` succeeded; the rest of an aborted copy goes before the next. The creation (setup/procedure.js) also calls it without an assignment — a new project
-//                                        would otherwise get an empty `~/.local`.
+//                                        takes its name only after `cp` succeeded; the rest of an aborted copy goes before the next.
+//                                        Asynchronous: `~/.local` can carry gigabytes, and every chat of the user hangs on this process.
+//                                        The creation (setup/procedure.js) also calls it without an assignment — a new project would
+//                                        otherwise get an empty `~/.local`.
 //   localReferences(projectPath, { home }) the assignment of a project from its files (relocation step 1): a `.env*` value, a venv link
 //                                        or an MCP command that points under `~/.local/state/<x>` or `~/.local/share/<x>`.
 //
@@ -36,16 +38,19 @@
 // folders and `.claude.json` would arise in B, and B's `~/.local` would land in an arbitrary folder of B (`home/.local → <runtime folder
 // of another project>/home/.local` — one project's state at another's). So both functions create their folders through
 // runs/runtime-write.js (no reference outward, `EOUTSIDE`) and write `.claude.json` through the descriptor; `cp -a` gets a target
-// folder only afterwards, whose path is checked. Residual window: between the check and `cp` — the relocation calls copyLocal while no
+// folder only afterwards, whose path is checked. Residual window: between the check and `cp` — both callers run copyLocal while no
 // process of the project runs (the container is created, its stack not started). Outside a runtime folder as before (the CLI home never
 // lies there). `enterCodexTrust` writes B's config.toml — a place in B, in no container.
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { locationFor } from "../runs/runtime-location.js";
 import { createFolderInRuntimeFolder, removeInRuntimeFolder, renameInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
+
+const execFileAsync = promisify(execFile);
 
 export class CliHomeError extends Error {
   constructor(message, { code, status = 409 } = {}) {
@@ -177,15 +182,15 @@ const entriesOf = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { 
  * @param {string} projectId
  * @param {Map<string, string|string[]|Set<string>>|Object} assignment  `"state/<x>"`/`"share/<x>"` → project id(s)
  * @param {{ home?: string, cp?: string }} o  `home`: the user's home in B; `cp`: the program (test seam)
- * @returns {{ target: string, copied: string[], existing: string[], withoutAssignment: string[], otherProject: string[] }}
+ * @returns {Promise<{ target: string, copied: string[], existing: string[], withoutAssignment: string[], otherProject: string[] }>}
  */
-export function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp = "cp" } = {}) {
+export async function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp = "cp" } = {}) {
   opsNeeded();
   const source = path.join(home, ".local");
   const target = cliHomeFolder(projectId).local;
   if (!createFolderInRuntimeFolder(target)) fs.mkdirSync(target, { recursive: true });
   const report = { target, copied: [], existing: [], withoutAssignment: [], otherProject: [] };
-  const copy = (rel) => {
+  const copy = async (rel) => {
     const to = path.join(target, rel);
     // The target folder BEFORE the `lstat` and the `cp` (see header): a reference on the way throws instead of cp following it.
     if (!createFolderInRuntimeFolder(path.dirname(to))) fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -193,13 +198,13 @@ export function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp 
     // Never directly to `to`: what an aborted `cp` left there would count as existing on every later run.
     const part = path.join(path.dirname(to), `.${path.basename(to)}.cbase-part`);
     if (!removeInRuntimeFolder(part)) fs.rmSync(part, { recursive: true, force: true });
-    execFileSync(cp, ["-a", path.join(source, rel), part], { stdio: ["ignore", "ignore", "pipe"] });
+    await execFileAsync(cp, ["-a", path.join(source, rel), part], { maxBuffer: 16 * 1024 * 1024 });
     if (!renameInRuntimeFolder(part, to)) fs.renameSync(part, to);
     report.copied.push(rel);
   };
-  const perProject = (rel) => {
+  const perProject = async (rel) => {
     const z = assigned(assignment, rel, projectId);
-    if (z.current) copy(rel);
+    if (z.current) await copy(rel);
     else if (z.anyone) report.otherProject.push(rel);
     else report.withoutAssignment.push(rel);
   };
@@ -207,11 +212,11 @@ export function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp 
     const full = path.join(source, name);
     const isFolder = fs.lstatSync(full).isDirectory();
     if (name === "state" && isFolder) {
-      for (const c of entriesOf(full)) perProject(`state/${c}`);
+      for (const c of entriesOf(full)) await perProject(`state/${c}`);
     } else if (name === "share" && isFolder) {
-      for (const c of entriesOf(full)) (SHARED_IN_SHARE.has(c) ? copy : perProject)(`share/${c}`);
+      for (const c of entriesOf(full)) await (SHARED_IN_SHARE.has(c) ? copy : perProject)(`share/${c}`);
     } else {
-      copy(name);
+      await copy(name);
     }
   }
   return report;

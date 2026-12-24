@@ -273,7 +273,8 @@ async function createContainerOn(pid, { again }) {
   // `.bashrc` of B load — without the file `sh -l` ends every service start) and `share/uv`; nothing from `state/`,
   // nothing project-bound from `share/`. Idempotent (an existing target stays). Only after removing a left-over
   // container: then no process of the project runs.
-  copyLocal(pid, {}, opts.home ? { home: opts.home } : {});
+  await copyLocal(pid, {}, opts.home ? { home: opts.home } : {});
+  if (!store.getProject(pid)) return null; // deleted meanwhile
   return createInstance(pid, { ...opts, newProject: true });
 }
 

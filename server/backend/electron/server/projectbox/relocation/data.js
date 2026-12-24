@@ -909,7 +909,7 @@ export async function relocateRuntime(ctx) {
   const localRoot = cliHomeFolder(pid).local;
   if (!copies().local) await ctx.journal.note({ copies: { ...copies(), local: { root: localRoot, inventory: inventoryOf(localRoot) } } });
   try {
-    const r = copyLocal(pid, ctx.plan.local?.assignment || {});
+    const r = await copyLocal(pid, ctx.plan.local?.assignment || {});
     report.local = { copied: r.copied.length, existing: r.existing.length, withoutAssignment: r.withoutAssignment, otherProject: r.otherProject };
   } catch (e) { throw new RelocationDataError(S, `~/.local: ${e?.message || e}`, { cause: e }); }
 

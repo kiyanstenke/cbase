@@ -516,12 +516,31 @@ test("(7d) copyLocal: a `cp` that ends in the middle leaves no half entry — th
     const cp = path.join(data, "cp-full");
     fs.writeFileSync(cp, '#!/bin/sh\nmkdir -p "$3" && cp "$2/uv" "$3/uv"\necho "No space left on device" >&2\nexit 1\n', { mode: 0o755 });
     await withEnvironment(OPS, async () => {
-      assert.throws(() => copyLocal("p1", {}, { home, cp }), /No space left/);
+      await assert.rejects(copyLocal("p1", {}, { home, cp }), /No space left/);
       const target = path.join(data, "projects", "p1", "home", ".local");
       assert.equal(fs.existsSync(path.join(target, "bin")), false, "the half copy does not carry the name");
-      assert.deepEqual(copyLocal("p1", {}, { home }).copied, ["bin", "share/uv"]);
+      assert.deepEqual((await copyLocal("p1", {}, { home })).copied, ["bin", "share/uv"]);
       assert.deepEqual(fs.readdirSync(target).sort(), ["bin", "share"], "no rest of the aborted copy");
       assert.deepEqual(fs.readdirSync(path.join(target, "bin")).sort(), ["env", "uv"]);
+    });
+  });
+});
+
+// The program waits for a file that only this process writes: with a call that blocks it, both would wait for each other.
+test("(7e) copyLocal does not block the process — while `cp` runs, the rest goes on", async () => {
+  await withData(async (data) => {
+    const home = path.join(data, "user");
+    write(path.join(home, ".local", "bin", "uv"), "uv\n");
+    const [begun, go] = [path.join(data, "begun"), path.join(data, "go")];
+    const cp = path.join(data, "cp-waits");
+    // Gives up after a number of looks, so that a blocked process ends red instead of hanging.
+    fs.writeFileSync(cp, `#!/bin/sh\n: > "${begun}"\ni=0\nwhile [ ! -e "${go}" ]; do i=$((i+1)); [ $i -gt 200 ] && { echo "nobody answered" >&2; exit 1; }; sleep 0.05; done\nexec cp "$@"\n`, { mode: 0o755 });
+    await withEnvironment(OPS, async () => {
+      const copying = copyLocal("p1", {}, { home, cp });
+      copying.catch(() => {});
+      await waitForTruthy(() => fs.existsSync(begun), "cp has begun");
+      fs.writeFileSync(go, "");
+      assert.deepEqual((await copying).copied, ["bin"]);
     });
   });
 });
@@ -545,8 +564,8 @@ test("(7c) copyLocal: the venv link stays a link; state/ and share/<x> only into
     assert.deepEqual([...assignment.keys()], ["state/orbit-mcp"]);
 
     await withEnvironment(OPS, async () => {
-      const b1 = copyLocal("p1", assignment, { home });
-      const b2 = copyLocal("p2", assignment, { home });
+      const b1 = await copyLocal("p1", assignment, { home });
+      const b2 = await copyLocal("p2", assignment, { home });
       const target = (id, rel) => path.join(data, "projects", id, "home", ".local", rel);
       for (const id of ["p1", "p2"]) {
         const link = target(id, "bin/orbit");
@@ -560,10 +579,10 @@ test("(7c) copyLocal: the venv link stays a link; state/ and share/<x> only into
       assert.deepEqual(b1.withoutAssignment, ["share/foreign"]);
       assert.deepEqual(b2.withoutAssignment, ["share/foreign"]);
       assert.deepEqual(b2.otherProject, ["state/orbit-mcp"]);
-      assert.deepEqual(copyLocal("p1", assignment, { home }).copied, [], "a second run overwrites nothing");
+      assert.deepEqual((await copyLocal("p1", assignment, { home })).copied, [], "a second run overwrites nothing");
     });
     await withEnvironment({ CBASE_CONTAINER: undefined }, async () => {
-      assert.throws(() => copyLocal("p3", assignment, { home }), (e) => e.code === "NO_OPS");
+      await assert.rejects(copyLocal("p3", assignment, { home }), (e) => e.code === "NO_OPS");
     });
   });
 });

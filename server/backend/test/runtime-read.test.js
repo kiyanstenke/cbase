@@ -477,20 +477,20 @@ test("(H) CLI home: `home -> B`, `home/.local -> B`, `home/.local/share -> B` â€
         const a = attempts(() => createCliHome("p1", { home: user }));
         assert.deepEqual(image(home), prior, "the CLI home was created in B");
         assert.equal(a.code, "EOUTSIDE");
-        const a2 = attempts(() => copyLocal("p1", {}, { home: user }));
+        const a2 = await attemptsAsync(() => copyLocal("p1", {}, { home: user }));
         assert.deepEqual(image(home), prior, "copyLocal created `.local` in B");
         assert.equal(a2.code, "EOUTSIDE");
         // `home/.local` a link: copyLocal deposits nothing in B.
         fs.rmSync(location.home);
         fs.mkdirSync(location.home);
         reference(path.join(home, "target"), path.join(location.home, ".local"));
-        const b = attempts(() => copyLocal("p1", {}, { home: user }));
+        const b = await attemptsAsync(() => copyLocal("p1", {}, { home: user }));
         assert.deepEqual(image(home), prior, "copyLocal deposited ~/.local in B");
         assert.equal(b.code, "EOUTSIDE");
         // `home/.local/share` a link: the target folder of an entry.
         fs.rmSync(path.join(location.home, ".local"));
         reference(path.join(home, "target"), path.join(location.home, ".local", "share"));
-        const c = attempts(() => copyLocal("p1", {}, { home: user }));
+        const c = await attemptsAsync(() => copyLocal("p1", {}, { home: user }));
         assert.deepEqual(image(home), prior, "cp -a followed the link `share`");
         assert.equal(c.code, "EOUTSIDE");
         // Counter-test: without links the CLI home and the copy are created.
@@ -500,7 +500,7 @@ test("(H) CLI home: `home -> B`, `home/.local -> B`, `home/.local/share -> B` â€
         const cj = JSON.parse(fs.readFileSync(path.join(location.home, ".claude", ".claude.json"), "utf8"));
         assert.equal(cj.userID, "u-1");
         assert.equal(fs.statSync(path.join(location.home, ".claude", ".claude.json")).mode & 0o777, 0o600);
-        const e = copyLocal("p1", {}, { home: user });
+        const e = await copyLocal("p1", {}, { home: user });
         assert.deepEqual(e.copied.sort(), ["bin", "share/uv"]);
         assert.equal(fs.readFileSync(path.join(location.home, ".local", "share", "uv", "python"), "utf8"), "UV\n");
       });
