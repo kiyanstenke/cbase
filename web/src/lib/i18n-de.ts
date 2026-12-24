@@ -4439,6 +4439,7 @@ export const DE: Record<string, string> = {
   "The language server is stopped.": "Der Sprachserver ist gestoppt.",
   "The language server is starting…": "Der Sprachserver startet …",
   "The instance is frozen.": "Die Instanz ist eingefroren.",
+  "The instructions and the schedule are saved, the settings under “Advanced” are not: {error}": "Anweisung und Zeitplan sind gespeichert, die Einstellungen unter „Erweitert“ nicht: {error}",
   "The language server failed.": "Der Sprachserver ist ausgefallen.",
   "Not available ({reason})": "Nicht verfügbar ({reason})",
   "{language}: {reason}": "{language}: {reason}",

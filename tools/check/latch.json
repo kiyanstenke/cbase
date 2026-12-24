@@ -600,6 +600,7 @@
     "approval-marks.test.mjs",
     "geometry-binding.test.mjs",
     "scheduled-binding.test.mjs",
+    "scheduled-dialog.test.mjs",
     "scheduled-form.test.mjs",
     "git-graph.test.mjs",
     "git-card.test.mjs",

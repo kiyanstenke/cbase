@@ -74,6 +74,8 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   // default) as the chat's values, and what was changed there would silently drop on save. Then only instructions and cadence are saved.
   const [chatError, setChatError] = useState<string | null>(null);
   const [saves, setSaves] = useState(false);
+  // The job as this dialog stored it when the chat's half of a save failed: the next try sends only what is still missing.
+  const [stored, setStored] = useState<ScheduledJob | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,9 +113,10 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
     setError(null);
     if (!instructions.trim()) return setError(t("Instructions missing"));
     // When editing only what was touched is checked: an unchanged repetition with a past time does not block the rest.
-    const check = fresh ? result : jobChange(job, instructions, form);
+    const check = fresh ? result : jobChange(stored ?? job, instructions, form);
     if ("error" in check) return setError(t(check.error));
     setSaves(true);
+    let half = false;
     try {
       if ("cadence" in check) {
         const r = await setUpScheduledJob(workspace.id, {
@@ -129,10 +132,12 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
         onSaved(r.job.id);
         return;
       }
-      // Edit: first the job (instructions, cadence), then the chat — both only with what changed.
+      // Edit: first the job (instructions, cadence), then the chat — both only with what changed. Two requests: if the second fails,
+      // the first is stored, and the message says so.
       if (!job) return;
       const { change } = check;
-      if (Object.keys(change).length) await changeScheduledJob(job.workspaceId, job.id, change);
+      if (Object.keys(change).length) setStored(await changeScheduledJob(job.workspaceId, job.id, change));
+      half = stored !== null || Object.keys(change).length > 0;
       if (chatState) {
         const old = fromChat(chatState);
         const body: Record<string, unknown> = {};
@@ -153,7 +158,8 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
       }
       onSaved(job.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const reason = e instanceof Error ? e.message : String(e);
+      setError(half ? t("The instructions and the schedule are saved, the settings under “Advanced” are not: {error}", { error: reason }) : reason);
     } finally { setSaves(false); }
   };
 
