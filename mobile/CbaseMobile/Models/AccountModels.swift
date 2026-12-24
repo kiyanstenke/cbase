@@ -258,6 +258,24 @@ struct AgentHook: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+extension AgentHook {
+    /// The hooks of an error body; nil if it carries none.
+    static func list(_ value: JSONValue?) -> [AgentHook]? {
+        guard case .array? = value, let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode([AgentHook].self, from: data)
+    }
+
+    private func same(_ other: AgentHook) -> Bool { event == other.event && matcher == other.matcher && command == other.command }
+
+    /// The stored list with the changes made here on the older one (`base`): what was added or edited here stays, what was removed goes.
+    /// The web's rule (AgentHooksSettings.tsx).
+    static func withOwnChanges(stored: [AgentHook], base: [AgentHook], own: [AgentHook]) -> [AgentHook] {
+        let gone = base.filter { h in !own.contains { $0.same(h) } }
+        let added = own.filter { h in !(base + stored).contains { $0.same(h) } }
+        return stored.filter { h in !gone.contains { $0.same(h) } } + added
+    }
+}
+
 struct AgentHooksResponse: Codable, Sendable {
     var hooks: [AgentHook]
     var events: [String]

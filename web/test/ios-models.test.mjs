@@ -7,6 +7,7 @@
 //       remembers nothing
 //   (5) Models/AppState.swift: a draft left while it was being created opens nothing
 //   (6) Settings/ProviderSettings.swift `LoginConsole`: a sign-in ends with its page, also one the server was still starting
+//   (7) Models/AccountModels.swift: hooks changed on both sides keep both changes; Settings/HooksExtras.swift: a key counts only for its provider
 //   (8) Kit/ModelSelection.swift `gone`: a set model that is not in the list is named
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -242,6 +243,29 @@ test("(6) counter-tests: each sabotage is caught", () => caught(LOGIN, LOGIN_EXP
   ["                guard mine == round else { return leave(created) }\n", ""],
   ["guard mine == round else { return leave(created) }", "guard mine == round else { return }"],
   ["        if let terminal { leave(terminal) }\n", ""],
+]));
+
+// ── (7) Hooks and search keys ──
+const ACCOUNT = read("Models", "AccountModels.swift");
+const HOOKS = cut(ACCOUNT, "struct AgentHook: Codable", "struct AgentHooksResponse: Codable");
+const EXTRAS = read("Settings", "HooksExtras.swift");
+const SEARCH = cut(EXTRAS, "struct WebSearchDoc: Decodable", "\n}\n") + "\n}\n";
+const HOOKS_EXPECTED = { both: "theirs,mine", removed: "theirs", same: "a,both", unread: "nil", fresh: "brave=true tavily=false", old: "tavily=true" };
+const hooksRun = (hooks) => runSwift({ "JSONValue.swift": JSONV, "DecodeHelpers.swift": HELPERS, "Hooks.swift": `import Foundation\n${hooks}\n${SEARCH}` }, main(`
+    func h(_ c: String) -> AgentHook { AgentHook(event: "PreToolUse", matcher: "*", command: c) }
+    func merged(_ stored: [AgentHook], _ base: [AgentHook], _ own: [AgentHook]) -> String { AgentHook.withOwnChanges(stored: stored, base: base, own: own).map(\\.command).joined(separator: ",") }
+    out["both"] = merged([h("theirs")], [], [h("mine")])
+    out["removed"] = merged([h("a"), h("theirs")], [h("a")], [])
+    out["same"] = merged([h("a"), h("both")], [h("a")], [h("a"), h("both")])
+    out["unread"] = AgentHook.list(nil).map { "\\($0.count)" } ?? "nil"
+    func keys(_ s: String) throws -> String { try JSONDecoder().decode(WebSearchDoc.self, from: Data(s.utf8)).hasKeys.sorted { $0.key < $1.key }.map { "\\($0.key)=\\($0.value)" }.joined(separator: " ") }
+    out["fresh"] = try keys("{\\"provider\\":\\"brave\\",\\"hasKey\\":true,\\"hasKeys\\":{\\"brave\\":true,\\"tavily\\":false}}")
+    out["old"] = try keys("{\\"provider\\":\\"tavily\\",\\"hasKey\\":true}")`));
+test("(7) hooks changed on both sides keep both changes; a search key counts for its provider", () => assert.deepEqual(hooksRun(HOOKS), HOOKS_EXPECTED));
+test("(7) counter-tests: each sabotage is caught", () => caught(HOOKS, HOOKS_EXPECTED, hooksRun, [
+  ["return stored.filter { h in !gone.contains { $0.same(h) } } + added", "return stored + added"],
+  ["return stored.filter { h in !gone.contains { $0.same(h) } } + added", "return own"],
+  ["!(base + stored).contains", "!base.contains"],
 ]));
 
 // ── (8) A model that is gone ──

@@ -90,17 +90,23 @@ struct HooksSettingsView: View {
 
     private func save() async {
         guard let client = session.client else { return }
-        struct Body: Encodable { let hooks: [AgentHook] }
+        // The PUT replaces the list and names the one the changes were made on: hooks saved elsewhere in the meantime are a 409. They are
+        // shown together with the changes made here, and the human saves again.
+        struct Body: Encodable { let hooks: [AgentHook]; let base: [AgentHook] }
         status = L("Saving…")
         do {
             let response: AgentHooksResponse = try await client.put(
                 "/api/agent-hooks",
-                body: Body(hooks: hooks.filter { !$0.command.trimmingCharacters(in: .whitespaces).isEmpty })
+                body: Body(hooks: hooks.filter { !$0.command.trimmingCharacters(in: .whitespaces).isEmpty }, base: saved)
             )
             hooks = response.hooks
             saved = response.hooks
             status = L("Saved.")
         } catch {
+            if let e = error as? APIError, e.code == "CHANGED", let now = AgentHook.list(e.body?["hooks"]) {
+                hooks = AgentHook.withOwnChanges(stored: now, base: saved, own: hooks)
+                saved = now
+            }
             status = error.localizedDescription
         }
     }

@@ -1700,6 +1700,35 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertTrue(app.buttons["autocompact-global"].waitForExistence(timeout: 10), "\"Try again\" does not read it")
     }
 
+    /// Hooks saved elsewhere meanwhile: refused with the reason, shown together with the own change, and the next save goes through.
+    /// Counter-test: without `base` in the PUT the other one's hook is gone (red).
+    func testHooksSavedElsewhereAreNotReplaced() throws {
+        let server = try requireFixture()
+        let hook = { (command: String) -> [String: Any] in ["event": "PreToolUse", "matcher": "*", "command": command] }
+        let stored = { (self.fixtureSettings(server)?["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String } }
+        let app = launchApp(server: server, preparation: { _ = self.fixturePost(server + "/fixture/settings", body: [:]) })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Hooks")
+        let create = app.buttons["hook-add"]
+        XCTAssertTrue(roleInSheet(app, create))
+        create.tap()
+        let command = app.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'command' OR identifier == 'hook-command'")).firstMatch
+        XCTAssertTrue(roleInSheet(app, command), "The new hook has no command field")
+        clearAndType(command, "echo mine")
+        // Meanwhile, on the desktop.
+        _ = fixturePut(server + "/api/agent-hooks", body: ["hooks": [hook("echo theirs")]])
+        let save = app.buttons["hooks-save"]
+        XCTAssertTrue(roleInSheet(app, save))
+        save.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'changed in the meantime'")).firstMatch.waitForExistence(timeout: 10), "The refusal is not said")
+        XCTAssertEqual(stored(), ["echo theirs"])
+        attach(app, "Hooks changed elsewhere")
+        XCTAssertTrue(roleInSheet(app, save) || scrollUp(app, save))
+        save.tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { stored() == ["echo theirs", "echo mine"] }, "Both changes together are not saved: \(stored())")
+        _ = fixturePost(server + "/fixture/settings", body: [:])
+    }
+
     /// Each search provider has its own key: "stored" beside the one it was entered for, not beside the next.
     /// Counter-test: with one `hasKey` for the page the second provider claims a key as well (red).
     func testASearchKeyCountsForItsProvider() throws {

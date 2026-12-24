@@ -453,11 +453,16 @@ export async function routesSettings(ctx) {
     if (path === "/api/agent-hooks" && method === "PUT") {
       const b = await body(req);
       if (!Array.isArray(b.hooks)) return json(res, 400, { error: "expected hooks array" });
+      if (b.hooks.length > 50) return json(res, 400, { error: `At most 50 hooks can be stored, these are ${b.hooks.length}.` });
+      // `base` = the list the change was made on: hooks saved elsewhere since are not replaced.
+      if (Array.isArray(b.base) && JSON.stringify(b.base.map((h) => [h.event, h.matcher, h.command])) !== JSON.stringify(S.agentHooks.map((h) => [h.event, h.matcher, h.command]))) {
+        return json(res, 409, { error: "The hooks have changed in the meantime. Check the list and save again.", code: "CHANGED", hooks: S.agentHooks.map((h) => ({ ...h })) });
+      }
       for (const h of b.hooks) {
         if (!h || !HOOK_EVENTS.includes(h.event)) return json(res, 400, { error: `unknown event: ${h?.event}` });
         if (typeof h.command !== "string" || !h.command.trim()) return json(res, 400, { error: "command required" });
       }
-      S.agentHooks = b.hooks.slice(0, 50).map((h) => ({
+      S.agentHooks = b.hooks.map((h) => ({
         event: h.event, matcher: String(h.matcher || "*"), command: String(h.command),
       }));
       return json(res, 200, { ok: true, hooks: S.agentHooks.map((h) => ({ ...h })) });
