@@ -154,6 +154,8 @@ let LocDEMobile: [String: String] = [
     "Keyboard input": "Tastatureingabe",
     "Hide keyboard": "Tastatur ausblenden",
     "Agent has control": "Der Agent steuert",
+    "Nothing was pasted: the text has {n} characters, at most {max} are possible.": "Nichts eingefügt: Der Text hat {n} Zeichen, höchstens {max} sind möglich.",
+    "Only the first {max} characters were pasted: this place takes text only key by key.": "Nur die ersten {max} Zeichen wurden eingefügt: Diese Stelle nimmt Text nur Taste für Taste an.",
     "Watch": "Zuschauen",
 
     // ── Settings (wording identical to web/src/lib/i18n-de.ts) ──

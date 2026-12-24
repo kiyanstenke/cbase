@@ -272,10 +272,27 @@ test("(f) BrowserPane takes the stream from @/lib/browser-display and drives it 
   // Keys only while the keyboard target has the focus; IME and paste through it.
   assert.match(pane, /<textarea[\s\S]*?onKeyDown=\{onKeyDown\}[\s\S]*?onCompositionEnd=\{onCompositionEnd\}[\s\S]*?onPaste=\{onPaste\}/, "the keyboard target does not carry keydown, compositionend and paste");
   assert.match(pane, /send\(\{ t: "text", text: e\.data \}\)/, "compositionend does not send its text");
-  assert.match(pane, /if \(text\) send\(\{ t: "text", text \}\)/, "paste does not send its text");
+  assert.match(pane, /const msg = pasteMessage\(text\);\s*if \(msg\) send\(msg\);\s*setCut\(text && !msg \? \{ n: text\.length, max: TEXT_MAX \} : null\);/, "paste does not send its text, or says nothing when it cannot");
+  assert.match(pane, /m\.event === "textCut"[\s\S]*?setCut\(\{ max: d\.max \}\)/, "the server's word that a text arrived only in part is not heard");
   // The held strip.
   assert.match(pane, /\{held && \([\s\S]*?data-browser-held[\s\S]*?\{t\("Agent has control"\)\}/, "no \"Agent has control\" strip while held");
   assert.match(pane, /m\.event === "held"[\s\S]*?setHeld\(d\.held === true\)/);
+});
+
+// Sabotage: pasteMessage without the length ⇒ red; without `paste: true` ⇒ red; one of the three numbers changed alone ⇒ red.
+test("(e) a paste goes as one, marked, up to the length the server takes; a longer one is not sent, and both clients say so", async () => {
+  const { TEXT_MAX } = D;
+  assert.deepEqual(D.pasteMessage("a\nb"), { t: "text", text: "a\nb", paste: true });
+  assert.equal(D.pasteMessage("x".repeat(TEXT_MAX)).text.length, TEXT_MAX);
+  for (const no of ["", "x".repeat(TEXT_MAX + 1)]) assert.equal(D.pasteMessage(no), null);
+  const number = (file, pattern) => Number(pattern.exec(read(file))?.[1].replaceAll("_", ""));
+  assert.equal(number("../server/backend/electron/server/browsers.js", /export const TEXT_MAX = ([\d_]+);/), TEXT_MAX, "server and web differ");
+  assert.equal(number("../mobile/CbaseMobile/Code/BrowserDisplayView.swift", /static let textMax = ([\d_]+)/), TEXT_MAX, "server and iOS differ");
+  const ios = read("../mobile/CbaseMobile/Code/BrowserPane.swift");
+  assert.match(ios, /text\.utf16\.count[\s\S]*?told\.say\(n > BrowserInput\.textMax[\s\S]*?if n > BrowserInput\.textMax \{ return \}/, "iOS sends what the server drops, or says nothing");
+  assert.match(ios, /case "textCut":[\s\S]*?told\.say\(/);
+  assert.match(ios, /ToldLine\(told: model\.told\)\.padding/, "nobody sees it in the pane");
+  assert.match(read("../mobile/CbaseMobile/Code/BrowserDisplayView.swift"), /onInput\?\(\.text\(text, paste: true\)\)/, "\u2318V on iOS is no paste");
 });
 
 test("(f) the old stream is gone: no tab or address row, no frames/ack/video mode, no old modules — and the settings no longer read /api/browser-stream", () => {

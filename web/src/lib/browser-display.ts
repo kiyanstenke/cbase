@@ -6,7 +6,7 @@
 // Pure, no DOM and no clock of its own (`realClock` is handed to the pane, a test hands in another): BrowserPane (components/BrowserPane.tsx, BrowserStream) calls in here; web/test/browser-display.test.mjs
 // checks it with a stand-in decoder.
 //
-// Server → client: text `{"event", "data"}` (hello, display, held, gone, pong); binary per frame
+// Server → client: text `{"event", "data"}` (hello, display, held, textCut, gone, pong); binary per frame
 //   [u8 flags (bit 0 = key frame)][f64 LE server send time][one access unit, Annex B].
 // Client → server: one JSON object per text message — size, move, down, up, wheel, key, text, keyframe, ping.
 
@@ -37,6 +37,15 @@ export function afterClose(failures: number, attempt: number, had = false): { ac
  *  close (Wi-Fi changed, laptop asleep, a proxy that forgot it) never reports it; the socket stays "open". Counted in pings, not in time:
  *  a hidden window's timers run slower, and that is no silence of the server. */
 export const SILENT_PINGS_MAX = 3;
+
+/** The longest text the server takes in one message (server browsers.js TEXT_MAX), in UTF-16 units as both count. */
+export const TEXT_MAX = 1_000_000;
+/** The message for a pasted text: whole and marked as a paste, because a page treats one differently from typing — so never in parts.
+ *  Null: there is nothing to paste, or it is too long and the user is told. */
+export const pasteMessage = (text: string) => (text && text.length <= TEXT_MAX ? { t: "text", text, paste: true } : null);
+
+/** How long the pane says that a paste did not arrive, or not whole. */
+export const CUT_NOTE_MS = 10_000;
 
 /** The time as the pane uses it: both return the way to stop. */
 export type Clock = { after: (ms: number, fn: () => void) => () => void; every: (ms: number, fn: () => void) => () => void };

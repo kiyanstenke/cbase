@@ -47,7 +47,7 @@ final class FakeSocket {
 struct BrowserEnsureResponse { var id: String?; var error: String? }
 struct AgentBrowserInfo { let id: String; var kind = "agent"; var profile: String }
 struct AgentBrowsersResponse { var browsers: [AgentBrowserInfo] }
-struct BrowserInput { var message: [String: JSONValue] = [:] }
+enum BrowserInput { case text(String, paste: Bool = false); static let textMax = 3; var message: [String: JSONValue] { [:] } }
 @MainActor final class BrowserVideoRenderer {
     var onNeedKeyFrame: () -> Void = {}
     func clear() {}
@@ -251,6 +251,14 @@ var out: [String: String] = [:]
     await client.ensures.answer(own)
     out["new"] = "\(client.sockets.count)|\(client.sockets[1].socket.resumed)"
 
+    // A paste the server would drop is said and not sent; the next one that goes takes the words away.
+    let line = client.sockets[1].socket
+    out["paste"] = [BrowserInput.text("four", paste: true), .text("abc", paste: true), .text("typed")].map { input in
+        let before = line.pings
+        m.send(input)
+        return "\(line.pings - before) \(m.told.reason.prefix(18))"
+    }.joined(separator: "|")
+
     // A refusal is not repeated, and a pane that went asks no more.
     let refused = APIClient(), r = BrowserSessionModel(client: refused, apiBase: "/p")
     r.show(); await settle()
@@ -270,12 +278,13 @@ var out: [String: String] = [:]
 await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
 `;
-const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|true", new: "2|true", quiet: "1|0" };
+const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|true", new: "2|true", paste: "0 Nothing was pasted|1 |1 ", quiet: "1|0" };
 const lineRun = (model) => browserRun(model.replaceAll("Task.sleep(", "Clock.sleep("), LINE_DRIVER);
 test("(1) the browser's model: a dead line is noticed, an unreachable server is asked again", () => assert.deepEqual(lineRun(MODEL), LINE_EXPECTED));
 test("(1) counter-tests: each sabotage of the line is caught", () => caught(MODEL, LINE_EXPECTED, lineRun, [
   ["                guard self.unanswered < 3 else { self.socketEnded(id: id); return }\n", ""],
   ["                self.unanswered = 0\n", ""],
+  ["            if n > BrowserInput.textMax { return }\n", ""],
   ["{ tryAgain() }", "{ }"],
   ["        if !again {\n            error = \"\"\n            pause = 0\n        }\n", "        error = \"\"\n"],
   ["if error is URLError || (error as? APIError).map({ $0.status >= 500 }) == true { tryAgain() }", "tryAgain()"],

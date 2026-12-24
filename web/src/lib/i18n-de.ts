@@ -4307,6 +4307,8 @@ export const DE: Record<string, string> = {
   "Video": "Video",
   "Agent has control": "Agent steuert gerade",
   "Browser input": "Eingabe in den Browser",
+  "Nothing was pasted: the text has {n} characters, at most {max} are possible.": "Nichts eingefügt: Der Text hat {n} Zeichen, höchstens {max} sind möglich.",
+  "Only the first {max} characters were pasted: this place takes text only key by key.": "Nur die ersten {max} Zeichen wurden eingefügt: Diese Stelle nimmt Text nur Taste für Taste an.",
   "This browser cannot play the stream (WebCodecs is missing).": "Dieser Browser kann den Stream nicht abspielen (WebCodecs fehlt).",
   // Code map (components/codemap/)
   "Code map": "Codekarte",

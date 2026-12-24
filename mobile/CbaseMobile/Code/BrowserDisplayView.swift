@@ -170,7 +170,11 @@ enum BrowserInput {
     case up(CGPoint, button: Int)
     case wheel(CGPoint, dx: CGFloat, dy: CGFloat)
     case key(key: String, code: String, ctrl: Bool = false, alt: Bool = false, shift: Bool = false, meta: Bool = false)
-    case text(String)
+    /// `paste`: the page gets it as a paste, whole and in one piece.
+    case text(String, paste: Bool = false)
+
+    /// The longest text the server takes in one message (server browsers.js TEXT_MAX), in UTF-16 units as it counts.
+    static let textMax = 1_000_000
 
     var message: [String: JSONValue] {
         switch self {
@@ -190,8 +194,8 @@ enum BrowserInput {
                 "t": .string("key"), "key": .string(key), "code": .string(code),
                 "ctrl": .bool(ctrl), "alt": .bool(alt), "shift": .bool(shift), "meta": .bool(meta)
             ]
-        case .text(let text):
-            return ["t": .string("text"), "text": .string(text)]
+        case .text(let text, let paste):
+            return ["t": .string("text"), "text": .string(text)].merging(paste ? ["paste": .bool(true)] : [:]) { $1 }
         }
     }
 
@@ -484,7 +488,7 @@ final class BrowserDisplayView: UIView, UIKeyInput, UIGestureRecognizerDelegate 
             }
             // ⌘V pastes the PHONE's clipboard as text — Chrome's own paste would read the server's clipboard.
             if key.modifierFlags.contains(.command), key.charactersIgnoringModifiers.lowercased() == "v" {
-                if let text = UIPasteboard.general.string, !text.isEmpty { onInput?(.text(text)) }
+                if let text = UIPasteboard.general.string, !text.isEmpty { onInput?(.text(text, paste: true)) }
                 continue
             }
             onInput?(input)

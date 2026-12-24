@@ -365,6 +365,9 @@ final class BrowserSessionModel: ObservableObject {
             applyDisplay(payload)
         case "held":
             held = payload["held"]?.boolValue ?? false
+        case "textCut":
+            let max = Int(payload["max"]?.doubleValue ?? 0)
+            told.say(L("Only the first {max} characters were pasted: this place takes text only key by key.", ["max": max.formatted()]))
         case "gone":
             closeSocket()
             if watchingAgent, !watchedProfile.isEmpty {
@@ -393,6 +396,13 @@ final class BrowserSessionModel: ObservableObject {
     }
 
     func send(_ input: BrowserInput) {
+        if case .text(let text, paste: true) = input {
+            let n = text.utf16.count
+            told.say(n > BrowserInput.textMax
+                ? L("Nothing was pasted: the text has {n} characters, at most {max} are possible.", ["n": n.formatted(), "max": BrowserInput.textMax.formatted()])
+                : "")
+            if n > BrowserInput.textMax { return }
+        }
         send(input.message)
     }
 
@@ -440,6 +450,7 @@ struct BrowserPane: View {
             if model.held && !model.gone {
                 heldStrip
             }
+            ToldLine(told: model.told).padding(.horizontal, 12)
 
             if model.agentClosed {
                 // The agent's session is gone, the next one of the same profile comes with its next run — the

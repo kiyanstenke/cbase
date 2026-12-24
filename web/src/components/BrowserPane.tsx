@@ -5,12 +5,12 @@ import { api, API_BASE } from "@/lib/api";
 import { GONE_STATE_START, ensureAfterGone, ensureTarget, responseApplies, countGone } from "@/lib/browser-stream";
 import { nativeAvailable, scopeFromApiBase } from "@/lib/browser-native";
 import {
-  PING_MS, SILENT_PINGS_MAX, SIZE_DEBOUNCE_MS, afterClose, displayDecodable, displaySink, keyMessage, readDisplay, readEvent, readFrame,
+  CUT_NOTE_MS, PING_MS, SILENT_PINGS_MAX, SIZE_DEBOUNCE_MS, TEXT_MAX, afterClose, displayDecodable, displaySink, keyMessage, pasteMessage, readDisplay, readEvent, readFrame,
   realClock, shownSize, streamUrl, toWindow, wheelPixels, type Clock, type Display,
 } from "@/lib/browser-display";
 import { chatPath } from "@/lib/chat-instance";
 import { BrowserNative } from "@/components/BrowserNative";
-import { useT } from "@/lib/i18n";
+import { dateLocale, useT } from "@/lib/i18n";
 import { Hint, Placeholder, ghostSm } from "@/components/CbKit";
 
 // Streamed browser: a server-side Chromium that runs headful on its own virtual display; the server streams the WHOLE display as
@@ -91,6 +91,8 @@ function BrowserStream({
   const [noDecoder, setNoDecoder] = useState(false);
   const [lost, setLost] = useState(false); // the line broke: the picture is old, a new connection is on its way
   const [round, setRound] = useState(0); // "Connect again" in a viewer
+  const [cut, setCut] = useState<{ n?: number; max: number } | null>(null); // a paste of `n` characters was too long; without `n`: not whole
+  useEffect(() => (cut ? clock.after(CUT_NOTE_MS, () => setCut(null)) : undefined), [cut, clock]);
 
   // The elements enter the state through callback refs: the surface is rendered only after the start/error branch — an effect with
   // [] would never find it.
@@ -257,6 +259,8 @@ function BrowserStream({
           applyDisplay(readDisplay(d));
         } else if (m.event === "held") {
           setHeld(d.held === true);
+        } else if (m.event === "textCut") {
+          if (typeof d.max === "number") setCut({ max: d.max });
         } else if (m.event === "gone") {
           // The session ended. Close for good — in viewer mode browserId stays the same, no effect would clean up.
           ended = true;
@@ -428,7 +432,9 @@ function BrowserStream({
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const text = e.clipboardData.getData("text");
     e.preventDefault();
-    if (text) send({ t: "text", text });
+    const msg = pasteMessage(text);
+    if (msg) send(msg);
+    setCut(text && !msg ? { n: text.length, max: TEXT_MAX } : null);
   };
 
   if (!fixedId && (error || gone) && !starting) {
@@ -464,6 +470,15 @@ function BrowserStream({
               {t("Agent has control")}
             </span>
           )}
+        </div>
+      )}
+      {cut && (
+        <div role="status" className="shrink-0 px-2 py-1">
+          <Hint tone="warn">
+            {cut.n
+              ? t("Nothing was pasted: the text has {n} characters, at most {max} are possible.", { n: cut.n.toLocaleString(dateLocale()), max: cut.max.toLocaleString(dateLocale()) })
+              : t("Only the first {max} characters were pasted: this place takes text only key by key.", { max: cut.max.toLocaleString(dateLocale()) })}
+          </Hint>
         </div>
       )}
       {/* The picture: top left, at the window size — the server fits the window to this box. */}
