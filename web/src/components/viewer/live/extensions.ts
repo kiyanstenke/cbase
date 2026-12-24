@@ -7,6 +7,8 @@
 //   the SAME pipeline as the reading view — lib/viewer/markdown.ts renders the block's source, lib/viewer/sanitize.ts cleans it
 //   (images and links resolved against the file), components/viewer/enhance.ts fills code, formulas and diagrams. With the caret inside,
 //   the block shows its source. Tables stay the editor's own grid (MarkdownEditor `tablesField`).
+//   Raw HTML that opens in one block and closes in a later one (`<details>` with blank lines around its content, `<div align>`) is ONE
+//   block from the opening to the closing tag (`htmlSpans`): drawn piece by piece it would be an empty box above its content.
 //   Inline (a ViewPlugin, per visible line, not on the caret's line): an image becomes the picture, `$x$` the formula, a link shows its
 //   text only (a click opens it — in an editable file with ⌘/Ctrl), a task marker `[ ]`/`[x]` a checkbox that toggles the text.
 //
@@ -67,6 +69,9 @@ export function imageAddress(src: string, ctx: LiveContext): string | null {
   if (v.kind === "extern" && /^https?:/i.test(v.href)) return v.href;
   return v.kind === "file" ? ctx.imageUrl(v.path) : null;
 }
+
+/** The target a link or image names in the source: without the `<…>` around one with blanks, a backslash before punctuation dropped. */
+export const targetText = (source: string): string => source.replace(/^<(.*)>$/, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 type RichKind = "code" | "math" | "alert" | "html" | "image" | "rule";
 const ALERT = /^\s{0,3}>\s*\[!(note|tip|important|warning|caution)\]/i;
@@ -152,6 +157,30 @@ function imagesOnly(state: EditorState, node: { from: number; to: number; firstC
   return !rest.trim();
 }
 
+const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][a-z0-9-]*)(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;
+
+/** Of a document's raw HTML blocks (in order), which belong together: [first, last] index of every stretch whose tags open in one block
+ *  and close in a later one, outermost only. One pass; a tag that is never closed (`<br>`, a forgotten one) holds nothing. */
+export function htmlSpans(blocks: readonly string[]): Array<[number, number]> {
+  const open: Array<{ tag: string; block: number }> = [];
+  const spans: Array<[number, number]> = [];
+  blocks.forEach((html, block) => {
+    for (const m of html.matchAll(TAG)) {
+      const tag = m[2]?.toLowerCase();
+      if (!tag) continue; // a comment
+      if (!m[1]) { open.push({ tag, block }); continue; }
+      const at = open.findLastIndex((o) => o.tag === tag);
+      if (at < 0) continue;
+      let first = open[at].block;
+      open.length = at;
+      if (first === block) continue;
+      while (spans.length && spans[spans.length - 1][1] >= first) first = Math.min(first, spans.pop()![0]);
+      spans.push([first, block]);
+    }
+  });
+  return spans;
+}
+
 /** The drawn blocks of a state (exported for web/test/live-editor.test.mjs). */
 export function richDecorations(state: EditorState): DecorationSet {
   const ctx = state.facet(LiveCtx);
@@ -162,13 +191,21 @@ export function richDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const ranges: Range<Decoration>[] = [];
   const top = syntaxTree(state).topNode;
+  const html: Array<{ from: number; to: number }> = [];
+  for (let n = top.firstChild; n; n = n.nextSibling) if (n.name === "HTMLBlock") html.push({ from: n.from, to: n.to });
+  // Where a stretch of raw HTML starts → where it ends.
+  const spans = new Map(htmlSpans(html.map((h) => doc.sliceString(h.from, h.to))).map(([a, b]) => [html[a].from, html[b].to]));
+  let drawnTo = -1;
   for (let n = top.firstChild; n; n = n.nextSibling) {
+    if (n.from < drawnTo) continue; // inside the stretch before
     const kind = richKind(n.name, doc, n.from, n.to, n.name === "Paragraph" && imagesOnly(state, n));
     if (!kind) continue;
+    const end = spans.get(n.from) ?? n.to;
+    drawnTo = end;
     // Block decorations cover whole lines.
     const from = doc.lineAt(n.from).from;
-    const endLine = doc.lineAt(n.to);
-    const to = endLine.from === n.to && n.to > from ? doc.lineAt(n.to - 1).to : endLine.to;
+    const endLine = doc.lineAt(end);
+    const to = endLine.from === end && end > from ? doc.lineAt(end - 1).to : endLine.to;
     if (!reading && sel.from <= to && sel.to >= from) {
       // The source of a code block or formula being edited stands on the code ground, so its extent stays visible.
       if (kind === "code" || kind === "math") for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) ranges.push(Decoration.line({ class: "cm-live-source" }).range(doc.line(l).from));
@@ -307,7 +344,7 @@ function inlineDecorations(view: EditorView): DecorationSet {
         if (name === "Image") {
           if (onCaretLine(n.from)) return false;
           const url = n.node.getChild("URL");
-          const src = url ? doc.sliceString(url.from, url.to) : "";
+          const src = url ? targetText(doc.sliceString(url.from, url.to)) : "";
           const address = src ? imageAddress(src, ctx) : null;
           if (!address) return false;
           const text = doc.sliceString(n.from, n.to);
@@ -317,7 +354,7 @@ function inlineDecorations(view: EditorView): DecorationSet {
         }
         if (name === "Link") {
           const url = n.node.getChild("URL");
-          const href = url ? doc.sliceString(url.from, url.to) : "";
+          const href = url ? targetText(doc.sliceString(url.from, url.to)) : "";
           // The text carries the target; a click opens it (LiveCtx `onLink` or a new window).
           ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
           if (onCaretLine(n.from)) return undefined;

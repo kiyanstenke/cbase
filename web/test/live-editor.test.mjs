@@ -52,10 +52,15 @@ const SABOTAGES = {
   "plain click opens while editing": { old: "if (state.facet(ReadingMode) || modifier) return true;", fresh: "return true;", catches: "links" },
   "every arrow key redraws": { old: "if (caretOnly && at === v.at) return v;", fresh: "", catches: "caretMoves" },
   "a new block keeps the old drawing": { old: "if (caretOnly && at === v.at) return v;", fresh: "if (caretOnly) return v;", catches: "caretMoves" },
+  "raw HTML in pieces": { old: "const end = spans.get(n.from) ?? n.to;", fresh: "const end = n.to;", catches: "html" },
+  "the content drawn twice": { old: "if (n.from < drawnTo) continue;", fresh: "", catches: "html" },
+  "a stretch inside another": { old: "first = Math.min(first, spans.pop()![0]);", fresh: "break;", catches: "html" },
+  "an unclosed tag swallows the rest": { old: "      if (at < 0) continue;\n", fresh: "", catches: "html" },
   "task always ticks": { old: "insert: marker[1] === \" \" ? \"x\" : \" \"", fresh: "insert: \"x\"", catches: "task" },
   "task anywhere": { old: "if (!/^\\[[ xX]\\]$/.test(marker)) return null;", fresh: "", catches: "task" },
   "prices as formulas": { old: "(?![$\\d])/g;", fresh: "(?![$])/g;", catches: "math" },
   "any image through the host": { old: "return v.kind === \"file\" ? ctx.imageUrl(v.path) : null;", fresh: "return ctx.imageUrl(src);", catches: "images" },
+  "angle brackets in the name": { old: "source.replace(/^<(.*)>$/, \"$1\")", fresh: "source", catches: "images" },
   "foreign schemes load": { old: "if (v.kind === \"extern\" && /^https?:/i.test(v.href)) return v.href;", fresh: "if (v.kind === \"extern\") return v.href;", catches: "images" },
 };
 
@@ -104,10 +109,44 @@ const DOC = [
   "- [x] done task",
 ].join("\n");
 
+// Raw HTML around Markdown, the way GitHub documents write it: blank lines inside the element.
+const HTML_DOC = [
+  "Before.",                          // 0
+  "",
+  "<details>",                        // 2
+  "<summary>More <b>here</b></summary>",
+  "",
+  "Hidden **text**.",                 // 5
+  "",
+  "```js",                            // 7
+  "const y = 2;",
+  "```",
+  "",
+  '<div align="center">',             // 11
+  "",
+  "![x](img/x.png)",
+  "",
+  "</div>",
+  "",
+  "</details>",                       // 17
+  "",
+  "<br>",                             // 19
+  "",
+  "After, with a rule:",
+  "",
+  "---",                              // 23
+  "",
+  "<section>",                        // 25: never closed
+  "",
+  "Last.",
+  "",
+  "</aside>",                         // 29: never opened
+].join("\n");
+
 const CTX = { path: "docs/readme.md", imageUrl: (p) => `/file?path=${p}`, onLink: () => {}, titles: {}, texts: { copy: "", copied: "", diagramFailed: "" } };
 
-function state(m, { reading = false, focus = false, caretLine = null } = {}) {
-  const doc = Text.of(DOC.split("\n"));
+function state(m, { reading = false, focus = false, caretLine = null, source = DOC } = {}) {
+  const doc = Text.of(source.split("\n"));
   const anchor = caretLine === null ? 0 : doc.line(caretLine + 1).from;
   let s = EditorState.create({ doc, selection: { anchor }, extensions: [markdown({ base: markdownLanguage }), m.focusField, m.LiveCtx.of(CTX), m.ReadingMode.of(reading), m.richField] });
   ensureSyntaxTree(s, s.doc.length, 5000);
@@ -148,6 +187,19 @@ const CHECKS = {
     const s = state(m, { focus: true, caretLine: 3 }), ground = [];
     m.richDecorations(s).between(0, s.doc.length, (from, _to, d) => { if (d.spec.class === "cm-live-source") ground.push(s.doc.lineAt(from).number - 1); });
     assert.deepEqual(ground, [2, 3, 4], "the edited code block's lines, fences included, stand on the code ground");
+  },
+  html(m) {
+    const show = (o) => drawn(m, state(m, { source: HTML_DOC, ...o }));
+    assert.deepEqual(show({ reading: true }), ["html@2", "html@19", "rule@23", "html@25", "html@29"],
+      "from <details> to </details> is one block, its content is not drawn a second time; a tag never closed stands alone");
+    const s = state(m, { source: HTML_DOC, reading: true });
+    let src = "";
+    m.richDecorations(s).between(0, s.doc.length, (from, to, d) => { if (s.doc.lineAt(from).number === 3) src = `${s.doc.sliceString(from, to)}|${d.spec.widget.src}`; });
+    const whole = HTML_DOC.split("\n").slice(2, 18).join("\n");
+    assert.equal(src, `${whole}|${whole}`, "the block covers and draws everything between the tags");
+    assert.deepEqual(show({ focus: true, caretLine: 8 }), ["html@19", "rule@23", "html@25", "html@29"], "with the caret anywhere inside, the whole block is source");
+    assert.deepEqual(m.htmlSpans(["<a>", "</a><b>", "</b>", "<i>x</i>", "<p>", "<hr><br/></p>"]), [[0, 2], [4, 5]], "stretches that share a block are one");
+    assert.deepEqual(m.htmlSpans(['<div title="</div>">', "<!-- </div> -->", "</div>"]), [[0, 2]], "a tag in an attribute or a comment is none");
   },
   caret(m) {
     const d = Text.of(DOC.split("\n"));
@@ -192,6 +244,8 @@ const CHECKS = {
   },
   images(m) {
     assert.equal(m.imageAddress("img/a.png", CTX), "/file?path=docs/img/a.png", "a neighbour, relative to the file, through the host");
+    assert.equal(m.imageAddress(m.targetText("<my image (1).png>"), CTX), "/file?path=docs/my image (1).png", "a name with blanks stands in angle brackets");
+    assert.equal(m.targetText("a\\_b\\(1\\).png"), "a_b(1).png", "a backslash before punctuation is none of the name");
     assert.equal(m.imageAddress("https://example.org/a.png", CTX), "https://example.org/a.png", "an outside image loads");
     assert.match(m.imageAddress("data:image/png;base64,AAAA", CTX), /^data:image\/png/, "a data image loads");
     assert.equal(m.imageAddress("javascript:alert(1)", CTX), null, "a script address does not");
