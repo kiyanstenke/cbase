@@ -16,7 +16,10 @@ final class FolderContentViewModel: ObservableObject {
     @Published var artifacts: [ChatArtifact] = []
     @Published var loading = true
     @Published var uploading = false
+    /// Why a list could not be read; it is then never shown as empty.
     @Published var error = ""
+    /// Uploading and deleting.
+    let told = Told()
     /// Files that already exist in the folder. They wait here for the user's yes; the server
     /// never overwrites anything on its own.
     @Published var conflicts: [PendingArtifactUpload] = []
@@ -31,11 +34,14 @@ final class FolderContentViewModel: ObservableObject {
 
     func load() async {
         loading = true
-        async let contextResponse: [ChatArtifact]? = try? await client.get("/api/chat-folders/\(folder.id)/context")
-        async let artifactsResponse: [ChatArtifact]? = try? await client.get("/api/chat-folders/\(folder.id)/artifacts")
-        context = (await contextResponse) ?? []
-        artifacts = (await artifactsResponse) ?? []
-        loading = false
+        defer { loading = false }
+        async let contextResponse: [ChatArtifact] = client.get("/api/chat-folders/\(folder.id)/context")
+        async let artifactsResponse: [ChatArtifact] = client.get("/api/chat-folders/\(folder.id)/artifacts")
+        var reason = ""
+        do { context = try await contextResponse } catch { reason = error.localizedDescription }
+        do { artifacts = try await artifactsResponse } catch { reason = error.localizedDescription }
+        // A cancelled load (the sheet closed, pulled again) has nothing to say.
+        if !Task.isCancelled { error = reason }
     }
 
     /// Upload context. Existing paths are NOT silently overwritten but reported in `conflicts`;
@@ -44,6 +50,7 @@ final class FolderContentViewModel: ObservableObject {
         guard !files.isEmpty else { return }
         uploading = true
         var pending: [PendingArtifactUpload] = []
+        var refused: [String] = []
         for file in files {
             do {
                 _ = try await client.uploadFolderContext(
@@ -52,16 +59,17 @@ final class FolderContentViewModel: ObservableObject {
             } catch let failure as APIError where failure.status == 409 && !overwrite {
                 pending.append(file)
             } catch {
-                self.error = error.localizedDescription
+                refused.append("\(file.name): \(error.localizedDescription)")
             }
         }
+        told.say(refused.joined(separator: "\n"))
         uploading = false
         conflicts = pending
         await load()
     }
 
     func deleteContext(_ file: ChatArtifact) async {
-        do {
+        await told.send {
             let _: OKResponse = try await client.delete(
                 "/api/chat-folders/\(folder.id)/context/file",
                 query: [
@@ -69,10 +77,8 @@ final class FolderContentViewModel: ObservableObject {
                     URLQueryItem(name: "expectedSha256", value: file.sha256),
                 ]
             )
-            await load()
-        } catch {
-            self.error = error.localizedDescription
         }
+        await load()
     }
 
     // ── Reading and downloading ───────────────────────────────────────────────
@@ -181,10 +187,12 @@ struct FolderContentSheet: View {
     var body: some View {
         NavigationStack {
             CbList {
+                ToldLine(told: model.told)
+                InlineError(message: model.error)
                 Section {
                     if model.loading && model.context.isEmpty {
                         ProgressView()
-                    } else if model.context.isEmpty {
+                    } else if model.context.isEmpty && model.error.isEmpty {
                         Text(L("No context yet. Upload briefings, specifications or sample data — every chat in this folder can then read them."))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -204,7 +212,9 @@ struct FolderContentSheet: View {
                     Text(L("Every chat in this folder may read this — read-only."))
                 }
 
-                if model.artifacts.isEmpty {
+                if model.artifacts.isEmpty && !model.error.isEmpty {
+                    // Nothing known about them; the reason stands above.
+                } else if model.artifacts.isEmpty {
                     Section(L("Artifacts of the chats")) {
                         if model.loading {
                             ProgressView()
@@ -247,12 +257,6 @@ struct FolderContentSheet: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if !model.error.isEmpty {
-                    InlineError(message: model.error)
-                        .padding()
-                }
-            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 guard case .success(let urls) = result, !urls.isEmpty else { return }
                 // The content is read IMMEDIATELY: the security grant of the selection only holds
@@ -262,7 +266,7 @@ struct FolderContentSheet: View {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     guard let data = try? Data(contentsOf: url) else {
-                        model.error = L("\"{name}\" could not be read.", ["name": url.lastPathComponent])
+                        model.told.say(L("\"{name}\" could not be read.", ["name": url.lastPathComponent]))
                         continue
                     }
                     picked.append(PendingArtifactUpload(name: url.lastPathComponent, data: data))
@@ -314,7 +318,6 @@ struct FolderFileDetailView: View {
     let file: FolderFile
     @State private var content: ChatArtifactContent?
     @State private var image: UIImage?
-    @State private var fetched: FetchedFile<String>?
     @State private var loading = true
     @State private var error = ""
     /// The edit state lives here and not in the text body because the button, back and sheet lock
@@ -376,24 +379,8 @@ struct FolderFileDetailView: View {
         }
         .navigationTitle(file.artifact.name)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(FileDownload(state: currentFile.sha256) { try await model.download(file) })
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if let url = fetched?.url(for: currentFile.sha256) {
-                    ShareLink(item: url) {
-                        Label(L("Share"), systemImage: "square.and.arrow.up")
-                    }
-                } else {
-                    Button {
-                        Task {
-                            let state = currentFile.sha256
-                            do { fetched = FetchedFile(state: state, url: try await model.download(file)) }
-                            catch { self.error = error.localizedDescription }
-                        }
-                    } label: {
-                        Label(L("Download"), systemImage: "arrow.down.circle")
-                    }
-                }
-            }
             if draft.loaded {
                 ToolbarItem(placement: .topBarTrailing) {
                     ArtifactSaveButton(draft: draft, save: save)

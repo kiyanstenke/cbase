@@ -202,44 +202,63 @@ struct OutputsEntryPoint: View {
     }
 }
 
-/// The top level: loads the list (on open and every 10 s while visible; pulling reloads).
+/// The list of the outputs while a page of them is on screen: every page follows it itself, because the page below a pushed one stands
+/// still. An open file or folder is thus the current one, not the one of the moment it was opened.
+@MainActor
+final class OutputsFeed: ObservableObject {
+    @Published private(set) var list: OutputsList?
+    @Published private(set) var error = ""
+    /// Counts the answers: the state of a file the list does not carry.
+    @Published private(set) var round = 0
+
+    func load(_ model: ChatViewModel) async {
+        do {
+            list = try await model.loadOutputs()
+            error = ""
+            round += 1
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// On opening the page and every 10 s while it stands (the task ends with it).
+    func follow(_ model: ChatViewModel) async {
+        while !Task.isCancelled {
+            await load(model)
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+        }
+    }
+
+    func entry(_ path: String) -> OutputEntry? { list?.entries.first { $0.path == path } }
+}
+
+/// The state of an output file: as listed, or, for one the list does not carry (older than it reaches), only of this answer.
+private enum OutputState: Equatable {
+    case listed(OutputEntry)
+    case unlisted(round: Int)
+}
+
+/// The top level (pulling reloads).
 private struct OutputsRoot: View {
     @ObservedObject var model: ChatViewModel
-    @State private var list: OutputsList?
-    @State private var error = ""
+    @StateObject private var feed = OutputsFeed()
 
     var body: some View {
         Group {
-            if let list {
-                OutputsLevelView(model: model, title: outputsName, entries: list.entries, front: "", withInternal: true, zipPath: "",
-                                  hint: list.clipped ? L("Newest {n} of {total} files — older ones are not listed.", ["n": list.entries.count, "total": list.total]) : nil)
-                    .cbRefreshable { await load() }
-            } else if !error.isEmpty {
+            if feed.list != nil {
+                OutputsLevelView(model: model, feed: feed, title: outputsName, level: .top, zipPath: "")
+                    .cbRefreshable { await feed.load(model) }
+            } else if !feed.error.isEmpty {
                 ContentUnavailableView(outputsName, systemImage: "exclamationmark.triangle",
-                                       description: Text(L("Outputs could not be loaded: {error}", ["error": error])))
+                                       description: Text(L("Outputs could not be loaded: {error}", ["error": feed.error])))
             } else {
                 ProgressView()
             }
         }
         .navigationTitle(outputsName)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            // LIVE: reload every 10 s while the level stands (the task ends with it).
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-            }
-        }
-    }
-
-    private func load() async {
-        do {
-            list = try await model.loadOutputs()
-            error = ""
-        } catch {
-            if Task.isCancelled { return }
-            self.error = error.localizedDescription
-        }
+        .task { if feed.list == nil { await feed.load(model) } }
     }
 }
 
@@ -248,58 +267,72 @@ private struct OutputsRoot: View {
 struct OutputJumpView: View {
     @ObservedObject var model: ChatViewModel
     let path: String
-    @State private var list: OutputsList?
-    @State private var error = ""
+    @StateObject private var feed = OutputsFeed()
 
     var body: some View {
         Group {
-            if let list {
+            if let list = feed.list {
                 switch OutputPaths.target(path, files: Set(list.entries.map(\.path))) {
                 case .file(let file):
-                    if let entry = list.entries.first(where: { $0.path == file }) {
-                        OutputFileView(model: model, entry: entry)
-                    } else if list.clipped {
-                        // Older than the list reaches: the file itself can still be read.
-                        OutputFileView(model: model, entry: OutputEntry(path: file, size: 0, changed: 0, isInternal: false))
+                    // Not listed but the list is clipped: older than it reaches, the file itself can still be read.
+                    if feed.entry(file) != nil || list.clipped {
+                        OutputFileView(model: model, feed: feed, path: file)
                     } else {
                         ContentUnavailableView(L("Could not open the file"), systemImage: "doc", description: Text(L("This file is no longer in the outputs.")))
                     }
                 case .folder(let folder, _):
-                    let front = folder.isEmpty ? "" : folder + "/"
-                    OutputsLevelView(model: model, title: folder.split(separator: "/").last.map(String.init) ?? outputsName,
-                                     entries: list.entries.filter { $0.path.hasPrefix(front) }, front: front,
-                                     withInternal: folder.isEmpty, zipPath: folder)
+                    OutputsLevelView(model: model, feed: feed, title: folder.split(separator: "/").last.map(String.init) ?? outputsName,
+                                     level: folder.isEmpty ? .top : .folder(folder + "/"), zipPath: folder)
                 }
-            } else if !error.isEmpty {
+            } else if !feed.error.isEmpty {
                 ContentUnavailableView(outputsName, systemImage: "exclamationmark.triangle",
-                                       description: Text(L("Outputs could not be loaded: {error}", ["error": error])))
+                                       description: Text(L("Outputs could not be loaded: {error}", ["error": feed.error])))
             } else {
                 ProgressView()
             }
         }
-        .task {
-            do { list = try await model.loadOutputs() } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
+        .task { if feed.list == nil { await feed.load(model) } }
     }
 }
 
 private struct OutputsLevelView: View {
+    enum Level: Hashable { case top, internalFiles, folder(String) }
+
     @ObservedObject var model: ChatViewModel
+    @ObservedObject var feed: OutputsFeed
     let title: String
-    let entries: [OutputEntry]
-    let front: String
-    let withInternal: Bool
+    let level: Level
     /// The folder this level shows, for the ZIP download ("" = the whole location); `nil` for the virtual "Internal" level.
     var zipPath: String?
-    var hint: String?
-    @State private var zip: URL?
-    @State private var zipLoading = false
-    @State private var zipError = ""
+
+    private var entries: [OutputEntry] {
+        let all = feed.list?.entries ?? []
+        return switch level {
+        case .top: all
+        case .internalFiles: all.filter(\.isInternal)
+        case .folder(let front): all.filter { $0.path.hasPrefix(front) }
+        }
+    }
 
     var body: some View {
-        let node = outputsLevel(entries, front: front, withInternal: withInternal)
+        if let zipPath, !entries.isEmpty {
+            page.modifier(FileDownload(state: entries, label: L("Download as ZIP"), id: "outputs-zip") { try await model.loadOutputFolderZip(zipPath) })
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        let front: String = if case .folder(let path) = level { path } else { "" }
+        let node = outputsLevel(entries, front: front, withInternal: level == .top)
+        return listing(node)
+            .listStyle(.plain)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await feed.follow(model) }
+    }
+
+    private func listing(_ node: [OutputsNode]) -> some View {
         CbList {
             if node.isEmpty {
                 Text(L("Nothing here yet.")).foregroundStyle(.secondary)
@@ -308,18 +341,17 @@ private struct OutputsLevelView: View {
                 switch k {
                 case .folder(let name, let path, let es):
                     NavigationLink {
-                        OutputsLevelView(model: model, title: name, entries: es, front: path, withInternal: false,
-                                         zipPath: String(path.dropLast()))
+                        OutputsLevelView(model: model, feed: feed, title: name, level: .folder(path), zipPath: String(path.dropLast()))
                     } label: { folderRow(name: name, count: es.count, isInternal: false) }
                     .accessibilityIdentifier("outputs-folder-\(name)")
                 case .internalFiles(let es):
                     NavigationLink {
-                        OutputsLevelView(model: model, title: L("Internal"), entries: es, front: "", withInternal: false)
+                        OutputsLevelView(model: model, feed: feed, title: L("Internal"), level: .internalFiles)
                     } label: { folderRow(name: L("Internal"), count: es.count, isInternal: true) }
                     .accessibilityIdentifier("outputs-internal")
                 case .file(let e):
                     NavigationLink {
-                        OutputFileView(model: model, entry: e)
+                        OutputFileView(model: model, feed: feed, path: e.path)
                     } label: {
                         HStack(spacing: 9) {
                             Image(systemName: outputKind(e.name).image ? "photo" : "doc.text")
@@ -339,37 +371,10 @@ private struct OutputsLevelView: View {
                     .accessibilityIdentifier("outputs-file-\(e.name)")
                 }
             }
-            if let hint {
-                Text(hint).font(.caption).foregroundStyle(.secondary)
-            }
-            if !zipError.isEmpty {
-                Text(zipError).font(.caption).foregroundStyle(.red)
-            }
-        }
-        .listStyle(.plain)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        // The list is live: a ZIP fetched before new files arrived would share an old state.
-        .onChange(of: entries) { zip = nil }
-        .toolbar {
-            if let zipPath, !entries.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let zip {
-                        ShareLink(item: zip) { Label(L("Share"), systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("outputs-zip-share")
-                    } else if zipLoading {
-                        ProgressView()
-                    } else {
-                        Button {
-                            Task {
-                                zipLoading = true
-                                defer { zipLoading = false }
-                                do { zip = try await model.loadOutputFolderZip(zipPath); zipError = "" } catch { zipError = error.localizedDescription }
-                            }
-                        } label: { Label(L("Download as ZIP"), systemImage: "arrow.down.circle") }
-                        .accessibilityIdentifier("outputs-zip-download")
-                    }
-                }
+            if level == .top, let list = feed.list, list.clipped {
+                Text(L("Newest {n} of {total} files — older ones are not listed.", ["n": list.entries.count, "total": list.total]))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -397,11 +402,14 @@ private struct OutputsLevelView: View {
 /// The log file of a monitor also opens here (Chat/ChatMonitors.swift, card under Background Tasks).
 struct OutputFileView: View {
     @ObservedObject var model: ChatViewModel
-    let entry: OutputEntry
+    @ObservedObject var feed: OutputsFeed
+    let path: String
+    /// As the list has it now; a file it does not carry (yet) is only its path.
+    private var entry: OutputEntry { feed.entry(path) ?? OutputEntry(path: path, size: 0, changed: 0, isInternal: false) }
+    private var state: OutputState { feed.entry(path).map(OutputState.listed) ?? .unlisted(round: feed.round) }
     @State private var image: UIImage?
     @State private var text: String?
     @State private var pdf: PDFDocument?
-    @State private var fetched: FetchedFile<OutputEntry>?
     @State private var loading = true
     @State private var error = ""
 
@@ -441,26 +449,16 @@ struct OutputFileView: View {
         }
         .navigationTitle(entry.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if let url = fetched?.url(for: entry) {
-                    ShareLink(item: url) { Label(L("Share"), systemImage: "square.and.arrow.up") }
-                } else {
-                    Button {
-                        Task {
-                            do { fetched = FetchedFile(state: entry, url: try await model.loadOutputDown(entry)) } catch { self.error = error.localizedDescription }
-                        }
-                    } label: { Label(L("Download"), systemImage: "arrow.down.circle") }
-                }
-            }
-        }
+        .modifier(FileDownload(state: state) { try await model.loadOutputDown(entry) })
+        .task { await feed.follow(model) }
         .task(id: entry) { await load(kind) }
     }
 
     private func load(_ kind: OutputKind) async {
-        loading = true
+        // Shown already: the new state replaces it in place, without a spinner in between.
+        loading = image == nil && text == nil && pdf == nil
         error = ""
-        defer { loading = false }
+        defer { if !Task.isCancelled { loading = false } }
         if kind.pdf || kind.office {
             do {
                 let data = kind.office ? try await model.outputPreviewPDF(entry) : try await model.outputData(entry)

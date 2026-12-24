@@ -193,8 +193,8 @@ test("(e) download: file rows, real folder rows and the Outputs row link a downl
   // iOS: the folder level carries the ZIP download over the same route (not on the virtual "Internal" level).
   const swift = fs.readFileSync(path.join(repo, "mobile", "CbaseMobile", "Chat", "ChatOutputs.swift"), "utf8");
   assert.match(swift, /"\/api\/chats\/\\\(chat\.id\)\/outputs\/folder"/);
-  assert.match(swift, /front: path, withInternal: false,\s*zipPath: String\(path\.dropLast\(\)\)\)/);
-  assert.match(swift, /title: L\("Internal"\), entries: es, front: "", withInternal: false\)/, "the Internal level has no zipPath");
+  assert.match(swift, /level: \.folder\(path\), zipPath: String\(path\.dropLast\(\)\)\)/);
+  assert.match(swift, /title: L\("Internal"\), level: \.internalFiles\)/, "the Internal level has no zipPath");
   const de = read("lib", "i18n-de.ts");
   for (const key of ["Download", "Download as ZIP", "Download all as ZIP"]) assert.match(de, new RegExp(`^  "${key}": "`, "m"), `German for ${key}`);
 });

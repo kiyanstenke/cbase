@@ -124,12 +124,18 @@ const VIEWS = {
 };
 const CHECKS = {
   fetchedState: (v) => /func url\(for current: Version\) -> URL\? \{ state == current \? url : nil \}/.test(v.rule),
-  artifactShares: (v) => /fetched\?\.url\(for: artifact\.sha256\)/.test(v.artifact) && /let file = artifact\n\s*do \{\n\s*fetched = FetchedFile\(state: file\.sha256, url: try await model\.downloadArtifact\(file\)\)/.test(v.artifact),
-  folderShares: (v) => /fetched\?\.url\(for: currentFile\.sha256\)/.test(v.folder) && /let state = currentFile\.sha256\n\s*do \{ fetched = FetchedFile\(state: state,/.test(v.folder),
-  outputShares: (v) => /fetched\?\.url\(for: entry\)/.test(v.output) && /fetched = FetchedFile\(state: entry,/.test(v.output),
+  // ONE download for all of them (`FileDownload`): the state from before the fetch, "Share" only for the shown one, a failure in its own line.
+  sharesState: (v) => /if let url = fetched\?\.url\(for: state\) \{\n\s*ShareLink/.test(v.rule) && /let mine = state\n[\s\S]*fetched = FetchedFile\(state: mine, url: try await fetch\(\)\)/.test(v.rule),
+  downloadSays: (v) => /ToldLine\(told: told\)/.test(v.rule) && /await told\.send\(words: \{ L\("Download failed: \{msg\}"/.test(v.rule),
+  artifactShares: (v) => v.artifact.includes("FileDownload(state: artifact.sha256) { try await model.downloadArtifact(artifact) }"),
+  folderShares: (v) => v.folder.includes("FileDownload(state: currentFile.sha256) { try await model.download(file) }"),
+  // An output's state comes from the list as it is now: every page of the outputs follows it while it is open.
+  outputShares: (v) => v.output.includes("FileDownload(state: state) { try await model.loadOutputDown(entry) }") && /FileDownload\(state: entries,/.test(v.output)
+    && /private var entry: OutputEntry \{ feed\.entry\(path\) \?\?/.test(v.output) && /private var state: OutputState \{ feed\.entry\(path\)\.map\(OutputState\.listed\) \?\? \.unlisted\(round: feed\.round\) \}/.test(v.output)
+    && v.output.match(/\.task \{ await feed\.follow\(model\) \}/g)?.length === 2,
   again: (v) => /if !error\.isEmpty \{\n\s*PillButton\(title: L\("Try again"\)[^\n]*action: again\)/.test(v.rule)
     && [v.artifact, v.folder].every((t) => /NoPreview\([^\n]*error: error\) \{\n\s*Task \{ await loadPreview\(\) \}/.test(t)) && /NoPreview\([^\n]*error: error\) \{ Task \{ await load\(kind\) \} \}/.test(v.output),
-  share: (v) => [v.artifact, v.folder, v.output, v.links].every((t) => t.includes('L("Share")') && !t.includes('L("Split")')),
+  share: (v) => [v.rule, v.links].every((t) => t.includes('L("Share")')) && [v.artifact, v.folder, v.output, v.rule, v.links].every((t) => !t.includes('L("Split")')),
   onlyListed: (v) => /Button\(o\.count > o\.files\.count \? L\("Discard the \{n\} listed", \["n": o\.files\.count\]\) : L\("Discard and switch"\), role: \.destructive\)/.test(v.branch),
   // `dismiss` is the sheet's own (`@Environment`): a function of that name lost against it, the question closed the sheet and discarded nothing.
   discards: (v) => /Button\(L\("Discard"\), role: \.destructive\) \{ Task \{ await discard\(\) \} \}/.test(v.branch) && !/func dismiss\(/.test(v.branch),
@@ -140,9 +146,13 @@ test("(4) (5) the views use the rules", () => assert.deepEqual(failing(VIEWS), [
 test("(4) (5) counter-tests: each sabotage is caught", () => {
   for (const [check, view, edit] of [
     ["fetchedState", "rule", ["state == current ? url : nil", "url"]],
-    ["artifactShares", "artifact", ["fetched?.url(for: artifact.sha256)", "fetched?.url"]],
-    ["folderShares", "folder", ["let state = currentFile.sha256\n", "let state = file.artifact.sha256\n"]],
-    ["outputShares", "output", ["fetched?.url(for: entry)", "fetched?.url"]],
+    ["sharesState", "rule", ["fetched?.url(for: state)", "fetched?.url"]],
+    ["sharesState", "rule", ["let mine = state\n", "let mine = state, unused = 0\n"]],
+    ["downloadSays", "rule", ["                ToldLine(told: told).padding(.horizontal, 16)\n", ""]],
+    ["artifactShares", "artifact", ["FileDownload(state: artifact.sha256)", "FileDownload(state: fallback.sha256)"]],
+    ["folderShares", "folder", ["FileDownload(state: currentFile.sha256)", "FileDownload(state: file.artifact.sha256)"]],
+    ["outputShares", "output", ["FileDownload(state: state)", "FileDownload(state: path)"]],
+    ["outputShares", "output", ["        .task { await feed.follow(model) }\n        .task(id: entry)", "        .task(id: entry)"]],
     ["again", "folder", ["Task { await loadPreview() }", ""]],
     ["share", "links", ['L("Share")', 'L("Split")']],
     ["onlyListed", "branch", ['o.count > o.files.count ? L("Discard the {n} listed", ["n": o.files.count]) : ', ""]],

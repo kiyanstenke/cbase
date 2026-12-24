@@ -1102,6 +1102,7 @@ let LocDEBase: [String: String] = [
     // ── Code viewer: download + image preview ──
     "Download": "Herunterladen",
     "Download as ZIP": "Als ZIP herunterladen",
+    "Download failed: {msg}": "Herunterladen fehlgeschlagen: {msg}",
     "Could not load image.": "Bild konnte nicht geladen werden.",
     // Answered questions, credentials, remembered rule
     "Answered": "Beantwortet",

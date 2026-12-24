@@ -116,6 +116,55 @@ final class LateAnswersUITests: CbaseUITestBase {
         app.buttons["Artifacts"].tap()
     }
 
+    /// The preview stands, the download fails: the reason is said above it, and the button is the next try.
+    /// Counter-test: without the line in `FileDownload` nothing happens on the tap (red).
+    func testAFailedDownloadSaysSoBesideThePreview() throws {
+        let server = try requireFixture()
+        let download = "/api/chats/\(Self.fixtureChatId)/artifacts/download"
+        let app = launchApp(server: server, preparation: {
+            self.answer(server, ["path": download, "json": ["text": "fetched"]])
+            self.answer(server, ["path": download, "status": 503, "times": 1, "json": ["error": "The server is starting"]])
+        })
+        try openArtifacts(app)
+        XCTAssertTrue(app.buttons["artifact-dir-issues"].waitForExistence(timeout: 20))
+        app.buttons["artifact-dir-issues"].tap()
+        XCTAssertTrue(app.buttons["artifact-file-01-login.md"].waitForExistence(timeout: 10))
+        app.buttons["artifact-file-01-login.md"].tap()
+        XCTAssertTrue(app.buttons["artifact-save"].waitForExistence(timeout: 20))
+        app.buttons["file-download"].tap()
+        let reason = failure(app, "Download failed: The server is starting")
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), "The failed download is not said")
+        XCTAssertFalse(app.buttons["file-retry"].exists, "\"Try again\" belongs to the preview")
+        attach(app, "A failed download beside the preview")
+        app.buttons["file-download"].tap()
+        XCTAssertTrue(app.buttons["file-share"].waitForExistence(timeout: 10), "The second try does not fetch the file")
+        XCTAssertFalse(reason.exists)
+    }
+
+    /// An output fetched for sharing, then written by the agent while its page stands open: "Download" again instead of the old file.
+    /// Counter-test: without `feed.follow` in `OutputFileView` the page keeps the state it was opened with (red).
+    func testAnOutputIsNotSharedInAnOldState() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openArtifacts(app)
+        let entry = app.buttons["outputs-entry-point"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+        let file = app.buttons["outputs-file-review-31.md"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15))
+        file.tap()
+        XCTAssertTrue(app.navigationBars["review-31.md"].waitForExistence(timeout: 15))
+        app.buttons["file-download"].tap()
+        XCTAssertTrue(app.buttons["file-share"].waitForExistence(timeout: 10))
+        attach(app, "An output fetched for sharing")
+        answer(server, ["path": "/api/chats/\(Self.fixtureChatId)/outputs", "json": [
+            "roots": ["/srv/cbase/outputs/fixture"], "total": 1, "clipped": false, "max": 2000,
+            "entries": [["path": "review-31.md", "size": 99_999, "changed": 1_795_900_000_000, "internal": false]],
+        ]])
+        XCTAssertTrue(app.buttons["file-download"].waitForExistence(timeout: 30), "The old state is still offered for sharing")
+        XCTAssertFalse(app.buttons["file-share"].exists)
+    }
+
     // ── The browser ────────────────────────────────────────────────────────
 
 }

@@ -142,8 +142,9 @@ struct MonitorCard: View {
 struct MonitorLogPage: View {
     @ObservedObject var model: ChatViewModel
     let target: MonitorLogTarget
+    @StateObject private var feed = OutputsFeed()
 
     var body: some View {
-        OutputFileView(model: model, entry: OutputEntry(path: target.path, size: 0, changed: 0, isInternal: true))
+        OutputFileView(model: model, feed: feed, path: target.path)
     }
 }

@@ -220,7 +220,6 @@ struct ArtifactDetailView: View {
     private var artifact: ChatArtifact { model.artifacts.first { $0.id == fileId } ?? fallback }
     @State private var content: ChatArtifactContent?
     @State private var image: UIImage?
-    @State private var fetched: FetchedFile<String>?
     @State private var loading = true
     @State private var error = ""
     /// The editing state — here and not in the text body, because the button, back and sheet lock
@@ -290,20 +289,8 @@ struct ArtifactDetailView: View {
         }
         .navigationTitle(artifact.name)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(FileDownload(state: artifact.sha256) { try await model.downloadArtifact(artifact) })
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if let file = fetched?.url(for: artifact.sha256) {
-                    ShareLink(item: file) {
-                        Label(L("Share"), systemImage: "square.and.arrow.up")
-                    }
-                } else {
-                    Button {
-                        Task { await prepareDownload() }
-                    } label: {
-                        Label(L("Download"), systemImage: "arrow.down.circle")
-                    }
-                }
-            }
             if editable {
                 ToolbarItem(placement: .topBarTrailing) {
                     ArtifactSaveButton(draft: draft, save: save)
@@ -336,14 +323,5 @@ struct ArtifactDetailView: View {
             self.error = error.localizedDescription
         }
         loading = false
-    }
-
-    private func prepareDownload() async {
-        let file = artifact
-        do {
-            fetched = FetchedFile(state: file.sha256, url: try await model.downloadArtifact(file))
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }
