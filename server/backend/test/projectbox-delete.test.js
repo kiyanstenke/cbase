@@ -82,7 +82,8 @@ import { claudeCopies, codexCopies } from "../electron/server/runs/session-trans
 import { copyRequests, setCopyState } from "../electron/server/stacks/state.js";
 import { projectCopiesLocation } from "../electron/server/stacks/location.js";
 import { DIRS } from "../electron/server/app-state.js";
-import { pendingRunInputs, running } from "../electron/server/runs/state.js";
+import { fireAutoContinue } from "../electron/server/runs/auto-continue.js";
+import { compacting, pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { countTerminalsByTag, createTerminal, killTerminal, terminalAvailable } from "../electron/server/terminal.js";
 import { json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { setUiLang } from "../electron/server/i18n.js";
@@ -1229,6 +1230,19 @@ test("a message to a chat WITHOUT a project waits during the workspace delete â€
       assert.deepEqual([projectLock(c.id, "agent")?.kind, projectLock(c.id, "agent")?.reason], ["wait", "workspace"], "a subagent began in the workspace that is just falling");
       assert.equal(projectLock(c.id, "oneshot"), null, "a oneshot waits â€” it cannot wait");
       assert.equal(projectLock(foreign.id, "turn"), null, "the lock touches a chat of another workspace");
+      // Between two turns: a compaction and a change of provider (it compacts first) are refused with the reason, nothing begins.
+      for (const role of ["user", "assistant"]) store.addMessage(c.id, role, role);
+      const compact = await withOps(fd, () => json(`${ctx.base}/api/chats/${c.id}/compact`, { method: "POST", body: "{}" }));
+      assert.equal(compact.ok, false);
+      assert.match(compact.note, /^Der Workspace /);
+      const change = await withOps(fd, () => fetch(`${ctx.base}/api/chats/${c.id}/provider-switch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "codex" }) }));
+      assert.equal(change.status, 409);
+      assert.equal(compacting.size, 0, "a compaction runs in a chat that is about to be deleted");
+      assert.deepEqual([projectLock(c.id, "between")?.reason, projectLock(foreign.id, "between")], ["workspace", null]);
+      // A compaction parked at a usage limit that falls due now keeps its row and waits.
+      store.setPendingResume(c.id, { kind: "compact", provider: "claude", limitGroup: "session", limitLabel: "session", reason: "reset", dueAt: Date.now() });
+      assert.equal((await fireAutoContinue(c.id)).reason, "project");
+      assert.equal(store.getPendingResume(c.id).kind, "compact");
       // A second delete of the same workspace while the first runs: 409, and the lock of the first stays.
       const second = await withOps(fd, () => erase(ctx.base, "workspaces", ws.id));
       assert.equal(second.status, 409, JSON.stringify(second.body));
@@ -1248,6 +1262,42 @@ test("a message to a chat WITHOUT a project waits during the workspace delete â€
       // A failure must not become a hang: after a failure the harness waits for quiet, and an entry that nobody wakes any more
       // would hold it open forever (measured with the sabotage "resolve without waking").
       if (cId) pendingRunInputs.delete(cId);
+      for (const fd of open) fd.openGate?.("stop");
+      cleanUp(open);
+    }
+  });
+});
+
+// The second check still finds open work (what no lock held): 409 after the containers are gone. The chats stay, and without an instance row
+// their next turn looks for its session in B. COUNTER-TEST: workspaces/routes.js without fetching them â‡’ red.
+test("if the second check of the workspace delete still finds work: 409, and the sessions of the projects lie in B", async () => {
+  await withAgentsServer(async (ctx) => {
+    const open = [];
+    const prior = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = path.join(ctx.root, "b", ".claude");
+    let c = null;
+    try {
+      const ws = await newWs(ctx, "second-check");
+      const s = scenario(ctx, { projectId: crypto.randomUUID(), workspace: ws });
+      const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: s.programs, stopGate: "stop" });
+      open.push(fd);
+      await withOps(fd, () => createInstance(s.projectId, s.opts));
+      const sid = crypto.randomUUID();
+      const slug = path.join(projectClaudeDir(s.projectId), "projects", "-p");
+      fs.mkdirSync(slug, { recursive: true });
+      fs.writeFileSync(path.join(slug, `${sid}.jsonl`), "{}\n");
+      c = await chatIn(ctx, null, ws.id);
+      const erase2 = withOps(fd, () => erase(ctx.base, "workspaces", ws.id));
+      await waitForTruthy(() => fs.existsSync(path.join(fd.dir, "gates", "stop.waiting")), "stop at the gate");
+      compacting.add(c.id); // past every lock
+      fd.openGate("stop");
+      const r = await erase2;
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.ok(store.getChat(c.id));
+      assert.equal(claudeCopies(sid, [process.env.CLAUDE_CONFIG_DIR]).length, 1, "the session lies where nobody looks for it");
+    } finally {
+      if (c) compacting.delete(c.id);
+      if (prior === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prior;
       for (const fd of open) fd.openGate?.("stop");
       cleanUp(open);
     }

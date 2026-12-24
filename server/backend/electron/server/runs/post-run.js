@@ -24,6 +24,7 @@ import { autoContinueView, cancelAutoContinue, isLimitError, maybeAutoContinue, 
 import { broadcast, sse } from "../runtime/sse.js";
 import { compacting, running, targetCheckOn, targetCheckOff } from "./state.js";
 import { defaultModelFor } from "../account/providers.js";
+import { startLock } from "./project-lock.js";
 import { doRun } from "./do-run.js";
 import { openAskOf } from "./ask.js";
 import { historyBoundary } from "./history-boundary.js";
@@ -331,6 +332,12 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     return { ok: false, note: T("Not enough history to compact.") };
   }
   if (compacting.has(id)) return { ok: false, note: T("The context is already being compacted.") };
+  // Not while the workspace is being deleted: the deletion would stop halfway because of it (projectbox/idle.js workspaceDeleteLock).
+  const lock = startLock(id, "between");
+  if (lock?.reason === "workspace") {
+    if (change) throw new Error(lock.text);
+    return { ok: false, note: lock.text };
+  }
   // From here the chat is locked: messages are queued instead of answered.
   compacting.add(id);
   sse(id, { type: "harness", subtype: "compacting", auto });

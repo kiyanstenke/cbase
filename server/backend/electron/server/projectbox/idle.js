@@ -69,8 +69,8 @@
 //     "erase"): projectLock judges it BEFORE everything else, even without the ops marker, and only asks the chat row
 //     while a workspace lock stands. A turn waits as at the project lock (composer queue or wait row with reason
 //     "project"), a workflow agent at `atProject`, a subagent in the core is denied with a reason. Oneshots run: they
-//     cannot wait (a model call in the middle of another procedure), and what writes into the chat after them is caught by
-//     the second check of the route. Without this lock a turn started during the docker steps would make that second
+//     cannot wait (a model call in the middle of another procedure). A compaction and a caught-up verdict (purpose
+//     "between") do not begin: they would hold up the second check of the route. Without this lock a turn started during the docker steps would make that second
 //     check answer 409 — after the project containers and instance rows are already gone.
 //     `resolve()` (once): after success the chats are gone and the waiters fall with them; after a refusal it wakes
 //     exactly the chats whose start it held — except those of a project whose explicit lock ("erase") still stands: their
@@ -368,6 +368,7 @@ export function projectLock(chatId, purpose = "turn", { projectId: coreProject =
   // The workspace of the chat is being deleted — checked before the ops marker (see header, workspaceDeleteLock).
   if (wsLocks.size) { const ws = workspaceVerdict(chatId, purpose); if (ws) return ws; }
   if (!projectboxOps()) return null;
+  if (purpose === "between") purpose = "oneshot"; // its model call
   // A oneshot WITH an instance (runs/project-lock.js projectStartGate, also without a chat) is judged by its project like an agent.
   if (purpose === "oneshot" && inContainer === true && coreProject) purpose = ONESHOT_IN_PROJECT;
   // The explicit lock (in memory) BEFORE any database read — for the core the project is known without it: that of the
@@ -1059,5 +1060,6 @@ function workspaceVerdict(chatId, purpose) {
     return { kind: "wait", ...header, text: T("The workspace is being deleted — no subagent started.") };
   }
   marker.held.add(String(chatId));
+  if (purpose === "between") return { kind: "wait", ...header, text: T("The workspace is being deleted — wait until the deletion has finished.") };
   return { kind: "wait", ...header, text: T("The workspace is being deleted — this turn waits; if the deletion is aborted, it starts afterwards.") };
 }

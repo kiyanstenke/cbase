@@ -528,13 +528,14 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   // started — not via "try now" either — but rescheduled: prompt, attachments, kind, attempts and creation stay, no
   // attempt is counted, no history row, no notification. It is woken at the transition to ready (projectbox/idle.js
   // wakeProject); then this path checks the limit as for every row. Asked per kind: a turn (run) waits in every
-  // working state, a verdict or compaction (a oneshot in the user container) only during relocation. The error state
+  // working state, a verdict or compaction (a oneshot in the user container) only during relocation
+  // and while the workspace of the chat is being deleted. The error state
   // does not hold — the turn begins and ends visibly in doRun. Without an instance row: null.
   // THE REASON: a row of the lock becomes "project" or "serverEnd"; a limit or credit row KEEPS its own (otherwise
   // the resume row, the limit notification and toggle A would drop out, and the credit row would lose the marker
   // "credit" by which the clients show "start anyway"). Only `dueAt` moves; project-lock.js remembers the chat
   // (`rememberHalted`) so the transition to ready still starts it.
-  const lock = startLock(chatId, waitsForChat ? "oneshot" : "turn");
+  const lock = startLock(chatId, waitsForChat ? "between" : "turn");
   if (lock && lock.kind !== "error") {
     const nowMs = Date.now();
     const serverEnd = lock.reason === "serverEnd";

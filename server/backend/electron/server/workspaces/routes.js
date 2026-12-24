@@ -47,6 +47,7 @@ import { deleteProjectbox, projectDelete } from "../projectbox/erase.js";
 // ONE truth about open work when deleting.
 import { deleteObstacles, deleteLock } from "../runs/archive.js";
 import { projectboxOps } from "../projectbox/ops.js";
+import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
 import { workspaceDeleteLock } from "../projectbox/idle.js"; // holds starts in ALL chats
 import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, gitAccessResponse } from "../projectbox/git-assignment.js";
 import { requestSource } from "../projectbox/fence.js"; // the same source as the fence
@@ -191,10 +192,13 @@ export async function coreWorkspaceRoutes(ctx) {
               allProjects = [...allProjects, ...fresh];
             }
             // From here to the closing path no more await. The safeguard: what began during the docker steps despite the
-            // lock (a compaction — a oneshot; the lock lets oneshots run because they cannot wait) holds up now — the
-            // project containers are then already gone (`projectContainer` says so), the rows stay, a second attempt
-            // deletes without docker.
+            // lock holds up now — the project containers are then already gone (`projectContainer` says so), the rows stay,
+            // a second attempt deletes without docker. The chats stay too: without an instance row their next turn looks
+            // for its session in B, so the sessions come along.
             const afterwards = wsDeleteObstacles(wid);
+            if (afterwards.length) {
+              if (projectboxOps()) for (const pr of allProjects) fetchSessionsOfTheProjectBack(pr.id);
+            }
             if (afterwards.length) return send(res, 409, { ...deleteLock(afterwards, { workspace: true }), ...box.fields });
             // The chats of the workspace go through the ONE closing path: the store deletes all rows in one go and
             // reports the ids, cleanup follows from them.

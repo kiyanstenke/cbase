@@ -6,7 +6,8 @@
 // start as before.
 //
 // startLock(chatId, purpose)  purpose ∈ "turn" · "agent" · "oneshot" · "view" (the git view — like "turn", without
-//   nudging a stopped instance). Answer `null` (start) or { kind, reason, state, projectId, text }:
+//   nudging a stopped instance) · "between" (work on the chat between two turns: a compaction, a verdict caught up after
+//   a limit — like "oneshot", but it also waits while the workspace of the chat is being deleted). Answer `null` (start) or { kind, reason, state, projectId, text }:
 //     kind "wait"   the start waits and begins at the transition to ready (turn: queue or wait row with reason
 //                   "project"/"serverEnd"; workflow agent: dynworkflows/parking.js);
 //     kind "deny"   the start is refused with a reason (subagent and oneshot during a relocation);
@@ -77,7 +78,7 @@ export function setProjectLock(fn) {
 // `purpose` "view": the git view (devtools/code-route.js gitSituation) — the domain side rules as for a turn but
 // never nudges a stopped instance (projectbox/idle.js stoppedVerdict).
 export function startLock(chatId, purpose = "turn", { projectId = null, identifier = null, inContainer = false, parentSince = null } = {}) {
-  const z = purpose === "agent" || purpose === "oneshot" || purpose === "view" ? purpose : "turn";
+  const z = purpose === "agent" || purpose === "oneshot" || purpose === "view" || purpose === "between" ? purpose : "turn";
   const inProject = z === "oneshot" && inContainer === true && Boolean(projectId);
   if (!lock || (!chatId && !inProject)) return null;
   try {
@@ -89,7 +90,7 @@ export function startLock(chatId, purpose = "turn", { projectId = null, identifi
     // Closed (see file header) — a oneshot runs, turn and agent wait; a oneshot IN the project container waits like
     // an agent.
     console.error(`[project] lock (${purpose}, ${chatId || projectId}) cannot be checked — closed:`, e?.message || e);
-    if (z === "oneshot" && !inProject) return null;
+    if ((z === "oneshot" && !inProject) || z === "between") return null;
     return {
       kind: "wait", reason: "unreadable", state: "unreadable", projectId: projectId ? String(projectId) : null,
       text: T("The project lock cannot be checked right now — this start waits and is retried shortly."),
