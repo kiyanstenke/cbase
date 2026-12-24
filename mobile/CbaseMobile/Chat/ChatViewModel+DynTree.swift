@@ -82,7 +82,11 @@ extension ChatViewModel {
         do {
             let response: DynTranscript.Response = try await client.get("/api/chats/\(chat.id)/dyn-workflows/runs/\(runId)/agents/\(n)")
             dynTranscripts[key] = .rows(response.rows)
+        } catch is CancellationError {
+            // Overtaken: the next fetch is already under way.
         } catch {
+            // What is shown stays: a failed repeat is no reason to take the transcript away.
+            if case .rows = dynTranscripts[key] { return }
             dynTranscripts[key] = .error(error.localizedDescription)
         }
     }

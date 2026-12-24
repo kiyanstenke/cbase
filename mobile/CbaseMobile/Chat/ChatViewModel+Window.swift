@@ -110,9 +110,17 @@ extension ChatViewModel {
 }
 
 extension TimelineItem {
-    /// An older page before the history. If the page ends inside a reply (it has more blocks than the page's `own`), that reply is
+    /// An older page before the history. After a /clear in the history the whole page counts as cleared: dimmed, its questions closed —
+    /// a /clear sent from here is only in the timeline, not yet in the rows the page is built from. If the page ends inside a reply (it has more blocks than the page's `own`), that reply is
     /// joined with its continuation. The same rule as the web (`olderBefore`, `web/src/lib/history-reconcile.ts`).
     static func older(_ page: [TimelineItem], own: Int, before timeline: [TimelineItem]) -> [TimelineItem] {
+        var page = page
+        if timeline.contains(where: { $0.role == .clear }) {
+            for index in page.indices {
+                page[index].dimmed = true
+                page[index].ask?.answerable = false
+            }
+        }
         guard var last = page.last, last.blocks.count > own, let first = timeline.first, first.role == .assistant else { return page + timeline }
         last.blocks = Array(last.blocks.prefix(own)) + first.blocks
         last.streaming = first.streaming
