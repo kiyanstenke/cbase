@@ -176,8 +176,9 @@ enum RetroactiveRun {
     /// A nil `mode` is dropped by the synthesized Encodable; the server then takes "keep".
     private struct Unpack: Encodable { let operation: String; let mode: String? }
 
-    static func dismiss(_ client: APIClient, _ pid: String, _ operation: String) async {
-        _ = try? await client.send("/api/projects/\(pid)/upload/\(operation)", method: .delete)
+    /// Discards the operation; one the server no longer knows is gone already.
+    static func dismiss(_ client: APIClient, _ pid: String, _ operation: String) async throws {
+        do { _ = try await client.send("/api/projects/\(pid)/upload/\(operation)", method: .delete) } catch let e as APIError where e.status == 404 { return }
     }
 
     /// Why the server would not accept the target path `rel`, or nil. The same rule as `uploadPath` in the server's `setup/rules.js`
@@ -227,7 +228,7 @@ enum RetroactiveRun {
         if existing > 0 {
             let a = await question(existing, examples)
             if a == "halt" { throw CancellationError() }
-            if a == "abort" { await dismiss(client, pid, v); return .dismissed }
+            if a == "abort" { try await dismiss(client, pid, v); return .dismissed }
             conflict = a
         }
         let files = conflict == "skip" ? all.filter { !existingPaths.contains($0.target) } : all
@@ -253,7 +254,7 @@ enum RetroactiveRun {
         } catch let a as APIError where a.code == "CONFLICT" && conflict == nil {
             let response = await question(a.existing ?? 0, Array((a.examples ?? []).prefix(5)))
             if response == "halt" { throw CancellationError() }
-            if response == "abort" { await dismiss(client, pid, v); return .dismissed }
+            if response == "abort" { try await dismiss(client, pid, v); return .dismissed }
             try await hold()
             try await client.send(path, body: Conflict(conflict: response))
             return .placed
@@ -307,7 +308,7 @@ enum RetroactiveRun {
         if p.existing > 0 {
             let a = await question(p.existing, Array((p.examples ?? []).prefix(5)))
             if a == "halt" { throw CancellationError() }
-            if a == "abort" { await dismiss(client, pid, p.operation); return .dismissed }
+            if a == "abort" { try await dismiss(client, pid, p.operation); return .dismissed }
             mode = a
         }
         try await hold()

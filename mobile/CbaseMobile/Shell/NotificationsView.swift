@@ -7,14 +7,19 @@ struct NotificationsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var events: [ServiceEvent] = []
     @State private var loading = true
+    /// Why the list could not be read; never "No notifications." then.
+    @State private var error = ""
+    @StateObject private var told = Told()
 
     var body: some View {
         NavigationStack {
             CbList {
+                ToldLine(told: told)
+                InlineError(message: error)
                 if loading && events.isEmpty {
                     Section { CbLoading(compact: true) }
                 }
-                if events.isEmpty && !loading {
+                if events.isEmpty && !loading && error.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L("No notifications.")).font(.subheadline)
@@ -111,18 +116,21 @@ struct NotificationsView: View {
         guard let client = session.client else { return }
         loading = true
         defer { loading = false }
-        if let response: ServiceEventsResponse = try? await client.get(
-            "/api/services/events",
-            query: [URLQueryItem(name: "since", value: "0")]
-        ) {
+        do {
+            let response: ServiceEventsResponse = try await client.get("/api/services/events", query: [URLQueryItem(name: "since", value: "0")])
             events = response.events.reversed()
             state.markNotificationsRead(highestId: events.map(\.id).max() ?? 0)
+            error = ""
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 
     private func clearAll() async {
         guard let client = session.client else { return }
-        _ = try? await client.send("/api/services/events", method: .delete)
+        guard await told.send({ _ = try await client.send("/api/services/events", method: .delete) }) else { return }
         events = []
         state.unreadNotifications = 0
     }

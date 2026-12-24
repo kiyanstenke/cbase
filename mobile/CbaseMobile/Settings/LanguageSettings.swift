@@ -7,12 +7,14 @@ import SwiftUI
 struct LanguageSettingsView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var current = Loc.lang
+    @StateObject private var told = Told()
 
     var body: some View {
         CbList {
             CbSettingGroup {
                 ForEach(AppLang.allCases, id: \.rawValue) { row($0) }
             }
+            ToldLine(told: told)
         }
         .navigationTitle(L("Language"))
         .navigationBarTitleDisplayMode(.inline)
@@ -20,7 +22,7 @@ struct LanguageSettingsView: View {
 
     private func row(_ lang: AppLang) -> some View {
         Button {
-            apply(lang)
+            Task { await apply(lang) }
         } label: {
             CbSettingRow(title: lang.nativeName, withInfo: false) {
                 if current == lang {
@@ -37,14 +39,19 @@ struct LanguageSettingsView: View {
         .accessibilityAddTraits(current == lang ? [.isSelected] : [])
     }
 
-    private func apply(_ lang: AppLang) {
-        guard lang != Loc.lang else { return }
-        Loc.persist(lang)
+    /// The server first, it writes notifications and messages in this language: refused, everything stays in the old one instead of the
+    /// app and the server speaking two.
+    private func apply(_ lang: AppLang) async {
+        guard lang != Loc.lang, current == Loc.lang else { return }
         current = lang
         if let client = session.client {
             struct Body: Encodable { let lang: String }
-            Task { _ = try? await client.send("/api/ui-lang", method: .put, body: Body(lang: lang.rawValue)) }
+            guard await told.send({ _ = try await client.send("/api/ui-lang", method: .put, body: Body(lang: lang.rawValue), timeout: 10) }) else {
+                current = Loc.lang
+                return
+            }
         }
+        Loc.persist(lang)
         // The app root carries `.id(Loc.lang)` — this signal rebuilds the UI.
         NotificationCenter.default.post(name: .cbaseLanguageChanged, object: nil)
     }

@@ -34,6 +34,7 @@ struct AgentsPane: View {
     // `nil` = not loaded yet; then no sentence about the workspace agents is shown (empty is not unknown).
     @State private var standard: String?
     @State private var error = ""
+    @StateObject private var told = Told()
     @State private var draft: AgentDraft?
     @State private var toggling: String?
     @State private var deleting: AgentDefinition?
@@ -63,6 +64,8 @@ struct AgentsPane: View {
                 AgentKindBar()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        ToldLine(told: told)
+                            .padding(.horizontal, 8)
                         InlineError(message: error)
                             .padding(.horizontal, 8)
                             .padding(.bottom, error.isEmpty ? 0 : 8)
@@ -289,7 +292,8 @@ struct AgentsPane: View {
     private func edit(_ agent: AgentDefinition) async {
         let scope: AgentDraft.Scope = projectId == nil ? .workspace : .project
         let base = scope == .project ? (projBase ?? wsBase) : wsBase
-        if let full: AgentDefinition = try? await client.get("\(base)/\(agent.id)") {
+        await told.send {
+            let full: AgentDefinition = try await client.get("\(base)/\(agent.id)")
             draft = AgentDraft(
                 editing: full.id,
                 scope: scope,

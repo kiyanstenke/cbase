@@ -539,10 +539,10 @@ final class AppsModel: ObservableObject {
         }
     }
 
-    func saveCommand(_ service: ProjectServiceRow, command: String) async {
+    func saveCommand(_ service: ProjectServiceRow, command: String) async throws {
         struct Body: Encodable { let startCommand: String }
         guard command != service.startCommand else { return }
-        _ = try? await client.send("/api/project-services/\(service.id)", method: .patch, body: Body(startCommand: command))
+        _ = try await client.send("/api/project-services/\(service.id)", method: .patch, body: Body(startCommand: command))
         await refreshServices()
     }
 }
@@ -816,7 +816,7 @@ private struct AppsPageContent: View {
         }
         .sheet(item: $commandFor) { service in
             StartCommandSheet(serviceName: service.name, initial: service.startCommand) { command in
-                await model.saveCommand(service, command: command)
+                try await model.saveCommand(service, command: command)
             }
             .cbSheet(.whole)
         }

@@ -852,7 +852,7 @@ struct ProjectsPane: View {
                         text: L("“{fresh}” cannot be shown to be the archive that is already partly uploaded. Discard the started upload and upload this archive from scratch?", ["fresh": z.fileName]),
                         button: L("Upload from scratch")
                     ) {
-                        await RetroactiveRun.dismiss(client, p.id, v)
+                        do { try await RetroactiveRun.dismiss(client, p.id, v) } catch { notice = ProjectUploads.text(error); return }
                         RetroactiveRemembered.forget(p.id, v)
                         startArchive(p, z, operation: nil)
                     }
@@ -1012,6 +1012,8 @@ struct ProjectDetailPane: View {
     /// skeleton and empty state would alternate on every poll with an empty list).
     @State private var loaded = false
     @State private var error = ""
+    /// Start, stop, scan, remove: the list is read again every few seconds, the reason of a failure stays.
+    @StateObject private var told = Told()
     @State private var agentDialogFor: ProjectServiceDetail?
     @State private var commandDraftFor: ProjectServiceDetail?
     /// Running transitions per service: "starting"/"stopping" with start, mode and response; when one ends is decided by
@@ -1052,6 +1054,8 @@ struct ProjectDetailPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
+                    ToldLine(told: told)
+                        .padding(.horizontal, 8)
                     if let scan, scan.status == "error", let message = scan.error {
                         InlineError(message: L("Scan failed:") + " " + message)
                             .padding(.horizontal, 8)
@@ -1097,7 +1101,7 @@ struct ProjectDetailPane: View {
         }
         .sheet(item: $commandDraftFor) { service in
             StartCommandSheet(serviceName: service.name, initial: service.startCommand) { command in
-                await saveCommand(service, command: command)
+                try await saveCommand(service, command: command)
             }
             .cbSheet(.whole)
         }
@@ -1108,7 +1112,7 @@ struct ProjectDetailPane: View {
                 projectId: project.id,
                 service: service,
                 transition: transitions[service.id]?.kind,
-                commandSave: { command in await saveCommand(service, command: command) },
+                commandSave: { command in try await saveCommand(service, command: command) },
                 chatOpen: { chatId in
                     byDetail = chatId
                     detail = nil
@@ -1320,7 +1324,7 @@ struct ProjectDetailPane: View {
                 transitions[id] = nil
                 if end == .ended, let service { ended.append(service.name) }
             }
-            if !ended.isEmpty { error = ServiceTransitionRule.endedNotice(ended) }
+            if !ended.isEmpty { told.say(ServiceTransitionRule.endedNotice(ended)) }
         } catch {
             self.error = error.localizedDescription
         }
@@ -1339,7 +1343,7 @@ struct ProjectDetailPane: View {
     }
 
     private func rescan() async {
-        _ = try? await client.send("/api/projects/\(project.id)/services/scan")
+        await told.send { _ = try await client.send("/api/projects/\(project.id)/services/scan") }
         await load()
     }
 
@@ -1347,7 +1351,7 @@ struct ProjectDetailPane: View {
         struct Body: Encodable { let mode: String; let instructions: String? }
         let run = Run(kind: "starting", mode: mode)
         transitions[service.id] = run
-        do {
+        let sent = await told.send(words: { L("Start failed: {msg}", ["msg": $0.localizedDescription]) }) {
             let response: ChatIdResponse = try await client.post(
                 "/api/projects/\(project.id)/services/\(service.id)/start",
                 body: Body(mode: mode, instructions: instructions)
@@ -1355,44 +1359,36 @@ struct ProjectDetailPane: View {
             // The response is in: only a state from after it may end a simple start as "did not keep running".
             if transitions[service.id] == run { transitions[service.id]?.response = Date() }
             if let chatId = response.chatId { openChat(chatId) }
-            await load()
-        } catch {
-            transitions[service.id] = nil
-            self.error = L("Start failed: {msg}", ["msg": error.localizedDescription])
         }
+        if !sent { transitions[service.id] = nil }
+        await load()
     }
 
     private func stop(_ service: ProjectServiceDetail) async {
         transitions[service.id] = Run(kind: "stopping")
-        do {
-            let data = try await client.send("/api/projects/\(project.id)/services/\(service.id)/stop")
-            // A failed stop (`stopped: false`) names its reason (`error`) instead of staying silent.
-            if let notice = ServiceStopResponse.notice(from: data, name: service.name) {
-                transitions[service.id] = nil
-                self.error = notice
-            }
-            await load()
-        } catch {
-            transitions[service.id] = nil
-            self.error = L("Stop failed: {msg}", ["msg": error.localizedDescription])
+        // A failed stop (`stopped: false`) names its reason (`error`) instead of staying silent.
+        var notice: String?
+        let sent = await told.send(words: { L("Stop failed: {msg}", ["msg": $0.localizedDescription]) }) {
+            notice = ServiceStopResponse.notice(from: try await client.send("/api/projects/\(project.id)/services/\(service.id)/stop"), name: service.name)
         }
+        if let notice { told.say(notice) }
+        if !sent || notice != nil { transitions[service.id] = nil }
+        await load()
     }
 
-    private func saveCommand(_ service: ProjectServiceDetail, command: String) async {
+    private func saveCommand(_ service: ProjectServiceDetail, command: String) async throws {
         struct Body: Encodable { let startCommand: String }
         guard command != service.startCommand else { return }
-        _ = try? await client.send("/api/project-services/\(service.id)", method: .patch, body: Body(startCommand: command))
+        _ = try await client.send("/api/project-services/\(service.id)", method: .patch, body: Body(startCommand: command))
         await load()
     }
 
     /// `DELETE /api/project-services/:id`: the same route as `cbase_service_delete` and the web button.
     private func remove(_ service: ProjectServiceDetail) async {
-        do {
+        await told.send(words: { L("Removing failed: {msg}", ["msg": $0.localizedDescription]) }) {
             _ = try await client.send("/api/project-services/\(service.id)", method: .delete)
-            await load()
-        } catch {
-            self.error = L("Removing failed: {msg}", ["msg": error.localizedDescription])
         }
+        await load()
     }
 }
 
@@ -1466,7 +1462,7 @@ private struct ServiceSheet: View {
     let projectId: String
     let service: ProjectServiceDetail
     let transition: String?
-    let commandSave: (String) async -> Void
+    let commandSave: (String) async throws -> Void
     /// Open the chat that started the service "with agent" (a coding chat).
     let chatOpen: (String) -> Void
     /// "Remove service": `nil` while the service runs or is switching (then the button is missing).
@@ -1543,7 +1539,7 @@ private struct ServiceSheet: View {
         }
         .sheet(isPresented: $commandOpen) {
             StartCommandSheet(serviceName: service.name, initial: service.startCommand) { command in
-                await commandSave(command)
+                try await commandSave(command)
             }
             .cbSheet(.whole)
         }
@@ -1624,8 +1620,10 @@ struct StartCommandSheet: View {
     @Environment(\.dismiss) private var dismiss
     let serviceName: String
     let initial: String
-    let save: (String) async -> Void
+    let save: (String) async throws -> Void
     @State private var command = ""
+    @State private var saving = false
+    @StateObject private var told = Told()
 
     var body: some View {
         NavigationStack {
@@ -1640,6 +1638,7 @@ struct StartCommandSheet: View {
                 } footer: {
                     Text(L("Manual changes survive re-scans. Leave empty so the next scan derives the command again itself."))
                 }
+                ToldLine(told: told)
             }
             .navigationTitle(serviceName)
             .navigationBarTitleDisplayMode(.inline)
@@ -1648,9 +1647,14 @@ struct StartCommandSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Save")) {
                         let value = command.trimmingCharacters(in: .whitespaces)
-                        dismiss()
-                        Task { await save(value) }
+                        // The sheet closes once it is saved: a refused command stays in the field, with the reason.
+                        saving = true
+                        Task {
+                            if await told.send({ try await save(value) }) { dismiss() }
+                            saving = false
+                        }
                     }
+                    .disabled(saving)
                 }
             }
             .onAppear { if command.isEmpty { command = initial } }

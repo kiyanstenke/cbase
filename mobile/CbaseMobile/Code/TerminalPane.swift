@@ -205,6 +205,8 @@ final class TerminalSession: ObservableObject, Identifiable {
     @Published var status: Status = .idle
     @Published var error = ""
     @Published var termId: String?
+    /// Input and size: a key that did not arrive is said in the pane, not per key.
+    let told = Told()
 
     enum Status: Equatable { case idle, connecting, ready, exited, unavailable }
 
@@ -341,13 +343,13 @@ final class TerminalSession: ObservableObject, Identifiable {
     func send(_ data: String) {
         guard let tid = termId else { return }
         struct Body: Encodable { let data: String }
-        Task { _ = try? await client.send("/api/terminal/\(tid)/input", body: Body(data: data)) }
+        Task { await told.send { _ = try await client.send("/api/terminal/\(tid)/input", body: Body(data: data)) } }
     }
 
     func resize(cols: Int, rows: Int) {
         guard let tid = termId else { return }
         struct Body: Encodable { let cols: Int; let rows: Int }
-        Task { _ = try? await client.send("/api/terminal/\(tid)/resize", body: Body(cols: cols, rows: rows)) }
+        Task { await told.send { _ = try await client.send("/api/terminal/\(tid)/resize", body: Body(cols: cols, rows: rows)) } }
     }
 
     func clearBuffer() {
@@ -356,11 +358,10 @@ final class TerminalSession: ObservableObject, Identifiable {
     }
 
     /// End the PTY for good (only when the session is closed).
-    func kill() {
-        streamTask?.cancel()
-        streamTask = nil
+    func kill() async throws {
+        detach()
         guard let tid = termId else { return }
-        Task { _ = try? await client.send("/api/terminal/\(tid)", method: .delete) }
+        _ = try await client.send("/api/terminal/\(tid)", method: .delete)
     }
 
     /// Release the stream, the PTY keeps running (from `activate`/`newSession` for the previously active session and on leaving
@@ -375,6 +376,8 @@ final class TerminalSession: ObservableObject, Identifiable {
 @MainActor
 final class TerminalSessionsModel: ObservableObject {
     @Published var sessions: [TerminalSession] = []
+    /// Closing a session, said in the drawer where it is closed.
+    let told = Told()
     @Published var activeId: String?
 
     private let client: APIClient
@@ -438,11 +441,17 @@ final class TerminalSessionsModel: ObservableObject {
         }
     }
 
+    /// The session goes at once and comes back to its place if the server did not end it: what runs in it goes on running.
     func close(_ session: TerminalSession) {
-        session.kill()
-        sessions.removeAll { $0.id == session.id }
+        guard let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }
+        sessions.remove(at: index)
         if activeId == session.id { activeId = sessions.last?.id }
         persist()
+        Task {
+            guard await !told.send({ try await session.kill() }) else { return }
+            sessions.insert(session, at: min(index, sessions.count))
+            persist()
+        }
     }
 
     func activate(_ session: TerminalSession) {
@@ -592,6 +601,9 @@ private struct TerminalSessionView: View {
                     .onChange(of: outputSize) { applyGrid(for: box.size) }
                 }
 
+                // One line for all keys: it goes with the first one that arrives again.
+                ToldLine(told: session.told)
+                    .padding(.horizontal, 12)
                 controlRow
 
                 HStack(spacing: 8) {
@@ -703,6 +715,8 @@ struct TerminalSidebar: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
+            ToldLine(told: model.told)
+                .padding(.horizontal, 14)
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(model.sessions) { session in

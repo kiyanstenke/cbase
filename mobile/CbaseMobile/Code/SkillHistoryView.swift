@@ -267,6 +267,7 @@ struct SkillRequestCard: View {
     @State private var request: SkillRequest?
     @State private var busy = false
     @State private var error = ""
+    @StateObject private var told = Told()
 
     init(client: APIClient, requestId: String, workspaceId: String, decided: @escaping () async -> Void = {}) {
         self.client = client
@@ -346,6 +347,7 @@ struct SkillRequestCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("skill-request-error")
                 }
+                ToldLine(told: told)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -392,19 +394,15 @@ struct SkillRequestCard: View {
     private func decide(_ approve: Bool) async {
         busy = true
         defer { busy = false }
-        error = ""
-        do {
-            if let fresh = try await client.decideSkillRequest(id: requestId, approve: approve) {
-                request = fresh
-                SkillCardsCache.requests[requestId] = fresh
-            } else {
-                await load()
-            }
-            await decided()
-        } catch {
-            self.error = skillErrorText(error)
+        var fresh: SkillRequest?
+        let sent = await told.send(words: skillErrorText) { fresh = try await client.decideSkillRequest(id: requestId, approve: approve) }
+        if let fresh {
+            request = fresh
+            SkillCardsCache.requests[requestId] = fresh
+        } else {
             await load()
         }
+        if sent { await decided() }
     }
 }
 

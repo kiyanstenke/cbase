@@ -519,6 +519,7 @@ struct AuthLoginConsoleView: View {
             }
             if let terminal {
                 AuthConsoleOutput(session: terminal, scrollPosition: $scrollPosition)
+                ToldLine(told: terminal.told)
                 HStack(spacing: 7) {
                     TextField(L("Input"), text: $input)
                         .cbFont(12, design: .monospaced)
@@ -534,7 +535,8 @@ struct AuthLoginConsoleView: View {
             }
         }
         .task { await connect() }
-        .onDisappear { terminal?.kill() }
+        // Unheard on purpose: the place that could say it is just leaving.
+        .onDisappear { if let terminal { Task { try? await terminal.kill() } } }
     }
 
     private func submit() {

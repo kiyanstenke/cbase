@@ -34,6 +34,7 @@ struct WorkspaceContextPane: View {
     /// with "To the dumpster" (empty is not unknown; the same flag as `WorkflowsPane.loaded`).
     @State private var loaded = false
     @State private var error = ""
+    @StateObject private var told = Told()
     @State private var dumpText = ""
     @State private var dumpSource = ""
     @State private var dumpTarget = "auto"
@@ -158,6 +159,8 @@ struct WorkspaceContextPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
+                    ToldLine(told: told)
+                        .padding(.horizontal, 8)
                     if loading && items.isEmpty {
                         CbRowSkeleton(tile: true)
                     } else if items.isEmpty {
@@ -285,7 +288,7 @@ struct WorkspaceContextPane: View {
     }
 
     private func remove(_ item: WorkspaceContextItem) async {
-        let _: OKResponse? = try? await client.delete("/api/workspaces/\(workspaceId)/context/\(item.id)")
+        await told.send { let _: OKResponse = try await client.delete("/api/workspaces/\(workspaceId)/context/\(item.id)") }
         await load()
         await state.reloadOverview()
     }
@@ -306,7 +309,11 @@ struct ProjectContextPane: View {
     @State private var loading = true
     /// True only after a successful answer of the entries (like `WorkspaceContextPane.loaded`).
     @State private var loaded = false
-    @State private var error = ""
+    /// Why a part could not be read, by part: another part's answer does not clear it, and an unread part is never shown as empty.
+    @State private var unread: [Part: String] = [:]
+    private var error: String { Part.allCases.compactMap { unread[$0] }.first ?? "" }
+    private enum Part: CaseIterable { case items, suggestions, counts, schema, adopt }
+    @StateObject private var told = Told()
     @State private var dumpText = ""
     @State private var dumpBusy = false
     @State private var dumpState: DropInStatus = .empty
@@ -344,7 +351,7 @@ struct ProjectContextPane: View {
             .cbSheet(.whole)
         }
         .sheet(isPresented: $showAdopt) {
-            AdoptContextSheet(categories: adoptable) { category, enabled in
+            AdoptContextSheet(categories: adoptable, unread: unread[.adopt] ?? "") { category, enabled in
                 struct Body: Encodable { let category: String; let enabled: Bool }
                 try await client.send(
                     "/api/projects/\(projectId)/context/adopt",
@@ -478,6 +485,8 @@ struct ProjectContextPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
+                    ToldLine(told: told)
+                        .padding(.horizontal, 8)
                     if importState != .empty {
                         ContextStatusRow(snapshot: importState, identifier: "context-import-status")
                             .padding(.horizontal, 8)
@@ -644,11 +653,25 @@ struct ProjectContextPane: View {
     }
 
     private func initialLoad() async {
-        schema = (try? await client.get("/api/project-context/schema")) ?? []
+        if let fresh: [ProjectContextSchemaEntry] = await read(.schema, "/api/project-context/schema") { schema = fresh }
         await loadItems()
         await loadCounts()
         await loadSuggestions()
         await loadAdopt()
+    }
+
+    /// Nil if it could not be read: what was there stays, the reason stands above the entries.
+    private func read<T: Decodable & SendableMetatype>(_ part: Part, _ path: String, query: [URLQueryItem] = []) async -> T? {
+        do {
+            let fresh: T = try await client.get(path, query: query)
+            unread[part] = nil
+            return fresh
+        } catch is CancellationError {
+            return nil
+        } catch {
+            unread[part] = error.localizedDescription
+            return nil
+        }
     }
 
     private func loadItems() async {
@@ -663,28 +686,25 @@ struct ProjectContextPane: View {
             query.append(URLQueryItem(name: "search", value: needle))
             query.append(URLQueryItem(name: "limit", value: "100"))
         }
-        do {
-            items = try await client.get("/api/projects/\(projectId)/context", query: query)
+        if let fresh: [ProjectContextItem] = await read(.items, "/api/projects/\(projectId)/context", query: query) {
+            items = fresh
             loaded = true
-            error = ""
-        } catch {
-            self.error = error.localizedDescription
         }
     }
 
     private func loadCounts() async {
-        let rows: [ContextCategory] = (try? await client.get("/api/projects/\(projectId)/context/categories")) ?? []
+        guard let rows: [ContextCategory] = await read(.counts, "/api/projects/\(projectId)/context/categories") else { return }
         state.projectContextCounts = rows.map { row in
             ContextCategory(category: labelOf(row.category), n: row.n, slug: row.category)
         }
     }
 
     private func loadSuggestions() async {
-        suggestions = (try? await client.get("/api/projects/\(projectId)/context-suggestions")) ?? []
+        if let fresh: [ContextSuggestion] = await read(.suggestions, "/api/projects/\(projectId)/context-suggestions") { suggestions = fresh }
     }
 
     private func loadAdopt() async {
-        adoptable = (try? await client.get("/api/projects/\(projectId)/context/adopt")) ?? []
+        if let fresh: [AdoptableContextCategory] = await read(.adopt, "/api/projects/\(projectId)/context/adopt") { adoptable = fresh }
     }
 
     private func dump() async {
@@ -745,20 +765,20 @@ struct ProjectContextPane: View {
     }
 
     private func remove(_ item: ProjectContextItem) async {
-        let _: OKResponse? = try? await client.delete("/api/projects/\(projectId)/context/\(item.id)")
+        await told.send { let _: OKResponse = try await client.delete("/api/projects/\(projectId)/context/\(item.id)") }
         await loadItems()
         await loadCounts()
     }
 
     private func applySuggestion(_ suggestion: ContextSuggestion) async {
-        _ = try? await client.send("/api/projects/\(projectId)/context-suggestions/\(suggestion.id)/apply")
+        await told.send { _ = try await client.send("/api/projects/\(projectId)/context-suggestions/\(suggestion.id)/apply") }
         await loadSuggestions()
         await loadItems()
         await loadCounts()
     }
 
     private func dismissSuggestion(_ suggestion: ContextSuggestion) async {
-        _ = try? await client.send("/api/projects/\(projectId)/context-suggestions/\(suggestion.id)/dismiss")
+        await told.send { _ = try await client.send("/api/projects/\(projectId)/context-suggestions/\(suggestion.id)/dismiss") }
         await loadSuggestions()
     }
 
@@ -1408,14 +1428,19 @@ private struct ProjectContextEditor: View {
 private struct AdoptContextSheet: View {
     @Environment(\.dismiss) private var dismiss
     let categories: [AdoptableContextCategory]
+    /// Why the categories could not be read, empty if they were.
+    let unread: String
     let toggle: (String, Bool) async throws -> Void
+    @StateObject private var told = Told()
     @State private var working: String?
 
     var body: some View {
         NavigationStack {
             CbList {
                 Section {
-                    if categories.isEmpty {
+                    ToldLine(told: told)
+                    InlineError(message: unread)
+                    if categories.isEmpty && unread.isEmpty {
                         Text(L("No workspace context available.")).font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(categories) { entry in
@@ -1428,7 +1453,7 @@ private struct AdoptContextSheet: View {
                             CbToggle(isOn: entry.adopted, disabled: working == entry.category) {
                                 working = entry.category
                                 Task {
-                                    try? await toggle(entry.category, !entry.adopted)
+                                    await told.send { try await toggle(entry.category, !entry.adopted) }
                                     working = nil
                                 }
                             }

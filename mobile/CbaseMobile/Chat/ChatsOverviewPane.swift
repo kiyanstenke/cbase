@@ -228,9 +228,11 @@ private struct ChatsOverviewList: View {
                 // on the same line as the page title (16 pt).
                 ScrollView {
                     LazyVStack(spacing: 2) {
+                        ToldLine(told: model.changes)
+                            .padding(.horizontal, 10)
                         if model.loading && model.chats.isEmpty {
                             ChatRowSkeleton(rows: 7)
-                        } else if chats.isEmpty && folders.isEmpty {
+                        } else if chats.isEmpty && folders.isEmpty && model.error.isEmpty {
                             // "Nothing found" only if someone is searching — a project without chats is empty, not searched without success.
                             EmptyPaneState(
                                 title: searching ? L("Nothing found") : L("No chats yet"),
@@ -706,6 +708,8 @@ struct ChatsSidebar: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 9)
 
+            ToldLine(told: model.changes)
+                .padding(.horizontal, 14)
             if !model.error.isEmpty {
                 VStack(spacing: 7) {
                     InlineError(message: model.error)

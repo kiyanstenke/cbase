@@ -190,13 +190,13 @@ function stopViolations(q) {
   }
   const stack = bodyOf(q.apps, "async function stopStack(projectId: string, svcs: ProjectService[])") || "";
   if (!/stopNotice\(/.test(stack) || !/setError\(/.test(stack)) v.push("apps/page: \"Stop all\" does not read the answers");
-  for (const [file, header, target] of [["appsIos", "func stop(_ service: ProjectServiceRow) async", "service.name"], ["projectsIos", "private func stop(_ service: ProjectServiceDetail) async", "service.name"]]) {
-    const r = bodyOf(q[file], header) || "";
-    // The key of the transition is free: ProjectsPane keeps it per service (`service.id`), the Apps page per service AND instance
-    // (`key` from `AppsModel.transitionKey`).
-    if (!new RegExp(`if let notice = ServiceStopResponse\\.notice\\(from: data, name: ${target.replace(".", "\\.")}\\) \\{\\s*transitions\\[[^\\]\\n]+\\] = nil\\s*self\\.error = notice`).test(r)
-      || !/let data = try await client\.send\(/.test(r)) v.push(`${STOP[file]}: the stop does not read the answer (ServiceStopResponse.notice)`);
-  }
+  const single = bodyOf(q.appsIos, "func stop(_ service: ProjectServiceRow) async") || "";
+  if (!/if let notice = ServiceStopResponse\.notice\(from: data, name: service\.name\) \{\s*transitions\[key\] = nil\s*self\.error = notice/.test(single)
+    || !/let data = try await client\.send\(/.test(single)) v.push(`${STOP.appsIos}: the stop does not read the answer (ServiceStopResponse.notice)`);
+  // The project's page says it in `told`: its `error` is cleared by every reading of the list, the one right after the stop included.
+  const inProject = bodyOf(q.projectsIos, "private func stop(_ service: ProjectServiceDetail) async") || "";
+  if (!/notice = ServiceStopResponse\.notice\(from: try await client\.send\([^\n]*\/stop"\), name: service\.name\)/.test(inProject)
+    || !/if let notice \{ told\.say\(notice\) \}\s*if !sent \|\| notice != nil \{ transitions\[service\.id\] = nil \}/.test(inProject)) v.push(`${STOP.projectsIos}: the stop does not read the answer (ServiceStopResponse.notice)`);
   const stackIos = bodyOf(q.appsIos, "func stopStack(_ group: ProjectGroup) async") || "";
   if (!/ServiceStopResponse\.notice\(from: data, name: service\.name\)/.test(stackIos) || !/self\.error = notices\.joined/.test(stackIos)) v.push("AppsPage.swift: \"Stop all\" does not read the answers");
   const model = bodyOf(q.models, "struct ServiceStopResponse: Decodable, Sendable") || "";
@@ -220,6 +220,7 @@ test("Sabotage (stop answer): a view that does not read `error`, or a deviating 
     ["apps", (t) => t.replace(/(async function stopStack[\s\S]*?)stopNotice\(/, "$1String(")],
     ["appsIos", (t) => t.replace(/(func stop\(_ service: ProjectServiceRow\) async[\s\S]*?)self\.error = notice/, "$1_ = notice")],
     ["projectsIos", (t) => t.replace(/(private func stop\(_ service: ProjectServiceDetail\) async[\s\S]*?)ServiceStopResponse\.notice/, "$1ServiceStopResponse.noticeOld")],
+    ["projectsIos", (t) => t.replace("told.say(notice)", "error = notice")],
     ["models", (t) => t.replace("guard stopped == false else { return nil }", "guard stopped != true else { return nil }")],
     ["models", (t) => t.replace("if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return error }\n", "")],
   ];
@@ -598,7 +599,7 @@ test("Sabotage (remove): remove without DELETE, without a question or on a runni
     ["pane", (t) => t.replace('{ method: "DELETE" }', '{ method: "PATCH" }')],
     ["pane", (t) => t.replace("if (!ok) return;", "")],
     ["pane", (t) => t.replace("{!transition && (\n", "{(\n")],
-    ["projectsIos", (t) => t.replace("method: .delete)\n            await load()", "method: .patch)\n            await load()")],
+    ["projectsIos", (t) => t.replace('client.send("/api/project-services/\\(service.id)", method: .delete)', 'client.send("/api/project-services/\\(service.id)", method: .patch)')],
     ["projectsIos", (t) => t.replace("transitions[service.id] == nil && !(service.status?.running ?? false)", "transitions[service.id] == nil")],
     ["projectsIos", (t) => t.replace("remove: removable(service) ? {", "remove: true ? {")],
     ["projectsIos", (t) => t.replace("if removable(service) {\n                    Button(role: .destructive)", "if true {\n                    Button(role: .destructive)")],

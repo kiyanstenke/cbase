@@ -139,10 +139,9 @@ final class WorkspaceChatsViewModel: ObservableObject {
     }
 
     /// An action from the list or a menu: what fails is said above the list, instead of a tap without an answer.
-    func told(_ work: () async throws -> Void) async {
-        error = ""
-        do { try await work() } catch { self.error = error.localizedDescription }
-    }
+    /// Not in `error`: the list is read again with every run that ends, and that clears it.
+    func told(_ work: () async throws -> Void) async { await changes.send(work) }
+    let changes = Told()
 
     func togglePin(_ chat: Chat) async throws {
         struct Body: Encodable { let pinned: Bool }

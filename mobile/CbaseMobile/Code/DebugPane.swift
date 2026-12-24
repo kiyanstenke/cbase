@@ -12,6 +12,8 @@ final class DebugModel: ObservableObject {
     @Published var breakpoints: [String: Set<Int>] = [:]
     @Published var watches: [Watch] = []
     @Published var error = ""
+    /// Steps, breakpoints, stop. `error` belongs to the start.
+    let told = Told()
 
     struct Watch: Identifiable, Hashable {
         var id: String { expression }
@@ -49,16 +51,18 @@ final class DebugModel: ObservableObject {
     }
 
     func toggleBreakpoint(file: String, line: Int) {
-        var lines = breakpoints[file] ?? []
+        let before = breakpoints[file]
+        var lines = before ?? []
         if lines.contains(line) { lines.remove(line) } else { lines.insert(line) }
         breakpoints[file] = lines
         guard let sessionId else { return }
         struct Body: Encodable { let file: String; let lines: [Int] }
         Task {
-            _ = try? await client.send(
-                "/api/debug/\(sessionId)/breakpoints",
-                body: Body(file: file, lines: lines.sorted())
-            )
+            let sent = await told.send {
+                _ = try await client.send("/api/debug/\(sessionId)/breakpoints", body: Body(file: file, lines: lines.sorted()))
+            }
+            // The program does not know the change; one made meanwhile is not taken back.
+            if !sent, breakpoints[file] == lines { breakpoints[file] = before }
         }
     }
 
@@ -67,7 +71,7 @@ final class DebugModel: ObservableObject {
             error = L("No file open")
             return
         }
-        await stop()
+        guard await stop() else { return }
         output = []
         paused = nil
         error = ""
@@ -100,18 +104,21 @@ final class DebugModel: ObservableObject {
     func command(_ cmd: String) {
         guard let sessionId else { return }
         struct Body: Encodable { let cmd: String }
-        Task { _ = try? await client.send("/api/debug/\(sessionId)/command", body: Body(cmd: cmd)) }
+        Task { await told.send { _ = try await client.send("/api/debug/\(sessionId)/command", body: Body(cmd: cmd)) } }
     }
 
-    func stop() async {
+    /// False if the server did not take it: the program goes on running, and the pane stays with it.
+    @discardableResult
+    func stop() async -> Bool {
+        if let sessionId {
+            guard await told.send({ _ = try await client.send("/api/debug/\(sessionId)", method: .delete) }) else { return false }
+        }
         streamTask?.cancel()
         streamTask = nil
-        if let sessionId {
-            _ = try? await client.send("/api/debug/\(sessionId)", method: .delete)
-        }
         sessionId = nil
         status = .terminated
         paused = nil
+        return true
     }
 
     func addWatch(_ expression: String) {
@@ -130,14 +137,14 @@ final class DebugModel: ObservableObject {
         struct Body: Encodable { let expr: String }
         for index in watches.indices {
             let expression = watches[index].expression
-            if let response: DebugEvaluateResponse = try? await client.post(
-                "/api/debug/\(sessionId)/evaluate",
-                body: Body(expr: expression)
-            ) {
+            do {
+                let response: DebugEvaluateResponse = try await client.post("/api/debug/\(sessionId)/evaluate", body: Body(expr: expression))
+                guard watches.indices.contains(index), watches[index].expression == expression else { return }
                 watches[index].value = response.value
                 watches[index].failure = response.error
-            } else {
-                watches[index].failure = L("Error")
+            } catch {
+                guard watches.indices.contains(index), watches[index].expression == expression else { return }
+                watches[index].failure = error.localizedDescription
             }
         }
     }
@@ -218,6 +225,7 @@ struct DebugPane: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     InlineError(message: model.error)
+                    ToldLine(told: model.told)
 
                     PaneCard {
                         HStack {
