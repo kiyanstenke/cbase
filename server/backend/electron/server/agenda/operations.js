@@ -29,7 +29,6 @@
 // the model changes it.
 
 import { AGENDA_STATUS, agendaTree, agendaPreorder } from "../store.js";
-import { T } from "../i18n.js";
 
 // `points` counts the ACTIVE tree only — the archive (store/agenda.js chat_agenda_archive) is unbounded.
 export const AGENDA_CAP = Object.freeze({ title: 120, description: 8000, points: 500, text: 80, note: 2000 });
@@ -55,7 +54,7 @@ const singleLine = (s) => s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trim();
 const character = (s) => [...s].length;
 
 function string(v, where) {
-  if (typeof v !== "string") throw new AgendaError(T`${where} must be a string — nothing written.`);
+  if (typeof v !== "string") throw new AgendaError(`${where} must be a string — nothing written.`);
   return v;
 }
 
@@ -63,22 +62,22 @@ function cap(value, field, where, word) {
   const max = AGENDA_CAP[field];
   const n = character(value);
   if (n > max) {
-    throw new AgendaError(T`Cap: ${where} holds at most ${max.toLocaleString(T("en-US##locale"))} characters (sent: ${n.toLocaleString(T("en-US##locale"))}) — ${word}; nothing written.`);
+    throw new AgendaError(`Cap: ${where} holds at most ${max.toLocaleString("en-US")} characters (sent: ${n.toLocaleString("en-US")}) — ${word}; nothing written.`);
   }
   return value;
 }
 
 function status(v, where) {
-  if (!AGENDA_STATUS.includes(v)) throw new AgendaError(T`${where}: unknown status ${JSON.stringify(v)} — allowed are ${AGENDA_STATUS.join(", ")}; nothing written.`);
+  if (!AGENDA_STATUS.includes(v)) throw new AgendaError(`${where}: unknown status ${JSON.stringify(v)} — allowed are ${AGENDA_STATUS.join(", ")}; nothing written.`);
   return v;
 }
 
 const pointText = (v, where) => {
   const t = singleLine(string(v, where));
-  if (!t) throw new AgendaError(T`${where} is empty — an item needs a heading; nothing written.`);
-  return cap(t, "text", where, T("an item is a heading, details belong in its note"));
+  if (!t) throw new AgendaError(`${where} is empty — an item needs a heading; nothing written.`);
+  return cap(t, "text", where, "an item is a heading, details belong in its note");
 };
-const pointNote = (v, where) => cap(string(v, where).trim(), "note", where, T("shorten the note, larger content belongs in the description or in sub-items"));
+const pointNote = (v, where) => cap(string(v, where).trim(), "note", where, "shorten the note, larger content belongs in the description or in sub-items");
 
 function idList(ids) {
   return ids.length ? ids.join(", ") : "(no)";
@@ -98,7 +97,7 @@ function projectList(projects) {
  */
 export function findProject(value, projects) {
   const list = projectList(projects);
-  if (!list) return { error: T("the projects of this workspace are not known") };
+  if (!list) return { error: "the projects of this workspace are not known" };
   const v = String(value ?? "").trim();
   const perId = list.find((p) => p.id === v);
   if (perId) return { project: perId };
@@ -106,8 +105,8 @@ export function findProject(value, projects) {
   const perName = list.filter((p) => p.name && p.name.toLowerCase() === small);
   if (perName.length === 1) return { project: perName[0] };
   const existing = list.length ? list.map((p) => (p.name ? `${p.name} (${p.id})` : p.id)).join(", ") : "(no)";
-  if (perName.length > 1) return { error: T`the project name “${v}” is ambiguous — give the id; existing: ${existing}` };
-  return { error: T`unknown project “${v}” — existing: ${existing}` };
+  if (perName.length > 1) return { error: `the project name “${v}” is ambiguous — give the id; existing: ${existing}` };
+  return { error: `unknown project “${v}” — existing: ${existing}` };
 }
 
 // The projects as a map id → name (for the response); unknown ⇒ empty (then no item carries a project label).
@@ -124,9 +123,9 @@ function projectNames(projects) {
  * caller reads; without it `restore` is an error. `by` = who archives ("main", or "auto" for the sweep).
  */
 export function applyOps(old, input, now, { projects = null, archiveEntryOf = null, by = "main" } = {}) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw new AgendaError(T("The body must be an object — nothing written."));
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new AgendaError("The body must be an object — nothing written.");
   if (!given(input.title) && !given(input.description) && !given(input.steps)) {
-    throw new AgendaError(T("Nothing to change: give title, description or steps — nothing written."));
+    throw new AgendaError("Nothing to change: give title, description or steps — nothing written.");
   }
   let title = old.title || "";
   let description = old.description || "";
@@ -142,9 +141,9 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
   const known = projectList(projects);
   const projectAlive = (id) => !known || known.some((p) => p.id === id);
 
-  if (given(input.title)) title = cap(singleLine(string(input.title, "title")), "title", T("the title"), T("shorten it"));
+  if (given(input.title)) title = cap(singleLine(string(input.title, "title")), "title", "the title", "shorten it");
   if (given(input.description)) {
-    description = cap(string(input.description, "description").trim(), "description", T("the description"), T("make it more concise (goal, plan, context), details belong in the items' notes or in artifacts"));
+    description = cap(string(input.description, "description").trim(), "description", "the description", "make it more concise (goal, plan, context), details belong in the items' notes or in artifacts");
   }
 
   // The subtree from index k: [k, end) — in preorder the contiguous run behind k whose parents lie in the subtree.
@@ -155,23 +154,23 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
     return j;
   };
   const children = (parent) => points.filter((p) => p.parent === parent).map((p) => p.id);
-  const level = (parent) => (parent === null ? T("of the top level") : T`of “${parent}”`);
+  const level = (parent) => (parent === null ? "of the top level" : `of “${parent}”`);
 
   if (given(input.steps)) {
-    if (!Array.isArray(input.steps)) throw new AgendaError(T("steps must be a list of operations — nothing written."));
+    if (!Array.isArray(input.steps)) throw new AgendaError("steps must be a list of operations — nothing written.");
     input.steps.forEach((op, i) => {
-      const where = T`steps[${i}]`;
-      if (!op || typeof op !== "object" || Array.isArray(op)) throw new AgendaError(T`${where} must be an object with op — nothing written.`);
+      const where = `steps[${i}]`;
+      if (!op || typeof op !== "object" || Array.isArray(op)) throw new AgendaError(`${where} must be an object with op — nothing written.`);
       const kind = op.op;
-      const error = (text) => new AgendaError(T`${where} (${kind}): ${text}; nothing written.`);
+      const error = (text) => new AgendaError(`${where} (${kind}): ${text}; nothing written.`);
       const find = (id, field = "id") => {
-        if (typeof id !== "string" || !id) throw new AgendaError(T`${where} (${kind}): ${field} is missing — nothing written.`);
+        if (typeof id !== "string" || !id) throw new AgendaError(`${where} (${kind}): ${field} is missing — nothing written.`);
         const k = points.findIndex((s) => s.id === id);
-        if (k < 0) throw new AgendaError(T`${where} (${kind}): unknown id “${id}” — existing: ${idList(points.map((s) => s.id))}; nothing written.`);
+        if (k < 0) throw new AgendaError(`${where} (${kind}): unknown id “${id}” — existing: ${idList(points.map((s) => s.id))}; nothing written.`);
         return k;
       };
       const projectOf = (value) => {
-        const r = findProject(string(value, T`${where} (${kind}): project`), projects);
+        const r = findProject(string(value, `${where} (${kind}): project`), projects);
         if (r.error) throw error(r.error);
         return r.project.id;
       };
@@ -180,16 +179,16 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         let parent = null;
         if (idGiven(op.under)) {
           find(op.under, "under");
-          if (except.has(op.under)) throw error(T`“${op.id}” cannot go under “${op.under}” — that lies in its own subtree`);
+          if (except.has(op.under)) throw error(`“${op.id}” cannot go under “${op.under}” — that lies in its own subtree`);
           parent = op.under;
         }
         const following = idGiven(op.after) ? op.after : null;
         if (following !== null && following !== "beginning") {
           const k = find(following, "after");
-          if (except.has(following)) throw error(T`after “${following}” lies in the subtree being moved`);
+          if (except.has(following)) throw error(`after “${following}” lies in the subtree being moved`);
           const afterParent = points[k].parent;
           if (idGiven(op.under) && afterParent !== parent) {
-            throw error(T`after “${following}” is not a child of “${parent}” — there are: ${idList(children(parent))}`);
+            throw error(`after “${following}” is not a child of “${parent}” — there are: ${idList(children(parent))}`);
           }
           parent = afterParent;
         }
@@ -207,14 +206,14 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         const whereTo = target();
         let projectId = null;
         if (given(op.project) && op.project !== "") {
-          if (whereTo.parent !== null) throw error(T`project only on top-level items — this item would go under “${whereTo.parent}”`);
+          if (whereTo.parent !== null) throw error(`project only on top-level items — this item would go under “${whereTo.parent}”`);
           projectId = projectOf(op.project);
         }
         const s = {
           id: `s${nextSeq}`,
           parent: whereTo.parent,
           text: pointText(op.text ?? "", `${where} (fresh): text`),
-          note: given(op.note) ? pointNote(op.note, T`${where} (fresh): the note`) : "",
+          note: given(op.note) ? pointNote(op.note, `${where} (fresh): the note`) : "",
           status: st,
           projectId,
           createdAt: now,
@@ -226,21 +225,21 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
       } else if (kind === "change") {
         const k = find(op.id);
         if (!given(op.text) && !given(op.note) && !given(op.status) && !given(op.project)) {
-          throw new AgendaError(T`${where} (change): nothing to change — give text, note, status or project; nothing written.`);
+          throw new AgendaError(`${where} (change): nothing to change — give text, note, status or project; nothing written.`);
         }
         const s = points[k];
         const n = { ...s };
         if (given(op.text)) n.text = pointText(op.text, `${where} (change): text`);
-        if (given(op.note)) n.note = pointNote(op.note, T`${where} (change): the note`);
+        if (given(op.note)) n.note = pointNote(op.note, `${where} (change): the note`);
         if (given(op.status)) {
           status(op.status, `${where} (change)`);
           const under = children(s.id);
-          if (under.length) throw error(T`“${s.id}” has sub-items — its status is computed from the sub-items; check those off (${idList(under)})`);
+          if (under.length) throw error(`“${s.id}” has sub-items — its status is computed from the sub-items; check those off (${idList(under)})`);
           n.status = op.status;
         }
         if (given(op.project)) {
           if (op.project === "") n.projectId = null;
-          else if (s.parent !== null) throw error(T`project only on top-level items — “${s.id}” sits under “${s.parent}”`);
+          else if (s.parent !== null) throw error(`project only on top-level items — “${s.id}” sits under “${s.parent}”`);
           else n.projectId = projectOf(op.project);
         }
         if (n.text !== s.text || n.note !== s.note || n.status !== s.status || n.projectId !== s.projectId) n.changedAt = now;
@@ -257,7 +256,7 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         // foreign) one (agendaResponse ⇒ null), and a refusal "carries a project" would contradict what the model sees — it
         // drops on the move.
         if (whereTo.parent !== null && pid && projectAlive(pid)) {
-          throw error(T`“${op.id}” carries a project and must not go under another item — remove it first (change with project: "")`);
+          throw error(`“${op.id}” carries a project and must not go under another item — remove it first (change with project: "")`);
         }
         const block = points.splice(k, end - k);
         block[0] = { ...block[0], parent: whereTo.parent, projectId: whereTo.parent === null ? pid : null };
@@ -266,7 +265,7 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         const k = find(op.id);
         deleted.push(...points.splice(k, subtreeEnd(k) - k).map((p) => p.id));
       } else if (kind === "arrange") {
-        if (!Array.isArray(op.ids) || op.ids.some((x) => typeof x !== "string")) throw new AgendaError(T`${where} (arrange): ids must be a list of ids — nothing written.`);
+        if (!Array.isArray(op.ids) || op.ids.some((x) => typeof x !== "string")) throw new AgendaError(`${where} (arrange): ids must be a list of ids — nothing written.`);
         let parent = null;
         if (idGiven(op.under)) { find(op.under, "under"); parent = op.under; }
         const found = children(parent);
@@ -275,11 +274,11 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         const missing = found.filter((x) => !op.ids.includes(x));
         if (duplicate.length || unknown.length || missing.length) {
           const parts = [
-            ...(duplicate.length ? [T`duplicate: ${idList([...new Set(duplicate)])}`] : []),
-            ...(unknown.length ? [T`not a child: ${idList(unknown)}`] : []),
-            ...(missing.length ? [T`missing: ${idList(missing)}`] : []),
+            ...(duplicate.length ? [`duplicate: ${idList([...new Set(duplicate)])}`] : []),
+            ...(unknown.length ? [`not a child: ${idList(unknown)}`] : []),
+            ...(missing.length ? [`missing: ${idList(missing)}`] : []),
           ];
-          throw new AgendaError(T`${where} (arrange): ids must name EVERY child ${level(parent)} exactly once (${parts.join("; ")}) — there are: ${idList(found)}; nothing written.`);
+          throw new AgendaError(`${where} (arrange): ids must name EVERY child ${level(parent)} exactly once (${parts.join("; ")}) — there are: ${idList(found)}; nothing written.`);
         }
         // The children with their subtrees as blocks, in the new order in place of the old range.
         const beginning = parent === null ? 0 : points.findIndex((p) => p.id === parent) + 1;
@@ -295,7 +294,7 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         const k = find(op.id);
         const tree = agendaTree(points);
         if (tree[k].status !== "done") {
-          throw error(T`“${op.id}” is not finished (${tree[k].status}) — only a subtree whose items are all done goes to the archive`);
+          throw error(`“${op.id}” is not finished (${tree[k].status}) — only a subtree whose items are all done goes to the archive`);
         }
         const parent = points[k].parent ?? null;
         const siblings = children(parent);
@@ -312,13 +311,13 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         archive.push({ rootId: op.id, parentId: parent, afterId: before, text: block[0].text, points: block, leaves: leaves.length, doneAt, by });
         archived.push(op.id);
       } else if (kind === "restore") {
-        if (typeof op.id !== "string" || !op.id) throw new AgendaError(T`${where} (restore): id is missing — nothing written.`);
+        if (typeof op.id !== "string" || !op.id) throw new AgendaError(`${where} (restore): id is missing — nothing written.`);
         const entry = typeof archiveEntryOf === "function" ? archiveEntryOf(op.id) : null;
         if (!entry || restore.includes(entry.id)) {
-          throw error(T`“${op.id}” is not in the archive — read it with cbase_agenda (archive: true or search)`);
+          throw error(`“${op.id}” is not in the archive — read it with cbase_agenda (archive: true or search)`);
         }
         const clash = entry.points.filter((p) => points.some((q) => q.id === p.id)).map((p) => p.id);
-        if (clash.length) throw error(T`the ids ${idList(clash)} already stand in the agenda`);
+        if (clash.length) throw error(`the ids ${idList(clash)} already stand in the agenda`);
         // Its old place: under the old parent if it still stands, behind the old sibling if that still stands there — otherwise
         // at the end of that level (or the top level).
         const parent = entry.parentId && points.some((p) => p.id === entry.parentId) ? entry.parentId : null;
@@ -330,17 +329,17 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         restore.push(entry.id);
         restored.push(entry.rootId);
       } else {
-        throw new AgendaError(T`${where}: unknown op ${JSON.stringify(kind)} — allowed are ${AGENDA_OPERATIONS.join(", ")}; nothing written.`);
+        throw new AgendaError(`${where}: unknown op ${JSON.stringify(kind)} — allowed are ${AGENDA_OPERATIONS.join(", ")}; nothing written.`);
       }
       // The invariant after EVERY operation (store/agenda.js agendaPreorder — the same rule the reader repairs by): a
       // computation that would break it writes nothing.
       const { defects } = agendaPreorder(points);
-      if (defects.length) throw error(T`the tree's order would be violated (${defects.join("; ")})`);
+      if (defects.length) throw error(`the tree's order would be violated (${defects.join("; ")})`);
     });
   }
 
   if (points.length > AGENDA_CAP.points) {
-    throw new AgendaError(T`Cap: an agenda holds at most ${AGENDA_CAP.points} items (it would be ${points.length}) — archive finished subtrees (op archive) or merge items; nothing written.`);
+    throw new AgendaError(`Cap: an agenda holds at most ${AGENDA_CAP.points} items (it would be ${points.length}) — archive finished subtrees (op archive) or merge items; nothing written.`);
   }
   return { title, description, steps: points, nextSeq, deleted, archive, restore, archived, restored };
 }
@@ -375,58 +374,58 @@ const stage = (st) => AGENDA_STATUS.indexOf(st);
  * (then nothing is written). `base` = the version the keeper read.
  */
 export function upkeepInput(old, input, { base } = {}) {
-  const no = (code, text) => new AgendaError(T`${text} — nothing written.`, code);
-  if (!Number.isInteger(base) || base < 0) throw no("INVALID", T("base must be the version you read (integer ≥ 0)"));
+  const no = (code, text) => new AgendaError(`${text} — nothing written.`, code);
+  if (!Number.isInteger(base) || base < 0) throw no("INVALID", "base must be the version you read (integer ≥ 0)");
   // The text does NOT name the current number: a model that took it from the refusal would write against a state it never
   // read — and `base` would no longer catch a decision on an old state. Only cbase_agenda delivers the number
   // (mcp/tools/agenda.js, `agenda.version`).
   if (base !== (Number(old.version) || 0)) {
-    throw new AgendaError(T("The agenda has changed since you read it — read it again with cbase_agenda; nothing written."), "STALE");
+    throw new AgendaError("The agenda has changed since you read it — read it again with cbase_agenda; nothing written.", "STALE");
   }
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw no("INVALID", T("The body must be an object"));
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw no("INVALID", "The body must be an object");
   const out = {};
-  for (const [field, word] of [["title", T("the title##object")], ["description", T("the description")]]) {
+  for (const [field, word] of [["title", "the title"], ["description", "the description"]]) {
     if (!given(input[field])) continue;
-    if (String(old[field] || "").trim()) throw no("NOT_EMPTY", T`${field} is already set — the keeper sets ${word} only while the field is empty`);
+    if (String(old[field] || "").trim()) throw no("NOT_EMPTY", `${field} is already set — the keeper sets ${word} only while the field is empty`);
     out[field] = input[field];
   }
   if (!given(input.steps)) return out;
-  if (!Array.isArray(input.steps)) throw no("INVALID", T("steps must be a list of operations"));
+  if (!Array.isArray(input.steps)) throw no("INVALID", "steps must be a list of operations");
   const points = old.steps || [];
   const byId = new Map(points.map((p) => [p.id, p]));
   const withChildren = new Set(points.map((p) => p.parent).filter(Boolean));
   const state = new Map(points.map((p) => [p.id, p.status]));
   out.steps = input.steps.map((op, i) => {
-    const where = T`steps[${i}]`;
-    if (!op || typeof op !== "object" || Array.isArray(op)) throw no("INVALID", T`${where} must be an object with op`);
+    const where = `steps[${i}]`;
+    if (!op || typeof op !== "object" || Array.isArray(op)) throw no("INVALID", `${where} must be an object with op`);
     const kind = op.op;
     if (!AGENDA_UPKEEP_OPERATIONS.includes(kind)) {
-      throw no("NOT_ALLOWED", T`${where}: op ${JSON.stringify(kind ?? null)} is not allowed for the keeper — it only brings the agenda up to date (fresh, status); deleting, moving, arranging and changing text or note of existing items stay with the main agent`);
+      throw no("NOT_ALLOWED", `${where}: op ${JSON.stringify(kind ?? null)} is not allowed for the keeper — it only brings the agenda up to date (fresh, status); deleting, moving, arranging and changing text or note of existing items stay with the main agent`);
     }
     const unknown = Object.keys(op).filter((k) => !UPKEEP_FIELDS[kind].includes(k) && given(op[k]));
-    if (unknown.length) throw no("NOT_ALLOWED", T`${where} (${kind}): fields not allowed: ${unknown.join(", ")} — allowed are ${UPKEEP_FIELDS[kind].join(", ")}`);
+    if (unknown.length) throw no("NOT_ALLOWED", `${where} (${kind}): fields not allowed: ${unknown.join(", ")} — allowed are ${UPKEEP_FIELDS[kind].join(", ")}`);
     if (kind === "fresh") {
       // `under` on an item that was a LEAF when read would make it a parent — from then on its status would be computed from
       // the new child without any of the `status` checks applying (backward as well as past a lock). An item this call creates
       // itself may become a parent (it is not in `alt`).
       if (idGiven(op.under) && byId.has(op.under) && !withChildren.has(op.under)) {
-        throw no("NO_SHEET", T`${where} (fresh): “${op.under}” has no sub-items — a new item below it would make it a parent whose status would then be computed from the new item; the keeper creates new items only under an item that already has sub-items, or on the top level`);
+        throw no("NO_SHEET", `${where} (fresh): “${op.under}” has no sub-items — a new item below it would make it a parent whose status would then be computed from the new item; the keeper creates new items only under an item that already has sub-items, or on the top level`);
       }
       return Object.fromEntries(UPKEEP_FIELDS.fresh.filter((k) => given(op[k])).map((k) => [k, op[k]]));
     }
     // status: only on a leaf that already existed when read, only forward, never again to a stage that was taken back.
     const id = op.id;
     if (typeof id !== "string" || !byId.has(id)) {
-      throw no("INVALID", T`${where} (status): unknown id ${JSON.stringify(id ?? null)} — you set status only on items that already existed when you read (a new item you create with its status right away); existing: ${idList(points.map((p) => p.id))}`);
+      throw no("INVALID", `${where} (status): unknown id ${JSON.stringify(id ?? null)} — you set status only on items that already existed when you read (a new item you create with its status right away); existing: ${idList(points.map((p) => p.id))}`);
     }
-    if (!AGENDA_STATUS.includes(op.status)) throw no("INVALID", T`${where} (status): unknown status ${JSON.stringify(op.status ?? null)} — allowed are ${AGENDA_STATUS.join(", ")}`);
-    if (withChildren.has(id)) throw no("NO_SHEET", T`${where} (status): “${id}” has sub-items — its status is computed from them`);
+    if (!AGENDA_STATUS.includes(op.status)) throw no("INVALID", `${where} (status): unknown status ${JSON.stringify(op.status ?? null)} — allowed are ${AGENDA_STATUS.join(", ")}`);
+    if (withChildren.has(id)) throw no("NO_SHEET", `${where} (status): “${id}” has sub-items — its status is computed from them`);
     if (stage(op.status) < stage(state.get(id))) {
-      throw no("BACKWARD", T`${where} (status): “${id}” is at ${state.get(id)} — the keeper only sets forward (open → in_work → done), setting back stays with the main agent`);
+      throw no("BACKWARD", `${where} (status): “${id}” is at ${state.get(id)} — the keeper only sets forward (open → in_work → done), setting back stays with the main agent`);
     }
     const lock = byId.get(id).upkeepLock;
     if (lock && stage(op.status) >= stage(lock)) {
-      throw no("REVERTED", T`${where} (status): the main agent took “${id}” back from ${lock} — do not set it to ${op.status} again`);
+      throw no("REVERTED", `${where} (status): the main agent took “${id}” back from ${lock} — do not set it to ${op.status} again`);
     }
     state.set(id, op.status);
     return { op: "change", id, status: op.status };
@@ -456,10 +455,10 @@ export function recheckUpkeep(old, computation) {
     if (!a) return;
     const n = treeAfter[i].status;
     if (stage(n) < stage(a.status)) {
-      throw new AgendaError(T`“${s.id}” would then be at ${n} instead of ${a.status} — the keeper reopens nothing that is done and sets no item back, not even through a new sub-item; that stays with the main agent — nothing written.`, "BACKWARD");
+      throw new AgendaError(`“${s.id}” would then be at ${n} instead of ${a.status} — the keeper reopens nothing that is done and sets no item back, not even through a new sub-item; that stays with the main agent — nothing written.`, "BACKWARD");
     }
     if (a.lock && stage(n) > stage(a.status) && stage(n) >= stage(a.lock)) {
-      throw new AgendaError(T`the main agent took “${s.id}” back from ${a.lock} — it would then be at ${n} again; the keeper does not put it back there through its sub-items either — nothing written.`, "REVERTED");
+      throw new AgendaError(`the main agent took “${s.id}” back from ${a.lock} — it would then be at ${n} again; the keeper does not put it back there through its sub-items either — nothing written.`, "REVERTED");
     }
   });
 }

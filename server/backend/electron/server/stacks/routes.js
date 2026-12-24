@@ -81,7 +81,7 @@
 // server/backend/test/stacks-remove.test.js; the sub-slice in server/backend/test/dispatcher.test.js; the fence in
 // server/backend/test/fence-stacks.test.js, the tools in server/backend/test/copy-tools.test.js.
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, inEnglish } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { ONLY_IN_OPS, projectboxOps } from "../projectbox/ops.js";
 import { submitCopyRequest } from "./request.js";
@@ -161,7 +161,8 @@ export async function stackCopyProjectRoutes(ctx) {
     let a;
     try { a = requestFromBody(await readBody(req)); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
     try {
-      const k = await submitCopyRequest({ projectId: pid, chatId: a.chatId, name: a.name, base: a.base, baseInstance: a.baseInstance });
+      const submit = () => submitCopyRequest({ projectId: pid, chatId: a.chatId, name: a.name, base: a.base, baseInstance: a.baseInstance });
+      const k = await (a.chatId ? inEnglish(submit) : submit()); // with a chat it is the tool: its refusals go to the model
       // The queue wakes in the next microtask; only afterwards is it settled whether it has started.
       await Promise.resolve();
       return send(res, 202, { copy: withoutJournal(store.stackCopy(k.id) || k) });

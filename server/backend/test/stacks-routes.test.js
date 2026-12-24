@@ -56,6 +56,7 @@
 //   knowsCommit without the name part at exit 128                    ⇒ (8) red (`@{u}~1`: REFS_UNREADABLE instead of COPY_BASE)
 //   knowsCommit: exit 0 without checking the id                      ⇒ (8) red (`^main`: 202 instead of 409)
 //   `could` with marker without the name part                        ⇒ (8b) red (`typo~1`: 202 instead of 409)
+//   routes.js without inEnglish (or for every request)                ⇒ (8)/(9) red (the tool's refusal in German, the human's in English)
 //   request.js without the main-stopped check / without the stopped-template branch ⇒ (9) red
 //
 // No clock: nothing is waited for — the queue pass is a microtask, the answer comes after. macOS: real TMPDIR.
@@ -251,7 +252,7 @@ test("(4) backup folder and ref `copy/<n>/…` occupy the name; a branch `copy` 
         assert.equal(a.status, 202, JSON.stringify(a.body));
         assert.equal(a.body.copy.name, "k3", "k1 (backup) and k2 (ref) are occupied");
         const c2 = newChat(ctx.ws.id, b.pid);
-        for (const [name, reason] of [["k1", /Sicherungen einer früheren Kopie/], ["k2", /Branches unter copy\/k2\//], ["k3", /lebende Kopie/]]) {
+        for (const [name, reason] of [["k1", /backups of an earlier copy/], ["k2", /branches under copy\/k2\//], ["k3", /live copy/]]) {
           const r = await post(ctx.base, b.pid, { chatId: c2.id, name });
           assert.equal(r.status, 409, `${name}: ${JSON.stringify(r.body)}`);
           assert.equal(r.body.code, "NAME_TAKEN");
@@ -476,31 +477,31 @@ test("(8) the base is pre-checked in the main — unknown 409 COPY_BASE, not loo
           return r;
         };
         // Unknown: at once, in the wording of the late check (stacks/prepare.js).
-        await fall("exists-not-e2e", 409, "COPY_BASE", /^basis „exists-not-e2e“: kein Repo der Kopie kennt diesen Commit \(repo, repo2; im Haupt nachgesehen\) — nichts wird geraten$/);
-        await fall({ "exists-not": "main" }, 409, "COPY_BASE", /„exists-not“ — das Haupt hat keins unter diesem Pfad \(repo, repo2\)/);
-        await fall({ wt: "main" }, 409, "COPY_BASE", /„wt“ — dort liegt ein Worktree, Submodul oder Verweis ohne eigenes \.git/);
-        await fall({ repo2: "only-in-repo" }, 409, "COPY_BASE", /das Repo „repo2“ kennt „only-in-repo“ nicht als Commit/);
-        await fall({ repo: "main", repo2: "only-in-repo" }, 409, "COPY_BASE", /„repo2“/);
+        await fall("exists-not-e2e", 409, "COPY_BASE", /^base "exists-not-e2e": no repo of the copy knows this commit \(repo, repo2; looked up in the main instance\) — nothing is guessed$/);
+        await fall({ "exists-not": "main" }, 409, "COPY_BASE", /"exists-not" — the main instance has none under this path \(repo, repo2\)/);
+        await fall({ wt: "main" }, 409, "COPY_BASE", /"wt" — there is a worktree, submodule or symlink without its own \.git/);
+        await fall({ repo2: "only-in-repo" }, 409, "COPY_BASE", /the repo "repo2" does not know "only-in-repo" as a commit/);
+        await fall({ repo: "main", repo2: "only-in-repo" }, 409, "COPY_BASE", /"repo2"/);
         // Not looked up is not unknown (empty is not unknown).
-        await fall("broken", 409, "REFS_UNREADABLE", /in repo \(Exit 128\) nicht nachgesehen/);
-        await fall({ repo: "broken" }, 409, "REFS_UNREADABLE", /im Repo „repo“ nicht nachgesehen \(Exit 128\)/);
+        await fall("broken", 409, "REFS_UNREADABLE", /could not look in repo \(Exit 128\)/);
+        await fall({ repo: "broken" }, 409, "REFS_UNREADABLE", /could not look in the repo "repo" \(Exit 128\)/);
         // … also behind a relative ref: the name part `broken` itself dies with 128 — no "unknown" (knowsCommit). git 2.54 ends
         // this lookup with exit 1 instead, but prints the read error: a 1 with an error text is "not looked up" as well.
-        await fall({ repo: "broken~1" }, 409, "REFS_UNREADABLE", /im Repo „repo“ nicht nachgesehen \(Exit (?:128|1)\)/);
+        await fall({ repo: "broken~1" }, 409, "REFS_UNREADABLE", /could not look in the repo "repo" \(Exit (?:128|1)\)/);
         // Without upstream `repo2` does not know `@{u}` (exit 1); `@{u}~1` DIES there with 128 ("no upstream configured") and is
         // just as unknown, not "not looked up" — knowsCommit then asks the name part. `^main` (a negation, no revision) ends
         // with 0 but prints no id — unknown, as in the late check.
-        await fall({ repo2: "@{u}" }, 409, "COPY_BASE", /das Repo „repo2“ kennt „@\{u\}“ nicht als Commit/);
-        await fall({ repo2: "@{u}~1" }, 409, "COPY_BASE", /das Repo „repo2“ kennt „@\{u\}~1“ nicht als Commit/);
-        await fall("@{u}~1", 409, "COPY_BASE", /^basis „@\{u\}~1“: kein Repo der Kopie kennt diesen Commit/);
-        await fall("^main", 409, "COPY_BASE", /^basis „\^main“: kein Repo der Kopie kennt diesen Commit/);
+        await fall({ repo2: "@{u}" }, 409, "COPY_BASE", /the repo "repo2" does not know "@\{u\}" as a commit/);
+        await fall({ repo2: "@{u}~1" }, 409, "COPY_BASE", /the repo "repo2" does not know "@\{u\}~1" as a commit/);
+        await fall("@{u}~1", 409, "COPY_BASE", /^base "@\{u\}~1": no repo of the copy knows this commit/);
+        await fall("^main", 409, "COPY_BASE", /^base "\^main": no repo of the copy knows this commit/);
         // What never exists in the copy (or points to another commit there): form (400), before any docker.
         const n = b.fd.calls().length;
         for (const base of ["main@{1}", "@{-1}", "main@{0}", "@{0}", "main@{yesterday}", "@{u}@{1}", "stash", "refs/stash", "ORIG_HEAD", "FETCH_HEAD~1", { repo: "MERGE_HEAD" }]) {
-          await fall(base, 400, "BASE_INVALID", /gibt es in der Kopie nicht/);
+          await fall(base, 400, "BASE_INVALID", /not exist in the copy/);
         }
         // The sentence names what works — `@{…}` is not rejected wholesale.
-        const reflog = await fall("main@{1}", 400, "BASE_INVALID", /`@\{u\}`, `@\{upstream\}` und `@\{push\}` gehen/);
+        const reflog = await fall("main@{1}", 400, "BASE_INVALID", /`@\{u\}`, `@\{upstream\}` and `@\{push\}` work/);
         assert.doesNotMatch(reflog.body.error, /\(`@\{…\}`\)/, "the rejection rejects every @{…} again");
         assert.equal(b.fd.calls().length, n, "a form check called docker");
         assert.deepEqual(store.stackCopiesOf(b.pid), [], "a rejected base created a row");
@@ -601,7 +602,7 @@ test("(9) main stopped ⇒ 409 MAIN_STOPPED with a way, without docker exec; tem
         const v = await post(ctx.base, b.pid, { chatId: b.chat.id, baseInstance: copyInstance("k1") });
         assert.equal(v.status, 409, JSON.stringify(v.body));
         assert.equal(v.body.code, "TEMPLATE_NOT_READY");
-        assert.match(v.body.error, /ist gestoppt .*startet nicht von selbst — erst im Reiter „Instanzen“ starten/, JSON.stringify(v.body));
+        assert.match(v.body.error, /is stopped .*does not start by itself — start it in the "Instances" tab first/, JSON.stringify(v.body));
 
         // The main stops (row AND container, as projectbox/instance-stop.js): every request ends before reading the refs.
         dx(b.fd, "stop", store.projectInstance(b.pid, "main").containerId);
@@ -613,7 +614,9 @@ test("(9) main stopped ⇒ 409 MAIN_STOPPED with a way, without docker exec; tem
             const r = await post(ctx.base, b.pid, body);
             assert.equal(r.status, 409, `${state} ${JSON.stringify(body)} → ${JSON.stringify(r.body)}`);
             assert.equal(r.body.code, "MAIN_STOPPED", JSON.stringify(r.body));
-            assert.match(r.body.error, /Die Instanz main von Projekt .* ist gestoppt .*im Reiter „Instanzen“ starten/, JSON.stringify(r.body));
+            // The tool names its chat and hears English, whatever the UI speaks; a human (no chat) their own language.
+            const pattern = body.chatId ? /^Instance main of project .* is stopped .*Start it in the "Instances" tab/ : /^Die Instanz main von Projekt .* ist gestoppt .*im Reiter „Instanzen“ starten/;
+            assert.match(r.body.error, pattern, JSON.stringify(r.body));
           }
           assert.equal(execs(), prior, "the request read in the stopped main");
         }

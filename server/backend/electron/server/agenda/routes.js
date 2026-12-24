@@ -34,7 +34,6 @@
 
 import { NEXT, readBody, send } from "../runtime/http.js";
 import * as store from "../store.js";
-import { T } from "../i18n.js";
 import { AgendaError, nextStep, agendaCounter, onlyProject, findProject, openOnly, subtreeOf, searchAgenda } from "./operations.js";
 import { changeAgenda, agendaView } from "./change.js";
 import { maintainAgenda } from "./upkeep.js";
@@ -45,19 +44,19 @@ import { NOTE } from "../communication/foreign-text.js";
 // The overview is capped — and says so (`additional`, `hint`): a list that cuts silently cannot be told from a complete one.
 export const AGENDA_OVERVIEW_CAP = 30;
 
-const ARCHIVE_TEXT = () => T("The chat is archived — read only. Restore it first.");
+const ARCHIVE_TEXT = "The chat is archived — read only. Restore it first.";
 // "no manager chat" still applies: old manager chats remain readable in the database.
-const NO_AGENDA = () => T("This chat keeps no agenda — only coding chats have one (no manager chat, special chat or app agent).");
+const NO_AGENDA = "This chat keeps no agenda — only coding chats have one (no manager chat, special chat or app agent).";
 
 // Who does NOT write, and what they do instead — the sentence goes to the model as the tool result.
 function writeRefusal(role) {
   if (role === "subagent") {
-    return T("Only this chat's main agent writes the agenda — you are a subagent. Read it with cbase_agenda; put what should change into your report.");
+    return "Only this chat's main agent writes the agenda — you are a subagent. Read it with cbase_agenda; put what should change into your report.";
   }
   if (role === "workflow") {
-    return T("Only this chat's main agent writes the agenda — you are an agent of a dynamic workflow. Read it with cbase_agenda; what should change belongs in your result.");
+    return "Only this chat's main agent writes the agenda — you are an agent of a dynamic workflow. Read it with cbase_agenda; what should change belongs in your result.";
   }
-  return T("Only this chat's main agent writes the agenda.");
+  return "Only this chat's main agent writes the agenda.";
 }
 
 const marker = (v) => (typeof v === "string" ? v : "");
@@ -83,7 +82,7 @@ function read(agenda, workspaceId, { project: projectValue = null, open = false,
     if (active) return { agenda: { ...agendaView({ ...agenda, steps: active }, projects), counter }, point: { id, archived: false } };
     const entry = store.agendaArchiveEntryOf(agenda.chatId, id);
     const part = entry && subtreeOf(entry.points, id);
-    if (!part) return { error: T`unknown id “${id}” — neither in the agenda nor in its archive.` };
+    if (!part) return { error: `unknown id “${id}” — neither in the agenda nor in its archive.` };
     return { agenda: { ...agendaView({ ...agenda, steps: part }, projects), counter }, point: { id, archived: true, archivedAt: entry.archivedAt, by: entry.by } };
   }
   let part = agenda;
@@ -91,7 +90,7 @@ function read(agenda, workspaceId, { project: projectValue = null, open = false,
   const value = String(projectValue ?? "").trim();
   if (value) {
     const r = findProject(value, projects);
-    if (r.error) return { error: T`project: ${r.error}.` };
+    if (r.error) return { error: `project: ${r.error}.` };
     part = onlyProject(agenda, r.project.id);
     filter = { project: r.project, points: part.steps.length, from: (agenda.steps || []).length };
   }
@@ -142,7 +141,7 @@ function overview(reader) {
     agendas: rows.slice(0, AGENDA_OVERVIEW_CAP),
     additional,
     cap: AGENDA_OVERVIEW_CAP,
-    ...(additional ? { hint: T`Cap: the overview shows at most ${AGENDA_OVERVIEW_CAP} agendas — ${additional} more are not listed (the most recently changed are at the top).` } : {}),
+    ...(additional ? { hint: `Cap: the overview shows at most ${AGENDA_OVERVIEW_CAP} agendas — ${additional} more are not listed (the most recently changed are at the top).` } : {}),
     note: NOTE,
   };
 }
@@ -155,7 +154,7 @@ export async function agendaChatRoutes(ctx) {
     const project = url.searchParams.get("project");
     if (targetId && targetId !== id) {
       const target = store.getChat(targetId);
-      if (!target) return send(res, 404, { error: T("Chat not found") });
+      if (!target) return send(res, 404, { error: "Chat not found" });
       const reason = readableReason(chat, target);
       if (reason) return send(res, 403, { error: reason });
       const { agenda, ...g } = read(store.readAgenda(target.id), target.workspaceId, readOptions(url));
@@ -170,7 +169,7 @@ export async function agendaChatRoutes(ctx) {
     const targetId = String(url.searchParams.get("chatId") || "").trim();
     if (targetId && targetId !== id) {
       const target = store.getChat(targetId);
-      if (!target) return send(res, 404, { error: T("Chat not found") });
+      if (!target) return send(res, 404, { error: "Chat not found" });
       const reason = readableReason(chat, target);
       if (reason) return send(res, 403, { error: reason });
       return send(res, 200, { chat: chatHeader(target, projectsOf(target.workspaceId)), ...archiveRead(store.readAgenda(target.id), url), note: NOTE });
@@ -178,9 +177,9 @@ export async function agendaChatRoutes(ctx) {
     return send(res, 200, archiveRead(store.readAgenda(id), url));
   }
   if (sub === "/agenda" && m === "PUT") {
-    if (!store.chatKeepsAgenda(chat)) return send(res, 409, { error: NO_AGENDA() });
+    if (!store.chatKeepsAgenda(chat)) return send(res, 409, { error: NO_AGENDA });
     const b = await readBody(req);
-    if (!b || typeof b !== "object" || Array.isArray(b)) return send(res, 400, { error: T("The body must be an object — nothing written.") });
+    if (!b || typeof b !== "object" || Array.isArray(b)) return send(res, 400, { error: "The body must be an object — nothing written." });
     // Who writes (the MCP server sets the markers AFTER the model's arguments, mcp/tools/agenda.js): only the main agent.
     const role = senderOf(chat, { ofProfile: marker(b.ofProfile), workflowAgent: marker(b.workflowAgent), outerLoop: marker(b.outerLoop) });
     if (role !== "coding") return send(res, 403, { error: writeRefusal(role), role });
@@ -199,8 +198,8 @@ export async function agendaChatRoutes(ctx) {
         ...(r.restored.length ? { restored: r.restored } : {}) });
     } catch (e) {
       if (e instanceof AgendaError) return send(res, 400, { error: e.message });
-      if (e?.code === "archived") return send(res, 409, { error: ARCHIVE_TEXT(), archived: true });
-      if (e?.code === "no_agenda") return send(res, 409, { error: NO_AGENDA() });
+      if (e?.code === "archived") return send(res, 409, { error: ARCHIVE_TEXT, archived: true });
+      if (e?.code === "no_agenda") return send(res, 409, { error: NO_AGENDA });
       if (e?.code === "chat_missing") return send(res, 404, { error: "chat not found" });
       throw e;
     }

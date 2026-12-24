@@ -156,6 +156,6 @@ test("leaves: contract.js imports nothing, cadence.js only cron.js and the trans
   const imports = (file) => [...fs.readFileSync(path.join(SCHEDULED, file), "utf8").matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]);
   assert.deepEqual(imports("contract.js"), [], "the contract is a leaf without imports (web and iOS bind it)");
   assert.deepEqual(imports("cadence.js"), ["../cron.js", "../i18n.js"]);
-  assert.deepEqual(imports("../i18n.js"), ["./i18n-de.js"], "the translator pulls in nothing but its table");
+  assert.deepEqual(imports("../i18n.js").filter((x) => !x.startsWith("node:")), ["./i18n-de.js"], "the translator pulls in nothing of the server but its table");
   assert.deepEqual(imports("../i18n-de.js"), []);
 });

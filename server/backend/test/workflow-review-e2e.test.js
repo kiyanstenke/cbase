@@ -439,7 +439,7 @@ test("A full agenda does not stop the review gate — the error stands in the st
     const waiting = await untilStatus(base, r.run.id, "waiting", "done", "failed");
     assert.equal(waiting.run.status, "waiting", `Run should wait despite a full agenda, was ${waiting.run.status}: ${waiting.run.note}`);
     const request = waiting.steps.filter((s) => s.kind === "review").at(-1);
-    assert.match(request.detail.agendaError || "", /Deckel: eine Agenda trägt höchstens 500 Punkte/);
+    assert.match(request.detail.agendaError || "", /Cap: an agenda holds at most 500 items/);
     assert.equal(request.detail.point, "");
     assert.equal((await reviewPoints(base, chat.id)).length, 0);
     await say(base, chat.id, "passt");

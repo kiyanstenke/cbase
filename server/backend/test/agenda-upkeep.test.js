@@ -506,7 +506,7 @@ test("(6) tree: fresh under a leaf is NO_SHEET; no item goes backward in the com
       const r = await pf({ steps: [{ op: "fresh", after: "s4", text: "Addendum", status: st }] });
       assert.equal(r.status, 400, `${st}: ${JSON.stringify(r.body)}`);
       assert.equal(r.body.code, "BACKWARD", st);
-      assert.match(r.body.error, /öffnet nichts wieder, was erledigt ist/);
+      assert.match(r.body.error, /reopens nothing that is done/);
     }
     assert.equal(await version(), v0, "no refusal wrote anything");
     // Over the lock via the sub-items: the main agent breaks s1 down (s5 done, s6 open - s1 computed in_work); the lock stays. The

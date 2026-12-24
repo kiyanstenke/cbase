@@ -268,13 +268,13 @@ test("(2) Create from the main: the response names build and the hint; the route
         // An invalid name and an invalid base are errors of the route (400) — they create nothing.
         let r = await call(CREATE, { name: "Invalid!" });
         assert.equal(r.isError, true, r.text);
-        assert.match(r.text, /1–24 Zeichen/);
+        assert.match(r.text, /1–24 characters/);
         r = await call(CREATE, { base: 42 });
         assert.equal(r.isError, true, r.text);
         // A base that no repo of the main knows is an error of this call AT ONCE — as the description says.
         r = await call(CREATE, { base: "exists-not-e2e" });
         assert.equal(r.isError, true, r.text);
-        assert.match(r.text, /kein Repo der Kopie kennt diesen Commit/, r.text);
+        assert.match(r.text, /no repo of the copy knows this commit/, r.text);
         assert.match(description(CREATE), /THIS call answers at once with an error, and no request is created/);
         // `@{u}`, `@{upstream}`, `@{push}` are accepted by the route (stacks-routes.test.js (8)) — the rule does not exclude them with
         // "no reflog specifications (`@{…}`)", and the description names the caveat of relative refs.
@@ -282,7 +282,7 @@ test("(2) Create from the main: the response names build and the hint; the route
         // description says that it names the rule.
         r = await call(CREATE, { base: "main@{1}" });
         assert.equal(r.isError, true, r.text);
-        assert.match(r.text, /\(`@\{u\}`, `@\{upstream\}` und `@\{push\}` gehen\)/, r.text);
+        assert.match(r.text, /\(`@\{u\}`, `@\{upstream\}` and `@\{push\}` work\)/, r.text);
         assert.match(description(CREATE), /the error names the rule, also for refs that never exist in a copy/);
         assert.doesNotMatch(description(CREATE), /\(`@\{…\}`\)/);
         assert.match(description(CREATE), /relative ref like `HEAD~2` in the project folder/);
@@ -305,7 +305,7 @@ test("(2) Create from the main: the response names build and the hint; the route
         r = await call(CREATE, { name: "k3" });
         assert.equal(r.isError, false, r.text);
         assert.deepEqual([r.data.copy.name, r.data.copy.chatId, r.data.copy.state], ["k3", cH.id, "waiting_queue"], JSON.stringify(r.data.copy));
-        assert.match(r.data.copy.reason, /k2/, "the reason names the copy in the build");
+        assert.match(r.data.copy.reason, /^wartet auf die Kopie „k2“/, "the reason names the copy in the build, in the language of the UI (it stands on the row)");
 
         // The list sees the own copies (thisChat) and the foreign one; the journal is absent there too.
         r = await call("cbase_copy_stack_list");
@@ -321,10 +321,10 @@ test("(2) Create from the main: the response names build and the hint; the route
         const beforeErrors = rows();
         r = await call(CREATE, { name: "k5", baseInstance: "copy-away" });
         assert.equal(r.isError, true, r.text);
-        assert.match(r.text, /„away“ gibt es in Projekt|"away" does not exist in project/, r.text);
+        assert.match(r.text, /"away" does not exist in project/, r.text);
         r = await call(CREATE, { name: "k5", baseInstance: "Kopie K1" });
         assert.equal(r.isError, true, r.text);
-        assert.match(r.text, /`baseInstance`: „Kopie K1“ ist keine Instanz/, r.text);
+        assert.match(r.text, /`baseInstance`: "Kopie K1" is not an instance/, r.text);
         assert.equal(rows(), beforeErrors, "an error of the template created a row");
         r = await call(CREATE, { name: "k5", baseInstance: " copy-k1 " });
         assert.equal(r.isError, false, r.text);
@@ -342,7 +342,7 @@ test("(2) Create from the main: the response names build and the hint; the route
         const r = await call(CREATE, { name: "k4" });
         assert.equal(r.isError, false, r.text);
         assert.equal(r.data.copy.state, "waiting_queue", JSON.stringify(r.data.copy));
-        assert.match(r.data.copy.reason, /k2/, "the reason names the copy in the build");
+        assert.match(r.data.copy.reason, /^wartet auf die Kopie „k2“/, "the reason names the copy in the build, in the language of the UI (it stands on the row)");
         assert.match(r.data.hint, /WAITING \(waiting_queue: /);
         assert.match(r.data.hint, /starts by itself/);
         assert.match(r.data.hint, /End your turn now/);

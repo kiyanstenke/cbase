@@ -43,7 +43,7 @@ const marker = (v) => (typeof v === "string" ? v.trim() : "");
 export function checkUpkeepMarker(chat, value) {
   const s = marker(value);
   const i = s.indexOf(":");
-  const error = no(403, "NO_RUN", T("rejected: no running agenda-keeper run on this chat — only the agenda keeper updates the agenda this way, within its own run; the main agent writes it with cbase_agenda_write."));
+  const error = no(403, "NO_RUN", "rejected: no running agenda-keeper run on this chat — only the agenda keeper updates the agenda this way, within its own run; the main agent writes it with cbase_agenda_write.");
   if (i <= 0 || i === s.length - 1) return { error };
   const agentId = s.slice(0, i);
   const run = store.outerLoopRun(s.slice(i + 1));
@@ -67,10 +67,10 @@ export function upkeepQuietReason(chatId) {
 }
 
 const QUIET_TEXT = {
-  turn: () => T("the main agent is working right now (a turn is running)"),
-  queued: () => T("a message is waiting for the next turn"),
-  background: () => T("subagents or workflows of the chat are still working in the background"),
-  question: () => T("the chat is waiting for a human's answer to a question"),
+  turn: "the main agent is working right now (a turn is running)",
+  queued: "a message is waiting for the next turn",
+  background: "subagents or workflows of the chat are still working in the background",
+  question: "the chat is waiting for a human's answer to a question",
 };
 
 const short = (s, max = UPKEEP_HINT_CAP.text) => {
@@ -97,20 +97,20 @@ export function upkeepHintText(changed, agenda) {
   return T`The agenda keeper (outer loop) brought your agenda up to date: ${parts.join("; ")}. If something is wrong, change it with cbase_agenda_write — your change takes precedence; the keeper never repeats a change you took back.`;
 }
 
-const NO_AGENDA = () => T("This chat keeps no agenda — only coding chats have one.");
+const NO_AGENDA = "This chat keeps no agenda — only coding chats have one.";
 
 /**
  * The whole path after reading the body (checks 1–6 above). `chat` = the chat from the path, `body` = the body as read.
  * → `{ status, body }`.
  */
 export function maintainAgenda(chat, body, { now = Date.now() } = {}) {
-  if (!store.chatKeepsAgenda(chat)) return no(409, "NO_AGENDA", NO_AGENDA());
-  if (!body || typeof body !== "object" || Array.isArray(body)) return no(400, "BODY", T("The body must be an object — nothing written."));
+  if (!store.chatKeepsAgenda(chat)) return no(409, "NO_AGENDA", NO_AGENDA);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return no(400, "BODY", "The body must be an object — nothing written.");
   if (!Number.isInteger(body.base) || body.base < 0) {
-    return no(400, "BODY", T("base is missing or not an integer ≥ 0 — send the version you read with cbase_agenda; nothing written."));
+    return no(400, "BODY", "base is missing or not an integer ≥ 0 — send the version you read with cbase_agenda; nothing written.");
   }
   const unknown = Object.keys(body).filter((k) => !UPKEEP_BODY_FIELDS.includes(k));
-  if (unknown.length) return no(400, "BODY", T`Unknown fields: ${unknown.join(", ")} — allowed are base, title, description, steps; nothing written.`);
+  if (unknown.length) return no(400, "BODY", `Unknown fields: ${unknown.join(", ")} — allowed are base, title, description, steps; nothing written.`);
   // A workflow marker means: not an outer-loop run — the same precedence as communication/sender.js senderOf (the workflow
   // marker before the outer loop's, that before the profile marker; an outer-loop run with a profile stays an outer-loop run).
   if (marker(body.workflowAgent)) return checkUpkeepMarker(chat, "").error;
@@ -119,7 +119,7 @@ export function maintainAgenda(chat, body, { now = Date.now() } = {}) {
   // ── From here synchronous until after the transaction (no await): quiet holds for exactly this transaction. ──
   const reason = upkeepQuietReason(chat.id);
   if (reason) {
-    return no(409, "CHAT_WORKING", T`The chat is not idle — ${QUIET_TEXT[reason]()}. Change nothing and note it.`, { reason });
+    return no(409, "CHAT_WORKING", `The chat is not idle — ${QUIET_TEXT[reason]}. Change nothing and note it.`, { reason });
   }
   const { base, outerLoop: _o, ofProfile: _p, workflowAgent: _w, ...input } = body;
   let r;
@@ -133,8 +133,8 @@ export function maintainAgenda(chat, body, { now = Date.now() } = {}) {
       const code = e.code && Object.hasOwn(AGENDA_UPKEEP_CODES, e.code) ? e.code : "INVALID";
       return no(AGENDA_UPKEEP_CODES[code], code, e.message);
     }
-    if (e?.code === "archived") return no(409, "ARCHIVED", T("The chat is archived — read only."), { archived: true });
-    if (e?.code === "no_agenda") return no(409, "NO_AGENDA", NO_AGENDA());
+    if (e?.code === "archived") return no(409, "ARCHIVED", "The chat is archived — read only.", { archived: true });
+    if (e?.code === "no_agenda") return no(409, "NO_AGENDA", NO_AGENDA);
     if (e?.code === "chat_missing") return no(404, "CHAT_MISSING", "chat not found");
     throw e;
   }

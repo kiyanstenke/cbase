@@ -49,8 +49,8 @@ const tree = () => applyOps(EMPTY, { steps: [
 
 test("pure: archive only finished subtrees, restore to the old place, a childless parent stays done", () => {
   const a = tree();
-  raises(() => applyOps(a, { steps: [{ op: "archive", id: "s1" }] }, T0 + 1), /„s1“ ist nicht erledigt \(in_work\)/);
-  raises(() => applyOps(a, { steps: [{ op: "archive", id: "s3" }] }, T0 + 1), /„s3“ ist nicht erledigt \(open\)/);
+  raises(() => applyOps(a, { steps: [{ op: "archive", id: "s1" }] }, T0 + 1), /“s1” is not finished \(in_work\)/);
+  raises(() => applyOps(a, { steps: [{ op: "archive", id: "s3" }] }, T0 + 1), /“s3” is not finished \(open\)/);
 
   const b = applyOps(a, { steps: [{ op: "archive", id: "s4" }, { op: "archive", id: "s2" }] }, T0 + 1);
   assert.deepEqual(ids(b), ["s1", "s3", "s7", "s8"]);
@@ -72,8 +72,8 @@ test("pure: archive only finished subtrees, restore to the old place, a childles
   const gone = applyOps(applyOps(b, { steps: [{ op: "erase", id: "s1" }] }, T0 + 3), { steps: [{ op: "restore", id: "s2" }, { op: "restore", id: "s5" }] }, T0 + 4, { archiveEntryOf: entryOf });
   assert.deepEqual(gone.steps.map((s) => [s.id, s.parent]), [["s7", null], ["s8", null], ["s2", null], ["s4", null], ["s5", "s4"], ["s6", "s4"]],
     "parent gone: top level at the end; sibling gone: end of the level; an inner id brings its whole entry");
-  raises(() => applyOps(b, { steps: [{ op: "restore", id: "s99" }] }, T0, { archiveEntryOf: entryOf }), /„s99“ steht nicht im Archiv/);
-  raises(() => applyOps(b, { steps: [{ op: "restore", id: "s4" }, { op: "restore", id: "s5" }] }, T0, { archiveEntryOf: entryOf }), /steht nicht im Archiv/);
+  raises(() => applyOps(b, { steps: [{ op: "restore", id: "s99" }] }, T0, { archiveEntryOf: entryOf }), /“s99” is not in the archive/);
+  raises(() => applyOps(b, { steps: [{ op: "restore", id: "s4" }, { op: "restore", id: "s5" }] }, T0, { archiveEntryOf: entryOf }), /is not in the archive/);
 
   // The keeper archives nothing.
   assert.throws(() => upkeepInput({ ...a, version: 1 }, { steps: [{ op: "archive", id: "s7" }] }, { base: 1 }), (e) => e.code === "NOT_ALLOWED");

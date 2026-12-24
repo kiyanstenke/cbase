@@ -1,6 +1,7 @@
 // UI language of the backend (German/English). The source of truth is the renderer (localStorage), mirrored via
 // PUT /api/ui-lang and persisted in app_settings.ui_lang. T() localizes server-side, USER-VISIBLE texts (error messages,
 // notifications, auto titles). LLM-/MCP-facing prompts are written in English directly and never go through T().
+import { AsyncLocalStorage } from "node:async_hooks";
 import { DE } from "./i18n-de.js";
 
 // The language until a client reports its own (web and iOS follow the system language and sync it via PUT /api/ui-lang):
@@ -31,6 +32,14 @@ export function getUiLang() {
   return uiLang;
 }
 
+// A text both read: a refusal of a route the UI and a tool share. The human gets it in their language, the model in English (its
+// rule above). `inEnglish(fn)` answers every T() within `fn` in English, awaits included; what `fn` sets going for later (a queue, a
+// row the human sees) goes through `inUiLanguage` inside it.
+const forModel = new AsyncLocalStorage();
+export const inEnglish = (fn) => forModel.run(true, fn);
+export const inUiLanguage = (fn) => forModel.exit(fn);
+const german = () => uiLang === "de" && !forModel.getStore();
+
 /** The text shown for a key in English: the key without its context suffix ("Open##state" → "Open"). */
 const plain = (key) => { const i = key.indexOf("##"); return i < 0 ? key : key.slice(0, i); };
 
@@ -43,13 +52,13 @@ const plain = (key) => { const i = key.indexOf("##"); return i < 0 ? key : key.s
  */
 export function T(first, ...values) {
   if (Array.isArray(first) && Array.isArray(first.raw)) {
-    const de = uiLang === "de" ? DE[first.join("{}")] : undefined;
+    const de = german() ? DE[first.join("{}")] : undefined;
     if (de !== undefined) return de.replace(/\{(\d+)\}/g, (m, i) => String(values[Number(i)]));
     let out = first[0];
     for (let i = 0; i < values.length; i++) out += String(values[i]) + first[i + 1];
     return out;
   }
-  return uiLang === "de" ? (DE[first] ?? plain(first)) : plain(first);
+  return german() ? (DE[first] ?? plain(first)) : plain(first);
 }
 
 // The human's time zone — for every clock time the SERVER writes into a text (history rows, notification/push, wait sentence,

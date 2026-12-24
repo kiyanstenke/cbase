@@ -180,7 +180,7 @@ test("(1) a new attempt of the same chat goes through (202) as ANOTHER copy — 
       const r2 = await withOps(b.fd, () => post(ctx.base, b.pid, { chatId: chat.id, name: "k1" }));
       assert.equal(r2.status, 409, JSON.stringify(r2.body));
       assert.equal(r2.body.code, "NAME_TAKEN", "the pre-check of the name (stacks/request.js) — the sentence comes from occupiedWhatToDo");
-      assert.match(r2.body.error, /„k1“ \(error\).*cbase_copy_stack_remove with name "k1" releases the name.*without name cbase picks a free name/s, r2.body.error);
+      assert.match(r2.body.error, /"k1" \(error\).*cbase_copy_stack_remove with name "k1" releases the name.*without name cbase picks a free name/s, r2.body.error);
 
       // A third attempt of the same chat (the new one still waits): 202 — nothing holds it any more.
       const r3 = await withOps(b.fd, () => post(ctx.base, b.pid, { chatId: chat.id }));
@@ -215,7 +215,7 @@ test("(2) leftovers or work in the failed copy do not stop a new attempt (202, t
         const occupied = await withOps(b.fd, () => post(ctx.base, b.pid, { chatId: chat.id, name }));
         assert.equal(occupied.status, 409, `${name}: ${JSON.stringify(occupied.body)}`);
         assert.equal(occupied.body.code, "NAME_TAKEN", `${name}: ${JSON.stringify(occupied.body)}`);
-        assert.match(occupied.body.error, new RegExp(`„${name}“ \\(error\\)`), occupied.body.error);
+        assert.match(occupied.body.error, new RegExp(`"${name}" \\(error\\)`), occupied.body.error);
         assert.match(occupied.body.error, set, `${name}: the sentence does not say what is with it — ${occupied.body.error}`);
         const r = await withOps(b.fd, () => post(ctx.base, b.pid, { chatId: chat.id }));
         assert.equal(r.status, 202, `${name}: the new attempt without a name — ${JSON.stringify(r.body)}`);
@@ -268,7 +268,7 @@ test("(2b) a job to clear away: while it RUNS the 409 says it is being removed, 
         const occupied = (r, where) => {
           assert.equal(r.status, 409, `${where}: ${JSON.stringify(r.body)}`);
           assert.equal(r.body.code, "NAME_TAKEN", `${where}: ${JSON.stringify(r.body)}`);
-          assert.match(r.body.error, /„k1“ \(error\)/, r.body.error);
+          assert.match(r.body.error, /"k1" \(error\)/, r.body.error);
           return r.body.error;
         };
         const NOT_CLEARED_AWAY = /<summary>Copy "k1" not removed/;

@@ -149,17 +149,17 @@ test("(1) operations: fresh (end, beginning, after), change, erase, arrange - id
 test("(1) errors: reason and place in the sentence, nothing written - and all or nothing", () => {
   const a = applyOps(EMPTY, { steps: [{ op: "fresh", text: "One" }, { op: "fresh", text: "Two" }] }, T0);
   const prior = JSON.stringify(a);
-  raises(() => applyOps(a, {}, T0), /Nichts zu ändern/);
-  raises(() => applyOps(a, { title: null, description: null, steps: null }, T0), /Nichts zu ändern/);
-  raises(() => applyOps(a, [], T0), /Objekt/);
-  raises(() => applyOps(a, { steps: [{ op: "change", id: "s9", status: "done" }] }, T0), /schritte\[0\] \(change\): unbekannte Id „s9“ — vorhanden: s1, s2/);
-  raises(() => applyOps(a, { steps: [{ op: "change", id: "s1" }] }, T0), /nichts zu ändern/);
-  raises(() => applyOps(a, { steps: [{ op: "change", id: "s1", status: "finished" }] }, T0), /unbekannter Status "finished" — erlaubt sind open, in_work, done/);
-  raises(() => applyOps(a, { steps: [{ op: "fresh", text: "  \n " }] }, T0), /leer/);
-  raises(() => applyOps(a, { steps: [{ op: "reattach", id: "s1" }] }, T0), /unbekannte op "reattach" — erlaubt sind fresh, change, move, erase, arrange/);
-  raises(() => applyOps(a, { steps: [{ op: "fresh", text: "x", after: "s7" }] }, T0), /unbekannte Id „s7“/);
-  raises(() => applyOps(a, { steps: [{ op: "arrange", ids: ["s1", "s1", "s3"] }] }, T0), /doppelt: s1; kein Kind: s3; fehlt: s2/);
-  raises(() => applyOps(a, { title: 5 }, T0), /title muss eine Zeichenkette sein/);
+  raises(() => applyOps(a, {}, T0), /Nothing to change/);
+  raises(() => applyOps(a, { title: null, description: null, steps: null }, T0), /Nothing to change/);
+  raises(() => applyOps(a, [], T0), /must be an object/);
+  raises(() => applyOps(a, { steps: [{ op: "change", id: "s9", status: "done" }] }, T0), /steps\[0\] \(change\): unknown id “s9” — existing: s1, s2/);
+  raises(() => applyOps(a, { steps: [{ op: "change", id: "s1" }] }, T0), /nothing to change/);
+  raises(() => applyOps(a, { steps: [{ op: "change", id: "s1", status: "finished" }] }, T0), /unknown status "finished" — allowed are open, in_work, done/);
+  raises(() => applyOps(a, { steps: [{ op: "fresh", text: "  \n " }] }, T0), /is empty/);
+  raises(() => applyOps(a, { steps: [{ op: "reattach", id: "s1" }] }, T0), /unknown op "reattach" — allowed are fresh, change, move, erase, arrange/);
+  raises(() => applyOps(a, { steps: [{ op: "fresh", text: "x", after: "s7" }] }, T0), /unknown id “s7”/);
+  raises(() => applyOps(a, { steps: [{ op: "arrange", ids: ["s1", "s1", "s3"] }] }, T0), /duplicate: s1; not a child: s3; missing: s2/);
+  raises(() => applyOps(a, { title: 5 }, T0), /title must be a string/);
   // All or nothing: the first operation would be valid, the second not - `a` is untouched, and the computation returns nothing.
   raises(() => applyOps(a, { title: "Fresh", steps: [{ op: "fresh", text: "Three" }, { op: "change", id: "s1", status: "done" }, { op: "erase", id: "s8" }] }, T0), /s8/);
   assert.equal(JSON.stringify(a), prior, "a failed change touched the agenda");
@@ -170,15 +170,15 @@ test("(1) errors: reason and place in the sentence, nothing written - and all or
 
 test("(1) cap: every cap says it is one, and names its number and the sent one", () => {
   assert.deepEqual({ ...AGENDA_CAP }, { title: 120, description: 8000, points: 500, text: 80, note: 2000 });
-  raises(() => applyOps(EMPTY, { title: "x".repeat(121) }, T0), /^Deckel: der Titel trägt höchstens 120 Zeichen \(gesendet: 121\).*nichts geschrieben\.$/);
-  raises(() => applyOps(EMPTY, { description: "x".repeat(8001) }, T0), /^Deckel: die Beschreibung trägt höchstens 8\.000 Zeichen \(gesendet: 8\.001\)/);
+  raises(() => applyOps(EMPTY, { title: "x".repeat(121) }, T0), /^Cap: the title holds at most 120 characters \(sent: 121\).*nothing written\.$/);
+  raises(() => applyOps(EMPTY, { description: "x".repeat(8001) }, T0), /^Cap: the description holds at most 8,000 characters \(sent: 8,001\)/);
   assert.equal(applyOps(EMPTY, { steps: [{ op: "fresh", text: "x".repeat(80) }] }, T0).steps[0].text.length, 80, "exactly 80 go");
-  raises(() => applyOps(EMPTY, { steps: [{ op: "fresh", text: "x".repeat(81) }] }, T0), /^Deckel: .*höchstens 80 Zeichen \(gesendet: 81\) — ein Punkt ist eine Überschrift, Einzelheiten gehören in seine Notiz/);
+  raises(() => applyOps(EMPTY, { steps: [{ op: "fresh", text: "x".repeat(81) }] }, T0), /^Cap: .*at most 80 characters \(sent: 81\) — an item is a heading, details belong in its note/);
   assert.equal(applyOps(EMPTY, { steps: [{ op: "fresh", text: "x", note: "n".repeat(2000) }] }, T0).steps[0].note.length, 2000, "exactly 2,000 go");
-  raises(() => applyOps(EMPTY, { steps: [{ op: "fresh", text: "x", note: "x".repeat(2001) }] }, T0), /^Deckel: .*höchstens 2\.000 Zeichen \(gesendet: 2\.001\)/);
+  raises(() => applyOps(EMPTY, { steps: [{ op: "fresh", text: "x", note: "x".repeat(2001) }] }, T0), /^Cap: .*at most 2,000 characters \(sent: 2,001\)/);
   const full = applyOps(EMPTY, { steps: Array.from({ length: 500 }, (_, i) => ({ op: "fresh", text: `Item ${i + 1}` })) }, T0);
   assert.equal(full.steps.length, 500, "exactly at the cap it goes");
-  raises(() => applyOps(full, { steps: [{ op: "fresh", text: "one too many", under: "s7" }] }, T0), /^Deckel: eine Agenda trägt höchstens 500 Punkte \(es wären 501\) — archiviere erledigte Teilbäume/);
+  raises(() => applyOps(full, { steps: [{ op: "fresh", text: "one too many", under: "s7" }] }, T0), /^Cap: an agenda holds at most 500 items \(it would be 501\) — archive finished subtrees/);
   // At the cap: erase first, then create, in ONE call - the result counts, not the intermediate state.
   assert.equal(applyOps(full, { steps: [{ op: "erase", id: "s1" }, { op: "fresh", text: "instead of s1" }] }, T0).steps.length, 500);
   // The archive does not count: at the cap, archiving a finished item makes room in the same call.
@@ -188,10 +188,10 @@ test("(1) cap: every cap says it is one, and names its number and the sent one",
   const oldLong = { ...EMPTY, steps: [{ id: "s1", parent: null, text: "y".repeat(300), note: "", status: "open", projectId: null, createdAt: T0, changedAt: T0, doneAt: null }], nextSeq: 2 };
   const checkedOff = applyOps(oldLong, { steps: [{ op: "change", id: "s1", status: "done", note: "finished" }, { op: "fresh", text: "afterwards" }] }, T0 + 1);
   assert.equal(checkedOff.steps[0].text.length, 300, "an old long text fell victim to a change without text");
-  raises(() => applyOps(oldLong, { steps: [{ op: "change", id: "s1", text: "y".repeat(300) }] }, T0), /höchstens 80 Zeichen \(gesendet: 300\)/);
+  raises(() => applyOps(oldLong, { steps: [{ op: "change", id: "s1", text: "y".repeat(300) }] }, T0), /at most 80 characters \(sent: 300\)/);
   // What the model sees is counted: code points - 120 emoji go, 121 do not, and the text names 121, not 242.
   assert.equal([...applyOps(EMPTY, { title: "😀".repeat(120) }, T0).title].length, 120);
-  raises(() => applyOps(EMPTY, { title: "😀".repeat(121) }, T0), /höchstens 120 Zeichen \(gesendet: 121\)/);
+  raises(() => applyOps(EMPTY, { title: "😀".repeat(121) }, T0), /at most 120 characters \(sent: 121\)/);
   // The Unicode line separators fold like a line break: title and item text stay single-line.
   const separated = applyOps(EMPTY, { title: "A\u2028B\u2029C", steps: [{ op: "fresh", text: "x\u2028y" }] }, T0);
   assert.equal(separated.title, "A B C");
@@ -460,10 +460,10 @@ test("(4) main seam: writing as main agent, rights, cap, stream, reading foreign
         // An error changes nothing (all or nothing via the route).
         const f = await call(WRITE, { steps: [{ op: "change", id: "s1", status: "done" }, { op: "erase", id: "s9" }] });
         assert.equal(f.isError, true);
-        assert.match(f.text, /unbekannte Id „s9“/);
+        assert.match(f.text, /unknown id “s9”/);
         const cap = await call(WRITE, { title: "x".repeat(121) });
         assert.equal(cap.isError, true);
-        assert.match(cap.text, /Deckel: der Titel trägt höchstens 120 Zeichen \(gesendet: 121\)/);
+        assert.match(cap.text, /Cap: the title holds at most 120 characters \(sent: 121\)/);
         // Without effect (empty list, a status that already held, the same title): no new version, no event - and the model is told.
         for (const withoutEffect of [{ steps: [] }, { steps: [{ op: "change", id: "s1", status: "in_work" }] }, { title: "Rebuild till" }]) {
           const u = await call(WRITE, withoutEffect);
@@ -491,7 +491,7 @@ test("(4) main seam: writing as main agent, rights, cap, stream, reading foreign
     await withMcp(env(chat, { CBASE_PROFILE_KEY: `${chat.id}-agent-x` }), async ({ call }) => {
       const r = await call(WRITE, { title: "from the subagent", ofProfile: "" });
       assert.equal(r.isError, true);
-      assert.match(r.text, /nur der Hauptagent dieses Chats — du bist ein Subagent/);
+      assert.match(r.text, /Only this chat's main agent writes the agenda — you are a subagent/);
       assert.equal((await call(READ)).data.agenda.title, "Rebuild till", "the subagent reads its chat's agenda");
     });
     for (const [marker, role] of [[{ ofProfile: "p" }, "subagent"], [{ workflowAgent: "wf-1" }, "workflow"], [{ outerLoop: "run-1" }, "outer_loop"]]) {
@@ -688,23 +688,23 @@ test("(7) tree, errors: own subtree, status on a parent item, project below leve
   const a = twoUndertaking();
   const prior = JSON.stringify(a);
   const op = (o, projects = PROJECTS) => () => applyOps(a, { steps: [o] }, T0, { projects });
-  raises(op({ op: "move", id: "s1", under: "s5" }), /„s1“ kann nicht unter „s5“ — das liegt in seinem eigenen Teilbaum/);
-  raises(op({ op: "move", id: "s4", under: "s4" }), /eigenen Teilbaum/);
-  raises(op({ op: "move", id: "s4", after: "s5" }), /nach „s5“ liegt im Teilbaum, der wandert/);
-  raises(op({ op: "move", id: "s2", under: "s9" }), /„s2“ trägt ein Projekt und darf nicht unter einen anderen Punkt — nimm es erst weg \(aendern mit projekt: ""\)/);
-  raises(op({ op: "fresh", text: "x", under: "s1", after: "s7" }), /nach „s7“ ist kein Kind von „s1“ — dort stehen: s6, s3, s8, s4/);
-  raises(op({ op: "move", id: "s3", under: "s2", after: "s6" }), /nach „s6“ ist kein Kind von „s2“ — dort stehen: s7/);
-  raises(op({ op: "change", id: "s1", status: "done" }), /„s1“ hat Unterpunkte — sein Status wird aus den Unterpunkten gerechnet; hake diese ab \(s6, s3, s8, s4\)/);
-  raises(op({ op: "fresh", text: "x", under: "s1", project: "alpha" }), /projekt nur an Oberpunkten — dieser Punkt käme unter „s1“/);
-  raises(op({ op: "fresh", text: "x", after: "s3", project: "alpha" }), /projekt nur an Oberpunkten — dieser Punkt käme unter „s1“/);
-  raises(op({ op: "change", id: "s3", project: "alpha" }), /projekt nur an Oberpunkten — „s3“ steht unter „s1“/);
-  raises(op({ op: "fresh", text: "x", project: "gamma" }), /unbekanntes Projekt „gamma“ — vorhanden: Alpha \(p-a\), Beta \(p-b\)/);
-  raises(op({ op: "fresh", text: "x", project: "alpha" }, [{ id: "p-1", name: "Alpha" }, { id: "p-2", name: "ALPHA" }]), /mehrdeutig — gib die Id an/);
+  raises(op({ op: "move", id: "s1", under: "s5" }), /“s1” cannot go under “s5” — that lies in its own subtree/);
+  raises(op({ op: "move", id: "s4", under: "s4" }), /its own subtree/);
+  raises(op({ op: "move", id: "s4", after: "s5" }), /after “s5” lies in the subtree being moved/);
+  raises(op({ op: "move", id: "s2", under: "s9" }), /“s2” carries a project and must not go under another item — remove it first \(change with project: ""\)/);
+  raises(op({ op: "fresh", text: "x", under: "s1", after: "s7" }), /after “s7” is not a child of “s1” — there are: s6, s3, s8, s4/);
+  raises(op({ op: "move", id: "s3", under: "s2", after: "s6" }), /after “s6” is not a child of “s2” — there are: s7/);
+  raises(op({ op: "change", id: "s1", status: "done" }), /“s1” has sub-items — its status is computed from the sub-items; check those off \(s6, s3, s8, s4\)/);
+  raises(op({ op: "fresh", text: "x", under: "s1", project: "alpha" }), /project only on top-level items — this item would go under “s1”/);
+  raises(op({ op: "fresh", text: "x", after: "s3", project: "alpha" }), /project only on top-level items — this item would go under “s1”/);
+  raises(op({ op: "change", id: "s3", project: "alpha" }), /project only on top-level items — “s3” sits under “s1”/);
+  raises(op({ op: "fresh", text: "x", project: "gamma" }), /unknown project “gamma” — existing: Alpha \(p-a\), Beta \(p-b\)/);
+  raises(op({ op: "fresh", text: "x", project: "alpha" }, [{ id: "p-1", name: "Alpha" }, { id: "p-2", name: "ALPHA" }]), /is ambiguous — give the id/);
   // Without projects (unknown, not "none") every project statement is an error - never a silent assumption.
-  raises(op({ op: "fresh", text: "x", project: "alpha" }, null), /die Projekte dieses Workspace sind nicht bekannt/);
-  raises(op({ op: "arrange", under: "s1", ids: ["s6", "s3"] }), /ids muss JEDES Kind von „s1“ genau einmal name \(fehlt: s8, s4\) — dort stehen: s6, s3, s8, s4/);
-  raises(op({ op: "arrange", ids: ["s9", "s1", "s2", "s3"] }), /JEDES Kind der obersten Ebene genau einmal name \(kein Kind: s3\)/);
-  raises(op({ op: "fresh", text: "x", under: "s99" }), /unbekannte Id „s99“/);
+  raises(op({ op: "fresh", text: "x", project: "alpha" }, null), /the projects of this workspace are not known/);
+  raises(op({ op: "arrange", under: "s1", ids: ["s6", "s3"] }), /ids must name EVERY child of “s1” exactly once \(missing: s8, s4\) — there are: s6, s3, s8, s4/);
+  raises(op({ op: "arrange", ids: ["s9", "s1", "s2", "s3"] }), /EVERY child of the top level exactly once \(not a child: s3\)/);
+  raises(op({ op: "fresh", text: "x", under: "s99" }), /unknown id “s99”/);
   assert.equal(JSON.stringify(a), prior, "an error touched the agenda");
   // `null` at under/after/project is "not given" (models send unused fields as null).
   const n = applyOps(a, { steps: [{ op: "fresh", text: "top", under: null, after: null, project: null }, { op: "move", id: "s7", under: null, after: "s4" }] }, T0, { projects: PROJECTS });
@@ -725,8 +725,8 @@ test("(7) move: a deleted project does not keep the item on top - it drops on th
   assert.deepEqual([s2.parent, s2.projectId], ["s9", null], "the item moves, the dead project drops");
   inOrdering(b, "move with dead project");
   // If the project lives, the refusal stays; if the projects are unknown, too (no silent assumption).
-  raises(() => applyOps(a, { steps: [{ op: "move", id: "s2", under: "s9" }] }, T0, { projects: PROJECTS }), /„s2“ trägt ein Projekt/);
-  raises(() => applyOps(a, { steps: [{ op: "move", id: "s2", under: "s9" }] }, T0), /„s2“ trägt ein Projekt/);
+  raises(() => applyOps(a, { steps: [{ op: "move", id: "s2", under: "s9" }] }, T0, { projects: PROJECTS }), /“s2” carries a project/);
+  raises(() => applyOps(a, { steps: [{ op: "move", id: "s2", under: "s9" }] }, T0), /“s2” carries a project/);
   // At the top a project stays on moving, even a dead one (it bothers nobody there, the response hides it).
   const c = applyOps(a, { steps: [{ op: "move", id: "s2", after: "beginning" }] }, T0 + 2, { projects: onlyAlpha });
   assert.equal(c.steps[0].projectId, "p-b");
@@ -907,7 +907,7 @@ test("(7) main seam: legacy row without parent, project when writing and reading
     assert.equal(r1.data.agenda.steps.find((s) => s.id === "s6").depth, 2);
     const r2 = await put({ steps: [{ op: "fresh", text: "x", project: "Gamma" }] });
     assert.equal(r2.status, 400);
-    assert.match(r2.data.error, /unbekanntes Projekt „Gamma“ — vorhanden: Alpha \(p-alpha\), Beta \(p-beta\)/);
+    assert.match(r2.data.error, /unknown project “Gamma” — existing: Alpha \(p-alpha\), Beta \(p-beta\)/);
     assert.equal((await put({ steps: [{ op: "change", id: "s7", status: "done" }] })).status, 400, "status on parent item");
 
     // Read filter: only the project's subtree, the response says it is filtered.

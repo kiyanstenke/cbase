@@ -87,7 +87,7 @@ import * as store from "../store.js";
 import { DIRS } from "../app-state.js";
 import { MAIN, copyNameOf } from "../projectbox/creation.js";
 import { setupOpen } from "../projectbox/setup/status.js";
-import { T } from "../i18n.js";
+import { T, inUiLanguage } from "../i18n.js";
 import { runInstance } from "../projectbox/run-instance.js";
 import { BRANCH, searchProject, carriesProjectRepoMarker } from "../projectbox/projectRepo.js";
 import { gitRun } from "../runtime/git-run.js";
@@ -445,7 +445,7 @@ export async function submitCopyRequest({ projectId, chatId = null, name, base =
       // would otherwise run in the copy. The copy is created anyway (created by this chat), without inset and wake call;
       // the binding is refused by runs/instance-switch.js anyway (the second safeguard).
       const k = copyRequests({ projectId: pid, name: choice, chatId: chat ? chat.id : null, inset: Boolean(chat) && !chat.jobId, baseInstance, base });
-      wakeQueue();
+      inUiLanguage(wakeQueue); // outlives the request: what the queue writes stands in the UI (a tool's request asks in English)
       return k;
     } catch (e) {
       // Only an automatic name that someone else took meanwhile is chosen anew (the name is the only index).
