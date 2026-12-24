@@ -928,6 +928,46 @@ test("(B9) withdrawing while the quiet check runs: 200, the job is gone, and the
   }, { fdOpts: { execGate: "exec" } });
 });
 
+// ── (B10) a search in the container that never answers ─────────────────────────────────────────────────────────────────────────
+// COUNTER-TEST: proc-program.js searchInProject with `withoutDeadline: true` => red (the check never ends).
+test("(B10) the search in the project container hangs: the check ends as “cannot be checked”, the job waits again and starts pass; once it answers the job runs", async () => {
+  await withJob(async ({ ctx, fd, reader, executed }) => {
+    fd.openGate("exec");
+    const dir = tmp("proc-b10");
+    let terminal = null;
+    try {
+      const proj = await projectWithFolders(ctx);
+      const pid = proj.id;
+      terminal = (await inProject(ctx, pid, "/terminal", { method: "POST", body: { cols: 80, rows: 24 } })).body.id;
+      const pgid = await waitForTruthy(() => terminalSessions().find((s) => s.id === terminal)?.pgid || null, "the group of the shell in the container");
+      fakeProc(dir, { itself: process.pid }).process({ pid: pgid, comm: "sh", pgid, sid: pgid, tpgid: pgid, cwd: proj.path });
+      const id = await check(ctx, reader, pid, STEPS);
+      running.add(ctx.chat.id); // holds the job in `waiting` until the gate is closed
+      assert.equal((await request(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: { projectId: pid } })).status, 200);
+      try { assert.equal((await takeOver(ctx, pid, { steps: STEPS, check: id })).status, 202); await quietFinished(pid); } finally { running.delete(ctx.chat.id); }
+      setProcSearchSeam({ root: dir, deadlineMs: 300 });
+      gateClosed(fd, "exec");
+      checkBackLayout(pid);
+      await waitForTruthy(() => fs.existsSync(`${gatePath(fd, "exec")}.waiting`), "the check at the exec");
+      await quietFinished(pid);
+      const a = await job(ctx, pid);
+      assert.equal(a.state, "waiting", JSON.stringify(a));
+      assert.deepEqual(a.holders.map((h) => [h.kind, h.id, h.stoppable]), [["check", "terminals", false]]);
+      assert.match(a.holders[0].text, / 0 s /);
+      assert.equal(executed.length, 0, "unknown counted as quiet");
+      setProcSearchSeam({ root: dir });
+      fd.openGate("exec");
+      checkBackLayout(pid);
+      await quietFinished(pid);
+      assert.equal(executed.length, 1);
+    } finally {
+      fd.openGate("exec");
+      if (terminal) killTerminal(terminal);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, { fdOpts: { execGate: "exec" } });
+});
+
 // ── (B7) the short `running` of the quiet check ────────────────────────────────────────────────────────────────────────────
 
 test("(B7) the quiet check at the gate: in the short `running` the readers read `waiting`, starts wait; a follow-up step held there starts after the fall back, a new message does not", async () => {

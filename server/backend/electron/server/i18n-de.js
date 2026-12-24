@@ -298,6 +298,7 @@ export const DE = {
   "Not saved, and gone: {}.": "Nicht gesichert und damit weg: {0}.",
   "Repos and files no commit there can hold are on the server in {} (docs/deleted-copies.md says how to get them back).": "Repos und Dateien, die dort kein Commit halten kann, liegen auf dem Server in {0} (docs/deleted-copies.md beschreibt den Rückweg).",
   "row, network and volume stay, the project too": "Zeile, Netz und Volume bleiben, das Projekt auch",
+  "the search in the project container did not answer within {} s": "die Suche im Projekt-Container hat nicht innerhalb von {0} s geantwortet",
   "the tar holds at most {} bytes (cap, estimated, not measured; knob CBASE_COPY_IGNORED_CAP), or the file cannot be read": "das Tar fasst höchstens {0} Bytes (Deckel, geschätzt, nicht gemessen; Regler CBASE_COPY_IGNORED_CAP), oder die Datei ist nicht lesbar",
   "{} belongs to root and stays": "{0} gehört root und bleibt",
   "{} could not be copied ({})": "{0} ließ sich nicht kopieren ({1})",

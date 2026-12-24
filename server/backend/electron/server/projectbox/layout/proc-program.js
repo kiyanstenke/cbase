@@ -2,8 +2,9 @@
 // not run in the project container. For the background server of an agent in the project container and the terminal detection (does a
 // command run in the foreground of a session?) there is therefore this program, of the kind `program.js`: ONE pure core
 // `procCore(fs, path, mode, o)`, given as text in `node -e <PROC_SEARCH> -- <mode>`, the input as JSON on stdin, the answer ONE JSON
-// row. Run via `commandRun(inst, "/", node, ["-e", PROC_SEARCH, "--", mode], { stdin, withoutDeadline: true, signal })`
-// (`searchInProject` below).
+// row. Run via `commandRun(inst, "/", node, ["-e", PROC_SEARCH, "--", mode], { stdin, timeout, signal })`
+// (`searchInProject` below). The deadline: while the quiet is checked every start in the project waits; an exec that hangs would hold them
+// all. A search that did not answer in time throws (DEADLINE) — for the caller that is "cannot be checked", never "nothing found".
 //
 // MODES
 //   processes   { paths: [abs], exempt: [pgid], roots?: [abs], root? } → { processes: [{ pid, pgid, sid, name, chain }], truncated? }
@@ -31,6 +32,7 @@
 
 import path from "node:path";
 import { commandRun } from "../../runtime/git-run.js";
+import { T } from "../../i18n.js";
 
 export const PROC_CAP = 2_000;
 export const NAME_MAX = 80;
@@ -176,17 +178,20 @@ process.stdout.write(JSON.stringify(response) + "\\n");
 `;
 
 // ── The test seam (see header) ──────────────────────────────────────────────────────────────────────────────────────────
-let seam = { root: null };
-/** Test seam: `root` replaces /proc in the project container (the program gets it on stdin); without an argument back to /proc. */
-export function setProcSearchSeam({ root = null } = {}) { seam = { root: root ? String(root) : null }; }
+export const PROC_SEARCH_DEADLINE_MS = 30_000;
+let seam = { root: null, deadlineMs: PROC_SEARCH_DEADLINE_MS };
+/** Test seam: `root` replaces /proc in the project container (the program gets it on stdin), `deadlineMs` the deadline of a search; without
+ *  an argument back to /proc and PROC_SEARCH_DEADLINE_MS. */
+export function setProcSearchSeam({ root = null, deadlineMs = PROC_SEARCH_DEADLINE_MS } = {}) { seam = { root: root ? String(root) : null, deadlineMs }; }
 
 /** Run the program in the project container → the answer (without `ok`); throws with `code` on an error of the program. */
 export async function searchInProject(inst, mode, input, { signal = null } = {}) {
   const r = await commandRun(inst, "/", process.execPath, ["-e", PROC_SEARCH, "--", mode], {
-    stdin: JSON.stringify({ ...input, ...(seam.root ? { root: seam.root } : {}) }), withoutDeadline: true, maxBuffer: 8 * 1024 * 1024,
+    stdin: JSON.stringify({ ...input, ...(seam.root ? { root: seam.root } : {}) }), timeout: seam.deadlineMs, maxBuffer: 8 * 1024 * 1024,
     ...(signal ? { signal } : {}),
   });
   if (r.aborted) throw Object.assign(new Error(`${mode}: aborted`), { code: "ABORTED" });
+  if (r.cap === "deadline") throw Object.assign(new Error(T`the search in the project container did not answer within ${Math.round(seam.deadlineMs / 1000)} s`), { code: "DEADLINE" });
   let a = null;
   try { a = JSON.parse(String(r.stdout || "").trim().split("\n").pop() || "null"); } catch { a = null; }
   if (!a) throw Object.assign(new Error(`/proc search (${mode}) in the project container: ${String(r.stderr || "").trim().split("\n").slice(-2).join(" ").slice(0, 200) || `Exit ${r.code}`}`), { code: "PROGRAM" });
