@@ -10,6 +10,7 @@
 //     command runs that name: as command word, as input or argument of a shell, or — a shell script — as argument of any command
 //     that is not known to only read it (READS, MOVES);
 //   - or the rest runs a shell nobody can say of what it runs: its argument is a variable or a pattern, its input comes from a pipe.
+// The last two not for a program in another language, by its `#!` line or the ending of its file (`x.ps1`, `x.py`).
 // In a text with an unquoted delimiter the shell also runs every `$(…)` and backtick, in arithmetic too. Whatever is unclear stays
 // part of the command (no closing line found), so it is judged as strictly as the command itself — and so is a command above the
 // caps (DEPTH_MAX, DOCS_MAX, LENGTH_MAX). What is not seen stands in the header of detach-rule.js.
@@ -23,6 +24,7 @@ const MOVES = new Set(["cp", "mv"]);
 const DEPTH_MAX = 50;
 const DOCS_MAX = 100;
 const LENGTH_MAX = 1_000_000;
+const OTHER_LANGUAGE = /\.(ps1|psm1|bat|cmd|py|[mc]?js|ts|rb|pl|php|sql)$/i; // in PowerShell `&` calls a program
 class TooMuch extends Error {}
 const SUBSTITUTED = "$()"; // stands in a word for the output of a `$(…)`
 
@@ -232,7 +234,9 @@ function isRun(doc, { pipelines, withShell, shellBelow, givesOn, functions, bloc
   for (const n of names) for (const others of givesOn.get(n) || []) for (const o of others) names.add(o);
 
   const interpreter = /^#!.*/.exec(doc.body)?.[0] ?? "";
-  if (interpreter && !/sh\b/.test(interpreter)) return false; // a program in another language, whoever starts it
+  const files = doc.pipeline.segments.flatMap((g) => g.outputs).filter((w) => !/^\d$|\/dev\/null$/.test(w));
+  // A program in another language, whoever starts it.
+  if (interpreter ? !/sh\b/.test(interpreter) : files.length && files.every((w) => OTHER_LANGUAGE.test(w))) return false;
   const isNamed = (word) => namesIn(word).some((n) => names.has(n));
   const rest = pipelines.filter((p) => !own.has(p));
   const executable = /sh\b/.test(interpreter) || rest.some((p) => p.segments.some((g) => commandWord(g) === "chmod" && argumentsOf(g).some(isNamed)));
