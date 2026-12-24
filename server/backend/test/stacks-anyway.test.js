@@ -149,19 +149,25 @@ test("(2) main has a submodule set up: the copy is deleted normally; a `.git` th
   });
 });
 
-test("(3) a commit with a flaw of old tools (bad time zone) stops neither the bundle of a new repo nor a branch of a code repo", async () => {
+test("(3) a commit with a flaw of old tools (bad time zone, a folder with the mode 040000) stops neither the bundle of a new repo nor a branch of a code repo", async () => {
   await withCopy(situationDefault, async ({ b }) => {
     const k = await buildCopy(b);
     const old = path.join(b.s.path, "old");
     newRepo(b, old);
     const flawed = "T=$(git rev-parse HEAD^{tree}); git update-ref refs/heads/flawed $(printf 'tree %s\\nauthor A <a@example.com> 1313584730 +051800\\ncommitter A <a@example.com> 1313584730 +051800\\n\\nold\\n' $T | git hash-object -t commit -w --stdin --literally)";
     for (const dir of [old, b.app]) shell(b, dir, flawed);
+    // `git mktree` writes the mode without the zero: the tree object by hand.
+    const padded = `T=$(git rev-parse HEAD^{tree}); git update-ref refs/heads/padded $(git commit-tree -m padded $(python3 -c "import sys; sys.stdout.buffer.write(b'040000 old\\0' + bytes.fromhex(sys.argv[1]))" $T | git hash-object -t tree -w --stdin --literally))`;
+    for (const dir of [old, b.app]) shell(b, dir, padded);
     // A flaw no list of harmless ones names: cbase's own bundle of a new repo is not judged at all.
     shell(b, old, "T=$(git rev-parse HEAD^{tree}); git update-ref refs/heads/odd $(printf 'tree %s\\ncommitter A <a@example.com> 1313584730 +0200\\n\\nodd\\n' $T | git hash-object -t commit -w --stdin --literally)");
     const out = await remove(b, k, { retrieve: ["old"] });
     removed(out);
     assert.match(git(b.app, "cat-file", "-p", "refs/heads/copy/k1/flawed"), /\+051800/);
     assert.match(git(old, "cat-file", "-p", "flawed"), /\+051800/, JSON.stringify(out.report.layer.denied));
+    assert.match(git(b.app, "cat-file", "-p", "refs/heads/copy/k1/padded"), /padded$/);
+    assert.equal(git(b.app, "ls-tree", "--name-only", "refs/heads/copy/k1/padded"), "old");
+    assert.match(git(old, "cat-file", "-p", "padded"), /padded$/);
     assert.match(git(old, "cat-file", "-p", "odd"), /odd$/);
     nothingLeftOver(b, "(3)");
   });

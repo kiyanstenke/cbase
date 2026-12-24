@@ -31,7 +31,7 @@
 //   Every git in it (except the restore of an own bundle) runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`,
 //   `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0` and WITHOUT the redirectors from projectbox/projectRepo.js GIT_REDIRECTOR
 //   (removed in the program itself: the wrapper's allow-list cannot transport “unset”). `fetch.fsckObjects=true` in addition
-//   to `transfer.fsckObjects` (without the header flaws old tools wrote, FSCK) — a `fetch.fsckObjects=false` in main's
+//   to `transfer.fsckObjects` (without the flaws old tools wrote, FSCK) — a `fetch.fsckObjects=false` in main's
 //   configuration would otherwise win over `transfer`. No git reads a configuration of the copy: the source is never its
 //   repo, the empty repo has cbase's configuration (`init --template=`, fresh at every fetch).
 //   What every command brings: SIGTERM (the cap of asAgent) becomes SystemExit — every `finally` clears its leftover;
@@ -247,9 +247,10 @@ def git_environment(a):
             del env[k]
     env["GIT_NO_LAZY_FETCH"] = "1"; env["GIT_TERMINAL_PROMPT"] = "0"
     return env
-# Flaws of a commit header that old tools wrote and that whole histories carry: harmless, and no reason to refuse a branch.
+# Flaws of a commit header or a tree (a folder written as "040000") that old tools wrote and that whole histories carry: harmless, and no
+# reason to refuse a branch.
 FSCK = ["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"]
-for _id in ("badTimezone", "missingSpaceBeforeDate", "missingSpaceBeforeEmail", "missingNameBeforeEmail", "missingEmail", "badEmail", "zeroPaddedDate", "multipleAuthors"):
+for _id in ("badTimezone", "missingSpaceBeforeDate", "missingSpaceBeforeEmail", "missingNameBeforeEmail", "missingEmail", "badEmail", "zeroPaddedDate", "multipleAuthors", "zeroPaddedFilemode"):
     FSCK += ["-c", "fetch.fsck." + _id + "=ignore"]
 NO_FSCK = ["-c", "transfer.fsckObjects=false", "-c", "fetch.fsckObjects=false"]
 def git(env, *args, stdin=None, gitdir=None, cwd=None, fsck=True):
