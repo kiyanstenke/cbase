@@ -88,8 +88,9 @@ private final class SignInCover {
     private weak var below: UIWindow?
 
     func show(_ page: some View) {
-        guard window == nil, let below = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow),
-              let scene = below.windowScene else { return }
+        // Without a key window (the session ended in the background) the app's own one: the shell must not stand uncovered.
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard window == nil, let below = windows.first(where: \.isKeyWindow) ?? windows.first, let scene = below.windowScene else { return }
         below.endEditing(true)
         // VoiceOver reads only what is seen.
         below.accessibilityElementsHidden = true

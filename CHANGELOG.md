@@ -8,7 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
-- Web: project files named in an answer, such as `src/app.ts:42`, open at their line.
+- Project files named in an answer, such as `src/app.ts:42`, open at their line (web and iOS).
+- iOS: a scheduled job can work in a copy of the project.
 
 ### Changed
 
@@ -18,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - "Restart stack" restarts the stacks that run or have crashed, including services behind profiles; stopped ones stay stopped.
 - Web search keeps one key per provider.
 - Agent hooks that were changed elsewhere meanwhile are no longer overwritten (409), and a workflow without a name is refused (400).
+- iOS: when a session ends, the sign-in lies over the app; open sheets and forms are still there after signing in again with the same
+  account.
+- iOS: signing out no longer waits for the server, and says so if the server did not confirm.
 - After a long break a scheduled job catches up with at most one run, the latest one due; the missed ones are one entry with their number.
 
 ### Fixed
@@ -72,6 +76,20 @@ Web client:
   short form `[text][name]` are drawn there too.
 - The browser pane notices a connection that died silently, says so and reconnects.
 - Editing a scheduled job says which half of the change was saved, and a stored voice the account no longer has is named.
+
+iOS app:
+
+- A list that could not be loaded says so and offers "Try again" instead of looking empty, and settings that could not be read show as
+  unknown.
+- The reason of a refused change stays in sight until it is closed or the change goes through.
+- A late answer of an earlier session no longer signs you out of the next one, and an agent sign-in goes on when its console is scrolled
+  out of sight.
+- A question card stays usable after a failed send, and stays closed once the server has the answer. "Discard the question and archive"
+  works when a shell is open as well.
+- The context drawer no longer shows the numbers of the workspace that was left, and a left draft no longer pulls you back into its chat.
+- The browser notices a dead connection and tries an unreachable server again.
+- A finished one-time job shows the time it had, and a number that is too large no longer ends the app.
+- The app tells the server its language at every start.
 
 ## [0.13.0] - 2026-12-24
 
