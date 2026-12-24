@@ -204,13 +204,26 @@ test("(1) counter-tests: each sabotage is caught", () => caught(MODEL, BROWSER_E
   ["guard await told.send({ _ = try await client.send(\"/api/browsers/\\(id)\", method: .delete) }), mine == choice", "_ = try? await client.send(\"/api/browsers/\\(id)\", method: .delete)\n        guard mine == choice"],
 ]));
 
-// A line that is dead without saying so, and a server that is not there: the same model on a clock a thousand times as fast; the case waits
-// for what is counted (pings, sockets, starts), never for a time.
+// A line that is dead without saying so, and a server that is not there: the same model on a clock that only the case moves, from one
+// deadline to the next. (On a real clock, however fast, a machine that stands still for a moment misses three pings.)
 const LINE_DRIVER = String.raw`
 import Foundation
 var out: [String: String] = [:]
-/// Gives up after some millions of turns, so a sabotage ends as well.
-@MainActor func until(_ done: () -> Bool) async { var n = 0; while !done(), n < 3_000_000 { n += 1; await Task.yield() } }
+/// Whoever sleeps in the model waits here until the case has moved the time to its deadline.
+@MainActor enum Clock {
+    private static var now: UInt64 = 0
+    private static var waiting: [(due: UInt64, go: CheckedContinuation<Void, Never>)] = []
+    static func sleep(nanoseconds: UInt64) async throws { await withCheckedContinuation { waiting.append((now + nanoseconds, $0)) } }
+    static func next() async {
+        guard let i = waiting.indices.min(by: { waiting[$0].due < waiting[$1].due }) else { return }
+        let w = waiting.remove(at: i)
+        now = w.due
+        w.go.resume()
+        await settle()
+    }
+}
+/// Gives up after some deadlines, so a sabotage ends as well.
+@MainActor func until(_ done: () -> Bool) async { var n = 0; while !done(), n < 200 { n += 1; await Clock.next() } }
 @MainActor func run() async {
     let client = APIClient(), m = BrowserSessionModel(client: client, apiBase: "/p")
     let own: Result<BrowserEnsureResponse, Error> = .success(BrowserEnsureResponse(id: "own", error: nil))
@@ -230,7 +243,7 @@ var out: [String: String] = [:]
     // Every ping answered: the line stays, however long.
     let first = client.sockets[0].socket
     var answered = 0
-    for _ in 0..<8 { await until { first.pings > answered || !first.open }; answered = first.pings; first.say() }
+    for _ in 0..<8 { await until { first.pings > answered || !first.open }; answered = first.pings; first.say(); await settle() }
     out["alive"] = "\(client.sockets.count)|\(first.open)"
     // No answer any more: after three pings the line is over and the browser is fetched again.
     await until { client.ensures.count == 4 }
@@ -258,7 +271,7 @@ await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
 `;
 const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|true", new: "2|true", quiet: "1|0" };
-const lineRun = (model) => browserRun(model.replaceAll("_000_000_000", "_000_000"), LINE_DRIVER);
+const lineRun = (model) => browserRun(model.replaceAll("Task.sleep(", "Clock.sleep("), LINE_DRIVER);
 test("(1) the browser's model: a dead line is noticed, an unreachable server is asked again", () => assert.deepEqual(lineRun(MODEL), LINE_EXPECTED));
 test("(1) counter-tests: each sabotage of the line is caught", () => caught(MODEL, LINE_EXPECTED, lineRun, [
   ["                guard self.unanswered < 3 else { self.socketEnded(id: id); return }\n", ""],
