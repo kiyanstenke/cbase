@@ -805,10 +805,8 @@ async function upgrade(req, socket, head) {
       up.write(lines.join("\r\n") + "\r\n\r\n");
       if (head && head.length) up.write(head);
       socket.pipe(up);
-      // DevTools: the response without the headers that set something on the user's side (proxy.js) — the backend already strips
-      // them for a project browser, the gateway once more on this path. The port tunnel as before.
-      if (isDevtools) passThroughUpgradeResponse(up, socket);
-      else up.pipe(socket);
+      // The response without the headers that set something on the user's side (proxy.js): a browser takes cookies from a handshake too.
+      passThroughUpgradeResponse(up, socket);
     });
     up.setNoDelay(true);
     socket.setNoDelay?.(true);

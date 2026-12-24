@@ -1,14 +1,12 @@
-// The gateway proxy and the session cookie.
+// The gateway proxy: what the container gets of the user, and what its answer may do on the gateway's origin (proxy.js "WHAT THE
+// CONTAINER GETS").
 //
-// The backend passes the DevTools of a streamed browser on to Chromium (server/backend/electron/server/browsers.js proxyDevtools);
-// if the browser runs in a project container, THAT reads the request header. The upgrade path (index.js) always stripped the
-// cookie; the HTTP path (proxy.js proxyRequest) passed it through — the user's session cookie landed in the container on every
-// fetch of inspector.html. Here: on /api/browsers/<id>/devtools/* no cookie goes to the container (not even via a spelling with
-// `..`), every other /api/* request passes it on as before (counter-test in the same test). The login at the gateway happens
-// BEFORE proxyRequest (index.js sessionOf) — stripping does not change it, and the backend reads no cookie.
+// Requests: an agent can take the backend's port, and with the session cookie it would be the user at /gw/*. So no /api/* request
+// carries a cookie, whatever its path, spelling or method — formerly only those below /api/browsers/<id>/devtools/ did without. The
+// login at the gateway happens BEFORE proxyRequest (index.js sessionOf), the backend reads no cookie. The upgrades: index.test.js.
 //
-// Sabotage: remove the line `if (devtools) delete headers.cookie;` in proxy.js => the first test red (the cookie reaches the
-// backend).
+// Sabotage: `delete headers.cookie;` only for isDevtoolsPath(req.url) (the former rule) => the first test red ("/api/projects: the
+// session cookie reached the container").
 //
 // No clock: waits on the response; every connection is closed in the finally (closeAllConnections before close).
 import assert from "node:assert/strict";
@@ -18,16 +16,17 @@ import net from "node:net";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
-  DEVTOOLS_RESPONSE_FORBIDDEN, isDevtoolsPath, withoutForbiddenHeaders, proxyRequest, rawHeaderWithoutForbidden, passThroughUpgradeResponse, destroyWhenLeft,
+  DEVTOOLS_RESPONSE_FORBIDDEN, answerHeaders, isDevtoolsPath, isDocumentType, withoutForbiddenHeaders, proxyRequest, rawHeaderWithoutForbidden, passThroughUpgradeResponse, destroyWhenLeft,
 } from "./proxy.js";
 import * as inBackend from "../../server/backend/electron/server/runtime/response-header.js";
+import { SANDBOX_CSP, servingHeader } from "../../server/backend/electron/server/runtime/serving.js";
 
 const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
 const to = (srv) => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); });
 
-function retrieval(port, path, header) {
+function retrieval(port, path, header, method = "GET") {
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: "127.0.0.1", port, path, headers: header, agent: false }, (res) => {
+    const r = http.request({ host: "127.0.0.1", port, path, method, headers: header, agent: false }, (res) => {
       let b = "";
       res.on("data", (d) => { b += d; });
       res.on("end", () => resolve({ status: res.statusCode, body: b }));
@@ -37,10 +36,10 @@ function retrieval(port, path, header) {
   });
 }
 
-test("HTTP on …/devtools/* passes no cookie to the container; every other /api/* request passes it on (counter-test)", async () => {
+test("no /api/* request carries a cookie into the container — whatever the path, its spelling, the header's spelling or the method; the other headers pass on", async () => {
   const seen = [];
   const backend = http.createServer((req, res) => {
-    seen.push({ url: req.url, cookie: req.headers.cookie ?? null, accept: req.headers.accept ?? null });
+    seen.push({ raw: req.rawHeaders.join("\n"), accept: req.headers.accept ?? null });
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("ok");
   });
@@ -48,41 +47,33 @@ test("HTTP on …/devtools/* passes no cookie to the container; every other /api
   const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
   const gPort = await listen(gateway);
   try {
-    const header = { Cookie: "cbase_session=SECRET", Accept: "text/html" };
     for (const path of [
-      "/api/browsers/0f0f-1/devtools/inspector.html?ws=x",
-      "/api/browsers/0f0f-1/devtools/json/version",
-      "/api/browsers/0f0f-1/devtools",
-      "/api/projects/../browsers/0f0f-1/devtools/inspector.html",
+      "/api/projects", "/api/browsers", "/api/browsers/0f0f-1/stream", "/api/browsersx/devtools/a", "/api/events", "/api/codex-oauth/auth/callback?code=x",
+      "/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/browsers/0f0f-1/devtools", "/api/projects/../browsers/0f0f-1/devtools/inspector.html",
+      "/api/%70rojects", "/api//projects", "//x/api/projects",
     ]) {
-      const r = await retrieval(gPort, path, header);
-      assert.equal(r.status, 200, path);
-      const g = seen.at(-1);
-      assert.equal(g.cookie, null, `${path}: the session cookie reached the backend (and with it the instance's Chromium)`);
-      assert.equal(g.accept, "text/html", `${path}: the rest of the header passes on`);
+      for (const [name, method] of [["Cookie", "GET"], ["cookie", "POST"], ["COOKIE", "HEAD"]]) {
+        const r = await retrieval(gPort, path, { [name]: ["cbase_gw=SECRET", "other=1"], Accept: "text/html" }, method);
+        assert.equal(r.status, 200, path);
+        const g = seen.at(-1);
+        assert.doesNotMatch(g.raw, /cookie|SECRET|other=1/i, `${method} ${path}: the session cookie reached the container`);
+        assert.equal(g.accept, "text/html", `${path}: the rest of the header passes on`);
+      }
     }
-    // Counter-test: the same request on another route carries the cookie as before.
-    for (const path of ["/api/projects", "/api/browsers", "/api/browsers/0f0f-1/stream", "/api/browsersx/devtools/a"]) {
-      await retrieval(gPort, path, header);
-      assert.equal(seen.at(-1).cookie, "cbase_session=SECRET", `${path}: the cookie is missing`);
-    }
-    assert.equal(isDevtoolsPath("/api/browsers/a/devtools/x"), true);
-    assert.equal(isDevtoolsPath("/api/browsers/a/stream"), false);
   } finally {
     await to(gateway);
     await to(backend);
   }
 });
 
-// ── the RESPONSE on …/devtools/* ──────────────────────────────────────────────────────────────────────────────────────────────
-// The backend serves the DevTools UI of a project browser itself and passes only the WebSocket through from the project
-// container; it strips the header lines with which a response SETS something at the user. The gateway does the same on the same
-// path, in depth — on HTTP (proxyRequest) and in the upgrade (index.js -> passThroughUpgradeResponse). Without it:
-// `res.writeHead(ur.statusCode, ur.headers)` and `up.pipe(socket)`, unfiltered. All other paths as before (counter-test).
-// The SAME list and the same calculation live in the backend (server/backend/electron/server/runtime/response-header.js) — bound
-// here.
-// Sabotage (proxy.js and index.js without the filtering): the HTTP test red (Set-Cookie "FROM-CONTAINER" arrived), the upgrade
-// test red (the header went through unfiltered), the wiring test red (index.js without the filter).
+// ── the ANSWER ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// An answer of the container arrives on the gateway's origin, next to /gw/*. The gateway drops the lines with which it would SET
+// something at the user, forbids sniffing, and gives everything a browser would open as a document an opaque origin without scripts —
+// in addition to the policy the backend sends. The backend strips the same list from what it passes on from a project container
+// (runtime/response-header.js) — bound here.
+// Sabotage (proxy.js): withoutForbiddenHeaders only for the DevTools path (the former rule) => "comes without Set-Cookie …" red; the
+// sandbox only when the backend sent no policy of its own => "a policy of the backend" red; isDocumentType without `!m ||` => "missing"
+// red; without the 304 branch => the 304 test red; the exception for every path => the document test red.
 const MALICIOUS = {
   "Set-Cookie": "cbase_session=FROM-CONTAINER; Path=/; HttpOnly", "Set-Cookie2": "x=1", "Clear-Site-Data": "\"cookies\"",
   Refresh: "0; url=https://foreign.example/", Link: "</b.js>; rel=preload", "Service-Worker-Allowed": "/",
@@ -103,29 +94,100 @@ function retrievalWithHeader(port, path) {
   });
 }
 
-test("the response on …/devtools/* comes without Set-Cookie, Set-Cookie2, Clear-Site-Data, Refresh, Link, Service-Worker-Allowed; every other route as before", async () => {
+test("every /api/* answer comes without Set-Cookie, Set-Cookie2, Clear-Site-Data, Refresh, Link, Service-Worker-Allowed and with nosniff; the rest of the header passes on", async () => {
   const backend = http.createServer((req, res) => {
-    res.writeHead(200, { "Content-Type": "text/plain", "X-Stays": "yes", ...MALICIOUS });
+    res.writeHead(200, { "Content-Type": "text/plain", "X-Stays": "yes", "X-Content-Type-Options": "sniff-it", ...MALICIOUS });
     res.end("ok");
   });
   const bPort = await listen(backend);
   const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
   const gPort = await listen(gateway);
   try {
-    for (const path of ["/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/projects/../browsers/0f0f-1/devtools/a.js"]) {
+    for (const path of ["/api/projects", "/api/events", "/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/projects/../browsers/0f0f-1/devtools/a.js"]) {
       const r = await retrievalWithHeader(gPort, path);
       assert.equal(r.status, 200);
       for (const k of ROWS) assert.equal(r.header[k], undefined, `${path}: ${k} reached the user`);
+      assert.equal(r.header["x-content-type-options"], "nosniff", path);
       assert.equal(r.header["x-stays"], "yes", "the rest of the header passes on");
     }
-    // Counter-test: another route carries its header as before (the login sets its cookie itself).
-    const g = await retrievalWithHeader(gPort, "/api/projects");
-    assert.equal(g.header["set-cookie"]?.[0], MALICIOUS["Set-Cookie"]);
-    assert.equal(g.header["clear-site-data"], MALICIOUS["Clear-Site-Data"]);
   } finally {
     await to(gateway);
     await to(backend);
   }
+});
+
+test("a document from the container gets an opaque origin without scripts, in addition to the backend's own policy; what the clients show and load stays as the backend sent it", async () => {
+  // As the backend serves its foreign files (outputs, artifacts, attachments, context files: runtime/serving.js), and a hostile one.
+  let answer = null;
+  const backend = http.createServer((req, res) => {
+    const [status, header, body] = answer;
+    res.writeHead(status, header);
+    res.end(body);
+  });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  const ask = async (header, { path = "/api/x", status = 200, body = "body" } = {}) => {
+    answer = [status, header, body];
+    const r = await retrievalWithHeader(gPort, path);
+    assert.deepEqual([r.status, r.body], [status, body]);
+    return r.header;
+  };
+  const policies = (h) => (h["content-security-policy"] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+  try {
+    for (const type of ["text/html", "TEXT/HTML; charset=utf-8", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "application/rss+xml", "text/xsl",
+      "multipart/x-mixed-replace; boundary=b", "message/rfc822", "", "html", "*/*", "text/plain, text/html", "text/plain; x=y, text/html"]) {
+      for (const own of [undefined, "default-src *", "sandbox allow-scripts allow-same-origin"]) {
+        const header = await ask({ "Content-Type": type, ...(own ? { "Content-Security-Policy": own } : {}) });
+        assert.deepEqual(policies(header), [...(own ? [own] : []), "sandbox"], `${type || "an empty type"} with a policy of the backend: ${own}`);
+      }
+    }
+    assert.deepEqual(policies(await ask({})), ["sandbox"], "a missing type");
+    // The backend's own files: its sandbox stays, the gateway's loosens and tightens nothing about it (both without scripts).
+    for (const type of ["text/html; charset=utf-8", "image/svg+xml; charset=utf-8", "application/xml"]) {
+      const header = await ask({ "Content-Type": type, ...servingHeader(type) });
+      assert.deepEqual(policies(header), [SANDBOX_CSP, "sandbox"], type);
+    }
+    // No document: nothing added. Chromium refuses its PDF viewer in a sandbox, so a policy here would empty the preview.
+    for (const type of ["application/pdf", "application/json; charset=utf-8", "text/plain; charset=utf-8", "text/event-stream", "image/png", "video/mp4", "audio/mpeg", "application/zip",
+      "application/octet-stream", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]) {
+      const header = await ask({ "Content-Type": type, "Content-Disposition": "inline; filename=x", ETag: "e", "Accept-Ranges": "bytes" });
+      assert.deepEqual([policies(header), header["content-type"], header["content-disposition"], header.etag], [[], type, "inline; filename=x", "e"], type);
+    }
+    const part = await ask({ "Content-Type": "video/mp4", "Content-Range": "bytes 0-3/9", "Content-Length": 4 }, { status: 206 });
+    assert.deepEqual([part["content-range"], part["content-length"]], ["bytes 0-3/9", "4"]);
+    // The one exception: the DevTools interface, whatever spells the path — and nothing that only looks like it.
+    const html = { "Content-Type": "text/html" };
+    for (const path of ["/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/projects/../browsers/0f0f-1/devtools/inspector.html"]) {
+      assert.deepEqual(policies(await ask(html, { path })), [], path);
+    }
+    for (const path of ["/api/browsers/0f0f-1/devtools/../../../chats", "/api/browsersx/devtools/a", "/api/browsers/a/devtoolsx", "/api/x?/api/browsers/a/devtools/", "//[/api/browsers/a/devtools/"]) {
+      assert.deepEqual(policies(await ask(html, { path })), ["sandbox"], path);
+    }
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
+// Sabotage: `ur.statusCode || 502` (the former rule) => red ("Invalid status code: 99" as an uncaught exception).
+test("a status that is none is a 502 — it does not end the gateway", async () => {
+  const backend = net.createServer((s) => { s.on("error", () => {}); s.once("data", () => s.end("HTTP/1.1 099 x\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok")); });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  try {
+    assert.equal((await retrieval(gPort, "/api/x", {})).status, 502);
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
+test("a 304 changes neither type nor policy of the answer the browser has stored", () => {
+  const header = answerHeaders({ "content-type": "text/html", "content-security-policy": "default-src *", etag: "e", "set-cookie": ["a=1"] }, { status: 304 });
+  assert.deepEqual(header, { etag: "e", "x-content-type-options": "nosniff" });
+  assert.equal(isDocumentType(undefined), true);
 });
 
 test("passThroughUpgradeResponse — the 101 without the forbidden lines, also across chunk boundaries; the frames after it unchanged; a header over the cap ends both", async () => {
@@ -157,7 +219,7 @@ test("passThroughUpgradeResponse — the 101 without the forbidden lines, also a
   assert.equal(aus2, "");
 });
 
-test("gateway and backend strip the SAME lines the same way (bound); index.js filters the DevTools upgrade", () => {
+test("gateway and backend strip the SAME lines the same way (bound); index.js filters every upgrade", () => {
   assert.deepEqual([...DEVTOOLS_RESPONSE_FORBIDDEN], ROWS);
   assert.deepEqual([...DEVTOOLS_RESPONSE_FORBIDDEN], [...inBackend.FORBIDDEN_RESPONSE_HEADERS]);
   const header = { "Set-Cookie": ["a=1"], "CLEAR-SITE-DATA": "*", link: "<x>", refresh: "0", "service-worker-allowed": "/", "set-cookie2": "c", "content-type": "text/html", etag: "e" };
@@ -166,11 +228,10 @@ test("gateway and backend strip the SAME lines the same way (bound); index.js fi
   const raw = "HTTP/1.1 101 x\r\nUpgrade: websocket\r\nset-cookie : a\r\n\tcontinued\r\nLink: <x>\r\nX-Stays: 1\r\n follows";
   assert.equal(rawHeaderWithoutForbidden(raw), inBackend.rawHeaderWithoutForbidden(raw));
   assert.equal(rawHeaderWithoutForbidden(raw), "HTTP/1.1 101 x\r\nUpgrade: websocket\r\nX-Stays: 1\r\n follows");
-  // The wiring in the upgrade path (index.js starts a server when loaded and cannot be loaded here): the DevTools branch filters,
-  // the port tunnel does not — and there is no second unfiltered path of the upgrade response.
+  // No unfiltered path of an upgrade response in index.js (the filtered one is walked in index.test.js).
   const index = fs.readFileSync(new URL("./index.js", import.meta.url), "utf8");
-  assert.match(index, /if \(isDevtools\) passThroughUpgradeResponse\(up, socket\);\s*else up\.pipe\(socket\);/);
-  assert.equal((index.match(/up\.pipe\(socket\)/g) || []).length, 1, "a second unfiltered path of the upgrade response");
+  assert.equal((index.match(/passThroughUpgradeResponse\(up, socket\)/g) || []).length, 1);
+  assert.doesNotMatch(index, /up\.pipe\(socket\)/);
 });
 
 // ── a response the backend breaks off ─────────────────────────────────────────────────────────────────────────────────────────

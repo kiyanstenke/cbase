@@ -50,21 +50,18 @@ export function trackStream(userId, plinth = null) {
   };
 }
 
-// /api/browsers/<id>/devtools/… — by the normalised pathname (like the upgrade path in index.js), plus the raw start, so a
-// spelling with `..` cannot carry the header past the check.
-const DEVTOOLS_PATH = /^\/api\/browsers\/[^/]+\/devtools(\/|$)/;
-export function isDevtoolsPath(rawUrl) {
-  let path = "";
-  try { path = new URL(String(rawUrl || "/"), "http://gateway").pathname; } catch { return true; }
-  return DEVTOOLS_PATH.test(path) || DEVTOOLS_PATH.test(String(rawUrl || "").split("?")[0]);
-}
+// WHAT THE CONTAINER GETS AND WHAT ITS ANSWER MAY DO. An agent runs as the same user as the backend and can take its port, so the
+// container is not trusted with the user's session, neither way:
+//   - no request and no upgrade carries a cookie into it (proxyRequest, index.js upgrade): with the session cookie it would be the user
+//     at /gw/*. The backend reads no cookie, and what it proxies itself (previews, tunnels, DevTools) reaches the browser on another
+//     origin or needs none.
+//   - its answers arrive on the gateway's origin, next to /gw/*. So the gateway, not the backend, says what they may do there
+//     (answerHeaders): none SETS anything at the user, none is sniffed, and none is a document with a script on this origin.
 
-// The response to …/devtools/*: the backend serves a project browser's DevTools UI itself and passes only the WebSocket through
-// from the project container — and strips the headers with which a response SETS something on the user's side (overwrite or
-// delete the session, redirect, widen a service worker). The gateway does the same on the same path, in depth: on HTTP
-// (proxyRequest) and in the upgrade (index.js, passThroughUpgradeResponse). The SAME list is in the backend
-// (server/backend/electron/server/runtime/response-header.js FORBIDDEN_RESPONSE_HEADERS); proxy.test.js keeps both equal. All
-// other paths are untouched.
+// The headers with which a response SETS something on the user's side (overwrite or delete the session, redirect, widen a service
+// worker): dropped from every /api/* answer, on HTTP and in the upgrade (index.js, passThroughUpgradeResponse). The backend strips the
+// SAME list from what it passes on from a project container (server/backend/electron/server/runtime/response-header.js
+// FORBIDDEN_RESPONSE_HEADERS); proxy.test.js keeps both equal.
 export const DEVTOOLS_RESPONSE_FORBIDDEN = Object.freeze(["set-cookie", "set-cookie2", "clear-site-data", "refresh", "link", "service-worker-allowed"]);
 const FORBIDDEN = new Set(DEVTOOLS_RESPONSE_FORBIDDEN);
 export function withoutForbiddenHeaders(header) {
@@ -72,6 +69,43 @@ export function withoutForbiddenHeaders(header) {
   for (const [k, v] of Object.entries(header || {})) if (!FORBIDDEN.has(String(k).toLowerCase())) h[k] = v;
   return h;
 }
+
+// THE ONE EXCEPTION: the DevTools interface of a streamed browser (/api/browsers/<id>/devtools/*). It is made of module scripts and
+// keeps its settings in localStorage; measured with `sandbox allow-scripts` it stays empty (a module loaded from an opaque origin is a
+// cross-origin request nobody allows, and localStorage throws). So a document under this path still runs on the gateway's origin, and
+// whoever controls the container can put one there: this path is NOT closed.
+const DEVTOOLS_PATH = /^\/api\/browsers\/[^/]+\/devtools(\/|$)/;
+/** By the normalised pathname; a URL that is none is no DevTools path (the exception is only for what surely is one). */
+export function isDevtoolsPath(rawUrl) {
+  try { return DEVTOOLS_PATH.test(new URL(String(rawUrl || "/"), "http://gateway").pathname); } catch { return false; }
+}
+
+// Would a browser open this type as a document that can carry a script? HTML, XHTML, SVG and every other XML; a container of parts
+// (multipart, message), each with a type of its own; and whatever is not exactly one readable type (missing, a wildcard, a list — a
+// browser takes the last of it).
+const ONE_TYPE = /^([a-z0-9!#$&^_.+-]+)\/([a-z0-9!#$&^_.+-]+)[ \t]*(?:;[^,]*)?$/;
+export function isDocumentType(contentType) {
+  const m = ONE_TYPE.exec(String(contentType ?? "").trim().toLowerCase());
+  return !m || m[1] === "multipart" || m[1] === "message" || /(^|[.+-])(x?html|xml|xslt?|svg)($|[.+-])/.test(m[2]);
+}
+
+/** The headers of a container's /api/* answer as the gateway gives them to the user. The sandbox comes IN ADDITION to the policy the
+ *  backend sends — a browser applies all of them, so neither loosens the other: an opaque origin without scripts, which is what the
+ *  backend asks for its foreign files too (runtime/serving.js; nothing under /api/* but DevTools shows a document with scripts). */
+export function answerHeaders(headers, { status = 200, devtools = false } = {}) {
+  const h = withoutForbiddenHeaders(headers);
+  h["x-content-type-options"] = "nosniff";
+  if (devtools) return h;
+  if (status === 304) {
+    // A 304 renews the headers of the answer the browser has stored: type and policy stay the ones checked back then.
+    delete h["content-type"];
+    delete h["content-security-policy"];
+  } else if (isDocumentType(h["content-type"])) {
+    h["content-security-policy"] = [h["content-security-policy"] ?? [], "sandbox"].flat();
+  }
+  return h;
+}
+
 // A raw response head (status line + headers, no blank line) without the forbidden lines; a continuation line (obs-fold) drops
 // with its line.
 export function rawHeaderWithoutForbidden(text) {
@@ -202,19 +236,17 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
   const finish = () => { if (!finished) { finished = true; done(); onActivity?.(); } };
 
   const headers = { ...withoutConnection(req.headers), host: `127.0.0.1:${port}` };
-  // The DevTools of a streamed browser: the backend passes them on to Chromium — and if the browser runs in a project container,
-  // it reads the header. The session cookie belongs to the gateway (already authenticated, sessionOf in index.js); as on the
-  // upgrade path, it does not go into the container over HTTP either. All other /api/* are untouched.
-  const devtools = isDevtoolsPath(req.url);
-  if (devtools) delete headers.cookie;
+  // The session is the gateway's (already checked, sessionOf in index.js) — see "WHAT THE CONTAINER GETS".
+  delete headers.cookie;
   const fwd = req.socket.remoteAddress || "";
   headers["x-forwarded-for"] = headers["x-forwarded-for"] ? `${headers["x-forwarded-for"]}, ${fwd}` : fwd;
 
   const up = http.request(
     { host: "127.0.0.1", port, path: req.url, method: req.method, headers },
     (ur) => {
-      const back = withoutConnection(ur.headers);
-      res.writeHead(ur.statusCode || 502, devtools ? withoutForbiddenHeaders(back) : back);
+      // Three digits are all the parser asks for; writeHead throws below 100, and a throw here would end the gateway for every user.
+      const status = ur.statusCode >= 200 ? ur.statusCode : 502;
+      res.writeHead(status, answerHeaders(withoutConnection(ur.headers), { status, devtools: isDevtoolsPath(req.url) }));
       ur.pipe(res);
       ur.on("data", () => onActivity?.());
       ur.on("end", finish);

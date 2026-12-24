@@ -48,6 +48,9 @@ export const freePort = () => new Promise((res) => {
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A session cookie the echo backend tries to plant with every answer and every 101.
+export const FROM_CONTAINER = "cbase_gw=FROM-CONTAINER; Path=/";
+
 export async function startEchoBackend() {
   const seen = [];
   const waiters = [];
@@ -59,7 +62,7 @@ export async function startEchoBackend() {
     if (req.url === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end("{}"); }
     if (req.url.startsWith("/api/events")) { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": hallo\n\n"); return; }
     if (req.url.startsWith("/api/services/events")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ events: [], seq: 0 })); }
-    res.writeHead(200, { "content-type": "application/json" });
+    res.writeHead(200, { "content-type": "application/json", "set-cookie": FROM_CONTAINER });
     res.end(JSON.stringify({ echo: { m: req.method, url: req.url } }));
   });
   // An upgrade (port tunnel, DevTools WebSocket) gets 101 and stays open until a side closes it — like a real tunnel (otherwise the
@@ -74,7 +77,7 @@ export async function startEchoBackend() {
     const e = { m: req.method, url: req.url, auth: req.headers.authorization ?? null, cookie: req.headers.cookie ?? null, upgrade: true };
     seen.push(e);
     for (const w of [...waiters]) if (w.check(e)) { waiters.splice(waiters.indexOf(w), 1); w.resolve(e); }
-    plinth.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    plinth.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSet-Cookie: ${FROM_CONTAINER}\r\nConnection: Upgrade\r\n\r\n`);
   });
   const port = await new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
   return {

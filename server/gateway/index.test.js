@@ -100,7 +100,7 @@ test("a client that leaves while its request waits for the container is neither 
     const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
     await gw.start();
     gw.marker("hangs-inspect");
-    for (const [path, more] of [["/api/events", ""], ["/api/left", ""], ["/api/tunnel?port=5432", "Connection: Upgrade\r\nUpgrade: websocket\r\n"]]) {
+    for (const [path, more] of [["/api/events?client", ""], ["/api/left", ""], ["/api/tunnel?port=5432", "Connection: Upgrade\r\nUpgrade: websocket\r\n"]]) {
       const v = await gw.connect();
       v.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\n${more}\r\n`);
       clients.push(v);
@@ -112,7 +112,7 @@ test("a client that leaves while its request waits for the container is neither 
     gw.openGate("inspect");
     assert.equal((await fetch(`${gw.base}/api/stayed`, { headers: { cookie } })).status, 200); // shares the wait, comes after them
     assert.equal((await (await fetch(`${gw.base}/gw/env`, { headers: { cookie } })).json()).activeStreams, 0);
-    assert.deepEqual(gw.echo.seen.filter((e) => e.cookie || e.upgrade).map((e) => e.url), ["/api/stayed"]);
+    assert.deepEqual(gw.echo.seen.filter((e) => e.upgrade || /^\/api\/(events\?client|left|stayed)/.test(e.url)).map((e) => e.url), ["/api/stayed"]);
   } finally { for (const v of clients) v.end(); await gw.end(); }
 });
 
@@ -140,6 +140,33 @@ test("the administration stops or locks a user whose request still waits: the re
       assert.equal(fs.existsSync(path.join(gw.state, `stopped-${name}`)), true);
     } finally { await gw.end(); }
   }
+});
+
+// An agent can take the backend's port: with the cookie it would be the user at /gw/*, and a cookie it sets is the user's next session.
+// Sabotage: proxyRequest without `delete headers.cookie` => red (HTTP); index.js upgrade() without `delete h.cookie` => red (the tunnel);
+// `up.pipe(socket)` instead of passThroughUpgradeResponse for anything but DevTools (the former rule) => red ("FROM-CONTAINER").
+test("the session cookie stays at the gateway and the container sets none — on requests and on all three upgrades", async () => {
+  const gw = await prepareSetup();
+  const clients = [];
+  try {
+    const u = gw.users.createUser({ username: "maintainer", password: "correct-123" });
+    const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
+    await gw.start();
+    for (const path of ["/api/chats", "/api/browsers/0f0f-1/devtools/inspector.html"]) {
+      const r = await fetch(gw.base + path, { headers: { cookie } });
+      assert.equal(r.status, 200, path);
+      assert.equal(r.headers.get("set-cookie"), null, path);
+    }
+    for (const path of ["/api/tunnel?port=5432", "/api/browsers/0f0f-1/stream?w=1", "/api/browsers/0f0f-1/devtools/page/T"]) {
+      const v = await gw.connect();
+      clients.push(v);
+      v.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: ${cookie}\r\n\r\n`);
+      assert.ok(await v.waitForTruthy(/101 Switching Protocols[\s\S]*\r\n\r\n/), gw.log());
+      assert.doesNotMatch(v.text(), /set-cookie|FROM-CONTAINER/i, path);
+    }
+    assert.equal(gw.echo.seen.filter((e) => e.upgrade).length, 3);
+    assert.deepEqual(gw.echo.seen.filter((e) => e.cookie), [], "the container saw the session");
+  } finally { for (const v of clients) v.end(); await gw.end(); }
 });
 
 // Sabotage: the 502 in `up.on("error")` without the look at bytesRead => red ("HTTP/1.1 502" behind the 101).
