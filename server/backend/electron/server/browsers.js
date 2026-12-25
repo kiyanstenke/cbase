@@ -548,7 +548,7 @@ function startCapture(s) {
   });
   // ONE for the browser's life: what a viewer who left has typed and what the next one types stay in one order.
   s.input ||= createInput({
-    display: s.display, instance: s.instance, insert: (what, keyboard) => insertAtFocus(s.cdp, what, keyboard),
+    display: s.display, instance: s.instance, insert: (what, keyboard) => insertAtFocus(s.cdp, what, keyboard, s.textDeadlines), // the last one is a test seam
     onCut: (max) => broadcast(s, "textCut", { max }),
   });
 }

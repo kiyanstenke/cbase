@@ -35,7 +35,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KEYS_TEXT_MAX, createInput } from "../electron/server/browser-display.js";
-import { PROBE_KEY, insertAtFocus } from "../electron/server/browser-text.js";
+import { DEADLINES, PROBE_KEY, insertAtFocus } from "../electron/server/browser-text.js";
 import { TEXT_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium } from "../electron/server/browsers.js";
 
 const CHROMIUM = resolveChromium();
@@ -359,6 +359,14 @@ const page = (port) => `<!doctype html><body>
 <iframe id="other" src="http://localhost:${port}/frame"></iframe>
 <script>window.keys = []; for (const n of ["keydown", "keyup"]) document.addEventListener(n, (e) => keys.push(n + " " + e.key), true);</script></body>`;
 
+// A loaded machine may take seconds where the product gives up after half of one, and says "unknown", rightly. So the real browser is
+// asked with deadlines nothing here depends on; BUSY only has to be shorter than `compute` below.
+const PATIENT = { listenMs: 60_000, probeMs: 60_000, busyMs: 600_000, insertMs: 60_000 };
+const BUSY = { ...PATIENT, listenMs: 1000, probeMs: 1000 };
+test("a busy page gets more time than one question takes", () => {
+  assert.ok(DEADLINES.busyMs > 3 * (DEADLINES.listenMs + DEADLINES.probeMs), JSON.stringify(DEADLINES));
+});
+
 test("(c) against real Chromium: the text arrives complete where the keyboard goes, in whatever frame of whatever tab", { skip: !CHROMIUM ? "Chromium missing" : false }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-text-"));
   const web = http.createServer((q, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end(q.url === "/frame" ? FRAME : page(web.address().port)); });
@@ -392,7 +400,7 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
       for (const type of ["rawKeyDown", "keyUp"]) cdp.send("Input.dispatchKeyEvent", { type, key: PROBE_KEY, code: PROBE_KEY, windowsVirtualKeyCode: 19 }, here.sessionId).catch(() => {});
     };
     const keyboard = { press, settled: async () => {} };
-    const insert = (text, paste = false) => insertAtFocus(cdp, { text, paste }, keyboard);
+    const insert = (text, paste = false, limits = PATIENT) => insertAtFocus(cdp, { text, paste }, keyboard, limits);
     const value = (what) => evaluate(`((e) => e.value ?? e.innerText)(${what})`, here.sessionId);
     const NESTED = "document.getElementById('own').contentDocument.getElementById('nested').contentDocument.getElementById('f')";
     for (const [what, field, expected] of [
@@ -417,7 +425,7 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
     assert.deepEqual(await evaluate("keys", here.sessionId), [], "the page saw the probe");
 
     // The key that no page hears: Chrome's own interface has it.
-    assert.equal(await insertAtFocus(cdp, { text: "x" }, { ...keyboard, press: () => {} }, { probeMs: 50 }), "elsewhere");
+    assert.equal(await insertAtFocus(cdp, { text: "x" }, { ...keyboard, press: () => {} }, { ...PATIENT, probeMs: 50 }), "elsewhere");
 
     // A paste is a paste. An editor takes it from the event and nothing comes after; a terminal takes it from the event WITHOUT saying
     // so, and sends what its field reports as typed (xterm.js): once, with its line breaks. A mask may refuse it. A long one is one edit.
@@ -467,17 +475,18 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
     await open;
 
     // The page computes for longer than one try waits: from before the question on, and from the key on.
-    const compute = () => cdp.send("Runtime.evaluate", { expression: "(() => { const t = performance.now(); while (performance.now() - t < 1200); })()" }, here.sessionId).catch(() => {});
+    const compute = () => cdp.send("Runtime.evaluate", { expression: "(() => { const t = performance.now(); while (performance.now() - t < 3000); })()" }, here.sessionId).catch(() => {});
     await evaluate("document.getElementById('area').focus(); document.getElementById('area').value = ''", here.sessionId);
     void compute();
-    assert.equal(await insert(LINES, true), "page", "busy from before");
-    assert.equal(await insertAtFocus(cdp, { text: "\u00e4" }, { ...keyboard, press: () => { void compute(); press(); } }), "page", "busy from the key on");
+    assert.equal(await insert(LINES, true, BUSY), "page", "busy from before");
+    assert.equal(await insertAtFocus(cdp, { text: "\u00e4" }, { ...keyboard, press: () => { void compute(); press(); } }, BUSY), "page", "busy from the key on");
     assert.equal(await value("document.getElementById('area')"), `${LINES}\u00e4`);
 
     // Two viewers, one after the other: the first leaves while its text is on the way, the page is busy. One order, and nothing typed.
     const x = await fakeXdotool({ onLine: (line) => { if (line === KEY(PROBE_KEY)) press(); } });
     try {
       s.display = ":7";
+      s.textDeadlines = BUSY;
       await evaluate("document.getElementById('area').value = ''", here.sessionId);
       const conn = () => ({ send() {}, sendBinary() {}, buffered: () => 0, close() {} });
       const one = await attachDisplay(id, conn());
@@ -514,22 +523,25 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
     await until("a tab that went", () => moved > seen);
 
     // The other tab hangs in a script: the text still arrives, and the next one does not wait for that tab again.
+    // (Not before the last question to it has ended: a tab that hangs in the middle of one is not asked anew at all.)
+    await until("no question open", () => cdp.pending.size === 0);
     await evaluate("document.getElementById('area').focus(); document.getElementById('area').value = ''", here.sessionId);
     const hangs = evaluate("for (;;) {}", other.sessionId).catch(() => {});
     const real = cdp.send;
     const asked = [];
     cdp.send = function (method, params, sessionId) { if (method === "Target.attachToTarget") asked.push(params.targetId); return real.call(this, method, params, sessionId); };
     try {
-      assert.deepEqual([await insert("\u00e4"), await insert("\u00f6")], ["page", "page"]);
+      assert.deepEqual([await insert("\u00e4", false, { ...PATIENT, listenMs: 5000 }), await insert("\u00f6")], ["page", "page"]);
       assert.equal(await value("document.getElementById('area')"), "\u00e4\u00f6");
       assert.equal(asked.filter((x) => x === other.targetId).length, 1, "a tab that hangs is waited for once");
     } finally { delete cdp.send; }
     await cdp.send("Runtime.terminateExecution", {}, other.sessionId);
     await hangs;
-    // … and is asked again once it answers.
+    // … and is asked again once it has answered the old question.
+    await until("the old question", () => cdp.pending.size === 0);
     const press2 = () => { cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: PROBE_KEY, code: PROBE_KEY, windowsVirtualKeyCode: 19 }, other.sessionId).catch(() => {}); };
     await evaluate("document.getElementById('area').focus()", other.sessionId);
-    await until("the tab that hung takes a text again", async () => (await insertAtFocus(cdp, { text: "\u00df" }, { ...keyboard, press: press2 })) === "page");
+    await until("the tab that hung takes a text again", async () => (await insertAtFocus(cdp, { text: "\u00df" }, { ...keyboard, press: press2 }, PATIENT)) === "page");
     assert.equal(await evaluate("document.getElementById('area').value", other.sessionId), "\u00df");
     t.diagnostic(`Chromium ${(await cdp.send("Browser.getVersion")).product}`);
   } finally {

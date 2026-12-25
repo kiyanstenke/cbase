@@ -83,7 +83,7 @@ const TAKE = `(text, paste) => {
 // Caps. The listeners and the probe (a key takes a few milliseconds to the page): how long the first try waits — when Chrome's own
 // interface has the focus, probeMs is what it costs to know. busyMs: all tries together, for a page that is loading or computing.
 // insertMs: a page that took the text and does not answer. endMs: the farewell of a listener.
-const DEADLINES = Object.freeze({ listenMs: 500, probeMs: 500, busyMs: 5_000, insertMs: 3_000, endMs: 1_000 });
+export const DEADLINES = Object.freeze({ listenMs: 500, probeMs: 500, busyMs: 5_000, insertMs: 3_000, endMs: 1_000 });
 const TRIES = 4; // a page whose frames come and go all the time never holds still for a proof
 // → the promise's value, or `null` once the time is up. Never throws.
 function within(promise, ms) {
