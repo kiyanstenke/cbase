@@ -21,8 +21,9 @@ export const LOC_LIMIT = 2000;
 export const LOC_ROOTS = ["web", "mobile", "server", "client", "tools", "ops"];
 export const LOC_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".swift", ".py", ".sh", ".css"]);
 // Outputs, foreign code and copies. `build-context` is the Docker staging folder under server/backend
-// (none of it is versioned), `out`/`web-out` the built web bundles, `dist` the Electron app.
-export const SKIP_DIRS = new Set(["node_modules", ".next", "out", "dist", "build-context", "web-out", "DerivedData", ".git"]);
+// (none of it is versioned), `out`/`web-out` the built web bundles, `dist` the Electron app, `worktrees` other checkouts that
+// agents work in (`.claude/worktrees`): each has a gate of its own.
+export const SKIP_DIRS = new Set(["node_modules", ".next", "out", "dist", "build-context", "web-out", "DerivedData", ".git", "worktrees"]);
 
 export function countLines(buf) {
   const s = buf.toString("utf8");
