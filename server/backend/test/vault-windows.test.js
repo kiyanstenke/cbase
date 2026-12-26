@@ -24,7 +24,9 @@ import { APP, CODE, EVIL, LOGIN } from "./signin-site.mjs";
 import { startBench, waitFor } from "./signin-bench.mjs";
 
 const bench = await startBench();
-const { site, B, signIn, evaluate, tabAt, agent, enterCode, inside, measureHeld, addressOf } = bench;
+const { site, B, evaluate, tabAt, agent, enterCode, inside, measureHeld, addressOf } = bench;
+// How long a page may take until its form stands is not what is looked at here: on a machine under load 8 seconds were too few.
+const signIn = (s, url, options = {}) => bench.signIn(s, url, { times: { attach: 20_000, form: 30_000 }, ...options });
 const skip = site.there ? false : "Chromium missing";
 test.after(() => bench.close());
 let shared = null;

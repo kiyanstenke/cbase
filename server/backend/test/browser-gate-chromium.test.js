@@ -304,9 +304,11 @@ test("(5) no address leads to a page of Chrome's own", { skip }, () => browser(a
     if (/^https?:/.test(verdict.params.url) && new URL(verdict.params.url).host !== host) { assert.ok(!chromesOwn(verdict.params.url)); continue; }
     await c.send("Page.navigate", { url: raw }, page);
     const { targetId } = await c.send("Target.createTarget", { url: raw, background: true });
-    await waitFor(async () => (await gate.send("Target.getTargetInfo", { targetId })).targetInfo.url !== "", "it has an address");
+    // A tab whose address is a download is closed by Chromium itself, at any moment from here on.
+    const there = async () => (await gate.send("Target.getTargets")).targetInfos.find((x) => x.targetId === targetId);
+    await waitFor(async () => (await there())?.url !== "", "it has an address, or is gone");
     assert.deepEqual(seen, [], JSON.stringify(raw));
-    await c.send("Target.closeTarget", { targetId });
+    await c.send("Target.closeTarget", { targetId }).catch(async (e) => { if (await there()) throw e; });
   }
   assert.ok(refused > 1000 && sent > 100, `${refused} refused, ${sent} sent`);
   await waitFor(() => downloads.length > 0, "a download has ended");
