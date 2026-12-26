@@ -56,6 +56,7 @@ import { clearChatContext, unsummarized } from "../runs/post-run.js";
 import { rowsFor } from "../vault/old-clients.js";
 import { autoContinueView, parkedAfterSwitch } from "../runs/auto-continue.js";
 import { openRequests } from "../runs/permissions.js";
+import { openAskOf } from "../runs/ask.js";
 import { deliverUserPrompt, publicPendingInputs } from "../runs/queue.js";
 import { workflowChatRoutes } from "../workflows/routes.js";
 import { graphWorkflowChatRoutes } from "../workflows/graph-routes.js";
@@ -1226,6 +1227,9 @@ export async function fileChatRoutes(ctx) {
             runStartedAt: running.has(id) ? store.listActiveRuns().find((r) => r.chatId === id)?.startedAt || 0 : 0,
             now: Date.now(), runTokens: runTokens.get(id)?.() ?? null,
             goal: chat.goal || "", goalPaused: chat.goalPaused === true,
+            // The question card that can still be answered. While a workflow runs, a message does not close it, and the start of the run may
+            // lie far before the window of rows a client loads: it cannot tell.
+            openAsk: openAskOf(id)?.requestId ?? "",
           };
           writeStream(res, `data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);
           if (!streams.has(id)) streams.set(id, new Set());

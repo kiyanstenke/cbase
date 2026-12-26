@@ -484,6 +484,12 @@ const closeOpenAsks = (list: Bubble[]): Bubble[] =>
   list.some((b) => b.role === "ask" && b.ask?.answerable)
     ? list.map((b) => (b.role === "ask" && b.ask?.answerable ? { ...b, ask: { ...b.ask, answerable: false } } : b))
     : list;
+// Which card is still open says the server with every "connected" (`openAsk`): the rows of the window do not tell whether a workflow runs
+// whose start lies before them, and the run waited for a card nobody could click any more. One being answered here stays as it is.
+const withOpenAsk = (list: Bubble[], open: string): Bubble[] =>
+  list.some((b) => b.ask && !b.ask.answers && b.ask.answerable !== (b.ask.requestId === open))
+    ? list.map((b) => (b.ask && !b.ask.answers ? { ...b, ask: { ...b.ask, answerable: b.ask.requestId === open } } : b))
+    : list;
 // …EXCEPT during a workflow run: there the server holds the step on exactly this card, so an interim question by the user does
 // not answer it. The card must stay clickable, otherwise the run waits for an answer nobody can give any more.
 const closeAsksOnUserText = (list: Bubble[], status: ReducerCtx["wfStatus"]): Bubble[] => {
@@ -725,6 +731,7 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       if (evt.running && typeof evt.streamText === "string" && evt.streamText) {
         bubbles = seedStreamedText(bubbles, st, evt.streamText, evt.streamTextTruncated === true, ctx.t);
       } else bubbles = closeOpen(bubbles, st);
+      if (typeof evt.openAsk === "string") bubbles = withOpenAsk(bubbles, evt.openAsk);
     }
     else if (evt.subtype === "run_started") {
       bubbles = startAssistant(bubbles, st);

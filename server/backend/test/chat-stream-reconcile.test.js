@@ -241,13 +241,13 @@ if (!args.includes("stream-json")) {
     const around = async () => {
       const began = Date.now();
       const s = await openStream(`${base}/api/chats/${chat.id}/stream`);
-      const { approvals, workflow, limitWait, runStartedAt, goal, goalPaused, now, runTokens } = await s.waitFor(isConnected);
+      const { approvals, workflow, limitWait, runStartedAt, goal, goalPaused, openAsk, now, runTokens } = await s.waitFor(isConnected);
       await s.close();
       assert.ok(now >= began && now <= Date.now(), "the server's clock, for the age of a turn");
       assert.equal(runTokens, null, "no turn, no tokens");
-      return { approvals, workflow, limitWait, runStartedAt, goal, goalPaused };
+      return { approvals, workflow, limitWait, runStartedAt, goal, goalPaused, openAsk };
     };
-    const nothing = { approvals: [], workflow: null, limitWait: null, runStartedAt: 0, goal: "", goalPaused: false };
+    const nothing = { approvals: [], workflow: null, limitWait: null, runStartedAt: 0, goal: "", goalPaused: false, openAsk: "" };
     assert.deepEqual(await around(), nothing, "nothing open is said, not left out");
     const decision = requestPermission(chat.id, { toolName: "Bash", input: { command: "ls" }, toolUseId: "toolu_1", agent: { id: "a1", background: true } });
     const { type, subtype, ...request } = await full.waitFor((e) => e.subtype === "permission_request");
@@ -262,6 +262,16 @@ if (!args.includes("stream-json")) {
     await json(`${base}/api/chats/${chat.id}/auto-continue`, { method: "DELETE" });
     await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ goal: "" }) });
     assert.deepEqual(await around(), nothing, "decided and cancelled: gone from the next one");
+    // The card that can still be answered: a message closes it, except while a workflow runs. A client that loaded only the last rows
+    // does not see the start of the run and showed the card as closed, and the run waited for good.
+    store.addMessage(chat.id, "ask", JSON.stringify({ requestId: "ask-1", questions: [{ question: "Which?", options: [{ label: "a" }] }] }));
+    assert.equal((await around()).openAsk, "ask-1");
+    store.addMessage(chat.id, "user", "what is the difference?");
+    assert.equal((await around()).openAsk, "", "a message closes it");
+    store.startWorkflowRun({ id: "run-ask", chatId: chat.id, workflowId: "f", workflowName: "Release", workspaceId: ws.id });
+    assert.equal((await around()).openAsk, "ask-1", "not while a workflow runs");
+    store.updateWorkflowRunById("run-ask", { status: "done" });
+    assert.equal((await around()).openAsk, "");
 
     // ── N5: every reconnect brings the open approvals again, so a long input comes shortened and says so; its route has all of it ──
     const input = { file_path: "/w/big.txt", edits: [{ old_string: "", new_string: "x".repeat(300_000) }, { old_string: "last", new_string: "line" }], replace_all: true };

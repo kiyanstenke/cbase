@@ -214,6 +214,8 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const [textDraftOpen, setTextDraftOpen] = useState(false);
   const [textDraftTitle, setTextDraftTitle] = useState("");
   const [textDraftBody, setTextDraftBody] = useState("");
+  const textDraftRef = useRef({ title: "", body: "" });
+  textDraftRef.current = { title: textDraftTitle, body: textDraftBody };
   // The counter on the icon comes from the SAME list the section shows: execution and description side must give the same
   // answer. Counting the event list PLUS every agent block without a result counted a foreground agent twice: `onStart`
   // reports EVERY living subagent, also the one whose call block is still open. ONE hook computes the "Background Tasks"
@@ -551,13 +553,14 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   // chats of the same folder stay read-only. If the path exists, the server answers 409 + `exists`; here we ask and repeat with
   // ?overwrite=1 only after a yes. The server then sends "artifact_changed", and the list is also refreshed directly so the new
   // file shows up without a detour.
-  async function uploadArtifacts(source: UploadSource) {
+  // → whether everything was stored: `false` after a failure or a "no" to overwriting.
+  async function uploadArtifacts(source: UploadSource): Promise<boolean> {
     const chatId = activeIdRef.current;
-    if (!chatId) return;
+    if (!chatId) return false;
     // Before the first await: a drop's entries are gone afterwards. A dropped folder keeps its path, artifacts may have subfolders.
     const pending = filesOf(source);
     setArtifactUploading(true);
-    let lastPath = "";
+    let lastPath = "", stored = true;
     try {
       for (const d of await pending) {
         const name = d.rel;
@@ -572,11 +575,12 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         } catch (e) {
           const conflict = e as Error & { exists?: boolean; path?: string };
           if (!conflict.exists) throw e;
-          if (!(await question(t("\"{name}\" already exists in this chat. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) continue;
+          if (!(await question(t("\"{name}\" already exists in this chat. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) { stored = false; continue; }
           lastPath = (await put(true)).path;
         }
       }
     } catch (e) {
+      stored = false;
       addError(t("Upload failed: {msg}", { msg: String((e as Error).message) }));
     } finally {
       setArtifactUploading(false);
@@ -585,6 +589,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     const shown = lastPath && fresh ? fresh.find((a) => a.own !== false && a.path === lastPath) : null;
     // Do not open the new file (nobody wants a modal in their face here); expand its folder in the tree, so it stands visibly where it belongs.
     if (shown) revealArtifact(shown);
+    return stored;
   }
 
   // Store pasted text as an artifact. Deliberately goes through the same chain as an upload (File object -> uploadArtifacts), so the
@@ -594,7 +599,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     const body = textDraftBody;
     if (!title || !body.trim() || artifactUploading) return;
     const name = artifactNameFromTitle(title);
-    await uploadArtifacts([new File([body], name, { type: "text/plain" })]);
+    // Not stored (the connection, or another name shall be chosen): title and text stay in the form, they stand nowhere else.
+    if (!(await uploadArtifacts([new File([body], name, { type: "text/plain" })]))) return;
+    if (textDraftRef.current.title.trim() !== title || textDraftRef.current.body !== body) return; // written on meanwhile
     setTextDraftOpen(false);
     setTextDraftTitle("");
     setTextDraftBody("");

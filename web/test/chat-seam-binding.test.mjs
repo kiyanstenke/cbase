@@ -31,6 +31,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 
+/** `openAsk` (the card that can still be answered) stands beside the list: a server that does not name it leaves the cards as the rows say. */
 /** The names of the seam: ONE list for all four sides. */
 const SEAM = {
   connected: ["lastId", "total", "streamText", "streamTextTruncated"],
@@ -101,6 +102,7 @@ function serverDeviations(t) {
   for (const z of connected) if (!z.includes("...around")) deviations.push("Server connected: what stands around the history is missing");
   const around = t.routes.slice(t.routes.indexOf("const around = {"), t.routes.indexOf("};", t.routes.indexOf("const around = {")));
   for (const f of SEAM.around) if (!key(around, f)) deviations.push(`Server connected: '${f}' missing around the history`);
+  if (!key(around, "openAsk")) deviations.push("Server connected: 'openAsk' missing around the history");
   const view = t.permissions.slice(t.permissions.indexOf("const requestView ="), t.permissions.indexOf("const INPUT_MAX ="));
   for (const f of SEAM.approval) if (!key(view, f)) deviations.push(`Server permissions.js: an open approval without '${f}'`);
   if (!t.workflows.includes(`skip ? ${JSON.stringify(SEAM.seen).replaceAll(",", ", ")} : ["id"]`)) deviations.push("Server workflows/routes.js: 'seen' is not compared by the fields of the seam");
@@ -122,6 +124,7 @@ function webDeviations(t) {
   const connected = block(t.bubbles, 'if (evt.subtype === "connected")');
   for (const f of ["streamText", "streamTextTruncated"]) if (!new RegExp(`evt\\.${f}\\b`).test(connected)) deviations.push(`Web chatBubbles.ts: 'connected' does not read '${f}'`);
   for (const f of SEAM.around) if (!new RegExp(`evt\\.${f}\\b`).test(f === "approvals" || f === "workflow" || f === "limitWait" ? t.around : t.pane)) deviations.push(`Web: 'connected' does not read '${f}'`);
+  if (!/evt\.openAsk\b/.test(connected)) deviations.push("Web chatBubbles.ts: 'connected' does not read 'openAsk'");
   for (const f of SEAM.approval) if (!new RegExp(`\\br\\.${f}\\b`).test(t.around)) deviations.push(`Web chatAround.ts: an open approval without '${f}'`);
   for (const f of SEAM.seen) if (!t.around.includes(`${f}: run.${f}`)) deviations.push(`Web chatAround.ts: 'seen' without '${f}'`);
   const logDelta = block(t.types, "export interface LogDelta {");

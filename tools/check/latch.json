@@ -648,6 +648,7 @@
     "chat-gap.test.mjs",
     "chat-switch.test.mjs",
     "chat-send.test.mjs",
+    "chat-cards.test.mjs",
     "chat-lists.test.mjs",
     "chat-location.test.mjs",
     "chat-rail.test.mjs",

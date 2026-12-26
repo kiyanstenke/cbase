@@ -221,7 +221,7 @@ test("ChatRightSidebar: the bar lives only in ChatRightSidebar.tsx — no identi
 test("ChatRightSidebar: the text-artifact form goes through the upload chain and reloads the list via loadArtifacts from ChatPane", () => {
   assert.ok(sidebar.includes("onSubmit={(e) => { e.preventDefault(); saveTextArtifact(); }}"), "the form saves via saveTextArtifact");
   const save = sidebar.slice(sidebar.indexOf("async function saveTextArtifact()"), sidebar.indexOf("\n  }\n", sidebar.indexOf("async function saveTextArtifact()")));
-  assert.ok(save.includes('await uploadArtifacts([new File([body], name, { type: "text/plain" })]);'), "saveTextArtifact runs through uploadArtifacts (the same conflict question, the same reload)");
+  assert.ok(save.includes('if (!(await uploadArtifacts([new File([body], name, { type: "text/plain" })]))) return;'), "saveTextArtifact runs through uploadArtifacts (the same conflict question, the same reload)");
   assert.ok(save.includes("artifactNameFromTitle(title)"), "the title becomes the file name via artifactNameFromTitle");
   const upload = sidebar.slice(sidebar.indexOf("async function uploadArtifacts("), sidebar.indexOf("\n  }\n", sidebar.indexOf("async function uploadArtifacts(")));
   assert.ok(upload.includes("await loadArtifacts(chatId)"), "uploadArtifacts reloads the list via loadArtifacts");

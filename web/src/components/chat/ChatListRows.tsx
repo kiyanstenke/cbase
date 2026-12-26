@@ -298,6 +298,16 @@ function FolderRow({
   );
 }
 
+// The letters of an open menu. Alone only: with Cmd, Ctrl or Alt they are the browser's (Cmd+F forked the chat, Cmd+D asked to delete
+// it). And the press is used up, otherwise the same letter lands in the field the action opens and focuses.
+function menuKey(e: KeyboardEvent, onClose: () => void, actions: Record<string, () => void>) {
+  if (e.key === "Escape") return onClose();
+  const action = e.metaKey || e.ctrlKey || e.altKey ? undefined : actions[e.key.toLowerCase()];
+  if (!action) return;
+  e.preventDefault();
+  action();
+}
+
 // Context menu of a folder: same language as the chat menu.
 function FolderMenu({
   folder,
@@ -321,13 +331,11 @@ function FolderMenu({
 }) {
   const t = useT();
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const k = e.key.toLowerCase();
-      if (e.key === "Escape") onClose();
-      else if (k === "n") { onClose(); onNewChat(folder); }
-      else if (k === "r") { onClose(); onRename(folder); }
-      else if (k === "d") { onClose(); onDelete(folder); }
-    }
+    const onKey = (e: KeyboardEvent) => menuKey(e, onClose, {
+      n: () => { onClose(); onNewChat(folder); },
+      r: () => { onClose(); onRename(folder); },
+      d: () => { onClose(); onDelete(folder); },
+    });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [folder, onClose, onNewChat, onRename, onDelete]);
@@ -424,14 +432,12 @@ function ChatMenu({
 }) {
   const t = useT();
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const k = e.key.toLowerCase();
-      if (e.key === "Escape") onClose();
-      else if (k === "p") { onPin(chat); onClose(); }
-      else if (k === "r") { onClose(); onRename(chat); }
-      else if (k === "f") { onClose(); onFork(chat); }
-      else if (k === "d") { onClose(); onDelete(chat); }
-    }
+    const onKey = (e: KeyboardEvent) => menuKey(e, onClose, {
+      p: () => { onPin(chat); onClose(); },
+      r: () => { onClose(); onRename(chat); },
+      f: () => { onClose(); onFork(chat); },
+      d: () => { onClose(); onDelete(chat); },
+    });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [chat, onClose, onPin, onRename, onFork, onDelete]);

@@ -5,7 +5,7 @@
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}
 {"stream":"global","type":"chat_title","chatId":"<chat-1>","title":"Kasse: Testsystem prüfen"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":false,"answered":true,"title":"Prüfen wir zuerst das Testsystem der Kas…","workspaceId":"<ws-1>","projectId":"<project-1>","category":"finished","pushTitle":"Prüfen wir zuerst das Testsystem der Kas…","pushSubtitle":"Antwort fertig","pushBody":"Gern kurz: Testsystem prüfen, dann Umbau.","push":false}
-{"stream":"<chat-1>","type":"harness","subtype":"connected","lastId":0,"total":0,"running":false,"compacting":false,"waiting":false,"monitors":[],"agents":[],"tasks":[],"wakeupAt":0,"wakeupReason":"","wakeupPrompt":"","contextTokens":0,"streamText":"","streamTextTruncated":false,"queued":[],"approvals":[],"workflow":null,"limitWait":null,"runStartedAt":0,"now":"<t>","runTokens":null,"goal":"","goalPaused":false}
+{"stream":"<chat-1>","type":"harness","subtype":"connected","lastId":0,"total":0,"running":false,"compacting":false,"waiting":false,"monitors":[],"agents":[],"tasks":[],"wakeupAt":0,"wakeupReason":"","wakeupPrompt":"","contextTokens":0,"streamText":"","streamTextTruncated":false,"queued":[],"approvals":[],"workflow":null,"limitWait":null,"runStartedAt":0,"now":"<t>","runTokens":null,"goal":"","goalPaused":false,"openAsk":""}
 {"stream":"<chat-1>","type":"harness","subtype":"title","chatId":"<chat-1>","title":"Prüfen wir zuerst das Testsystem der Kas…"}
 {"stream":"<chat-1>","type":"harness","subtype":"user_message","text":"Prüfen wir zuerst das Testsystem der Kasse oder bauen wir gleich um?","attachments":[]}
 {"stream":"<chat-1>","type":"harness","subtype":"run_started","resume":false,"provider":"claude"}
