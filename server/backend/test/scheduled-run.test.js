@@ -64,7 +64,7 @@ const claude = fakeClaude({
     tag = "g" + n;
   }
   fs.appendFileSync(path.join(LOCATION, "inputs.jsonl"), JSON.stringify({ tag, pid: process.pid, text, sp: arg("--append-system-prompt") }) + "\\n");
-  if (String(text).includes("ERROR-TURN")) process.exit(2);
+  if (String(text).split("---").pop().includes("ERROR-TURN")) process.exit(2); // in front of it the history may name it
   if (tag) await gate(tag);
   finished();
   say({ type: "result", result: "Erledigt " + tag + "\\n\\nRest", session_id: "s-main" });`,
@@ -232,7 +232,9 @@ test("error: repeated once; /workflow: as an announcement, refusal", async () =>
     const tag = `g${inputs(root).filter((e) => e.tag.startsWith("g")).length + 1}`;
     await gate.reached(tag);
     const e = input(root, tag);
-    assert.ok(e.text.startsWith("[cbase: The human starts these graph workflows with /workflow:]"), e.text);
+    // Behind the conversation as text: the occurrences before it died without a session.
+    const announced = e.text.indexOf("[cbase: The human starts these graph workflows with /workflow:]");
+    assert.ok(announced >= 0 && announced < e.text.lastIndexOf("Geplanter Lauf „Ship job“"), e.text);
     assert.ok(e.text.includes("Geplanter Lauf „Ship job“") && e.text.includes("von Hand gestartet"));
     assert.deepEqual(announcementsInTurn(chat.id).map((s) => s.workflows[0].shortName), ["ship"]);
     gate.open(tag);

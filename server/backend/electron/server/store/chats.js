@@ -309,7 +309,7 @@ export function addMessage(chatId, role, text, ts = Date.now(), attachments = nu
     if (ROWS_IN_STREAM.has(role)) reportRow(chatId, { id: Number(r.lastInsertRowid), role, text, ts, attachments: attachments?.length ? attachments : null });
     return Number(r.lastInsertRowid);
   }
-  inOneTransaction(() => exemptChatSearch(write().lastInsertRowid));
+  return inOneTransaction(() => { const id = Number(write().lastInsertRowid); exemptChatSearch(id); return id; });
 }
 // Rows written into a chat OUTSIDE its own turn stream: many places write the role `hint` (subagent at the limit,
 // dynamic workflow, graph background, migrations, instance switch, limit gate, resume, …) — none of them sent an

@@ -106,7 +106,10 @@ function emitPendingInputs(chatId) {
 function writeInputRow(chatId, entry) {
   const id = store.addMessage(chatId, "user", entry.display, Date.now(), entry.attachments, entry.cause);
   if (entry.typedAt) store.rowTyped(id, entry.typedAt);
+  return id;
 }
+// The row a bundle's input begins with (do-run.js `inputFrom`). 0 = unknown: a silent entry has its row somewhere before.
+const inputBegin = (block, rows) => (block.some((e) => e.silent) ? 0 : rows[0] || 0);
 function enqueueRunInput(chatId, entry) {
   if ((entry.cause || "user") === "user") entry.typedAt = Date.now();
   const queue = pendingRunInputs.get(chatId) || [];
@@ -252,11 +255,12 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     return { ok: true, queued: true, injected: false, locked: true, position, queue: publicPendingInputs(id), entryId: entry.id };
   }
   cardsHintDeposit(id, [{ silent, display }]);
+  let inputFrom = 0;
   if (!silent) {
-    store.addMessage(id, "user", display, Date.now(), attachments, cause);
+    inputFrom = store.addMessage(id, "user", display, Date.now(), attachments, cause);
     sse(id, { type: "harness", subtype: "user_message", text: display, attachments: attachments || [], ...(systemNotice({ cause, display }) ? { systemNotice: true } : {}) });
   }
-  startRun(chat, prompt, { attachments, cause, inputs: [inputOf({ causeSpecified, display, ...withDetails })] });
+  startRun(chat, prompt, { attachments, cause, inputs: [inputOf({ causeSpecified, display, ...withDetails })], inputFrom });
   return { ok: true, queued: false, injected: false };
 }
 /**
@@ -467,9 +471,10 @@ function takeNextRunInput(chatId) {
   if (!queue.length) pendingRunInputs.delete(chatId);
   persistRunInputs(chatId);
   cardsHintDeposit(chatId, block);
+  const rows = [];
   for (const entry of block) {
     if (entry.silent) continue;
-    writeInputRow(chatId, entry);
+    rows.push(writeInputRow(chatId, entry));
     sse(chatId, {
       type: "harness",
       subtype: "user_message",
@@ -488,6 +493,7 @@ function takeNextRunInput(chatId) {
     cause: block[0].cause || "user",
     // Per input its specified cause — the follow-up run carries them into its turn.
     inputs: block.map(inputOf),
+    inputFrom: inputBegin(block, rows),
   };
 }
 
@@ -561,15 +567,16 @@ async function controlNow(chat) {
     // One user row per message: the separation is what one wants to see in the history. Only the prompt to the model
     // is joined into ONE text.
     cardsHintDeposit(id, including);
+    const rows = [];
     for (const e of including) {
       if (e.silent) continue;
-      writeInputRow(id, e);
+      rows.push(writeInputRow(id, e));
       sse(id, { type: "harness", subtype: "user_message", text: e.display, attachments: e.attachments || [] });
     }
     const prompt = including.map((e) => e.prompt).filter(Boolean).join("\n\n");
     const attachments = including.flatMap((e) => e.attachments || []);
     const current = store.getChat(id) || chat;
-    startRun(current, prompt, { attachments: attachments.length ? attachments : null, cause: "user", inputs: including.map(inputOf) });
+    startRun(current, prompt, { attachments: attachments.length ? attachments : null, cause: "user", inputs: including.map(inputOf), inputFrom: inputBegin(including, rows) });
   } finally {
     controlActive.delete(id);
   }

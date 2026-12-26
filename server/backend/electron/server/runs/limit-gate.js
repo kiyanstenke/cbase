@@ -18,6 +18,7 @@ import { emitAutoContinue, limitLine, limitNotification, clearAwayRunRow, schedu
 import { CAUSES, abortedRuns, running } from "./state.js";
 import { withoutTransition, projectCheckBackMs, startLock } from "./project-lock.js";
 import { fireHooks } from "./hooks.js";
+import { LIMITED_TURN, LIMITED_TURN_SOURCE, hintFence, withHints } from "./hints.js";
 import { announcementsFrom } from "./human-input.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { releaseTurn } from "./instance.js";
@@ -343,9 +344,14 @@ const rowMayWrite = (prev, kind) => !prev || waitRowRang(kind) >= waitRowRang(pr
 const promptShort = (s) => String(s || "").split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 120) || "";
 
 // What a run row carries besides its prompt: the cause of its run and the announcements of its inputs (human-input.js) — the
-// continuation has both again (auto-continue.js). `null` = a user's turn without an announcement.
-const waitPayload = (cause, announcements = []) => (cause !== "user" || announcements.length
-  ? { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}) } : null);
+// continuation has both again (auto-continue.js). Plus the history row its input begins with (`inputFrom`, active-turn.js) and `begun`: the
+// model had begun with this turn, part of its work may be done (hints.js LIMITED_TURN). `null` = nothing of it.
+const waitPayload = (cause, announcements = [], { inputFrom = 0, begun = false } = {}) => {
+  const p = { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}), ...(inputFrom ? { inputFrom } : {}), ...(begun ? { begun: true } : {}) };
+  return Object.keys(p).length ? p : null;
+};
+/** Had the turn of this chat's wait row begun? Asked by its continuation (`resumption`), which may be parked again before a word. */
+const begunBefore = (chatId) => { const row = store.getPendingResume(chatId); return (row?.kind || "run") === "run" && row?.payload?.begun === true; };
 
 // Write the wait row — or queue the task behind the existing one.
 //
@@ -374,7 +380,8 @@ function parkOrQueue(chat, row, { resumption = false, cause = "user", inputs = [
   if (prev && (prev.kind || "run") === "run" && kind === "run" && !resumption) {
     const occurrence = cause === "schedule" ? (inputs || []).find((e) => Number.isInteger(e?.scheduledRun) && e.scheduledRun > 0) : null;
     const entry = {
-      id: crypto.randomUUID(), prompt: row.prompt || "", display: promptShort(row.prompt),
+      // Behind the foreign row nothing remembers that this turn had begun: its input says so itself.
+      id: crypto.randomUUID(), prompt: withHints(row.payload?.begun ? hintFence([{ source: LIMITED_TURN_SOURCE, text: LIMITED_TURN }]) : "", row.prompt || ""), display: promptShort(row.prompt),
       attachments: row.attachments || [], cause: CAUSES.has(cause) ? cause : "user", silent: true,
       ...(occurrence ? { causeSpecified: "schedule", human: occurrence.text || "", scheduledRun: occurrence.scheduledRun, ...(occurrence.announcement ? { announcement: occurrence.announcement } : {}) } : {}),
     };
@@ -394,7 +401,7 @@ function parkOrQueue(chat, row, { resumption = false, cause = "user", inputs = [
 // The wait row does NOT go to the clients from here: at this moment the chat is still in `running` (the check
 // deliberately runs behind `running.add`), and autoContinueView is silent for a running chat. doRun removes the chat
 // and then sends row and run end.
-async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [] } = {}) {
+async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [], inputFrom = 0 } = {}) {
   const providerId = providerForChat(chat);
   // The same model doRun passes to the connector further down — the gate should judge the turn about to run, not
   // the default.
@@ -455,7 +462,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
   const prior = store.getPendingResume(chat.id);
   const dueAt = wait.ok ? wait.resumeAt : now + limits.nextProbing(prior?.probes || 0);
   const written = parkOrQueue(chat, {
-    kind: "run", payload: waitPayload(cause, announcementsFrom(inputs)),
+    kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id) }),
     prompt: prompt || "", goalDepth, attachments,
     provider: providerId, limitGroup: group, limitLabel: label,
     // A reason of its own next to "reset" and "probe": only so web and iOS can show the button "start anyway (costs
@@ -508,7 +515,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
 //          same way) — otherwise the queues of all chats of the project would stand forever without a display.
 // `parentSince`: the beginning of the work this turn belongs to — only the graph driver passes it (start time of its
 // run, workflows/driver.js); the layout lock lets through the next step of a run that began before the job.
-function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", resumption = false, parentSince = null, inputs = [] } = {}) {
+function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", resumption = false, parentSince = null, inputs = [], inputFrom = 0 } = {}) {
   const u = startLock(chat.id, "turn", { parentSince });
   if (!u) return false;
   // The start ends VISIBLY (error, or the wait row could not be written) — the message stays, repeating means
@@ -538,7 +545,7 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
   let written;
   try {
     written = parkOrQueue(chat, {
-      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs)),
+      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id) }),
       prompt: prompt || "", goalDepth, attachments,
       provider: providerForChat(chat), limitGroup: "", limitLabel: "",
       reason: serverEnd ? "serverEnd" : "project", evidence: String(u.state || u.reason || ""),
@@ -616,4 +623,4 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   try { drainQueue(chat.id); } catch (e) { console.error(`[run] ${chat.id}: queue after the gate:`, e?.message || e); }
 }
 
-export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, waitPayload, waitTimeFor, wordingAround, rowMayWrite };
+export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, begunBefore, waitPayload, waitTimeFor, wordingAround, rowMayWrite };

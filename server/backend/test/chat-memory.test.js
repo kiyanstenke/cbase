@@ -49,7 +49,7 @@ const MAIN = `
   }
   if (text.includes("NO-INIT")) process.exit(137);
   say({ type: "system", subtype: "init", session_id: sid });
-  if (text.includes("DIE-AT-INIT")) process.exit(137);
+  if (text.split("---").pop().includes("DIE-AT-INIT")) process.exit(137); // in front of it the history may name it
   if (text.includes("REJECTED") || text.includes("LIMITED")) {
     const word = text.includes("LIMITED") ? "You've hit your session limit. Try again in 2 hours." : "API Error: 400 messages.0: content rejected";
     say({ type: "assistant", session_id: sid, message: { model: "<synthetic>", content: [{ type: "text", text: word }] } });
@@ -189,7 +189,7 @@ test("(5) after a compaction the summary stays until the model has answered in t
     assert.equal(session(chat.id), null, "a session nobody answered in does not replace the summary");
     await send(base, chat.id, "DIE-LATER");
     await ctx.waitForQuiet();
-    assert.match(spawns()[1].text, /SUMMARY-MARK/);
+    assert.match(spawns()[1].text, /SUMMARY-MARK[\s\S]*DIE-AT-INIT[\s\S]*DIE-LATER/, "with the message nobody answered");
     assert.equal(store.getChat(chat.id).contextSummary, "", "answered: the session carries it now");
     assert.equal(session(chat.id), spawns()[1].sid);
     await send(base, chat.id, "go on");

@@ -17,6 +17,7 @@ import { compactChatContext, goalGateAfterRun, targetResumptionDropped } from ".
 import { CAUSES, abortedRuns, compacting, followUpStarts, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
 import { startRun } from "./do-run.js";
 import { fireHooks, turnout } from "./hooks.js";
+import { LIMITED_TURN_SOURCE, withdrawHints } from "./hints.js";
 import { emitPendingInputs, controlActive, takeNextRunInput } from "./queue.js";
 import { onlyReadable, onlyReadableText } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
@@ -134,7 +135,7 @@ function startFollowUpRun(chatId, next) {
       const current = store.getChat(chatId);
       if (!current) return;
       if (turnout("followUpRun", { chat: current, next }) !== undefined) return;
-      startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [] });
+      startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [], inputFrom: next.inputFrom || 0 });
     } finally { followUpStarts.delete(chatId); }
   });
   return true;
@@ -244,6 +245,7 @@ function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "", b
   const row = store.getPendingResume(chatId);
   if (!row) return false;
   store.clearPendingResume(chatId);
+  withdrawHints(chatId, [LIMITED_TURN_SOURCE]); // a continuation parked again left it for the next one
   if (note) limitLine(chatId, { kind, group: row.limitGroup, label: row.limitLabel, text: note });
   emitAutoContinue(chatId, null);
   const chat = store.getChat(chatId);
@@ -740,6 +742,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
     overruled, resumption: true,
     // The announcements of the parked turn, under a cause of their own as after a restart (resume.js): no new human input.
     inputs: (row.payload?.announcements || []).map((announcement) => ({ cause: "resumption", text: "", announcement })),
+    inputFrom: row.payload?.inputFrom || 0,
   });
   // Only now — the chat is in `running`, the view is empty: the strip goes out. The row read FRESH, not `fresh`: if
   // the project lock holds the turn, doRun returns synchronously — then the chat is NOT in `running` anymore, and

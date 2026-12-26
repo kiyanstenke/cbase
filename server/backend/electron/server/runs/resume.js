@@ -10,6 +10,7 @@ import { openAskOf } from "./ask.js";
 import { stepTurnInterrupted } from "./background.js";
 import { MAX_RESUME_ATTEMPTS, causeFromRunKind, compacting, running } from "./state.js";
 import { startRun } from "./do-run.js";
+import { inputFromOf } from "./active-turn.js";
 import { fireHooks } from "./hooks.js";
 import { clearAwayOnlyReadable, scheduleAutoContinue, sweepAutoContinues } from "./auto-continue.js";
 import { earmarkRestart } from "./hints.js";
@@ -153,7 +154,7 @@ function resumeInterruptedWork() {
     // ultracode and budget do not count the resumption as new human input (runs/human-input.js). Without an
     // announcement it stays a run without inputs.
     const inputs = (r.announcements || []).map((announcement) => ({ cause: "resumption", text: "", announcement }));
-    startRun(chat, r.prompt || "Please continue the interrupted task.", { goalDepth: r.goalDepth || 0, attachments: r.attachments || null, cause: causeFromRunKind(r.kind), inputs });
+    startRun(chat, r.prompt || "Please continue the interrupted task.", { goalDepth: r.goalDepth || 0, attachments: r.attachments || null, cause: causeFromRunKind(r.kind), inputs, inputFrom: inputFromOf(r) });
   }
 }
 

@@ -120,6 +120,8 @@ contract (`contract.js`), not a byte proof.
 - `retired.js` — retired models and their successor: ONE table for the migration and for the runtime (leaf).
 - `too-long.js` — "does not fit into the context window", the wordings of all providers in ONE place (leaf): for the
   compaction and for `tooLong` in the `RunResult` of every connector.
+- `input-refused.js` — did the provider refuse the INPUT itself, or did the request fail for another reason (leaf)? `inputRefused` in the
+  `RunResult` of the CLIs: only then is the session of that input given up (`../runs/do-run.js`).
 
 ## The loop engine (`engine.js`)
 
@@ -310,7 +312,7 @@ the stream (`toolStart` → `ev.toolUseStart`) → `connectors/openai-chat.js` a
 provider, model reference, start gate, visibility/account kind, agent hosts, default model, default level, catalog
 level → `index.js` · model catalog, context window, effort levels per model, alias → `connectors/codex.js` and
 `connectors/claude.js` · which level runs → `index.js:effortRunning` · which level the wire sends →
-`preset-levels.js` · retired models and their successor → `retired.js` · request too long for the window → `too-long.js` · loop engine, built-in tools, approvals,
+`preset-levels.js` · retired models and their successor → `retired.js` · request too long for the window → `too-long.js` · input refused or request failed → `input-refused.js` · loop engine, built-in tools, approvals,
 monitors, transcript → `engine.js` and its neighbours · subagent core, readjusting, restart of an agent, stall rule
 per kind → `agent-runtime.js` · foreground deadline, wait edge of the MCP request, "the main agent never waits" →
 `agent-wait.js` · stall watchdog → `stall-watchdog.js` · prefix cache (`caps.prefixCache`) →

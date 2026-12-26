@@ -10,6 +10,8 @@
 //                                 the input is added — a repetition begins with both.
 //   runningTurn(chatId)           the turn the row names, or null: the usage limit parks THIS turn (do-run.js), not the one the
 //                                 process began with.
+//   inputFromOf(row)              the history row the turn's input begins with, 0 = unknown: when it is sent again, a message before it
+//                                 that nobody answered stays in the history (providers/transcript.js `inputFrom`).
 //
 // Call BEFORE the entry leaves the queue's table: dying in between, the message stands twice rather than nowhere. A chat without a
 // row (no run) stays without one. Never throws — losing restart safety must not end the turn.
@@ -21,10 +23,12 @@ export function turnTakesOver(chatId, { prompt, attachments = null, inputs = [] 
   catch (e) { console.error(`[run] ${chatId}: running turn not recorded:`, e?.message || e); }
 }
 
+export const inputFromOf = (row) => (row?.turnAfter ? row.turnAfter + 1 : row?.inputFrom || 0);
+
 export function runningTurn(chatId) {
   try {
     const r = store.listActiveRuns().find((x) => x.chatId === chatId);
-    return r ? { prompt: r.prompt, attachments: r.attachments || [], announcements: r.announcements } : null;
+    return r ? { prompt: r.prompt, attachments: r.attachments || [], announcements: r.announcements, inputFrom: inputFromOf(r) } : null;
   } catch (e) { console.error(`[run] ${chatId}: running turn not readable:`, e?.message || e); return null; }
 }
 

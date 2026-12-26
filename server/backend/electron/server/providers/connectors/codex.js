@@ -23,6 +23,7 @@ import { healOwnCodexLogin } from "./codex-login.js";
 import { codexAccountNow } from "./codex-account.js";
 import { successorOf } from "../retired.js";
 import { isPromptTooLong } from "../too-long.js";
+import { isInputRefused } from "../input-refused.js";
 import { codexCatalogModels } from "../native-catalog.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
 import { bOwnInOps, inProject, withGitWrapperFront } from "../../runtime/inProject.js";
@@ -1207,6 +1208,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     let turnCompleted = false; // did the last turn process report turn.completed?
     let turnFailed = false; // … or turn.failed/error — what the CLI reports when the stream from the provider failed for good
     let tooLong = false; // … because the thread does not fit into the context window
+    let failedWith = ""; // … and what it said about it (../input-refused.js)
     let rolloutPrior = { thread: null, size: 0 }; // the rollout before this turn process (codexCompactedFrom)
 
     const finish = (code = finalCode) => {
@@ -1218,7 +1220,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // otherwise park as "limit, reset unknown" and be repeated up to twelve times.
       // `turnOpen`: every turn process ends with a `result` event below, also one that was killed.
       resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}),
-        ...(code !== 0 && turnFailed && !turnCompleted && !aborted ? (tooLong ? { tooLong: true } : { providerError: true }) : {}) });
+        ...(code !== 0 && turnFailed && !turnCompleted && !aborted ? (tooLong ? { tooLong: true } : { providerError: true }) : {}),
+        // Without turn.failed the CLI itself turned the input away, before anything was sent — or it died.
+        ...(code !== 0 && !turnCompleted && !aborted && (failedWith ? isInputRefused(failedWith) : isPromptTooLong(stderr)) ? { inputRefused: true } : {}) });
     };
 
     // `codex exec` is one process per prompt. The handle still keeps the logical cbase run open: an injection starts
@@ -1294,10 +1298,11 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       if (evt.type === "turn.failed") {
         const msg = evt.error?.message || (typeof evt.error === "string" ? evt.error : JSON.stringify(evt.error || evt));
         tooLong = isPromptTooLong(msg);
+        failedWith = String(msg);
         stderr += String(msg) + "\n";
         return;
       }
-      if (evt.type === "error") { stderr += String(evt.message || JSON.stringify(evt)) + "\n"; return; }
+      if (evt.type === "error") { failedWith = String(evt.message || JSON.stringify(evt)); stderr += failedWith + "\n"; return; }
       if (evt.type !== "item.started" && evt.type !== "item.completed") return;
       const item = evt.item;
       if (!item) return;
@@ -1352,6 +1357,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       pendingUsage = null;
       turnCompleted = false;
       tooLong = false;
+      failedWith = "";
       let buf = "";
       let turnSettled = false;
       const turnSpec = {

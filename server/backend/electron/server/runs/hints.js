@@ -122,6 +122,45 @@ export function earmarkRestart(chatId) {
   return depositHint(chatId, RESTARTED_TURN, { source: RESTARTED_TURN_SOURCE });
 }
 
+// ── A turn that goes on after the usage limit ─────────────────────────────────────────────────────────────────────────────
+// The limit struck in the middle of a turn: the continuation (runs/auto-continue.js) sends the same input into the same session, which
+// already holds it and what was done for it. Without a word it reads as if the person had asked a second time. Deposited by doRun when that
+// turn begins, and only if the model had begun with it (the wait row's `payload.begun`).
+export const LIMITED_TURN_SOURCE = "turn-limited";
+export const LIMITED_TURN = "The usage limit of your provider cut this turn off after you had begun with it. It now goes on: the same input comes once more, nobody asked "
+  + "a second time. Part of the work may already be done, or cut off halfway: file changes, commands, messages you sent. Continue from there, and "
+  + "check the state before you do a step a second time.";
+export const earmarkLimited = (chatId) => earmarkOnce(chatId, LIMITED_TURN, LIMITED_TURN_SOURCE);
+
+// ── A turn that failed before the model said a word ───────────────────────────────────────────────────────────────────────
+// Its message stands in the history, but the session the next turn has does not hold it (runs/do-run.js withoutAnswer): the provider refused it
+// — then it is not sent again —, or the process died and an earlier session goes on.
+export const LOST_INPUT_SOURCE = "turn-lost";
+export const REFUSED_INPUT = "The message before this one is missing here: the provider refused it, so you never read it, and it is not sent to you again. The human still "
+  + "sees it in the chat. If the next message refers to it, say so and ask what it was about — do not guess.";
+export const lostInput = (chatId) => "Your last turn broke off before you said a word, and the message it was for may be missing here. The human still sees it in the chat. If the "
+  + `next message refers to something you do not know, read it with cbase_agents_list, view 'chat', chatId "${chatId}" — do not guess.`;
+export const earmarkLostInput = (chatId, { refused = false } = {}) => earmarkOnce(chatId, refused ? REFUSED_INPUT : lostInput(chatId), LOST_INPUT_SOURCE);
+
+// At most ONE open hint of a source per chat.
+function earmarkOnce(chatId, text, source) {
+  try {
+    if (store.openHints(String(chatId)).some((h) => h.source === source)) return 0;
+  } catch { return 0; }
+  return depositHint(chatId, text, { source });
+}
+
+// ── Hints about a conversation that is gone ───────────────────────────────────────────────────────────────────────────────
+// After /clear the model knows nothing of the turn that was stopped or repeated, nor of a session that was compacted or moved. What describes a
+// state that still holds — instance, project, monitors, orphaned agents — stays.
+export const SESSION_TRANSFER_SOURCE = "session_transfer";
+export const CONVERSATION_SOURCES = Object.freeze([COMPACTION_SOURCE, STOPPED_TURN_SOURCE, RESTARTED_TURN_SOURCE, LIMITED_TURN_SOURCE, LOST_INPUT_SOURCE, SESSION_TRANSFER_SOURCE]);
+/** Withdraw the open hints of these sources. Never throws. */
+export function withdrawHints(chatId, sources) {
+  try { store.deleteHints(store.openHints(String(chatId)).filter((h) => sources.includes(h.source)).map((h) => h.id)); }
+  catch (e) { console.error("[hints] not withdrawn:", chatId, e?.message || e); }
+}
+
 /** A turn's input with its preamble — kept apart from the typed text. */
 export const withHints = (preamble, text) => (preamble ? `${preamble}\n\n---\n\n${text}` : text);
 

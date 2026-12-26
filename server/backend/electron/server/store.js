@@ -123,7 +123,7 @@ registerSchema("active-runs-announcements", initAnnouncementsSchema);
 // with the process is booked afterwards from it (runs/lateBooking.js). Without this line holding it would fail silently and the
 // turn would stay unbooked.
 registerSchema("active-runs-consumption", initActiveRunConsumptionSchema);
-// The turn a restart runs again when a process carried several: column `turn_after` on `active_runs` (store/runs.js,
+// The turn a restart runs again when a process carried several: columns `turn_after` and `input_from` on `active_runs` (store/runs.js,
 // runs/active-turn.js). Without this line every setActiveRun would fail: no run would survive a restart.
 registerSchema("active-runs-turn", initActiveRunTurnSchema);
 // The graph workflow starts from the chat: table `graph_starts` with three indexes (store/graph-starts.js). Without this line

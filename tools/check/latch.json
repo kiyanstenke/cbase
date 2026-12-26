@@ -120,6 +120,8 @@
     "chat-tree-mixed.test.js",
     "chat-fork-providers.test.js",
     "turn-settings.test.js",
+    "unanswered-turn.test.js",
+    "turn-limited.test.js",
     "ask-restart.test.js",
     "codex-input.test.js",
     "questions.test.js",

@@ -37,7 +37,7 @@ import { defaultModelFor } from "../account/providers.js";
 import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clearAwayOnlyReadable, clearAwayRunRow } from "./auto-continue.js";
 import { onlyReadable } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
-import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, waitPayload, wordingAround } from "./limit-gate.js";
+import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, begunBefore, waitPayload, wordingAround } from "./limit-gate.js";
 import { deliverUserPrompt, enqueueRunInput, injectNextRunInput, controlActive, takeNextRunInput } from "./queue.js";
 import { fireHooks, runKindFor, runKindDefault, turnout } from "./hooks.js";
 import { turnWaitsForPerson } from "./logins.js";
@@ -46,7 +46,7 @@ import { observeBackground, backgroundWork } from "./background.js";
 import { afterCompactionAttachment } from "./after-compaction.js";
 import { staysInArchive, fetchBack } from "./archive.js";
 import { offeringNames } from "../../mcp/offering.js";
-import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
+import { SESSION_TRANSFER_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction, earmarkLimited, earmarkLostInput } from "./hints.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
@@ -127,7 +127,8 @@ function turnCompletion(chat, u) {
 // `turnBegin`: only the resume retry below — the beginning of THE SAME turn, so its new core asks the "layout" lock in
 // `waits` with the turn's beginning, not with the time of the retry (otherwise its subagents would wait for the
 // takeover that waits for the turn).
-async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [], turnPreambleText = null, parentSince = null, turnBegin = null } = {}) {
+// `inputFrom`: the history row this turn's input begins with, 0 = unknown (providers/transcript.js) — a message before it stays history.
+async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [], turnPreambleText = null, parentSince = null, turnBegin = null, inputFrom = 0 } = {}) {
   // A chat that is only readable begins no turn (runs/only-readable.js) — the catch for every path without its own check.
   if (onlyReadable(chat)) { clearAwayOnlyReadable(chat.id); return; }
   if (managerLocked(chat)) return; // no turn of a manager chat (runs/manager-lock.js), on any path — the catch
@@ -165,11 +166,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // BEFORE this run's blocks → on auto-resume the partial output can be removed cleanly from startedAt. prompt/goalDepth
   // allow re-execution, `announcements` carries the inputs' announcements into the restart (runs/resume.js).
   const activeStartedAt = Date.now();
-  try { store.setActiveRun(chat.id, { kind: cause === "user" ? "chat" : `chat:${cause}`, prompt: text, goalDepth, attachments, announcements: announcementsFrom(inputs), startedAt: activeStartedAt }); } catch {}
+  try { store.setActiveRun(chat.id, { kind: cause === "user" ? "chat" : `chat:${cause}`, prompt: text, goalDepth, attachments, announcements: announcementsFrom(inputs), startedAt: activeStartedAt, inputFrom }); } catch {}
   let held = false;
   try {
-    if (!noResume && (projectLockHolds(chat, text, { goalDepth, attachments, cause, resumption, parentSince, inputs })
-      || await creditGateHolds(chat, text, { goalDepth, attachments, cause, overruled, resumption, inputs }))) held = true;
+    if (!noResume && (projectLockHolds(chat, text, { goalDepth, attachments, cause, resumption, parentSince, inputs, inputFrom })
+      || await creditGateHolds(chat, text, { goalDepth, attachments, cause, overruled, resumption, inputs, inputFrom }))) held = true;
   } catch (e) { // the run start turns this into the error row; a continuation takes its 6-h row along, the queue runs
     // The run end goes along ("beforeRunBroadcast" with the wording of the throw): a scheduled occurrence would never end otherwise.
     try { clearAwayGateWithoutTurn(chat, { thrown: true, resumption, cause, inputs, error: String(e?.message || e) }); } catch {}
@@ -184,6 +185,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // This turn's inputs each with their STATED cause (runs/human-input.js) — not `cause` above, which is "user" when
   // missing or unknown. A run without `inputs` has no human input.
   turnBegins(chat.id, inputs);
+  const firstTurn = currentTurn(chat.id);
   // Hook "turnStart": the turn is past the gate, its inputs are fixed — a scheduled run begins NOW (real start).
   fireHooks("turnStart", { chat, cause, inputs });
   // A turn begins: ITS end judges — a deferred verdict of an earlier turn lapses. Behind the gate: a turn the gate
@@ -195,6 +197,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // (there the waking is the start). `resumption` stands only on the doRun the wakeup itself launches — and a resume
   // retry (`noResume`) is the same turn, not a second attempt.
   if (resumption && !noResume) { try { store.bumpPendingResumeAttempts(chat.id); } catch {} }
+  // The limit struck in the middle of the row's turn: the model learns that the input is not a new one.
+  const goesOn = resumption && begunBefore(chat.id);
+  if (goesOn && !noResume) earmarkLimited(chat.id);
   // Scheduled run: the result that goes into the run row at the end. `parked` means usage limit — then the run has
   // not ended but waits, and is concluded later.
   let scheduleError = "";
@@ -431,7 +436,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const ctxWindow = (PROVIDERS[providerId]?.models || [])
         .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId)))?.context || 0;
       // A summary not yet brought in goes with this turn's input (injectSummary); later the look-back keeps it in front.
-      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending) });
+      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending), inputFrom });
       engineCtx = {
         requestPermission: (a) => requestPermission(chat.id, a),
         hooks: loadAgentHooks(),
@@ -465,7 +470,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const sessionTransaction = noResume || forkAsText ? null : sessionForStart({ sid: chat.claudeSessionId, provider: providerId, instance, cwd });
     // If the folder `<sid>/` moved along (tool results), the history names it under the old path — deposited BEFORE
     // hintPreamble so this turn already carries it.
-    depositHint(chat.id, () => sessionTransferHint(sessionTransaction), { source: "session_transfer" });
+    depositHint(chat.id, () => sessionTransferHint(sessionTransaction), { source: SESSION_TRANSFER_SOURCE });
     const useResume = !noResume && !forkAsText && chat.claudeSessionId;
 
     // After /compact: prepend the compacted summary once to the fresh run (without resume there is no session context
@@ -551,7 +556,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       }),
     };
     // The loop engine has it in its look-back.
-    if (forkAsText && ownsLoop) spec.input = inputWith(forkHistoryText(chat.id, { room: inputRoom(providerId, spec) }));
+    if (forkAsText && ownsLoop) spec.input = inputWith(forkHistoryText(chat.id, { room: inputRoom(providerId, spec), inputFrom }));
 
     const runStart = Date.now();
     // Workflow assignment for consumption tracking — read HERE, not at the run end. The driver writes the step number
@@ -622,11 +627,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // the turn the process began with. Usually one: after such a turn the queue is not handed into the process any more; more
     // only if it stayed open for work of its own and took another input meanwhile.
     const limitedTurns = new Map();
-    const limitStrikes = () => limitedTurns.set(currentTurn(chat.id), runningTurn(chat.id) || { prompt: text, attachments: attachments || [], announcements: announcementsFrom(inputs) });
+    const limitStrikes = () => limitedTurns.set(currentTurn(chat.id), runningTurn(chat.id) || { prompt: text, attachments: attachments || [], announcements: announcementsFrom(inputs), inputFrom });
+    const turnsBegun = new Set(goesOn ? [firstTurn] : []); // … and those the model has answered in: their work is partly done (LIMITED_TURN)
     const waitingTurn = () => {
       const all = [...limitedTurns.values()];
       const files = all.flatMap((t) => t.attachments);
-      return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements)) };
+      return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements), { inputFrom: all[0]?.inputFrom, begun: [...limitedTurns.keys()].some((t) => turnsBegun.has(t)) }) };
     };
     // Model/credit switches of this run already reported. The CLI likes to repeat its message (the result event
     // carries the same sentence once more) — without this set the row would be in the history twice. Checked is the
@@ -1067,12 +1073,30 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         sessionSettled(chat.id); // a fork may be waiting for it
       } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
     };
-    // The turn failed and nobody ever answered in the session it opened: all that is in there is an input the provider did not take
-    // (a message rejected with a 400). Kept, every further message would resume it and fail the same way — the value from before the
-    // turn comes back. A resumed session has the same id, nothing changes then. Not at the usage limit: there the input is sound.
-    const withdrawSession = () => {
-      if (!sessionKept || store.getChat(chat.id)?.claudeSessionId !== liveSession) return;
-      store.updateChat(chat.id, { claudeSessionId: chat.claudeSessionId || null });
+    // The turn failed and the model never answered. Three cases (at the loop engine only the second: its look-back has every message):
+    //   refused  The provider refused the input itself (RunResult `inputRefused`). The session the turn opened holds nothing else — kept,
+    //            every further message would resume it and fail the same way: the value from before the turn comes back, and the model
+    //            learns that a message is missing. A resumed session has the same id, nothing changes then.
+    //   failed   The request failed for another reason (overload, network, sign-in, the limit): the input is sound and stands in the
+    //            session, which is kept — also where the memory was elsewhere, it went into this session with the input. Should the CLI not
+    //            have it, `sessionMissing` below starts the next turn with the conversation as text.
+    //   died     The process ended without a word from the provider. A session opened for this turn is kept as well, but where the memory is
+    //            elsewhere it may be empty: without a session the next turn gets the conversation as text (`forkPending`), and one that
+    //            goes on with an earlier session learns that a message may be missing.
+    const withoutAnswer = ({ limited }) => {
+      const now = store.getChat(chat.id);
+      if (!now || providerForChat(now) !== providerId) return;
+      if (!ownsLoop) {
+        if (inputIds.length) keepSession(true);
+      } else if (res.inputRefused && !limited) {
+        if (sessionKept && liveSession === chat.claudeSessionId) return;
+        if (sessionKept && now.claudeSessionId === liveSession) store.updateChat(chat.id, { claudeSessionId: chat.claudeSessionId || null });
+        // … and no history that goes out as text carries it again: a marker behind its rows (providers/transcript.js).
+        store.addMessage(chat.id, "input", JSON.stringify({ refused: inputFrom ? store.countMessages(chat.id, ["user"], inputFrom - 1) : 1 }));
+        earmarkLostInput(chat.id, { refused: true });
+      } else if (liveSession && (resultFailed || res.providerError)) keepSession(true);
+      else if (!now.claudeSessionId) store.updateChat(chat.id, { forkPending: 1 });
+      else if (now.claudeSessionId !== liveSession || liveSession === chat.claudeSessionId) earmarkLostInput(chat.id);
     };
 
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
@@ -1113,6 +1137,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (evt.type === "assistant") {
         if (!parentId && evt.message?.model !== "<synthetic>") {
           modelAnswered = true;
+          turnsBegun.add(currentTurn(chat.id));
           inputsUnanswered.length = 0;
           if (memoryElsewhere) keepSession(true);
         }
@@ -1424,15 +1449,14 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       handedOff = true;
       // The preamble goes along — unless it was computed for the resumed session, which no longer exists: then the
       // retry computes it anew (without a session, hence with the full ultracode reminder; the counter starts anew anyway).
-      return doRun({ ...chat, claudeSessionId: null, contextSummary, forkPending: true }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince });
+      return doRun({ ...chat, claudeSessionId: null, contextSummary, forkPending: true }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince, inputFrom });
     }
     // Does the end write this session's id — unless the chat has another provider by now (then it is a foreign one)?
     const sessionStands = () => {
       const now = store.getChat(chat.id);
       return Boolean(res.sessionId && now && providerForChat(now) === providerId);
     };
-    const inputRejected = () => !modelAnswered && (res.code !== 0 || resultFailed)
-      && !limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
+    const limitHit = () => limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
     const endAborted = () => {
       runAborted = true;
       stoppedBy = abortedBy;
@@ -1487,8 +1511,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // The run is through → a possible waiting state at the limit (including the attempt counter) is settled.
       // Only the run row: a parked compaction or a parked verdict wait for something else and stay.
       if (!parkedAfterOk) clearAwayRunRow(chat.id);
-      if (inputRejected()) {
-        withdrawSession();
+      if (!modelAnswered && resultFailed && res.inputRefused && !limitHit()) {
+        withoutAnswer({ limited: false });
         store.updateChat(chat.id, { updatedAt: Date.now() });
       } else {
         store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
@@ -1546,7 +1570,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // `limit_wait: null` open clients would keep a strip that no longer exists on the server, and the button in
         // it would run into a 404.
         try { clearAwayRunRow(chat.id); } catch {}
-        if (inputRejected()) withdrawSession();
+        if (!modelAnswered) withoutAnswer({ limited: limitHit() });
         // The reason: what the failed result of the turn says (the Claude CLI writes an API error there and nothing to stderr), else
         // the last line of stderr. Parent chat, scheduled job, hooks and clients read it.
         const said = turnActive || currentTurn(chat.id) !== turnDone ? "" : resultError.replace(/\s+/g, " "); // a turn begun since then died of something else

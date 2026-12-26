@@ -11,14 +11,15 @@ import { db } from "./db.js";
 // `announcements`: the announcements of the inputs the run began with (runs/human-input.js announcementsFrom) — so
 // that the resume after a restart carries them again (runs/resume.js). Stored as a JSON list, an empty list as ''.
 // The shape is checked by the reader in runs/, not by this layer (store/ is domain-free).
-export function setActiveRun(chatId, { kind = "chat", prompt = "", goalDepth = 0, attachments = null, announcements = null, startedAt = Date.now() } = {}) {
-  db.prepare(`INSERT INTO active_runs (chat_id, kind, prompt, goal_depth, attachments, announcements, attempts, started_at)
-              VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+// `inputFrom`: the history row the input begins with (runs/active-turn.js inputFromOf), 0 = unknown.
+export function setActiveRun(chatId, { kind = "chat", prompt = "", goalDepth = 0, attachments = null, announcements = null, startedAt = Date.now(), inputFrom = 0 } = {}) {
+  db.prepare(`INSERT INTO active_runs (chat_id, kind, prompt, goal_depth, attachments, announcements, attempts, started_at, input_from)
+              VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
               ON CONFLICT(chat_id) DO UPDATE SET kind=excluded.kind, prompt=excluded.prompt,
                 goal_depth=excluded.goal_depth, attachments=excluded.attachments, announcements=excluded.announcements,
-                started_at=excluded.started_at, turn_after=0`)
+                started_at=excluded.started_at, turn_after=0, input_from=excluded.input_from`)
     .run(chatId, kind, prompt || "", goalDepth | 0, attachments ? JSON.stringify(attachments) : "",
-      Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", startedAt);
+      Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", startedAt, Number(inputFrom) || 0);
 }
 /**
  * Another turn begins in the process of the running one (runs/active-turn.js): the row now names THIS turn. `started_at` stays the
@@ -57,7 +58,7 @@ export const listActiveRuns = () =>
     .all().map((r) => ({
       chatId: r.chat_id, kind: r.kind, prompt: r.prompt, goalDepth: r.goal_depth, attempts: r.attempts, startedAt: r.started_at,
       attachments: r.attachments ? JSON.parse(r.attachments) : null, announcements: announcementsRead(r.announcements),
-      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0,
+      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0, inputFrom: Number(r.input_from) || 0,
     }));
 /**
  * Record the session of the running turn (see listActiveRuns) — a missing row is not created. Returns whether set.
@@ -200,11 +201,13 @@ function initActiveRunConsumptionSchema() {
     if (!have.has(col)) db.exec(`ALTER TABLE active_runs ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
   }
 }
-// The running turn of a process that carries several: column `active_runs.turn_after` (see setActiveRunTurn). Registration
-// "active-runs-turn" in store.js.
+// The running turn of a process that carries several: column `active_runs.turn_after` (see setActiveRunTurn), and the history row its
+// input begins with: `input_from` (see setActiveRun). Registration "active-runs-turn" in store.js.
 function initActiveRunTurnSchema() {
-  if (db.prepare("PRAGMA table_info(active_runs)").all().some((c) => c.name === "turn_after")) return;
-  db.exec("ALTER TABLE active_runs ADD COLUMN turn_after INTEGER NOT NULL DEFAULT 0");
+  const have = new Set(db.prepare("PRAGMA table_info(active_runs)").all().map((c) => c.name));
+  for (const col of ["turn_after", "input_from"]) {
+    if (!have.has(col)) db.exec(`ALTER TABLE active_runs ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+  }
 }
 function createHint(chatId, text, { source = "", at = Date.now() } = {}) {
   return Number(db.prepare("INSERT INTO chat_hints (chat_id, source, text, created_at) VALUES (?, ?, ?, ?)")

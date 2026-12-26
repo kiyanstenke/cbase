@@ -88,8 +88,10 @@ const ASIDE = new Set(["sub_text", "login", "workflow_marker", "capture", "appro
  * A turn that is sent AGAIN (after a restart, at a usage limit) or that a workflow's command step sends has rows of that behind its
  * message: `behind`, as long as no message was found — further back they belong to an earlier one, and that one stays. The same for a
  * `hint` for the person (a scheduled run that closes what was open).
+ * `from`: the row the input begins with, if the caller knows it — a message before it that nobody answered (its turn failed, or still runs
+ * in the chat this one was forked from) is no part of the input and stays.
  */
-function rowsOfTheInput(list) {
+function rowsOfTheInput(list, from = 0) {
   const json = (r) => { try { return JSON.parse(r.text) || {}; } catch { return {}; } };
   const calls = new Set(); // of the main thread, still without a result
   const answers = new Set(); // the index of the result that answers one: a later one with the same id is an addition
@@ -103,6 +105,7 @@ function rowsOfTheInput(list) {
     || (r.role === "workflow" && json(r).kind === "command" && json(r).native === false);
   const input = new Set();
   for (let i = list.length - 1; i >= 0; i--) {
+    if (from && list[i].id < from) break;
     if (list[i].role === "user") input.add(i);
     else if (!aside(list[i], i) && (input.size || !behind(list[i]))) break;
   }
@@ -113,7 +116,7 @@ function rowsOfTheInput(list) {
  * @param {Array<{role:string,text:string}>} rows  rows from store.listMessages (chronological)
  * @param {{contextWindow?:number, dropTrailingUser?:boolean, attachmentDir?:string}} opts
  *   dropTrailingUser — leave out the trailing stored user rows (doRun appends the current prompt separately as
- *   spec.input).
+ *   spec.input). inputFrom — the id of the first of them (0 = unknown: all unanswered ones at the end).
  *   attachmentDir — folder of the chat attachments. Earlier image attachments cannot be restored as an image block
  *   (they are not in the history), but their PATH can: the model can look at them again via `Read` when needed — just
  *   like on the CLI path via --add-dir.
@@ -135,11 +138,18 @@ function rowsOfTheInput(list) {
  * `input` (Claude/Codex turns, older chats, a silent abort before sending) stays as it was. The order within the gap
  * does not matter — an injection writes its user row sometimes before, sometimes after the input.
  */
-export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, forked = false, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
+export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, forked = false, dropTrailingUser = true, inputFrom = 0, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
   const attachmentPath = typeof attachmentPath2 === "function" ? attachmentPath2 : attachmentDir ? (f) => `${attachmentDir}/${f}` : null;
   const list = Array.isArray(rows) ? rows : [];
   const end = list.length;
-  const left = dropTrailingUser ? rowsOfTheInput(list) : new Set();
+  const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
+  const left = dropTrailingUser ? rowsOfTheInput(list, inputFrom) : new Set();
+
+  // An input the provider refused (runs/do-run.js withoutAnswer): a marker stands behind its rows. Sent again, the request would fail again.
+  list.forEach((r, i) => {
+    let n = r.role === "input" ? Number(json(r.text)?.refused) || 0 : 0;
+    for (let j = i - 1; n > 0 && j >= 0; j--) if (list[j].role === "user") { left.add(j); n--; }
+  });
 
   // Start boundary: after /clear (hard boundary) or after a compaction (doRun prepends its summary once).
   let start = 0;
@@ -150,7 +160,6 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keep
   }
 
   const clip = (s) => (s.length > TRANSCRIPT_TEXT_CAP ? s.slice(0, TRANSCRIPT_TEXT_CAP) + "\n… [truncated]" : s);
-  const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
   // ── Pass 1: rows → messages with blocks ──────────────────────────────────────
   // The order in the DB IS the order of the run (assistant text → tool → tool_result → …), so sequential appending is
