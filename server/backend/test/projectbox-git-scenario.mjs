@@ -35,7 +35,7 @@
 //    operation call is held by git-operation.test.js.
 //  - files from a client are names (`--literal-pathspecs` before add, restore, diff); the branches are listed with their full names;
 //    discarding a file goes back to the index and asks first whether it is only announced; a pull asks whether merge or rebase is
-//    configured; a switch asks whether the name is a remote branch. Guard of these promises: git-file-actions.test.js.
+//    configured; a switch asks whether the name is a remote branch, and ends with `--`. Guard of these promises: git-file-actions.test.js.
 //  - commits that stage everything themselves: `diff --check` before `add -A` (git-conflict-markers.js). Four calls inserted, none changed.
 //
 // RE-RECORD (deliberately, with the current tree's git.js only):

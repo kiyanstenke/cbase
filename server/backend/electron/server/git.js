@@ -1940,6 +1940,7 @@ export async function gitCheckout(projectPath, relPath, branch, opts = {}) {
   if (!b) throw new Error(T("Branch name missing"));
   noOption(b, T("branch##invalid value")); // `--orphan=…`, `-f` (discards changes)
   await refuseWhileOpen(repo);
-  await git(root, opts.create ? ["checkout", "-b", b] : (await followRemote(git, root, b)) ?? ["checkout", b]);
+  // `--`: a branch, never a path. Without it a branch that is gone meanwhile means the folder of that name, and git discards the work in it.
+  await git(root, opts.create ? ["checkout", "-b", b] : (await followRemote(git, root, b)) ?? ["checkout", b, "--"]);
   return { ok: true };
 }

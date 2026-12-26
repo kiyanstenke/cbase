@@ -19,7 +19,7 @@ what is not staged; a file name is never a pattern; the capped list of changes k
 clients take their numbers from `counts`); `/git/pull` merges when both sides have commits, unless `pull.rebase`, `pull.ff` or
 `branch.<name>.rebase` says otherwise, and answers a conflict with `conflicts: true`; when `/git/commit` with `push` has committed but not
 pushed, the error carries `committed: true` — repeat the push, not the commit; `/git/checkout` with the name of a remote branch switches to
-the local branch of that name or creates one that follows it.
+the local branch of that name or creates one that follows it, and a name that is no branch is an error, never a path.
 
 **An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in
 the middle of (`operation`, null = none, missing = not read, `operationError` says why), and `POST …/git/operation { repo,

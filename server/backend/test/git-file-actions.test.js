@@ -5,6 +5,7 @@
 //   (4) Pull when both sides have commits: it merges, unless the person has decided otherwise; a conflict is a state, no error.
 //   (5) "Commit & push": the answer says that the commit was made when only the push failed; a reason git writes to stdout arrives.
 //   (6) A remote branch is switched to as a branch, never as a detached HEAD, and the list names branches only.
+//   (7) A branch that is gone is an error, never the folder of that name: git would discard the work in it.
 // COUNTER-TESTS (git.js of before each change, or the one line named; each shown red once):
 //   gitDiscard with `checkout HEAD -- f`                          => (1) red (new.txt is gone, the staged line too)
 //   gitDiscard without the question for `--diff-filter=A`         => (1) red (an empty file stays)
@@ -15,6 +16,7 @@
 //   gitCommit without `e.committed`                               => (5) red; without `fromOutput` in gitErrPayload => (5) red
 //   gitCheckout without followRemote                              => (6) red
 //   listBranches with `%(refname:short)`                          => (6) red
+//   gitCheckout without the `--` behind the name                  => (7) red (200, and the change in docs/ is gone)
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-file-actions.test.js
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -221,4 +223,23 @@ test("(6) a remote branch is switched to as a branch, and the list names branche
   git(mine, "checkout", "-q", "--detach");
   const detached = await branches();
   assert.deepEqual([detached.current, detached.locals], ["", ["feature/x", "main", "team/one/feature/x"]]);
+}));
+
+test("(7) switching to a branch that is gone does not touch the folder of that name", () => world(async ({ mine, ok, post, read }) => {
+  put(mine, "docs/a.txt", "a\n");
+  commit(mine, "docs");
+  put(mine, "docs/a.txt", "a\nwork\n");
+  assert.equal((await post("checkout", { branch: "docs", create: false })).status, 400);
+  assert.equal(read("docs/a.txt"), "a\nwork\n");
+  // With the branch there, its name means the branch.
+  git(mine, "branch", "docs");
+  await ok("checkout", { branch: "docs", create: false });
+  assert.equal(git(mine, "symbolic-ref", "HEAD").trim(), "refs/heads/docs");
+  assert.equal(read("docs/a.txt"), "a\nwork\n");
+  // The bare name of a branch only the remote has still leads to it, and a commit is still one.
+  git(mine, "checkout", "-q", "--", ".");
+  await ok("checkout", { branch: "feature/x", create: false });
+  assert.equal(git(mine, "rev-parse", "--abbrev-ref", "HEAD", "@{upstream}").trim(), "feature/x\norigin/feature/x");
+  await ok("checkout", { branch: git(mine, "rev-parse", "main").trim(), create: false });
+  assert.equal(read("docs/a.txt"), "a\n");
 }));

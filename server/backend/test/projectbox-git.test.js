@@ -250,8 +250,9 @@ test("(B) with an instance: the same git commands in the project container as ag
     const rmExecs = allExecs.filter((e) => command(e)[0] === "rm");
     assert.deepEqual(rmExecs.map(command), [["rm", "-rf", "--", path.join(o.location, "proj", "app", "u.txt")]]);
     // A branch switch, a commit and an abort first ask for an open operation (git-operation.js): one script each, no git call.
+    // A switch names no path: nothing stands behind its `--`.
     const asks = allExecs.filter((e) => command(e)[2] === OPERATION_SCRIPT);
-    assert.equal(asks.length, ANCHOR.filter((e) => (e.argv?.[0] === "checkout" && !e.argv.includes("--")) || e.argv?.includes("commit")).length + 1, "one question per branch switch and commit, one for the abort");
+    assert.equal(asks.length, ANCHOR.filter((e) => (e.argv?.[0] === "checkout" && (!e.argv.includes("--") || e.argv.at(-1) === "--")) || e.argv?.includes("commit")).length + 1, "one question per branch switch and commit, one for the abort");
     const execs = allExecs.filter((e) => command(e)[0] !== "rm" && !asks.includes(e));
     assert.equal(execs.length, calls.length - 6, `${execs.length} exec for ${calls.length} git calls (one per call, the bundle one for seven)`);
     for (const e of allExecs) {

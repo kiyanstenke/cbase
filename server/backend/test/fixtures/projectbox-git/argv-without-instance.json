@@ -881,7 +881,8 @@
   "access": "",
   "argv": [
    "checkout",
-   "main"
+   "main",
+   "--"
   ]
  },
  {
@@ -1042,7 +1043,8 @@
   "access": "",
   "argv": [
    "checkout",
-   "main"
+   "main",
+   "--"
   ]
  },
  {
