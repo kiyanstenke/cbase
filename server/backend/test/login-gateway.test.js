@@ -6,13 +6,13 @@
 //   (2b) a field too short and a certificate warning: the device hears the number and the host with the outcome, a made-up detail not; the log has none
 //   (3) `rejected`: the entry is not used again without a person, for this request and for the next; the person may confirm it
 //   (4) declined on the device: the agent hears it
-//   (5) the backend restarts while a request waits, and while a form is being filled in: the first is answered afterwards, the second is
-//       `unknown` on both sides and is not repeated
+//   (5) the backend restarts while a request waits, while a person looks at it, and while a form is being filled in: the first is answered
+//       afterwards, the second has to be opened once more (GRANT_GONE, not REQUEST_GONE), the third is `unknown` on both sides and is not repeated
 //   (6) the gateway restarts while a request waits, and one is asked for while it is away
 //   (7) no value in a file or a log of either side
 //
 // Sabotages, each seen red (most of them hang until the emergency brake: the answer never comes): another order of the bound lines in
-// sealed.js, `login-outcome` not broadcast, codeNext not passed in open ⇒ (1); `waiting` empty ⇒ (5); resumeLogins without the open deliveries ⇒ (5); `detail` not handed to setLoginOutcome, not in loginOutcomes ⇒ (2b).
+// sealed.js, `login-outcome` not broadcast, codeNext not passed in open ⇒ (1); `waiting` empty ⇒ (5); resumeLogins without the open deliveries ⇒ (5); NONCE passed on as REQUEST_GONE (vault-grants.js) ⇒ (5); `detail` not handed to setLoginOutcome, not in loginOutcomes ⇒ (2b).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +27,7 @@ import { TOTP, VALUE, leftBehind, world } from "./login-world.mjs";
 test("a sign-in through the real gateway and the real backend", async (t) => {
   const half = standIn();
   await world(half, async (w) => {
-    const { gw, ctx, url, siteNow, grace, add, STANDING, signIn, answer, open, quiet, woken, fills, booked, entry, approve, outcomeOf, listens } = w;
+    const { gw, ctx, url, siteNow, grace, add, STANDING, signIn, answer, open, quiet, woken, fills, booked, entry, sealedFor, approve, outcomeOf, listens } = w;
     const { chat, waitForTruthy } = ctx;
     half.seen = () => form({ browser: "main", origin: url(siteNow()), topOrigin: url(siteNow()), url: `${url(siteNow())}/sign-in` });
     await t.test("(1) a standing permission answers within the call, with the code too", async () => {
@@ -133,6 +133,16 @@ test("a sign-in through the real gateway and the real backend", async (t) => {
       await listens();
       await woken("late", "signed_in");
       assert.equal(store.loginRequest(waits.id).ended, "signed_in", "the same request, answered when the gateway was connected again");
+      await quiet();
+
+      const looked = await add("looked");
+      await signIn("looked");
+      const before = await sealedFor("looked", looked);
+      await quiet();
+      await again();
+      assert.equal((await before.send()).code, "GRANT_GONE", "the agent still waits: the device opens the request once more");
+      await approve("looked", looked);
+      await woken("looked", "signed_in");
       await quiet();
 
       const id = await add("middle");

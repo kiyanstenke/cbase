@@ -144,6 +144,8 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     if (r.status >= 200 && r.status < 300) return { ok: true, confirmed: true };
     if (r.error !== "unreachable" && !(r.status >= 400 && r.status < 500)) return { ok: true, confirmed: false };
     store.fillFailed(uid, message.grantId);
+    // The container started anew or gave this opening up, and the request still waits: opened once more, it can be answered.
+    if (r.status === 410 && r.json?.code === "NONCE") return { code: "GRANT_GONE", error: "This opening is over — open the request again" };
     return [404, 409, 410].includes(r.status) ? { code: "REQUEST_GONE", error: "This sign-in is no longer waiting" }
       : { code: "BACKEND", error: "Your environment did not take the value — open the request again" };
   }

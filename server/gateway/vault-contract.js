@@ -114,7 +114,8 @@ export const NO_FORM_STATUSES = Object.freeze(["no_form", "timeout", "certificat
 export const GATEWAY_OUTCOMES = Object.freeze(["sent", "failed", "declined"]);
 
 /** The backend's side. Reachable for the gateway alone: it refuses this path on the way through (LOGIN_GATE). Two refusals of `open` and
- *  `decline` go on to the client as they are: 409 `{ code: "NO_FORM", status, detail? }` and 409 `{ code: "BUSY" }`. `standing` of a delivery: true
+ *  `decline` go on to the client as they are: 409 `{ code: "NO_FORM", status, detail? }` and 409 `{ code: "BUSY" }`. One of `deliver`: 410
+ *  `{ code: "NONCE" }`, the opening is gone and the request still waits, becomes GRANT_GONE. `standing` of a delivery: true
  *  when nobody was asked — the backend then puts a notice into the user's list. `origin` and `chatId` of `decline` stand in the log. */
 export const LOGIN_GATE = "/api/login-gate";
 export const BACKEND_ROUTES = Object.freeze({

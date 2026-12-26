@@ -18,7 +18,7 @@
 //       spelling; neither the log nor the database holds a value; a person without a vault follows a grant; a stopped container stays stopped
 //
 // Sabotages, each seen red: in detailOf the length, the characters, the type, the status or originOf not asked; an outcome with a detail in another
-// form skipped; `booked` not asked; the detail written into the log; `detail` out of outcomeOf ⇒ (6b); `grant.used = true` after deliver ⇒ (2); `grant.session !== session` dropped ⇒ (1); the expiry dropped ⇒ (1); the
+// form skipped; `booked` not asked; the detail written into the log; `detail` out of outcomeOf ⇒ (6b); `grant.used = true` after deliver, NONCE not told from OVER in deliver ⇒ (2); `grant.session !== session` dropped ⇒ (1); the expiry dropped ⇒ (1); the
 // candidates not asked in approve ⇒ (1); SCOPE_KINDS reversed ⇒ (3); `sites.includes` → a match by ending ⇒ (3); `found.length !== 1` dropped ⇒ (4);
 // topOrigin not compared ⇒ (4); mayStand always true ⇒ (4); logFill after deliver in answerStanding ⇒ (8); both caps ignored ⇒ (5);
 // answeredBefore always false ⇒ (5); rejectedAt ignored in permitted ⇒ (6); clearRejected dropped ⇒ (6); openedRequest without the key check ⇒ (7);
@@ -190,7 +190,7 @@ test("(2) two approvals at the same instant deliver once; a delivery that fails 
   // `failed` only where the value was surely not taken; a lost answer and an error on the other side say nothing about that.
   const lost = { ok: true, confirmed: false };
   for (const [what, spoil, expected, outcome] of [["broken off", () => null, lost, "sent"], ["an error", () => ({ status: 500, json: {} }), lost, "sent"], ["a gateway in between", () => ({ status: 504, json: {} }), lost, "sent"],
-    ["too late", () => ({ status: 409, json: {} }), "REQUEST_GONE", "failed"], ["gone", () => ({ status: 410, json: {} }), "REQUEST_GONE", "failed"], ["refused", () => ({ status: 400, json: {} }), "BACKEND", "failed"]]) {
+    ["too late", () => ({ status: 409, json: {} }), "REQUEST_GONE", "failed"], ["gone", () => ({ status: 410, json: { code: "OVER" } }), "REQUEST_GONE", "failed"], ["another opening", () => ({ status: 410, json: { code: "NONCE" } }), "GRANT_GONE", "failed"], ["refused", () => ({ status: 400, json: {} }), "BACKEND", "failed"]]) {
     const again = await b.grants.openFor(b.uid, "s", id);
     b.gate.spoil = (kind, answer) => (kind === "deliver" ? spoil() : answer);
     const r = await b.grants.approve(b.uid, "s", again.grant.id, b.seal(again, "shop"), null);

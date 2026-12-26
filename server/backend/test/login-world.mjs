@@ -59,22 +59,26 @@ export async function world(half, fn) {
       const fills = async (name) => (await w.d.ask("GET", "/gw/vault/log")).json.rows.filter((r) => r.kind === "fill" && r.site === url(name)).reverse();
       const booked = (name, ...outcomes) => waitForTruthy(async () => { const l = (await fills(name)).map((r) => r.outcome); return l.join() === outcomes.join() || null; }, `log ${name}: ${outcomes}`);
       const entry = async (id) => (await w.d.ask("GET", "/gw/vault")).json.entries.find((e) => e.id === id);
-      // What a device does: opens the request, checks the website against what it knows, seals, approves.
-      const approve = async (name, entryId, value = { username: "ada", password: VALUE }) => {
+      // What a device does: opens the request, checks the website against what it knows, seals (`sealedFor`), approves.
+      const sealedFor = async (name, entryId, value = { username: "ada", password: VALUE }) => {
         const { id } = await open(name);
         const o = await w.d.ask("POST", `/gw/vault/requests/${id}/open`, {});
         assert.equal(o.status, 200, o.text);
         const { grant, request, candidates } = o.json;
         assert.deepEqual([request.origin, request.chatId, request.workspaceId, candidates.map((c) => c.entryId)], [url(name), chat.id, ctx.ws.id, [entryId]]);
         const sealed = sealFill(value, request.publicKey, boundData("fill", { grantId: grant.id, nonce: grant.nonce, origin: request.origin, entryId }));
-        assert.deepEqual((await w.d.vault("POST", `/gw/vault/grants/${grant.id}/approve`, { entryId, sealed })).json, { ok: true, confirmed: true });
-        return grant.id;
+        return { grant: grant.id, send: () => w.d.vault("POST", `/gw/vault/grants/${grant.id}/approve`, { entryId, sealed }) };
+      };
+      const approve = async (...what) => {
+        const { grant, send } = await sealedFor(...what);
+        assert.deepEqual((await send()).json, { ok: true, confirmed: true });
+        return grant;
       };
       const outcomeOf = (grant, outcome) => waitForTruthy(async () => (await w.d.ask("GET", `/gw/vault/grants/${grant}`)).json.outcome === outcome, `grant ${outcome}`);
       // The first request of a person wakes the container; from then on the gateway listens on its event stream.
       const listens = async () => { await w.d.ask("GET", "/api/chats"); };
       await listens();
-      await fn(Object.assign(w, { url, siteNow: () => asked, grace, add, STANDING, signIn, answer, open, quiet, woken, fills, booked, entry, approve, outcomeOf, listens }));
+      await fn(Object.assign(w, { url, siteNow: () => asked, grace, add, STANDING, signIn, answer, open, quiet, woken, fills, booked, entry, sealedFor, approve, outcomeOf, listens }));
     }, { claude }));
   } finally {
     console.error = real;
