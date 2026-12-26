@@ -665,14 +665,14 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   }
 
   // Start a debugger in the folder. Like the terminal, not under the lock of its instance (`opts.sessionLock`), and with
-  // the tag of its instance (`opts.sessionTag`) — idle and lock then count and end it.
+  // the tag of its instance (`opts.sessionTag`) — idle and lock then count and end it. At the workspace the workspace's: deleting it ends it.
   if (sub === "/debug/launch" && m === "POST") {
     const b = await readBody(req);
     const inst = opts.instance || null;
     const lock = typeof opts.sessionLock === "function" ? opts.sessionLock(inst) : null;
     if (lock) return done(409, locked(lock, T("a debugger")));
     if (!fs.existsSync(root)) return done(400, { error: notFound() });
-    try { return done(201, { ...debugLaunch({ cwd: root, file: String(b.file || ""), breakpoints: b.breakpoints || [], instance: inst, tag: typeof opts.sessionTag === "function" ? opts.sessionTag(inst) : "" }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
+    try { return done(201, { ...debugLaunch({ cwd: root, file: String(b.file || ""), breakpoints: b.breakpoints || [], instance: inst, tag: typeof opts.sessionTag === "function" ? opts.sessionTag(inst) : opts.workspaceId ? `ws:${opts.workspaceId}` : "" }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
   }
 
   // Start a terminal session in the folder. A shell with the tag of an ARCHIVED chat (`chat:<id>`) does not exist — an

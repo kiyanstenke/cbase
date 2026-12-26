@@ -102,6 +102,8 @@ const DELETE_HOLDS = Object.freeze({
   target: true, // the target verdict writes AFTER the model call (post-run.js: addMessage "goal", possibly a follow-up run)
 });
 const DELETE_REASONS = new Set(ARCHIVE_REASONS.filter((g) => DELETE_HOLDS[g] === true));
+// Work with a process of its own that deleting ends instead of waiting for it: said before (workspaces/erase.js `stops`).
+const DELETE_STOPS = new Set(["agent", "dynworkflow", "graphWorkflow", "monitor"]);
 
 /**
  * A chat's open work as `[{ reason, text }]` — empty means: can be archived. Read are the sources in the order of
@@ -147,6 +149,9 @@ function openWork(chatId, { only = null } = {}) {
 function deleteObstacles(chatId) {
   return openWork(chatId, { only: DELETE_REASONS });
 }
+
+/** The background work deleting this chat ends: the reasons from `DELETE_STOPS`. */
+const deleteStops = (chatId) => openWork(chatId, { only: DELETE_STOPS });
 
 /**
  * The 409 answer of a delete that open work holds up — the same sentence for all delete paths. If a turn is
@@ -239,4 +244,4 @@ const archivePageError = () => ({
   error: T("archive must be \"without\", \"only\" or \"including\""),
 });
 
-export { ARCHIVE_REASONS, ARCHIVE_PAGES, NOT_FETCHED_BACK, DELETE_HOLDS, archivePage, archivePageError, staysInArchive, fetchBack, deleteObstacles, deleteLock, reportArchive, openWork };
+export { ARCHIVE_REASONS, ARCHIVE_PAGES, NOT_FETCHED_BACK, DELETE_HOLDS, archivePage, archivePageError, staysInArchive, fetchBack, deleteObstacles, deleteStops, deleteLock, reportArchive, openWork };

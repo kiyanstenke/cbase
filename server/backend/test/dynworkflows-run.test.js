@@ -345,7 +345,7 @@ test("archiving is blocked while the workflow runs (409, \"A dynamic workflow is
       const r2 = await startAt(ctx, c2.id, "w", { script: script("ws", "return await agent('Wait {TAG:w} {GATE:w}');") });
       await ctx.gate.reached("w");
       await waitForTruthy(async () => (await json(`${base}/api/runs/active`)).runs === 0, "turn ended");
-      await fetch(`${base}/api/workspaces/${ws2.id}`, { method: "DELETE", headers: { Connection: "close" } }).then((x) => x.text());
+      await fetch(`${base}/api/workspaces/${ws2.id}`, { method: "DELETE", body: JSON.stringify({ name: ws2.name }), headers: { Connection: "close", "Content-Type": "application/json" } }).then((x) => x.text());
       await waitForTruthy(() => !alive(subPid(root, "w")), "Agenten-Kind beendet");
       assert.equal(store.readDynRun(r2.runId), null);
     } finally { fs.rmSync(wsPath, { recursive: true, force: true }); }

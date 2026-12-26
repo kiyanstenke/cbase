@@ -10,6 +10,7 @@ import { T } from "./i18n.js";
 import { inProject } from "./runtime/inProject.js";
 import { instanceIp, urlWithHost } from "./projectbox/address.js";
 import { writeStream } from "./runtime/stream-write.js";
+import { followWork } from "./runtime/work-ends.js";
 import crypto from "node:crypto";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -59,8 +60,8 @@ function cleanup(id) {
 
 // `tag`: the key of the session as with the terminal (terminal.js). The project level passes the tag of its instance
 // (`proj:<id>` or `proj:<id>@copy-<name>`, the project terminal tag in projectbox/idle.js): idle and lock then count the
-// debugger like a terminal of this instance and end it with a notice before its container is recreated or cleaned up. Without a
-// tag (workspace level) it belongs to nobody there.
+// debugger like a terminal of this instance and end it with a notice before its container is recreated or cleaned up. The workspace
+// level passes `ws:<id>` (workspaces/erase.js ends it); without a tag it belongs to nobody.
 export function debugLaunch({ cwd, file, breakpoints, instance = null, tag = "" } = {}) {
   if (!WebSocket) throw new Error(T("Debugger not available (ws missing)"));
   const f = String(file || "");
@@ -74,6 +75,7 @@ export function debugLaunch({ cwd, file, breakpoints, instance = null, tag = "" 
   const proc = inProject(instance, "node", args, { cwd: cwd || process.env.HOME, env: process.env });
   const sess = { id, proc, ws: null, subs: new Set(), seq: 0, pending: new Map(), scripts: new Map(), paused: null, cwd: cwd || process.env.HOME, breakpoints: breakpoints || [], bpIds: new Map(), connected: false, stderr: "", tag: typeof tag === "string" ? tag : "" };
   sessions.set(id, sess);
+  followWork(sess.tag, new Promise((resolve) => { proc.once("exit", resolve); proc.once("error", resolve); }), { kill: () => proc.kill("SIGKILL") });
 
   proc.stdout.on("data", (d) => emit(sess, "output", { stream: "stdout", text: d.toString() }));
   proc.stderr.on("data", (d) => {

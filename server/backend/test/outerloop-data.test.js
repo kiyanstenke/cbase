@@ -567,7 +567,7 @@ test("(8) the real delete routes: project and workspace abort running runs of th
       assert.equal(store.outerLoopAgent(projA.id), null);
       assert.equal(store.outerLoopRun("lw").state, "running", "the workspace agent keeps running");
       // The running run counts as background work in B — here without a core; the route does not check it (no 409).
-      const w = await request(`${ctx.base}/api/workspaces/${ctx.ws.id}`, { method: "DELETE" });
+      const w = await request(`${ctx.base}/api/workspaces/${ctx.ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ctx.ws.name }) });
       assert.equal(w.status, 200, JSON.stringify(w.body));
       assert.equal(seen.length, 2);
       assert.deepEqual([...seen[1].agentIds].sort(), [ctx.ws.id, `${ctx.ws.id}-a9e0da`, `${ctx.ws.id}-71e11e`, wsA.id].sort(), "workspace: all its agents, summarizer, agenda keeper and timeline included");

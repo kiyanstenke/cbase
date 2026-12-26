@@ -1355,7 +1355,7 @@ test("(R8) deleting project and workspace takes the archive FILE along, not only
     const id2 = crypto.randomUUID();
     store.createProjectArchive({ archiveId: id2, projectId: p2, operation: "", purpose: "creation" });
     write(archivePath(p2, id2), "archive");
-    const dw = await requestData(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const dw = await requestData(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     assert.equal(dw.status, 200, JSON.stringify(dw.body));
     assert.equal(store.projectArchive(id2), null);
     assert.ok(fs.existsSync(path.dirname(archivePath(p2, id2))), "here too the runtime folder stays");

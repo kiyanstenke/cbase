@@ -1,6 +1,7 @@
 // Routes: workspaces. Each function takes ctx = { req, res, url, p, m } (sub-slices of a family additionally wid/sub/ws)
 // and returns NEXT when it is not responsible; any other return value means "answered". Call order: ROUTES in server.js.
 // Functions: workspaceListRoutes · workspaceRoutes (owner) · coreWorkspaceRoutes (base, overview) ·
+// deletionWorkspaceRoutes (./erase.js: deleting) ·
 // tailWorkspaceRoutes (agents, file-search, settings-json, setup-mcp, projects, context, browser/ensure, codeRoute).
 // A project is created only via POST …/projects.
 // workspaceRoutes owns the family: preamble (regex, lookup, 404), then the table of sub-slices in order.
@@ -12,10 +13,10 @@ import { classifyContext, routeDumpToProject } from "../claude.js";
 import { rankContext } from "../retrieval.js";
 import { findFilesByName } from "../files.js";
 import { ensureUserBrowser } from "../browsers.js";
-import { killTerminalsByTag } from "../terminal.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
+import { broadcast } from "../runtime/sse.js";
 import { onlyOverText, replaceTextFile } from "../runtime/text-file.js";
 import { foreignProviderIn } from "../providers/index.js";
 import { agentRunFor } from "../settings/agent-models.js";
@@ -29,8 +30,8 @@ import { dumpIntoProject, validateOkf } from "../projects/context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "../projects/context-form.js";
 
 import { managedPath, managedPathsOn, managedWsRoot } from "./git-auth.js";
+import { deletionWorkspaceRoutes } from "./erase.js";
 
-import { closeChats } from "../chats/erase.js";
 import { scheduledWorkspaceRoutes } from "../scheduled/routes.js";
 import { instructionsWorkspaceRoutes } from "./instructions-routes.js";
 import { runServicesScan } from "../projects/scans.js";
@@ -41,15 +42,9 @@ import { workflowWorkspaceRoutes } from "../workflows/routes.js";
 import { dynWorkflowWorkspaceRoutes } from "../dynworkflows/routes.js";
 import { outerLoopWorkspaceRoutes } from "../outerloop/routes.js";
 import { seedAgendaKeeper, seedTimelineAgent, seedSummarizer } from "../outerloop/seed.js";
-import { abortOuterLoop } from "../outerloop/abort.js";
 import { writeWorkspaceMcpJson } from "../toolchain/mcp-config.js";
-import { deleteProjectbox, projectDelete } from "../projectbox/erase.js";
-// ONE truth about open work when deleting.
-import { deleteObstacles, deleteLock } from "../runs/archive.js";
+import { projectDelete } from "../projectbox/erase.js";
 import { projectboxOps } from "../projectbox/ops.js";
-import { endRunsOfProject } from "../services.js";
-import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
-import { workspaceDeleteLock } from "../projectbox/idle.js"; // holds starts in ALL chats
 import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, gitAccessResponse } from "../projectbox/git-assignment.js";
 import { requestSource } from "../projectbox/fence.js"; // the same source as the fence
 // The switch of POST …/projects in ops mode and the fields `instance`/`setup` of the projects.
@@ -107,6 +102,7 @@ export async function workspaceRoutes(ctx) {
         const fctx = { ...ctx, wid, sub, ws };
         for (const s of [
           coreWorkspaceRoutes,
+          deletionWorkspaceRoutes, // the deletion and the question before it — workspaces/erase.js
           toolchainWorkspaceRoutes,
           skillHistoryWorkspaceRoutes, // history, recently deleted, deletion requests, switch of the skills (toolchain/skill-routes.js)
           workflowWorkspaceRoutes,
@@ -122,106 +118,19 @@ export async function workspaceRoutes(ctx) {
       }
   return NEXT;
 }
-// What holds up deleting the workspace: per chat of the workspace — of any kind, archived or not — the deletion
-// obstacles of the chat route (runs/archive.js deleteObstacles), with the chat id. `skip(chat)`: chats that another
-// checker sees (the idle check of a converted project).
-function wsDeleteObstacles(wid, omit = () => false) {
-  const open = [];
-  for (const chatId of store.chatIdsInWorkspace(wid)) {
-    if (omit(store.getChat(chatId) || {})) continue;
-    for (const o of deleteObstacles(chatId)) open.push({ chatId, ...o });
-  }
-  return open;
-}
-
 export async function coreWorkspaceRoutes(ctx) {
   const { req, res, url, p, m, wid, sub, ws } = ctx;
 
         if (sub === "" && m === "GET") return send(res, 200, withProjectFields(ws));
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
-          if (typeof b.name === "string" && b.name.trim()) return send(res, 200, store.renameWorkspace(wid, b.name.trim()));
+          if (typeof b.name === "string" && b.name.trim()) {
+            const renamed = store.renameWorkspace(wid, b.name.trim());
+            broadcast({ type: "workspace_renamed", workspaceId: wid, name: renamed.name });
+            return send(res, 200, renamed);
+          }
           return send(res, 200, ws);
         }
-        if (sub === "" && m === "DELETE") {
-          // FIRST the project containers of all projects of this workspace (projectbox/erase.js — stop, remove by id,
-          // network, name, row; volume and runtime folder only with purge=1). 409 during a creation/relocation/re-creation
-          // and for every converted project that is not idle — checked for ALL before a shell ends or a container falls.
-          // 500 when one does not fall: then the route deletes NOTHING. If a `stop` fails, the containers already
-          // stopped run again; if an `rm` or the probe fails later, the containers of the projects removed before are
-          // gone but their rows stay (the message names them, a second attempt continues). Before the chats, so an
-          // abort does not leave half a workspace. Without an instance row `box.fields` is empty.
-          //
-          // Open work that would keep writing after the deletion (a turn, a compaction, a goal verdict — the same query as
-          // chat route and archive, runs/archive.js deleteObstacles) holds up the deletion: 409 like the chat route, and
-          // NOTHING has happened. The chats of a CONVERTED project (in server mode) are checked by the idle check of the
-          // project container (projectbox/erase.js) — stricter and with its own response; so they are not repeated here.
-          //
-          // FIRST the workspace lock, THEN the check (as projectLocks: the other way round there would be a window). While
-          // it stands, no turn or subagent begins in ANY chat of the workspace — each waits (composer: queue, otherwise a
-          // wait row) and falls with its chat or starts after a refusal (projectbox/idle.js workspaceDeleteLock). Without
-          // it a tick or a message in another chat could begin a turn during the docker steps: the second check would
-          // answer 409 after the project containers were already removed. A second deletion of the same workspace: 409.
-          const wsLock = workspaceDeleteLock(wid);
-          if (!wsLock.ok) return send(res, 409, { error: wsLock.error });
-          // The idle lock of the converted projects holds until the chats are GONE: if deleteProjectbox released it in
-          // its finally, the transition would wake what waited during the deletion — a turn would start under a chat that
-          // falls moments later. It is released here, after the closing path (wakeProject then no longer finds the
-          // chats) or after any refusal.
-          const hold = {};
-          const holdNew = {};
-          let allProjects = ws.projects || [];
-          try {
-            const converted = new Set(projectboxOps() ? (ws.projects || []).filter((pr) => store.converted(pr.id)).map((pr) => pr.id) : []);
-            const prior = wsDeleteObstacles(wid, (c) => converted.has(c.projectId || ""));
-            if (prior.length) return send(res, 409, deleteLock(prior, { workspace: true }));
-            const purge = url.searchParams.get("purge") === "1";
-            const box = await deleteProjectbox((ws.projects || []).map((pr) => pr.id), { purge, hold });
-            if (box.response) return send(res, box.response.status, box.response.body);
-            // The project list FRESH — what came into being during the docker steps despite the lock (the creation POST
-            // asks it, projectbox/setup/routes.js; another path does not) goes through the same path before
-            // store.deleteWorkspace takes its project row. Otherwise container, instance and setup row would remain without a project.
-            const known = new Set((ws.projects || []).map((pr) => String(pr.id)));
-            const fresh = (store.getWorkspace(wid)?.projects || []).filter((pr) => !known.has(String(pr.id)));
-            if (fresh.length) {
-              const boxNew = await deleteProjectbox(fresh.map((pr) => pr.id), { purge, hold: holdNew });
-              const together = (extra = []) => ({ projectContainer: [...(box.fields?.projectContainer || []), ...extra] });
-              if (boxNew.response) {
-                return send(res, boxNew.response.status, { ...boxNew.response.body, ...together(boxNew.response.body?.projectContainer || []) });
-              }
-              if (box.fields?.projectContainer || boxNew.fields?.projectContainer) box.fields = together(boxNew.fields?.projectContainer || []);
-              allProjects = [...allProjects, ...fresh];
-            }
-            // The services cbase started for them in B — with the rows the only handle for stopping them goes.
-            await Promise.all(allProjects.map((pr) => endRunsOfProject(pr.id)));
-            // From here to the closing path no more await. The safeguard: what began during the docker steps despite the
-            // lock holds up now — the project containers are then already gone (`projectContainer` says so), the rows stay,
-            // a second attempt deletes without docker. The chats stay too: without an instance row their next turn looks
-            // for its session in B, so the sessions come along.
-            const afterwards = wsDeleteObstacles(wid);
-            if (afterwards.length) {
-              if (projectboxOps()) for (const pr of allProjects) fetchSessionsOfTheProjectBack(pr.id);
-            }
-            if (afterwards.length) return send(res, 409, { ...deleteLock(afterwards, { workspace: true }), ...box.fields });
-            // The chats of the workspace go through the ONE closing path: the store deletes all rows in one go and
-            // reports the ids, cleanup follows from them.
-            // The running outer-loop runs of this workspace's agents end BEFORE their rows (deleting ends them, no 409) —
-            // rows to "aborted", cores silent (outerloop/abort.js); store.deleteWorkspace takes the rows.
-            abortOuterLoop({ agentIds: store.outerLoopAgentsOf(wid).map((a) => a.id), reason: T("Workspace deleted") });
-            const chatIds = closeChats([], () => store.deleteWorkspace(wid).chatIds);
-            // Also the shells of the terminal tab (workspace level `ws:<id>`, per project `proj:<id>`):
-            // without the workspace no client reaches them any more; they would otherwise run until restart.
-            killTerminalsByTag(`ws:${wid}`);
-            for (const pr of allProjects) killTerminalsByTag(`proj:${pr.id}`);
-            return send(res, 200, { ok: true, removedChats: chatIds.length, note: T("The folder on disk is kept."), ...box.fields });
-          } finally {
-            // FIRST the workspace lock (after a refusal it wakes the chats whose start it held — except those of a project
-            // whose lock still stands), THEN the locks of the converted projects (wakeProject wakes their chats). The other
-            // way round wakeProject would hit the still standing workspace lock and push their wait rows to the next look.
-            try { wsLock.resolve(); } finally { try { hold.resolve?.(); } finally { holdNew.resolve?.(); } }
-          }
-        }
-
         if (sub === "/overview" && m === "GET") {
           const exists = fs.existsSync(ws.path);
           return send(res, 200, {

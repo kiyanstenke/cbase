@@ -57,6 +57,7 @@ import { forkHistoryText, lookBack, summaryBefore } from "./fork-history.js";
 import { boardAgain, digestCarried, digestHoldable, digestOfTurn, digestSeen, familyPrompt, inputAccepted, inputRefused, inputTakenBack, reportsToParent, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
+import { startLock } from "./project-lock.js";
 import { droppedByTheCli, refusalIn } from "../providers/input-refused.js";
 import { pinSettings, releaseSettings, settingsOf, turnSettingsDifferent } from "./turn-settings.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
@@ -1797,6 +1798,8 @@ function workEnd(chat, chatNow, u) {
 function catchUpVerdict(chatId) {
   if (running.has(chatId) || compacting.has(chatId) || pendingRunInputs.get(chatId)?.length) return false;
   if (backgroundWork(chatId).length) return false;
+  // The workspace is being deleted, and its work was ended for that: judged is after a refusal, at the end of the next turn.
+  if (startLock(chatId, "between")?.reason === "workspace") return false;
   const u = store.takeVerdict(chatId);
   if (!u) return false;
   const chat = store.getChat(chatId);

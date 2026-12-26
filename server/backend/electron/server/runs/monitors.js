@@ -47,6 +47,7 @@ import { createFolderInRuntimeFolder, openForAppendInRuntimeFolder } from "./run
 import { MONITOR_FOLDER, monitorNotice, monitorEndText } from "./monitor-notice.js";
 import { instanceFromIdentifier, instanceIdentifierOf, projectFromIdentifier } from "./instance.js";
 import { startLock } from "./project-lock.js";
+import { followWork } from "../runtime/work-ends.js";
 
 /** At most this many monitors live per chat (knob CBASE_MONITOR_CAP) — a start beyond it fails with a message. */
 export const MONITOR_CAP_DEFAULT = 10;
@@ -257,6 +258,7 @@ export function startMonitor(chatId, args, { cwd, env = process.env, instance = 
       refreshInventory();
       report(chatId, "start");
     },
+    onProcess: (done, kill) => followWork(`chat:${chatId}`, done, { kill }),
     onOutput: (_t, text) => {
       if (!e) return;
       logWrite(e, text);

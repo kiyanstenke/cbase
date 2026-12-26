@@ -57,6 +57,7 @@ import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 import { SECRETS_RULE_AGENT } from "../../mcp/credentials-set.js";
 import { projectRepos } from "../git.js";
 import { sse } from "../runtime/sse.js";
+import { followWork } from "../runtime/work-ends.js";
 import { createCallBlocks } from "./call-blocks.js";
 import { fireHooks } from "./hooks.js";
 import { fireAgentHook } from "../providers/hook-run.js";
@@ -767,7 +768,13 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       return inst ? gitInProject(inst) : null;
     },
     frame: "", // the factory appends it
-    runChat: (a) => runChat(a),
+    // Whoever deletes the chat's workspace with its files waits for these processes (runtime/work-ends.js).
+    runChat: (a) => {
+      let child = null;
+      const turnOf = runChat({ ...a, onSpawn: (c) => { child = c; a.onSpawn?.(c); } });
+      followWork(`chat:${chatId}`, turnOf, { kill: () => child?.kill?.("SIGKILL") });
+      return turnOf;
+    },
     // Per identifier — the worktrees folder in main (also without an identifier), a per-copy folder in a copy.
     worktreeRoot: (identifier) => worktreeRootTheIdentifier(runLocation, identifier),
     // The repos for isolation:"worktree" — ONE resolution with the git tree (git.js). Project AND instance of the

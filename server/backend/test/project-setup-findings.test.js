@@ -269,7 +269,7 @@ test("(B14) deleting a workspace (docker stop at the gate): a setup POST => 409 
     const p1 = (await requestData(`${ctx.base}/api/workspaces/${ws.id}/projects`, { method: "POST", body: { name: "Stays", sources: [] } })).body;
     await finished(p1.id);
     assert.equal(store.projectInstance(p1.id, "main")?.state, "ready");
-    const erase = requestData(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const erase = requestData(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     let open = true;
     try {
       await fd.gateReached("stop");

@@ -168,7 +168,7 @@ test("Scheduled: a chat with a job is in GET /api/chats and in chatCount even wh
     assert.ok(ids(store.autoArchiveCandidates(now + 365 * 86_400_000)).includes(chat2.id), "without a job it is a candidate again");
 
     // Deleting the workspace: both tables empty for it, the neighbor keeps its job.
-    const dw = await fetch(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", headers: { Connection: "close" } });
+    const dw = await fetch(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }), headers: { Connection: "close", "Content-Type": "application/json" } });
     assert.equal(dw.status, 200, await dw.text());
     assert.deepEqual(store.listScheduledJobs(ws.id), [], "no jobs left in the deleted workspace");
     assert.deepEqual(store.listScheduledRuns(a.id), [], "no runs left");

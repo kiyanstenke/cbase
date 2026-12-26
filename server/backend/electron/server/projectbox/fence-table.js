@@ -192,6 +192,12 @@ export const FENCE_TABLE = Object.freeze([
   Z("project-create", "POST", "/api/workspaces/:workspace/projects", "rejected", {
     reason: "writing goes only into the own project — a new project is created by the human",
     withoutMcp: "the human creates a project through the UI" }),
+  Z("workspace-itself", ["PATCH", "DELETE"], "/api/workspaces/:workspace", "rejected", {
+    reason: "only a person renames or deletes a workspace, never a project container",
+    withoutMcp: "the workspace settings of the UI" }),
+  Z("workspace-deletion", "*", "/api/workspaces/:workspace/deletion/**", "rejected", {
+    reason: "what the deletion of a workspace would take concerns only the person who is asked",
+    withoutMcp: "the workspace settings of the UI" }),
 
   // ── services and ports ─────────────────────────────────────────────────────────────────────────
   Z("services", "GET", "/api/project-services", "filtered", { filter: "services", ...MCP }),

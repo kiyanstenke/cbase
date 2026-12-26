@@ -11,6 +11,7 @@ import { inProjectCall, inProjectKill } from "./runtime/inProject.js";
 import { HEARTBEAT_MS } from "./runtime/heartbeat.js";
 import { beat, writeStream } from "./runtime/stream-write.js";
 import { dataRow, truncateBuffer, catchUpTerminal } from "./terminal-stream.js";
+import { followWork } from "./runtime/work-ends.js";
 import { T } from "./i18n.js";
 
 const require = createRequire(import.meta.url);
@@ -125,6 +126,7 @@ export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args
     if (endObserver) { try { endObserver({ id, tag: sess.tag, identifier: sess.identifier }); } catch (e) { console.error("[terminal] end observer:", e?.message || e); } }
   });
   sessions.set(id, sess);
+  followWork(sess.tag, new Promise((resolve) => proc.onExit(resolve)), { kill: () => { group?.kill("SIGKILL"); proc.kill("SIGKILL"); } });
   return { id, shell: path.basename(program) };
 }
 // `ab`: the client's resume point (terminal-stream.js catchUpTerminal). The first line ALWAYS goes out, even empty: it sets the

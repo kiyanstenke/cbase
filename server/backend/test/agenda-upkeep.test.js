@@ -356,7 +356,7 @@ test("(3) delete paths: chat, outer-loop agent and workspace take the log along"
     p = keeperOf(ws.id);
     await write(c2.id, "three");
     assert.equal(rows("workspace_id = ?", ws.id).length, 1);
-    assert.equal((await json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE" })).status, 200);
+    assert.equal((await json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) })).status, 200);
     assert.deepEqual(rows("workspace_id = ?", ws.id), [], "the workspace takes its rows along");
   });
 });

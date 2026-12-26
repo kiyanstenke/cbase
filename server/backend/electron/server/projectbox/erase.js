@@ -8,13 +8,13 @@
 // volumes) and the runtime folder `<data>/projects/<id>/` (CLI home with transcripts, scratch, attachments, outputs) go ONLY with the
 // same explicit option that deletes the project folder: `purge=1`.
 //
-// deleteProjectbox(projectIds, { purge, sessionsToB })  → one of
+// deleteProjectbox(projectIds, { purge, sessionsToB, before })  → one of
 //   { fields: {} }                               no project has an instance row — the ordinary path, unchanged: no docker call, no
 //                                                file, the answer of the route without a new field; only with purge the folders of the
 //                                                copies go (step 9), if any, and with and without purge the relocation folder (step
 //                                                9b), if any;
 //   { fields: { projectContainer: [report] } }   removed; the route deletes afterwards as usual and attaches the field;
-//   { response: { status, body } }               409 (see below) or 500 — the route answers with it and deletes NOTHING.
+//   { response: { status, body } }               409 (see below), the refusal of `before` or 500 — the route answers with it and deletes NOTHING.
 //   All projects with a row together, as the ONLY flow that creates or removes their containers (instance.js withProjectOccupancy,
 //   held for all), in three phases (a failure at a later project must not leave the earlier ones already rolled back):
 //     PHASE 1, reversible — nothing is removed before ALL of it has succeeded:
@@ -601,8 +601,9 @@ const withOccupancy = (pids, fn) => (pids.length ? withProjectOccupancy(pids[0],
 
 // ── The route entries ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/** See header. `projectIds`: the projects that are about to be deleted (one, resp. all of a workspace). */
-export async function deleteProjectbox(projectIds, { purge = false, sessionsToB = false, way = "workspace", hold = null } = {}) {
+/** See header. `projectIds`: the projects that are about to be deleted (one, resp. all of a workspace). `before`: the caller's last word —
+ *  asked when nothing holds the deletion up any more, locked and before anything is stopped or removed; `{ status, body }` refuses it. */
+export async function deleteProjectbox(projectIds, { purge = false, sessionsToB = false, way = "workspace", hold = null, before = null } = {}) {
   const list = [...new Set((projectIds || []).map(String))];
   // First the copies — if one lives, it is cleared away and the route answers 409 (nothing deleted).
   const copies = copyDeleteStep ? copyDeleteStep(list, { purge, way }) : null;
@@ -614,6 +615,8 @@ export async function deleteProjectbox(projectIds, { purge = false, sessionsToB 
   try {
     const withRow = list.filter((pid) => store.projectInstancesOf(pid).length > 0);
     if (!withRow.length) {
+      const no = await before?.();
+      if (no) return { response: no };
       // Step 9 also without a row (e.g. after an earlier deletion without purge): no docker, no new answer field.
       if (purge) for (const pid of list) copiesLocationsRemove(pid, null);
       // Step 9b likewise — with and without purge: a relocation that went back through the way back left the folder without a row.
@@ -624,7 +627,10 @@ export async function deleteProjectbox(projectIds, { purge = false, sessionsToB 
     let reports = [];
     let response = null;
     try {
-      reports = await withOccupancy(withRow, () => removeAll(withRow, { purge, sessionsToB }));
+      reports = await withOccupancy(withRow, async () => {
+        response = await before?.() ?? null;
+        return response ? [] : removeAll(withRow, { purge, sessionsToB });
+      });
     } catch (e) {
       console.error(`[projectbox] deletion ${e?.projectId || withRow.join(", ")}: ${e?.message || e}`);
       response = { status: e?.status || 500, body: { error: e?.message || String(e), projectId: e?.projectId || withRow[0], projectContainer: e?.removed || [] } };

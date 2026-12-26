@@ -86,6 +86,7 @@ function loadCache(file) {
 }
 function saveCache(s) {
   s.dirty = false;
+  if (s.gone) return Promise.resolve(); // its project was deleted: nothing is written for it any more
   s.savedAt = Date.now();
   const text = JSON.stringify(s.cache);
   const file = s.file;
@@ -400,6 +401,28 @@ export function codemapSettled(target) { return states.get(keyOf(target))?.runni
 export function codemapWaiting(target) { return states.get(keyOf(target))?.waiters.size ?? 0; }
 /** Test seam: forget every in-memory state (as after a restart — the cache files stay). */
 export function forgetCodemaps() { for (const s of states.values()) if (s.dropTimer) clearTimeout(s.dropTimer); states.clear(); }
+/** A project was deleted: its maps (of every instance) leave memory, a running pass stops, and the cache files go. Its two settings go
+ *  with the rows (store/workspaces.js). Never throws. */
+export async function dropCodemaps(projectId) {
+  const pid = String(projectId ?? "");
+  if (!pid) return;
+  const writing = [];
+  for (const s of [...states.values()]) {
+    if (String(s.target?.projectId) !== pid) continue;
+    s.gone = true;
+    s.wantedUntil = 0;
+    if (s.dropTimer) clearTimeout(s.dropTimer);
+    states.delete(s.key);
+    notify(s);
+    if (s.saving) writing.push(s.saving);
+  }
+  await Promise.all(writing);
+  let names = [];
+  try { names = await fs.promises.readdir(cacheDir()); } catch { return; /* no cache written yet */ }
+  for (const n of names.filter((x) => x.startsWith(`${safe(pid)}-`))) {
+    await fs.promises.rm(path.join(cacheDir(), n), { force: true }).catch((e) => console.warn(`[codemap] ${n} not removed:`, e?.message || e));
+  }
+}
 
 // ── Base of the change marks (per project) ───────────────────────────────────────────────────────────────────────────────────────
 export const baseSetting = (projectId) => `codemap.base.${projectId}`;

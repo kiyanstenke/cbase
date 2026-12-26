@@ -104,13 +104,14 @@ function normalizeArgs(args = {}) {
  * @param {string} options.cwd
  * @param {Object} [options.env]
  * @param {(task:Object)=>void} [options.onStart]
+ * @param {(done:Promise<void>, kill:()=>void)=>void} [options.onProcess]  the process of a command was started; `done`: it has ended
  * @param {(task:Object,event:Object)=>void} [options.onNotification]
  * @param {(task:Object,status:string,detail:string,info:Object)=>void} [options.onDone]  info: { exitCode, signal, wsCode }
  * @param {(task:Object,text:string)=>void} [options.onOutput]  raw output (both report kinds), unthrottled
  */
 // `saver` ("save computing power"): asked at EVERY start — `true` starts the command under `nice -n 10`
 // (mcp/cpu-saver.js withNice); without the callback or with `false` the plain start. A monitor never waits (priority only).
-export function createMonitorRuntime({ cwd, env = process.env, instance = null, onStart, onNotification, onDone, onOutput, saver = () => false } = {}) {
+export function createMonitorRuntime({ cwd, env = process.env, instance = null, onStart, onNotification, onDone, onOutput, onProcess, saver = () => false } = {}) {
   const tasks = new Map();
   let closed = false;
   // Test seam: how many watch processes have already reported their "close" — counted BEFORE every check. So a test
@@ -281,6 +282,7 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
         stdio: ["ignore", "pipe", "pipe"],
       }));
       rec.child = child;
+      onProcess?.(new Promise((resolve) => { child.once("close", resolve); child.once("error", resolve); }), () => killProcessTree(child, "SIGKILL"));
       child.stdout.on("data", (d) => append(rec, d));
       child.stderr.on("data", (d) => append(rec, d));
       child.on("error", (e) => {

@@ -822,7 +822,7 @@ test("(21) deleting project and workspace takes all four tables with it — even
     store.createProjectUpload({ operation: "v-without-row", projectId: pid, purpose: "creation", sourceSeq: 1, kind: "files", staging: ".cbase-source-1" });
     archiveRow(pid);
     assert.deepEqual(rowsOf(pid), { project_setup: 1, project_setup_source: 1, project_archive: 1, project_upload: 1 });
-    const dw = await request(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const dw = await request(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     assert.equal(dw.status, 200, JSON.stringify(dw.body));
     assert.deepEqual(rowsOf(pid), { project_setup: 0, project_setup_source: 0, project_archive: 0, project_upload: 0 });
   });

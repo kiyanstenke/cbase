@@ -113,7 +113,7 @@ test("Deleting a chat ends only the PTYs with its tag; deleting a workspace thos
       // The second delete path: the workspace takes its chats along - and their shells, including those of the terminal tab on
       // workspace and project level. What belongs to nobody stays.
       const b2 = await mk({ cols: 80, rows: 24, tag: `chat:${b.id}` });
-      await ok(`${base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+      await ok(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
       assert.equal(await alive(b1), false, "b1 dead after the workspace DELETE");
       assert.equal(await alive(b2), false, "b2 dead after the workspace DELETE");
       assert.equal(await alive(wsShell), false, "ws shell dead after the workspace DELETE");

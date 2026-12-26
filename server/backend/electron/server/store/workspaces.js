@@ -86,6 +86,15 @@ export function renameProject(projectId, name) {
   db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, projectId);
   return getProject(projectId);
 }
+// The settings of ONE workspace or project: not in a table with its id but in app_settings under a key that ENDS in `.<id>` — time zone
+// and approval marks of a workspace, layout and base of a project's code map (codemap/index.js). The guard "delete lists ↔ schema" only
+// sees columns. By suffix instead of a list of keys: a new key of the same form falls too without anyone knowing this line (the ids are
+// UUIDs — no foreign setting ends like that). Guards: closePath.test.js, workspace-delete.test.js.
+function settingsOfGone(id) {
+  if (!id) return;
+  const suffix = `.${id}`;
+  db.prepare("DELETE FROM app_settings WHERE length(key) > ? AND substr(key, ?) = ?").run(suffix.length, -suffix.length, suffix);
+}
 // The timeline of a deleted project or workspace (store/timeline.js): first the four attachment tables (they only
 // find their event while it exists), then the events. Only within the two delete paths and only once the projects
 // are gone — before that the triggers block (append-only).
@@ -166,6 +175,7 @@ export function deleteProject(workspaceId, projectId) {
     const removed = db.prepare("DELETE FROM projects WHERE workspace_id = ? AND id = ?").run(workspaceId, projectId).changes > 0;
     // The instructions of the project (store/instructions.js) — only if it really fell in THIS workspace.
     if (removed) cleanAgentSectionsOfTheProject(projectId);
+    if (removed) settingsOfGone(projectId);
     // The timeline (store/timeline.js): append-only — its triggers allow a delete only once the project is gone, so
     // AFTER the project row and only if there is none left (a foreign workspace deletes nothing here and must not throw).
     if (!db.prepare("SELECT 1 FROM projects WHERE id = ?").get(projectId)) timelineClean("project_id = ?", projectId);
@@ -258,15 +268,8 @@ export function deleteWorkspace(id) {
     db.prepare("DELETE FROM agenda_upkeep WHERE workspace_id = ?").run(id);
     db.prepare("DELETE FROM projects WHERE workspace_id = ?").run(id);
     timelineClean("workspace_id = ?", id); // the timeline AFTER the projects (see deleteProject)
-    // The settings PER workspace: they are not in a table with workspace_id but in app_settings under a key that ENDS
-    // in `.<workspaceId>` — time zone and approval marks (workspaces/timeZone.js, toolchain/approval-marks.js). The
-    // guard "delete lists ↔ schema" only sees columns. By suffix instead of a list of keys: a new key of the same form
-    // falls too without anyone knowing this line (the ids are UUIDs — no foreign setting ends like that).
-    // Guard: closePath.test.js (token through the real route, a neighboring workspace keeps its own).
-    if (id) {
-      const suffix = `.${id}`;
-      db.prepare("DELETE FROM app_settings WHERE length(key) > ? AND substr(key, ?) = ?").run(suffix.length, -suffix.length, suffix);
-    }
+    settingsOfGone(id);
+    for (const pid of projectIds) settingsOfGone(pid);
     db.prepare("DELETE FROM workspaces WHERE id = ?").run(id);
   });
   for (const sid of skillIds) removeSkillResources(sid);

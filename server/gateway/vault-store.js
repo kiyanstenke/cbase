@@ -417,6 +417,21 @@ function beside(userId, id, kind, change, now) {
   });
 }
 export const setScopes = (userId, id, scopes, now = Date.now()) => beside(userId, id, "scopes", () => countingAccess(userId, id, () => writeScopes(userId, id, scopes)), now);
+/** A workspace is gone (workspace-gone.js): the entries lose it and its projects as places. One without any place left stays in the vault and
+ *  is given to nobody — and its standing permission ends, it would come back to life with the next place. */
+export function dropPlaces(userId, { workspaceId, projectIds = [] }, now = Date.now()) {
+  const gone = (s) => (s.kind === "workspace" ? s.scope_id === workspaceId : s.kind === "project" && projectIds.includes(s.scope_id));
+  const of = new Map();
+  for (const s of db.prepare("SELECT entry_id, kind, scope_id FROM vault_scopes WHERE user_id = ?").all(userId)) of.set(s.entry_id, [...(of.get(s.entry_id) ?? []), s]);
+  for (const [id, scopes] of of) {
+    const left = scopes.filter((s) => !gone(s));
+    if (left.length === scopes.length) continue;
+    beside(userId, id, "scopes", (row) => countingAccess(userId, id, () => {
+      writeScopes(userId, id, left.map((s) => ({ kind: s.kind, id: s.scope_id })));
+      if (!left.length) writeStanding(userId, id, row.rev, null, now);
+    }), now);
+  }
+}
 export const setDomains = (userId, id, domains, now = Date.now()) => beside(userId, id, "domains", () => { db.prepare("UPDATE vault_entries SET domains = ? WHERE user_id = ? AND id = ?").run(JSON.stringify(domains), userId, id); }, now);
 /** `standing`: `{ keyId, sealed, withTotp }` for exactly `rev`, or null = off. Either way a person has acted: the block after a refused
  *  password ends. */

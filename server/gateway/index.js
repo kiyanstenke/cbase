@@ -26,9 +26,10 @@ import { LEGACY_REFUSAL, clientOf, signIn } from "./sign-in.js";
 import { SIGN_IN_ROUTES } from "./vault-contract.js";
 import { serverKey, vaultKeyFile } from "./vault-key.js";
 import { isLoginGate, vaultGrants } from "./vault-grants.js";
+import { workspaceGone } from "./workspace-gone.js";
 import { standingUsed } from "./vault-notice.js";
 import { vaultRoutes } from "./vault-routes.js";
-import { sealedKeyIds, sweepVaults } from "./vault-store.js";
+import { dropPlaces, sealedKeyIds, sweepVaults } from "./vault-store.js";
 import { passwordWraps as passwordWrapsOf } from "./vault-wraps.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
@@ -160,7 +161,8 @@ const grants = vaultGrants({
   notice: (userId, use) => { pushOwnNotice(userId, (locale) => standingUsed(use, locale)).catch((e) => console.error(`[push] Vault notice for ${userId}:`, e?.message || e)); },
 });
 const vault = vaultRoutes({ users, key: vaultKey, wraps: passwordWraps, prove: account.prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants });
-setBackendListener(grants);
+const deletedWorkspaces = workspaceGone({ links: users.publicLinkStore, dropPlaces });
+setBackendListener({ ...grants, event: (userId, event) => { deletedWorkspaces.event(userId, event); return grants.event(userId, event); } });
 setPortLookup(containers.runningPort);
 // Listens to whatever runs of an active user and has nobody listening, or somebody on a port it no longer has. watchBackend leaves a
 // stream that stands, and a waiting gap, as they are.
@@ -800,6 +802,7 @@ async function handle(req, res) {
       // and that is the answer, even if the lock is also what ended the wait.
       if (!signedIn()) return send(res, 401, { error: "not signed in", gateway: true });
       connections.add(sessionTokenOf(req), res);
+      deletedWorkspaces.request(sess.user.id, m, p);
       return proxyRequest(req, res, { port: ready.port, userId: sess.user.id, onActivity: () => touch(sess.user.id) });
     }
 

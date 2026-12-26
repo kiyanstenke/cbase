@@ -43,7 +43,9 @@
 //                                          (git versions a link as a link). Asynchronous: after every YIELD_EVERY accesses it yields
 //                                          the event loop (all chats of the user hang on it in B); beyond `cap` folders (default
 //                                          FOLDER_CAP, knob CBASE_PROJECT_REPO_FOLDER_CAP) it aborts WITH A MESSAGE instead of
-//                                          silently cutting.
+//                                          silently cutting. `into: true` goes on inside a found repo: submodules, worktrees and
+//                                          clones in it are named too, whatever git says about them; `skip`: folders (relative) it
+//                                          does not look into (workspaces/unsaved.js).
 //   embeddedRepos(root)                 → only the `repos` of it.
 //   upkeepExclude(root)                 rewrites the cbase block in `.git/info/exclude` (everything outside the block stays)
 //                                          → { repos, unreadable, changed }. With `{ instance, inContainer: true }`: search AND
@@ -199,20 +201,25 @@ export function gitEnvironment() {
   return env;
 }
 
+const GIT_OUTPUT_CAP = 16 * 1024 * 1024;
 // The ONE place where this file starts git (see header): with an instance in the project container (runtime/git-run.js), else
 // the starter `gitInB`. An error carries `code` (the exit code of git, 128 = "fatal") and `stderr` on both ways. `stdin` (the path
 // arguments of `add -A`) goes along on both ways — with an instance through gitRun, without through the stdin of the child of gitInB.
-async function git(cwd, args, instance = null, { stdin, withoutDeadline = false, harden = false } = {}) {
-  if (!instance) return gitRun(null, cwd, args, { fallback: () => gitInB(cwd, args, { stdin, withoutDeadline }) });
+async function git(cwd, args, instance = null, { stdin, withoutDeadline = false, harden = false, maxBuffer = GIT_OUTPUT_CAP } = {}) {
+  if (!instance) return gitRun(null, cwd, args, { fallback: () => gitInB(cwd, args, { stdin, withoutDeadline, maxBuffer }) });
   // See header "HARDENING WITH AN INSTANCE": `gitInB` is always hardened; with an instance only at the caller's request.
   const argv = harden ? [...(args[0] === "commit" ? HARDENING_COMMIT : GIT_HARDENING), ...args] : args;
-  const r = await gitRun(instance, cwd, argv, { ...(withoutDeadline ? { withoutDeadline: true } : { timeout: GIT_CAP_MS }), maxBuffer: 16 * 1024 * 1024, ...(stdin === undefined ? {} : { stdin }) });
+  const r = await gitRun(instance, cwd, argv, { ...(withoutDeadline ? { withoutDeadline: true } : { timeout: GIT_CAP_MS }), maxBuffer, ...(stdin === undefined ? {} : { stdin }) });
   if (r.code === 0) return r.stdout;
   const err = new Error(`git ${args.join(" ")} in ${cwd} (project container ${instance.identifier || instance.projectId}): ${String(r.stderr || "").trim()}`);
   err.stderr = String(r.stderr || "");
   err.code = r.code;
   throw err;
 }
+
+/** The same starter for a caller that only READS a repo of a project (workspaces/unsaved.js): always hardened, no lock written, with the cap
+ *  of time and a wide one of output (it lists every file). → stdout; throws like `git`. */
+export const hardenedGit = (cwd, args, instance = null, { stdin } = {}) => git(cwd, ["--no-optional-locks", ...args], instance, { harden: true, maxBuffer: 4 * GIT_OUTPUT_CAP, ...(stdin === undefined ? {} : { stdin }) });
 
 /** The hardening of every git in B (see header "THE HARDENING"). */
 export const GIT_HARDENING = Object.freeze(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false", "-c", "protocol.allow=never"]);
@@ -248,10 +255,10 @@ async function filterNeutral(start) {
 }
 
 // The starter without an instance (the fallback) — always hardened.
-async function gitInB(cwd, args, { stdin, withoutDeadline = false } = {}) {
+async function gitInB(cwd, args, { stdin, withoutDeadline = false, maxBuffer = GIT_OUTPUT_CAP } = {}) {
   // The filter query and the command itself go through the SAME start — hardened, with a cleaned environment.
   // `withoutDeadline` ⇒ `timeout: 0` (execFile: no cap).
-  const start = (argv, env = {}) => pexec("git", argv, { cwd, timeout: withoutDeadline ? 0 : GIT_CAP_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...gitEnvironment(), ...env } });
+  const start = (argv, env = {}) => pexec("git", argv, { cwd, timeout: withoutDeadline ? 0 : GIT_CAP_MS, maxBuffer, windowsHide: true, env: { ...gitEnvironment(), ...env } });
   try {
     const filter = READS_NO_CONTENT.has(args[0]) ? {} : await filterNeutral(start);
     const run = start([...(args[0] === "commit" ? HARDENING_COMMIT : GIT_HARDENING), ...args], filter);
@@ -322,13 +329,13 @@ async function search(fs, path, root, cap, K) {
     try { entries = fs.readdirSync(dir, { withFileTypes: true, encoding: "buffer" }); } catch { if (rel) unreadable.push(`${rel}/`); return; }
     await handOver();
     const names = entries.map((e) => ({ e, n: asText(e.name) }));
-    if (rel && names.some((x) => x.n === ".git")) { repos.push(rel); return; }
+    if (rel && names.some((x) => x.n === ".git")) { repos.push(rel); if (!K.into) return; }
     for (const { e, n } of names) {
       if (n === ".git") continue;
       const kind = rel ? `${rel}/${n}` : n;
       const p = Buffer.concat([dir, SL, e.name]);
       if (e.isDirectory()) {
-        if (!notDescend.has(n)) await walk(p, kind);
+        if (!notDescend.has(n) && !K.skip?.includes(kind)) await walk(p, kind);
       } else if (e.isFile() && !fileExcluded.has(n)) {
         // An unreadable file: `git add -A` aborts altogether on it. A link is not read (git takes it as a link).
         try { fs.accessSync(p, fs.constants.R_OK); } catch { unreadable.push(kind); }
@@ -340,22 +347,25 @@ async function search(fs, path, root, cap, K) {
   return { repos: repos.sort(), unreadable: unreadable.sort() };
 }
 const SEARCH_CONSTANTS = { notDescend: [...NOT_DESCEND], fileExcluded: [...FILE_EXCLUDED], yieldEvery: YIELD_EVERY };
+const constantsFor = (into, skip) => (into || skip.length ? { ...SEARCH_CONSTANTS, into, skip } : SEARCH_CONSTANTS);
 // The program in the project container: the same `search`, its result as JSON on stdout (also the cap abort).
-export const SEARCH_PROGRAM = `const fs = require("node:fs"), path = require("node:path");
-(${search.toString()})(fs, path, process.argv[1], Number(process.argv[2]), ${JSON.stringify(SEARCH_CONSTANTS)}).then(
+const searchProgram = (constants) => `const fs = require("node:fs"), path = require("node:path");
+(${search.toString()})(fs, path, process.argv[1], Number(process.argv[2]), ${JSON.stringify(constants)}).then(
   (r) => process.stdout.write(JSON.stringify({ ok: r })),
   (e) => process.stdout.write(JSON.stringify({ error: String((e && e.message) || e), cap: (e && e.cap) || null })));
 `;
+export const SEARCH_PROGRAM = searchProgram(SEARCH_CONSTANTS);
 
 /**
  * The complete search under `root` (see header): embedded repos and paths unreadable for the backend, each relative, with "/"
  * for folders, sorted; the root itself does not count. Throws with a message if it would have to read more than `cap` folders.
  * With `instance` it runs in the project container, and "unreadable" means "unreadable for the agent THERE".
  */
-export async function searchProject(root, { cap = folderCap(), instance = null, withoutDeadline = false } = {}) {
-  if (!instance) return search(fs, path, root, cap, SEARCH_CONSTANTS);
+export async function searchProject(root, { cap = folderCap(), instance = null, withoutDeadline = false, into = false, skip = [] } = {}) {
+  const constants = constantsFor(into, skip);
+  if (!instance) return search(fs, path, root, cap, constants);
   const target = path.resolve(root);
-  const r = await commandRun(instance, target, process.execPath, ["-e", SEARCH_PROGRAM, target, String(cap)], { ...(withoutDeadline ? { withoutDeadline: true } : { timeout: GIT_CAP_MS }), maxBuffer: 64 * 1024 * 1024 });
+  const r = await commandRun(instance, target, process.execPath, ["-e", searchProgram(constants), target, String(cap)], { ...(withoutDeadline ? { withoutDeadline: true } : { timeout: GIT_CAP_MS }), maxBuffer: 64 * 1024 * 1024 });
   let response = null;
   try { response = JSON.parse(r.stdout); } catch { /* below */ }
   if (response?.ok) return response.ok;

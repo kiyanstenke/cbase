@@ -279,7 +279,7 @@ test("every delete path of a chat goes through the ONE closing path: shells, scr
       wSessions.outerLoop = seedOuterLoop(homes, w.id, ws2.id);
       wSessions.way.push(...wSessions.outerLoop.way);
       const wShell = await withTerminal(base, ws2.id, w.id, all);
-      assert.equal((await json(`${base}/api/workspaces/${ws2.id}`, { method: "DELETE" })).status, 200);
+      assert.equal((await json(`${base}/api/workspaces/${ws2.id}`, { method: "DELETE", body: JSON.stringify({ name: ws2.name }) })).status, 200);
       await check("Workspace", w.id, wShell, wLeftovers, wSessions);
     } finally {
       for (const id of all) await fetch(`${base}/api/terminal/${id}`, { method: "DELETE" }).catch(() => {});
@@ -477,7 +477,7 @@ test("a workspace with a running turn or a running compaction is 409 like the ch
     const ws = await makeWorkspace(base, "Work", wsPath);
     const a = await makeChat(base, ws.id);
     const b = await makeChat(base, ws.id);
-    const erase = () => json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const erase = () => json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     const nothingHappened = (what) => {
       assert.ok(store.getWorkspace(ws.id), `${what}: the workspace is gone despite 409`);
       assert.ok(store.getChat(a.id) && store.getChat(b.id), `${what}: a chat is gone despite 409`);
@@ -522,7 +522,7 @@ test("a deleted workspace takes git accesses and its settings along - the neighb
     const withSuffix = (wid) => rawDb.prepare("SELECT key FROM app_settings WHERE substr(key, ?) = ?").all(-(wid.length + 1), `.${wid}`).map((x) => x.key).sort();
     assert.ok(withSuffix(ws.id).length >= 2, `precondition: per-workspace settings stood (${withSuffix(ws.id).join(", ")})`);
 
-    const r = await json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const r = await json(`${base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(store.getSetting(`gitlab.token.${ws.id}`), "", "the GitLab token (in plain text) survived its workspace");
     assert.deepEqual(withSuffix(ws.id), [], "per-workspace settings survived it");

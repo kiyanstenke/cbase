@@ -106,7 +106,7 @@ test("(2) a probe from before the stop does not count any more", async () => {
 for (const what of ["project", "workspace"]) {
   test(`(3) removing the ${what} ends its service`, () => world(async ({ ws, project, port, start, events, send }) => {
     await start();
-    const r = await send("DELETE", what === "project" ? `/api/workspaces/${ws.id}/projects/${project.id}` : `/api/workspaces/${ws.id}`);
+    const r = await send("DELETE", what === "project" ? `/api/workspaces/${ws.id}/projects/${project.id}` : `/api/workspaces/${ws.id}`, what === "project" ? undefined : { name: ws.name });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(await open(port), false, "the port is free again");
     assert.deepEqual(events(), [], "no failed start");

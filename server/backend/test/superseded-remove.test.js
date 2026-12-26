@@ -708,7 +708,7 @@ test("(X) delete clears `project_superseded` including the earmark — the proje
     fs.mkdirSync(path.join(wsPath, "p"));
     store.addProject(ws.id, { id: pid, name: "Without row", path: path.join(wsPath, "p"), createdAt: Date.now() });
     remember(pid);
-    const dw = await request(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE" });
+    const dw = await request(`${ctx.base}/api/workspaces/${ws.id}`, { method: "DELETE", body: JSON.stringify({ name: ws.name }) });
     assert.equal(dw.status, 200, JSON.stringify(dw.body));
     assert.deepEqual(store.supersededOf(pid), [], "workspace path");
   });

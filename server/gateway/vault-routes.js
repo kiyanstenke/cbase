@@ -42,7 +42,8 @@ const FORM = {
 };
 const formFault = (body, fields) => { const f = fields.find((k) => !FORM[k](body[k])); return f ? `${f}: not in the agreed form` : null; };
 const entryRoute = ROUTES.find((r) => r.id === "putEntry");
-const entryFault = (e) => formFault(e, entryRoute.body) || ((e.rev > 0) !== Object.hasOwn(e, "accessRev") ? "accessRev: with rev above 0, and only then" : e.rev > 0 && !count(e.accessRev, 1) ? "accessRev: not in the agreed form" : null) || (e.standing === undefined ? null : standingFault(e.standing) || (e.hasPassword && (e.hasTotp || e.standing.totp === null) ? null : "standing: the entry has no such value"));
+/** `nowhere`: the entry has no place now (its workspace was deleted), so it may stay without one. */
+const entryFault = (e, nowhere = false) => (nowhere && Array.isArray(e.scopes) && !e.scopes.length ? formFault(e, entryRoute.body.filter((f) => f !== "scopes")) : formFault(e, entryRoute.body)) || ((e.rev > 0) !== Object.hasOwn(e, "accessRev") ? "accessRev: with rev above 0, and only then" : e.rev > 0 && !count(e.accessRev, 1) ? "accessRev: not in the agreed form" : null) || (e.standing === undefined ? null : standingFault(e.standing) || (e.hasPassword && (e.hasTotp || e.standing.totp === null) ? null : "standing: the entry has no such value"));
 
 export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants }) {
   const refuse = (res, code, error, more = {}) => send(res, CODES[code], { error, code, ...more });
@@ -153,7 +154,7 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
     },
     putEntry({ res, body, id, uid }) {
       if (tooLong(body)) return refuse(res, "TOO_LARGE", TEXT.TOO_LARGE);
-      const fault = entryFault(body);
+      const fault = entryFault(body, body.rev > 0 && store.entryOf(uid, id)?.scopes.length === 0);
       if (fault) return refuse(res, "BODY", fault);
       if (body.standing && useless(body.sites)) return refuse(res, "STANDING_HTTP", TEXT.STANDING_HTTP);
       const entry = prepared(uid, id, body);

@@ -1785,6 +1785,18 @@ export function resolveNotices({ id = null, requestId = null, kinds = ["question
   return n;
 }
 
+/** Take the notices out that belong to something deleted (`belongs(entry)`): a click on them would lead nowhere. The counter stays, as in
+ *  clearMonitorEvents. → how many. */
+export function dropNotices(belongs) {
+  const stay = monEvents.filter((e) => !belongs(e));
+  const n = monEvents.length - stay.length;
+  if (!n) return 0;
+  monEvents.length = 0;
+  monEvents.push(...stay);
+  persistEvents();
+  return n;
+}
+
 /** The `requestId`s of the notices of `kind` that are still open. */
 export const openNotices = (kind) => new Set(monEvents.filter((e) => e.kind === kind && e.requestId && !e.resolved).map((e) => e.requestId));
 

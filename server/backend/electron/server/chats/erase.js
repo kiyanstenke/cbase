@@ -121,6 +121,8 @@ function rowsTheChats(all, countNamed, { deleteRows = null, perChat = null } = {
     store.deleteAgenda(id); // the chat's agenda (store/agenda.js) — it falls with it, on every path
     store.deleteLogins(id); // the sign-ins its agents waited for (the waiting itself ended with the hook "chatClosed")
     store.deleteAgendaUpkeepChat(id); // the agenda keeper's log about this chat
+    store.deleteQuestionRows(id); // the questions and answers of a question chat (store/questions.js), also when its workspace goes
+    store.clearActiveRun(id); // an interrupted turn nobody will resume (runs/resume.js clears it only at the next start)
   }
   return { ids, sessions, worktrees };
 }

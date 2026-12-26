@@ -104,7 +104,9 @@ const since = (fd, from) => hostCalls(fd).slice(from).filter((a) => DELETE_KINDS
 const word = (a) => (a[0] === "network" || a[0] === "volume" ? `${a[0]} ${a[1]}` : a[0] === "exec" ? `exec ${a[2]}` : a[0]);
 
 async function erase(base, what, id, { purge = false } = {}) {
-  const r = await fetch(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE", headers: { Connection: "close" } });
+  // A workspace is deleted under its name (workspaces/erase.js).
+  const named = what === "workspaces" ? { body: JSON.stringify({ name: store.getWorkspace(id)?.name ?? "" }) } : {};
+  const r = await fetch(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE", headers: { Connection: "close", "Content-Type": "application/json" }, ...named });
   return { status: r.status, body: await r.json() };
 }
 
