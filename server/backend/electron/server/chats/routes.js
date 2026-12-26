@@ -78,6 +78,7 @@ import { airlockChatRoutes } from "../toolchain/airlock-routes.js";
 import { userBrowserChatRoutes, closeChatBrowser } from "../devtools/user-browser.js";
 import { outputsChatRoutes } from "./outputs-routes.js";
 import { childChatRoutes } from "./child-routes.js";
+import { boardChatRoutes } from "../board/routes.js";
 
 export async function chatFolderRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
@@ -179,13 +180,13 @@ export async function chatFolderRoutes(ctx) {
         //   active folder   — `chats` = the active chats that PUT {archived:true} would take along;
         //   archived folder — `chats` = exactly the chats that DELETE ?permanently=1 deletes (`finalSet`);
         //   both            — `contextFiles` = the context files that go with the folder; `null` if counting failed
-        //                     (unknown, never 0).
+        //                     (unknown, never 0); `boards` = the boards that can then only be read, or are deleted with it.
         // The clients take the numbers of the delete confirmation from HERE, not from their list.
         if (fsub === "/archive" && m === "GET") {
           const set = folder.archivedAt ? finalSet(folder) : store.chatsInFolder(folder.id);
           return send(res, 200, {
             archived: Boolean(folder.archivedAt), archivedAt: folder.archivedAt ?? null,
-            chats: set.length, contextFiles: contextFilesCount(folder.id),
+            chats: set.length, contextFiles: contextFilesCount(folder.id), boards: folderBoards(set),
             open: folder.archivedAt ? [] : folderLocks(set),
             terminals: set.reduce((n, c) => n + countTerminalsByTag(`chat:${c.id}`), 0),
           });
@@ -325,7 +326,7 @@ export async function chatListRoute(ctx) {
           // The chat's scheduled job (scheduled/chat-field.js) — the clock in the chat list; `null` without a job.
           c.job = chatJobField(c);
         }
-        withFamilies(rows); // `report`, `role`, `wakeMode` (./tree.js)
+        withFamilies(rows); // `report`, `role`, `wakeMode`, `board` (./tree.js)
         return send(res, 200, rows);
       }
   return NEXT;
@@ -380,6 +381,7 @@ export async function chatRoutes(ctx) {
           dynWorkflowChatRoutes, // library of the dynamic workflows (tools _list/_save)
           communicationChatRoutes, // agent communication (cbase_agents_list)
           childChatRoutes, // an agent's child chats: start, list, stop (tool cbase_child_chat, ./child-routes.js)
+          boardChatRoutes, // the board of the chat's tree: /agent-board (tool cbase_board), /board… (web and iOS)
           outerLoopChatRoutes, // /outer-loop… (analysis route behind the chat analysis tool, chat info)
           agendaChatRoutes, // agenda per coding chat: GET/PUT /agenda (tools cbase_agenda, cbase_agenda_write; the rail)
           skillWriteChatRoutes, // write skills (tool cbase_skill_write, only the main agent of a coding chat)
@@ -470,6 +472,12 @@ function folderLockSet(locked) {
 // it. A manager folder itself never gets here (the lock in chatFolderRoutes lets only GET through, and the set is empty).
 function finalSet(folder) {
   return store.chatsInFolder(folder.id, { archive: "only" }).filter((c) => archivable(c));
+}
+// The boards that go where these chats go: a board belongs to the topmost chat of its tree (../board/README.md). With what a client needs to
+// save one as a file first: whose it is, and where that chat works.
+function folderBoards(set) {
+  const withBoard = store.chatsWithBoard();
+  return set.filter((c) => !c.parentChatId && withBoard.has(c.id)).map((c) => ({ chatId: c.id, title: c.title || "", projectId: c.projectId ?? null, instance: c.instance ?? null }));
 }
 // The context files that go with the folder (on dissolve as on permanent deletion). If counting fails (a symlink in the
 // folder, too many files, an I/O error) the number is UNKNOWN — `null`, never 0 (empty is not unknown): a guessed 0 would

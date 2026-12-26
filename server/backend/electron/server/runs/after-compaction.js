@@ -7,6 +7,7 @@
 // baseline also computes its attachments from the state at the moment of compaction, which in its case lies right before the turn.
 // Files and skills stand at the marker (`attachments`, runs/post-run.js compactChatContext).
 import * as store from "../store.js";
+import { refusedRows } from "../providers/transcript.js";
 import { outputLocation } from "./outputs.js";
 import { backgroundWork } from "./background.js";
 import { liveMonitors } from "./monitors.js";
@@ -31,7 +32,9 @@ export function lastCompaction(rows) {
  */
 export function afterCompactionAttachment(chat, { withFiles = true, location } = {}) {
   try {
-    const rows = store.listMessages(chat.id);
+    const all = store.listMessages(chat.id, { marked: true });
+    const { left } = refusedRows(all); // a task list in a turn the provider refused would be sent to it again
+    const rows = all.filter((_, i) => !left.has(i));
     const marker = lastCompaction(rows);
     const refs = marker?.attachments || { files: [], skills: [] };
     const texts = [];

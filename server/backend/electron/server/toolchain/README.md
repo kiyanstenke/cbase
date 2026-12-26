@@ -50,7 +50,7 @@ or `coding`, any other value is a 400; an old managing skill is read-only — PU
 **What does NOT live here:** the file format of the skills (`SKILL.md`, resources) is the root `../skills.js` — hence the
 name `skill-catalog.js` here. The MCP server lives in `../../mcp/` (entry `cbase-mcp.js`, the sets in `toolsets.js`, the
 catalog in `catalog.js`, visibility by depth in `visibility.js`, the tools under `tools/`; README there) — `writeMcpConfig`
-only gives it its environment (`CBASE_TOOLSET`, `CBASE_TOOLS`, `CBASE_SKILLS`, `CBASE_AGENT_DEPTH` — depth 0–3 below the
+only gives it its environment (`CBASE_NO_BOARD=1` for the main run of a chat whose tree has no board, `CBASE_TOOLSET`, `CBASE_TOOLS`, `CBASE_SKILLS`, `CBASE_AGENT_DEPTH` — depth 0–3 below the
 chat —, `CBASE_PROFILE_KEY`, by which an approval card recognizes its requesting subagent). Persistence is
 `store/toolchain.js`.
 

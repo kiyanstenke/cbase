@@ -4,11 +4,14 @@
 //   (2) the silent hints: a text built with T() reaches depositHint as a function — read from the source, at every place
 //   (3) a rejected workflow card: the notice in the history in German, in the request in English
 //   (4) the system prompt of a scheduled chat names the message by the words it begins with
-//   (5) two oneshots whose words the person reads — the note of the goal check, the question which project a paste belongs to — are asked
+//   (5) a message of the board with a report in it, and what the tools answer to a report on an entry of the board
+//   (6) two oneshots whose words the person reads — the note of the goal check, the question which project a paste belongs to — are asked
 //       for in the language of the interface
 //
 // Sabotage ⇒ red:
-//   chats/child-reports.js: `prompt` from `display`; `english` missing in silentPart    => (1)
+//   chats/wake.js: `prompt` from the message of the person                              => (1) (5)
+//   chats/child-reports.js: `english` missing in silentPart                             => (1)
+//   chats/child-reports.js: a refusal of the board without inEnglish                    => (5)
 //   workflows/graph-message.js: messageFrame through a German text                       => (1)
 //   runs/hints.js: the function called without inEnglish; a caller with a finished T text => (2)
 //   dynworkflows/run.js: one text for prompt and display                                 => (3)
@@ -18,7 +21,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { MODEL, plan, withProviders } from "./chat-tree-harness.mjs";
+import { MODEL, PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
 import { T, getUiLang, setUiLang } from "../electron/server/i18n.js";
 import { routeDumpToProject } from "../electron/server/claude.js";
 import { depositHint } from "../electron/server/runs/hints.js";
@@ -86,7 +89,25 @@ test("(4) a scheduled chat's prompt names the message as it arrives", () => {
   assert.ok(T`Scheduled run "${"x"}" — ${"now"}${""}`.startsWith(T("Scheduled run")));
 });
 
-test("(5) a note the person reads comes in the language of the interface", async () => {
+for (const p of PROVIDERS) test(`(5) ${p}: the board, while the person reads German`, async () => {
+  await withProviders(async ({ chatAt, kid, turns, calls, waitForQuiet, call }) => {
+    const lead = await chatAt(p);
+    await kid(lead.id, "Kid", [
+      ["tool", "cbase_board", { action: "create", title: "Look here", mention: [`chat:${lead.id}`] }],
+      ["tool", "cbase_child_chat", { action: "report", state: "done", text: "READY", entry: "b77" }],
+      ["report", "done", "READY", ["a.md"]], ["say", "x"],
+    ], { model: MODEL[p] });
+    await waitForQuiet();
+    assert.ok(calls().some((c) => c.text.includes("b77 is not on the board of this chat.")), JSON.stringify(calls()));
+    const woken = turns().find((t) => t.text.includes('kind="board"'));
+    assert.ok(woken?.text.includes("[b1] mentioned by") && woken.text.includes("References: a.md"), woken?.text);
+    const row = (await call("GET", `/api/chats/${lead.id}/log`)).body.find((r) => r.role === "user" && r.text.includes('kind="board"'));
+    assert.notEqual(T("References"), "References");
+    assert.ok(row.text.includes(`${T("References")}: a.md`), row.text);
+  });
+});
+
+test("(6) a note the person reads comes in the language of the interface", async () => {
   await withProviders(async ({ chatAt, root, write, waitForQuiet }) => {
     const asked = (what) => fs.readFileSync(path.join(root, "oneshots.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).findLast((p) => p.includes(what));
     try {

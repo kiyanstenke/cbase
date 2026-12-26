@@ -3,7 +3,8 @@
 //
 //   chat_family    one row per chat that has something to keep: `wake_mode` (when this child wakes its parent: each | all | never),
 //                  `role` (its fixed instructions), `owes` (0/1: its parent waits for a result) with `owed_from` (the newest
-//                  report when it began to owe — a report from BEFORE does not settle it), and the watermark of the digest at the
+//                  report when it began to owe — a report from BEFORE does not settle it) and `owed_by_take` (1: only because it took
+//                  a task on the board; giving that back ends the debt, clearTakenOwes), and the watermark of the digest at the
 //                  start of a turn: `seen_report_id`, `seen_members` (JSON id → { t: title, a: archived }; NULL = never set).
 //                  No row reads as: each, no role, owes nothing.
 //   chat_reports   append only, capped per chat. `state`: working | done | blocked | question (the agent), error | stopped (the
@@ -21,7 +22,7 @@
 // Reached via the facade `store.js` (`export *`); the names here are a wrapper (`export { … };`).
 
 import { NOT_GRAPH_CHILD } from "./child-chats.js";
-import { db } from "./db.js";
+import { columnWithBackfill, db } from "./db.js";
 
 const WAKE_MODES = Object.freeze(["each", "all", "never"]);
 /** How many reports a chat keeps; one that is still to be delivered is never dropped. */
@@ -77,6 +78,7 @@ function initChatFamilySchema() {
       DELETE FROM chat_trees WHERE root_id = OLD.id;
     END;
   `);
+  columnWithBackfill("chat_family", "owed_by_take", "ALTER TABLE chat_family ADD COLUMN owed_by_take INTEGER NOT NULL DEFAULT 0", null);
   // The children that were at work when these tables came: until then every turn end told the parent, so it counts on hearing from
   // them. At work = interrupted, parked at a limit, or with something in the queue.
   if (first) {
@@ -91,12 +93,12 @@ const key = (id) => String(id ?? "");
 const jsonOr = (text, or) => { try { return JSON.parse(text) ?? or; } catch { return or; } };
 
 // ── The family row ──────────────────────────────────────────────────────────────────────────────────────────────────────
-/** `{ wakeMode, role, owes, owedFrom, seenReportId, seenMembers }` — without a row the defaults (`seenMembers` null). */
+/** `{ wakeMode, role, owes, owedFrom, owedByTake, seenReportId, seenMembers }` — without a row the defaults (`seenMembers` null). */
 function familyOf(chatId) {
   const r = db.prepare("SELECT * FROM chat_family WHERE chat_id = ?").get(key(chatId));
   return {
     wakeMode: WAKE_MODES.includes(r?.wake_mode) ? r.wake_mode : "each",
-    role: r?.role || "", owes: r?.owes === 1, owedFrom: r?.owed_from || 0,
+    role: r?.role || "", owes: r?.owes === 1, owedFrom: r?.owed_from || 0, owedByTake: r?.owes === 1 && r.owed_by_take === 1,
     seenReportId: r?.seen_report_id || 0, seenMembers: r?.seen_members ? jsonOr(r.seen_members, null) : null,
   };
 }
@@ -117,15 +119,23 @@ function setChatRole(chatId, role) {
   if (!role && !familyOf(chatId).role) return;
   writeFamily(chatId, "role", String(role || ""));
 }
-/** The parent waits for a result from now on; only a report written after this one settles it. */
-function setOwes(chatId) {
+/**
+ * The parent waits for a result from now on; only a report written after this one settles it. `byTake`: nobody asked for it, the chat took
+ * a task by itself — a debt it has already stays what it is.
+ */
+function setOwes(chatId, { byTake = false } = {}) {
   const newest = db.prepare("SELECT MAX(id) AS id FROM chat_reports WHERE chat_id = ?").get(key(chatId))?.id || 0;
-  db.prepare(`INSERT INTO chat_family (chat_id, owes, owed_from) VALUES (?, 1, ?)
-    ON CONFLICT(chat_id) DO UPDATE SET owes = 1, owed_from = excluded.owed_from`).run(key(chatId), newest);
+  db.prepare(`INSERT INTO chat_family (chat_id, owes, owed_from, owed_by_take) VALUES (?, 1, ?, ?)
+    ON CONFLICT(chat_id) DO UPDATE SET owes = 1, owed_from = excluded.owed_from,
+      owed_by_take = CASE WHEN chat_family.owes = 1 THEN MIN(chat_family.owed_by_take, excluded.owed_by_take) ELSE excluded.owed_by_take END`).run(key(chatId), newest, byTake ? 1 : 0);
 }
 /** → whether it did owe. */
 function clearOwes(chatId) {
   return db.prepare("UPDATE chat_family SET owes = 0 WHERE chat_id = ? AND owes = 1").run(key(chatId)).changes > 0;
+}
+/** It gave back what it had taken: a debt that came from nothing else is over. */
+function clearTakenOwes(chatId) {
+  db.prepare("UPDATE chat_family SET owes = 0 WHERE chat_id = ? AND owes = 1 AND owed_by_take = 1").run(key(chatId));
 }
 function setSeen(chatId, { reportId, members }) {
   db.prepare(`INSERT INTO chat_family (chat_id, seen_report_id, seen_members) VALUES (?, ?, ?)
@@ -167,14 +177,23 @@ function openTurnReports(chatId) {
 function chatsWithOpenReports() {
   return db.prepare("SELECT DISTINCT chat_id AS id FROM chat_reports WHERE due IS NULL").all().map((r) => r.id);
 }
-/** The turn is over: `dueId` goes to the parent, everything else of this chat not delivered yet is only shown. `null` = nothing goes. */
-function closeTurnReports(chatId, dueId = null) {
-  if (dueId === null) db.prepare("UPDATE chat_reports SET due = 0 WHERE chat_id = ? AND due IS NULL").run(key(chatId));
-  else db.prepare("UPDATE chat_reports SET due = (id = ?) WHERE chat_id = ? AND delivered_at IS NULL AND due IS NOT 0").run(dueId, key(chatId));
+/** The turn is over: the reports `dueIds` go to the parent, all others of this chat not delivered yet are only shown. `null` = nothing of this turn goes, what waited before it stays. */
+function closeTurnReports(chatId, dueIds = null) {
+  if (dueIds === null) { db.prepare("UPDATE chat_reports SET due = 0 WHERE chat_id = ? AND due IS NULL").run(key(chatId)); return; }
+  const goes = new Set(dueIds);
+  for (const r of openReports(chatId)) db.prepare("UPDATE chat_reports SET due = ? WHERE id = ?").run(goes.has(r.id) ? 1 : 0, r.id);
 }
-/** The newest report of a chat that waits for its delivery, or null. */
-function dueReport(chatId) {
-  return mapReport(db.prepare("SELECT * FROM chat_reports WHERE chat_id = ? AND due = 1 AND delivered_at IS NULL ORDER BY id DESC LIMIT 1").get(key(chatId)));
+/** What may still go to the parent, oldest first: the reports of the turn still running (`due` null) and those that wait for their delivery. */
+function openReports(chatId) {
+  return db.prepare("SELECT * FROM chat_reports WHERE chat_id = ? AND delivered_at IS NULL AND due IS NOT 0 ORDER BY id").all(key(chatId)).map(mapReport);
+}
+/** The reports of a chat that wait for their delivery, oldest first: one per entry of the board, and one without an entry (chats/report-states.js reportsThatCount). */
+function dueReports(chatId) {
+  return openReports(chatId).filter((r) => r.due);
+}
+/** The reports of these chats that their parents have as messages. */
+function deliveredReports(chatIds) {
+  return chatIds.flatMap((id) => db.prepare("SELECT * FROM chat_reports WHERE chat_id = ? AND delivered_at IS NOT NULL ORDER BY id").all(key(id)).map(mapReport));
 }
 function reportsDelivered(ids, now = Date.now()) {
   for (const id of ids) db.prepare("UPDATE chat_reports SET delivered_at = ? WHERE id = ?").run(now, id);
@@ -196,4 +215,4 @@ function resetTreeWakes(rootId, { human = false } = {}) {
   db.prepare(`UPDATE chat_trees SET wakes = 0, noticed_at_wakes = 0${human ? ", wakes_total = 0" : ""} WHERE root_id = ?`).run(key(rootId));
 }
 
-export { WAKE_MODES, REPORTS_KEPT, initChatFamilySchema, familyOf, families, setWakeMode, setChatRole, setOwes, clearOwes, setSeen, parentsToSettle, addReport, lastReport, lastReports, openTurnReports, chatsWithOpenReports, closeTurnReports, dueReport, reportsDelivered, treeWakes, countTreeWake, resetTreeWakes };
+export { WAKE_MODES, REPORTS_KEPT, initChatFamilySchema, familyOf, families, setWakeMode, setChatRole, setOwes, clearOwes, clearTakenOwes, setSeen, parentsToSettle, addReport, lastReport, lastReports, openTurnReports, chatsWithOpenReports, closeTurnReports, openReports, dueReports, deliveredReports, reportsDelivered, treeWakes, countTreeWake, resetTreeWakes };

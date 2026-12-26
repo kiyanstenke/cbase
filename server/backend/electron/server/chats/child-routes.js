@@ -1,17 +1,19 @@
 // Routes of an agent's child chats (./child-chats.js) — the four actions of the MCP tool cbase_child_chat:
-//   POST /api/chats/:id/child-chats                 start   { task, title?, fork?, worktree?, wake?, role?, model?, effort? } → 201 { chat, delivery, branch, hint }
+//   POST /api/chats/:id/child-chats                 start   { task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort? } → 201 { chat, delivery, branch, hint, entry? }
 //   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, report, wake, owes, role?, provider, model,
 //                                                                              children, branch?, worktree?, createdAt }] }
 //   POST /api/chats/:id/child-chats/:child/stop     stop    → 200 { ok, stopped }
-//   POST /api/chats/:id/child-chats/report          report  { state, text, refs? } → 200 { ok, state, note } — here `:id` is the CHILD
+//   POST /api/chats/:id/child-chats/report          report  { state, text, refs?, entry? } → 200 { ok, state, note, entry?, notMoved? } — here `:id` is the CHILD
 // `:id` is the PARENT (the calling chat). The run's markers (`ofProfile`, `workflowAgent`, `outerLoop`) come in the body or the
 // query, as with cbase_agent_send — only the role "coding" passes (403 otherwise).
+// What is refused or hinted here only an agent reads: English, whatever the language of the interface. What a call sets going does not
+// (inUiLanguage in ./child-chats.js).
 // A sub-slice of chatRoutes (./routes.js): the archive lock stands before it (an archived chat answers 409 to every POST); the
 // start checks it a second time after its body (it writes).
 
 import { NEXT, readBody, send } from "../runtime/http.js";
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, inEnglish } from "../i18n.js";
 import { childChatsView, reportChildChat, startChildChat, stopChildChat } from "./child-chats.js";
 
 const markersOf = (url) => ({
@@ -21,6 +23,10 @@ const markersOf = (url) => ({
 });
 
 export async function childChatRoutes(ctx) {
+  if (/^\/child-chats(?:\/|$)/.test(ctx.sub)) return inEnglish(() => forTheAgent(ctx));
+  return NEXT;
+}
+async function forTheAgent(ctx) {
   const { req, res, url, m, id, sub, chat } = ctx;
   if (sub === "/child-chats" && m === "POST") {
     const b = await readBody(req);

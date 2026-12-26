@@ -41,6 +41,8 @@ export const VIEW_BY_DEPTH = Object.freeze({
     "cbase_skill_write",
     // Child chats belong to the chat: only its main agent starts, lists and stops them (server: chats/child-chats.js, 403).
     "cbase_child_chat",
+    // The board belongs to the chats of a tree: a subagent neither reads nor writes it (server: board/routes.js, 403).
+    "cbase_board",
   ]),
   onlyAtTheLimit: Object.freeze([
     "cbase_agent",
@@ -63,7 +65,7 @@ export const WORKFLOW_AGENT_FAMILIES = Object.freeze(["cbase_agent", "cbase_dyna
 // one: an inset in the middle of a workflow would split its agents across two instances). Likewise cbase_switch_instance — switching
 // the chat's instance mid-workflow would split its agents across two instances just the same.
 // The agenda: a workflow agent reads the agenda of its chat (cbase_agenda), the main agent writes it.
-export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write", "cbase_child_chat"]);
+export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board"]);
 
 /** Is `name` locked for a workflow agent? Independent of any depth. */
 export function lockedForWorkflowAgent(name) {
@@ -185,6 +187,8 @@ export const OUTER_LOOP_LOCKED = Object.freeze([
   "cbase_task_list",
   // Child chats are started by the main agent of a coding chat.
   "cbase_child_chat",
+  // The board is the chats' own; the outer loop belongs to none of them.
+  "cbase_board",
   // It only watches, and it has no browser a person could sign in to.
   "cbase_login",
 ]);
@@ -206,7 +210,7 @@ export const OUTER_LOOP_REJECTION = "Rejected without a question: you are an out
 // know the name. What remains are the special runs with the FULL catalog at depth 0: the app-agent chats — their chat is no coding
 // chat, the route answered 409. Recognised by the same marker with which cbase_agent_send restricts them to their own subagents
 // (CBASE_ONLY_SUBAGENTS, toolchain/mcp-config.js from communication/sender.js: role "special"). Description side = execution side.
-export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write", "cbase_child_chat"]);
+export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board"]);
 
 // Writing skills: the tool additionally depends on the marker CBASE_SKILL_WRITE (offering.js) — toolchain/mcp-config.js writes it
 // only for the main run of a coding chat with the switch on.
@@ -215,6 +219,10 @@ export const SKILL_WRITE = "cbase_skill_write";
 // Signing in through a person: the tool additionally depends on the marker CBASE_LOGIN (offering.js) — toolchain/mcp-config.js writes
 // it only where the browser half and the vault are there (server/vault/seam.js loginOffered).
 export const LOGIN_TOOL = "cbase_login";
+
+// The board: a chat whose tree cannot have one (server/chats/genus.js canHaveBoard — the chat of a workflow running in the background) carries
+// the marker CBASE_NO_BOARD (offering.js). It FORBIDS, so that every other run keeps its MCP file byte for byte.
+export const BOARD_TOOL = "cbase_board";
 
 /** Is `name` locked for a special run (marker `CBASE_ONLY_SUBAGENTS`) because only the main run of a coding chat has it? */
 export function lockedForSpecialRun(name, onlySubagents) {

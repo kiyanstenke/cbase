@@ -16,6 +16,9 @@
 // The same when the person has changed the chat's model, permissions, effort level, goal or role since the process began
 // (./turn-settings.js): they are fixed in it, so the waiting input gets a new one. Only the notice words it differently (`moved`).
 //
+// And the same, input or not, when the provider refused two inputs in a row in the session of the process
+// (./turn-session.js `stuck`): the turn begins once more in a new one, and nothing more goes into this process (`refused`).
+//
 // A leaf: imports only i18n. The wakeup's clock time is formatted by the caller (runs/limit-gate.js clockText) — no cycle over the
 // hub. Guards: server/backend/test/stacks-inset.test.js, turn-settings.test.js.
 import { T } from "../i18n.js";
@@ -23,9 +26,9 @@ import { T } from "../i18n.js";
 const quote = (s) => (String(s || "").trim() ? ` („${String(s).trim().slice(0, 200)}“)` : "");
 
 // `null` if nothing falls with the process; otherwise the text for the history row and the silent hint.
-// moved: the chat stands in another instance (otherwise: other settings)
+// refused: the turn begins in a new session · moved: the chat stands in another instance (otherwise: other settings)
 // wakeup: { clock, prompt } | null · crons: [{ expr, prompt }] · monitors/bgTasks: [{ description, taskId }]
-export function yieldNotice({ moved = true, identifier, wakeup = null, crons = [], monitors = [], bgTasks = [] }) {
+export function yieldNotice({ refused = false, moved = true, identifier, wakeup = null, crons = [], monitors = [], bgTasks = [] }) {
   const dropped = [
     ...(wakeup ? [T`the wakeup at ${wakeup.clock}${quote(wakeup.prompt)}`] : []),
     ...crons.map((j) => T`the schedule ${j.expr}${quote(j.prompt)}`),
@@ -33,6 +36,7 @@ export function yieldNotice({ moved = true, identifier, wakeup = null, crons = [
     ...bgTasks.map((b) => T`the background command "${b.description || b.taskId}"`),
   ];
   if (!dropped.length) return null;
+  if (refused) return T`The provider refused two messages in a row, so the turn begins once more in a new session — the process of this chat ended. With it went: ${dropped.join("; ")}. Set up again here what is still needed.`;
   if (!moved) return T`The settings of this chat (model, permissions, effort, goal or role) were changed after the previous turn had begun — its process ended instead of waiting, so that they apply from here on. With it went: ${dropped.join("; ")}. Set up again here what is still needed.`;
   const where = identifier || "?";
   return T`This chat is now in a different instance than the previous turn (${where}) — its process ended instead of waiting. With it went: ${dropped.join("; ")}. Set up again here what is still needed (cbase_wakeup, cbase_monitor).`;

@@ -17,7 +17,7 @@
 //                              a workflow chat at its gate (queue.js — the message comes after the human's answer).
 //   sender's card              a `message_out` row in the SENDING chat (sent-card.js), live as harness/message_out.
 // No loop brake: turn and token limits bound a back and forth, as in Claude Code. Within a tree of chats it is counted and noted
-// (chats/tree-notice.js), never held. A message of the direct parent makes a child chat owe a result (chats/child-reports.js).
+// (chats/tree-notice.js), never held. A message of the direct parent makes a child chat owe a result (chats/wake.js).
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
@@ -25,7 +25,7 @@ import { sse } from "../runtime/sse.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
 import { isChildChat } from "../chats/genus.js";
-import { messageSent } from "../chats/child-reports.js";
+import { messageSent } from "../chats/wake.js";
 import { nextWake, sameTree } from "../chats/tree-notice.js";
 import { graphChildRun, graphResponseText, messageFrame, messageToNode } from "../workflows/graph-message.js";
 import { writePermissionToChats } from "./sender.js";

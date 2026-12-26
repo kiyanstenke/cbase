@@ -78,7 +78,7 @@ for (const p of PROVIDERS) {
       const a = await kid(lead.id, "Anna", [["report", "done", "RESULT-A"], ["say", "a"]], { model, wake: "all" });
       const b = await kid(lead.id, "Bert", [["gate", "b"], ["report", "done", "RESULT-B"], ["say", "b"]], { model, wake: "all" });
       await gate.reached("b");
-      await waitForTruthy(() => store.dueReport(a.id) && !running.has(a.id), "Anna is done");
+      await waitForTruthy(() => store.dueReports(a.id).length && !running.has(a.id), "Anna is done");
       await settled();
       assert.deepEqual(await reports(lead.id), [], "Anna's result waits for Bert");
       gate.open("b");

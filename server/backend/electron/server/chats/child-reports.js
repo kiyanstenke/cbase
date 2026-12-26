@@ -3,15 +3,20 @@
 //
 // THE RULES
 //   A child reports by itself (cbase_child_chat, action 'report': reportFromChild). The end of a turn alone tells its parent nothing.
-//   A report is delivered when the child's TURN is over, never in its middle; the last one of the turn counts. The server adds two
-//   states: `error` (the turn failed; it carries what the child had reported before) and `stopped` (stopped by a person or the parent).
+//   A report is delivered when the child's TURN is over, never in its middle; the last one of the turn counts, of reports on entries of
+//   the board the last one per ENTRY (./report-states.js reportsThatCount). The server adds two states: `error` (the turn failed; it
+//   carries what the child had reported before) and `stopped` (stopped by a person or the parent).
 //   Who wakes is the child's `wake_mode`, chosen at its start: `each` — done, blocked, question and error go to the parent at once;
 //   `all` — a `done` waits until no `all` sibling owes a result any more, then ONE message with all of them; the other three go at
 //   once; `never` — nothing goes, the parent reads it in its digest (./tree.js). working and stopped never wake.
 //   OWES: the parent waits for a result. Set at the start and by every message of the DIRECT parent; what a person writes in the child
 //   sets nothing. Settled by done/blocked/question/error, a stop, the archive, leaving the family (the last two in the database) — and
 //   by the net. A report from before the parent's newest message settles nothing, nor does one — or a stop — while such a message still
-//   waits. No end of the work: steering (the next turn goes on with it) and a usage limit (its turn goes on after the reset).
+//   waits. One on an entry of the board speaks for that entry: the debt stays while the child has another task of the parent it could go
+//   on with; one without an entry speaks for all.
+//   A child put on a task of the board that still waits for somebody else owes nothing before it is free: nobody is woken because it ended its
+//   turn, as it was told to. Where nobody has what it waits for, or the parent itself, it owes from the start, and the net says what it waits for.
+//   No end of the work: steering (the next turn goes on with it) and a usage limit (its turn goes on after the reset).
 //   THE NET: all children (each/all) rest with everything below them, and one still owes ⇒ the parent is woken ONCE, with what was
 //   held back and the last answer of the silent ones; after that they owe nothing. A silent child whose last word was a MESSAGE to the
 //   parent has been heard: it owes nothing, and nobody is woken a second time.
@@ -24,34 +29,52 @@
 //
 // HOW IT RUNS
 //   turnEvents (observer of runs/human-input.js) and runOver (hook "beforeRunBroadcast", every outcome) close a turn's reports;
-//   settleSoon() then looks at every parent with something open — ONE computation (settleParent) for every event that can change the
+//   settleSoon() then looks at every parent with something open — ONE computation (settleChat) for every event that can change the
 //   answer: the end of a run, a stop, the archive, deletion, a detach, the end of background work. Coalesced on a microtask, so it sees
 //   the state behind the event (queue started, chat out of `running`). The server's sweep calls it too: for what ends without an event
 //   (a goal check, a wakeup taken back). Without an open debt or report it is one query.
 //   Parents are settled from the bottom of the tree up: a report may set the chat above to work again.
-//   A report the parent has not read yet (it stands in its queue) is added to, not joined by a second message.
+//   How a report gets into the parent's chat — and that one it has not read yet is added to: ./wake.js.
+//
+// NOTHING WAKES TWICE. What wakes a chat here is a row that somebody's doing wrote: a report, a change of the board, a debt; given once, it is
+// used up. So without a new report, a new change or a word nobody is woken any more, whatever the chats answer; a digest wakes nobody at all.
+// That must not hang on the row alone: a chat woken again by the same row takes a turn, its end settles again, and so on without end, each
+// time a run of a model. What was given but does not read as used up afterwards (the database refused the write) is remembered in this process
+// (`handed`): it is marked again at the next look, never given again. What chats say to each other by their own doing is only counted
+// (./tree-notice.js), not held.
+//
+// THE BOARD of the tree (../board/) goes the same way: whoever a change there concerns, parent or not, is settled here together with what
+// its children report, in ONE message. What a chat caused in its turn goes at the turn's end like its report, but at EVERY end — also at a
+// limit, for the parked turn goes on hours later. A target whose own turn the last server end interrupted waits until that is taken up
+// again. An entry a child is put on ties the two together: its report moves the entry (reportOnBoard), and what it sets there itself is
+// its report (board/change.js). For the net only a word TO the parent counts as heard: a task for it, or a mention.
 
 import * as store from "../store.js";
-import { T, inEnglish } from "../i18n.js";
+import { T, inEnglish, inUiLanguage } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
-import { amendReport, controlActive, deliverUserPrompt, startableEntries } from "../runs/queue.js";
+import { controlActive, startableEntries } from "../runs/queue.js";
 import { readMessage } from "../runs/message-marker.js";
 import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
 import { waitsForPerson } from "../runs/logins.js";
 import { pendingPermissions } from "../runs/permissions.js";
-import { messageFrame } from "../workflows/graph-message.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
 import { isAgentChild } from "./genus.js";
-import { SILENT, before, messageOf } from "./report-message.js";
-import { AGENT_STATES, WAKING } from "./report-states.js";
+import { SILENT, before } from "./report-message.js";
+import { AGENT_STATES, REPORT_REFS_MAX, REPORT_REF_MAX, REPORT_TEXT_MAX, WAKING, reportEntry, reportsThatCount } from "./report-states.js";
+import { boardChange, boardRef, reportTask } from "../board/change.js";
+import { boardUsed } from "../board/digest.js";
+import { tellPerson } from "../board/person.js";
+import { HUMAN, entryId, entryKey } from "../board/rules.js";
+import { boardReader } from "../board/view.js";
+import { boardAsksChild, boardParts, boardPartsDelivered, boardTurnOver, freeLeavers, tasksOwed, waitsOnOthers } from "../board/wakes.js";
+import { HINTS, refusal } from "../board/wording.js";
 import { treeDepth } from "./tree.js";
-import { nextWake, wakesHuman, wakesProgress } from "./tree-notice.js";
+import { wakesHuman, wakesProgress } from "./tree-notice.js";
+import { recheckUnread, wakeChat } from "./wake.js";
 
-export const REPORT_TEXT_MAX = 2000;
-export const REPORT_REFS_MAX = 10;
-export const REPORT_REF_MAX = 500;
+export { REPORT_REFS_MAX, REPORT_REF_MAX, REPORT_TEXT_MAX };
 /** How much of a silent child's last answer the net carries. */
 export const LAST_ANSWER_MAX = 1500;
 
@@ -59,7 +82,7 @@ const refused = (status, error, reason = "") => ({ status, body: { error, ...(re
 /** The clients reload their chat list on it (web, iOS) — the report stands on the chat object. */
 const listChanged = (chatId) => broadcast({ type: "chat_meta", chatId });
 
-/** The child reports. `b` = `{ state, text, refs? }`. The caller has checked the role. */
+/** The child reports. `b` = `{ state, text, refs?, entry? }`, `entry`: "b3", or "none"; "" says nothing. The caller has checked the role. */
 export function reportFromChild(chat, b) {
   if (!isAgentChild(chat)) return refused(400, "This chat has no parent chat — nobody receives a report. Answer in the chat instead.", "parent");
   if (!AGENT_STATES.includes(b.state)) return refused(400, `state must be one of ${AGENT_STATES.join(", ")}`, "state");
@@ -70,35 +93,98 @@ export function reportFromChild(chat, b) {
   if (!Array.isArray(refs) || refs.length > REPORT_REFS_MAX || !refs.every((r) => typeof r === "string" && r.trim() && r.length <= REPORT_REF_MAX)) {
     return refused(400, `refs must be a list of at most ${REPORT_REFS_MAX} paths or addresses`, "refs");
   }
-  store.addReport(chat.id, { state: b.state, text, refs: refs.map((r) => r.trim()) });
+  if (refs.some((r) => /^\s*board:/i.test(r))) return refused(400, "A reference must not begin with “board:” — name the entry in `entry`.", "refs"); // the server's own (board/change.js boardRef)
+  const board = reportOnBoard(chat, { state: b.state, text, refs: refs.map((r) => r.trim()) }, b.entry);
+  if (board.status) return board;
   if (!running.has(chat.id) || runWaiting.has(chat.id)) { closeTurn(chat.id); settleSoon(); } // no turn whose end would deliver it
   listChanged(chat.id);
   const mode = store.familyOf(chat.id).wakeMode;
   const note = !WAKING.has(b.state) || mode === "never" ? "recorded — it wakes nobody; the parent chat reads it when its next turn begins"
     : mode === "all" && b.state === "done" ? "recorded — it goes to the parent chat together with the results of the other child chats, as soon as none of them is missing any more"
       : "recorded — it goes to the parent chat when this turn ends";
-  return { status: 200, body: { ok: true, state: b.state, note } };
+  return { status: 200, body: { ok: true, state: b.state, note, ...board } };
+}
+
+/**
+ * Which entry is a report without a name about? The ONLY task the parent gave this chat that is in progress and waits for nothing; else the
+ * only one it has reported with the same state in this turn; else, with none in progress, the only one it blocked itself or was started for and
+ * that is free by now, though it never took it: its first message says that a report moves it. → its id or null.
+ */
+function meant(b, chat, state) {
+  const only = (ids) => (ids.length === 1 ? ids[0] : null);
+  const given = [...b.byId.values()].filter((e) => e.assignee === chat.id && e.assignedBy === chat.parentChatId && e.status && !e.deletedAt && !b.stands(e).waitsFor.length);
+  const working = given.filter((e) => e.status === "in_progress").map((e) => e.id);
+  if (working.length === 1) return working[0];
+  const said = store.openTurnReports(chat.id).filter((r) => r.state === state && reportEntry(r)).map((r) => entryId(reportEntry(r).slice("board:".length)));
+  const again = only([...new Set(said)].filter((id) => { const e = b.byId.get(id); return e?.status && !e.deletedAt && e.assignee === chat.id; }));
+  if (again !== null || working.length) return again;
+  const startedFor = (e) => store.boardLog(e.id).findLast((r) => r.kind === "assign")?.detail.start === true;
+  return only(given.filter((e) => (e.status === "blocked" ? store.boardLog(e.id).findLast((r) => r.kind === "status")?.actor === chat.id : e.status === "open" && startedFor(e))).map((e) => e.id));
+}
+/**
+ * Writes the report, and moves the entry it belongs to in the same step: the named one, or the one it must mean. → what the answer says of the
+ * board: `entry` that moved, `notMoved` = its other unfinished tasks, `freed` = what waits for nothing any more; {} where there is nothing to
+ * say — or a refusal, and nothing was written.
+ */
+function reportOnBoard(chat, report, named) {
+  const plain = () => { store.addReport(chat.id, report); return {}; };
+  const name = typeof named === "string" ? named.trim() : named ?? "";
+  const id = name === "" || name === "none" ? null : entryId(name);
+  if (id === null && name !== "" && name !== "none") return refused(400, "entry must be the key of a board entry like \"b3\", or \"none\"", "entry");
+  if (id === null && !store.boardTasksOf(chat.id).length && !store.openTurnReports(chat.id).some(reportEntry)) return plain();
+  const { refused: no, result, freed } = boardChange(chat.id, chat.id, (b) => {
+    const mine = store.boardTasksOf(chat.id).filter((e) => e.rootId === b.rootId);
+    const moves = id ?? (name === "none" ? null : meant(b, chat, report.state));
+    const e = moves === null ? null : reportTask(b, moves, report);
+    if (!e) store.addReport(chat.id, report);
+    const left = mine.filter((x) => x.id !== moves).map((x) => entryKey(x.id));
+    return { ...(e ? { entry: { id: entryKey(e.id), status: e.status } } : { entry: null }), ...(left.length ? { notMoved: left, hint: `Not moved: ${left.join(", ")}. A report on one of them names it in \`entry\`.` } : {}) };
+  });
+  if (!no) boardUsed(chat.id);
+  if (!no && freed.length) {
+    const own = freed.filter((n) => store.boardEntry(n).assignee === chat.id);
+    return { ...result, freed: freed.map(entryKey), ...(own.length ? { hint: [HINTS.freed(own), result.hint].filter(Boolean).join(" ") } : {}) };
+  }
+  if (!no) return result;
+  if (id === null) return plain(); // the board cannot be written right now (its root is in the archive): the report still counts
+  if (no.code === "NOT_YOURS") return refused(409, `${name} is not a task of this chat. Nothing was reported — take it first, or report without \`entry\`.`, "entry");
+  if (no.code === "ARCHIVED") return refused(409, "The board of this tree is in the archive — read only. Report without `entry`.", "entry");
+  return inEnglish(() => refusal(no.code, no.d));
+}
+
+/** What a change of the board means for the tree (board/change.js setBoardDelivery). */
+export function boardChanged({ rootId, actor, finished = false, reported = null }) {
+  if (actor === HUMAN) wakesHuman(rootId);
+  else if (finished) wakesProgress(rootId);
+  if (reported) {
+    if (!running.has(reported) || runWaiting.has(reported)) inUiLanguage(() => closeTurn(reported)); // no turn whose end would deliver it
+    listChanged(reported);
+  }
+  settleSoon();
 }
 
 // ── The end of a turn ───────────────────────────────────────────────────────────────────────────────────────────────────
 const failed = new Map(); // chatId → `{ text, limit }`: the error its turn's result carried; `limit` = the turn stands at a usage limit
 const resting = new Set(); // chats whose turn is through while their process still waits
 
-const fromParent = (chat, display) => { const m = readMessage(display); return m?.kind === "agent" && m.address === `chat:${chat.parentChatId}`; };
-/** Is a message of the parent still to be read — in the queue, or as the input of the turn that begins right now? */
+const fromParent = (chat, display) => {
+  const m = readMessage(display);
+  return (m?.kind === "agent" && m.address === `chat:${chat.parentChatId}`) || (m?.kind === "board" && boardAsksChild(chat, m.text));
+};
+/** Is a message of the parent, or a task it gave on the board, still to be read — in the queue, or as the input of the turn that begins right now? */
 const parentWaits = (chat, inputs) => (pendingRunInputs.get(chat.id) || []).some((e) => fromParent(chat, e.display)) || inputs.some((e) => fromParent(chat, e.text));
 
-/** The turn of `chatId` is over: its last report counts. `stopped`: ended by a person, the parent or a cancelled workflow. */
+/** The turn of `chatId` is over: what it reported counts. `stopped`: ended by a person, the parent or a cancelled workflow. */
 function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
   const through = resting.delete(chatId);
   const problem = error || failed.get(chatId)?.text || "";
   failed.delete(chatId);
   const chat = store.getChat(chatId);
   if (!chat) return;
-  const reports = store.openTurnReports(chatId);
-  if (!isAgentChild(chat)) { if (reports.length) store.closeTurnReports(chatId); return; }
+  const open = store.openReports(chatId);
+  const last = open.findLast((r) => r.due === null) || null;
+  if (!isAgentChild(chat)) { if (last) store.closeTurnReports(chatId); return; }
   const family = store.familyOf(chatId);
-  let last = reports.at(-1) || null;
   if (stopped) {
     // The stop of a process whose turn had come to its end (a command in the background) says nothing about the work.
     if (through && !last && !family.owes) return;
@@ -109,16 +195,20 @@ function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
     listChanged(chatId);
     return;
   }
-  if (problem) {
-    const text = [String(problem).slice(0, 500), ...(last ? [before(last)] : [])].join("\n");
-    const id = store.addReport(chatId, { state: "error", text, refs: last?.refs || [] });
-    last = { id, state: "error" };
+  if (!last && !problem) return;
+  const count = reportsThatCount(open), ofTurn = count.filter((r) => r.due === null);
+  let goes = count.filter((r) => WAKING.has(r.state));
+  if (problem) { // one word for all of this turn
+    const error = { state: "error", text: [String(problem).slice(0, 500), ...ofTurn.map(before)].join("\n"), refs: [...new Set(ofTurn.flatMap((r) => r.refs))] };
+    goes = [...goes.filter((r) => r.due && reportEntry(r)), { ...error, due: null, id: store.addReport(chatId, error) }];
     listChanged(chatId);
   }
-  if (!last) return;
-  const waking = WAKING.has(last.state);
-  store.closeTurnReports(chatId, waking && family.wakeMode !== "never" ? last.id : null);
-  if (waking && last.id > family.owedFrom && !parentWaits(chat, inputs) && store.clearOwes(chatId) && last.state === "done") wakesProgress(chatId);
+  store.closeTurnReports(chatId, family.wakeMode === "never" ? [] : goes.map((r) => r.id));
+  const settles = goes.filter((r) => r.due === null && r.id > family.owedFrom);
+  const forAll = settles.some((r) => r.state === "error" || !reportEntry(r));
+  if (settles.length && !parentWaits(chat, inputs) && (forAll || !tasksOwed(chat, family).length) && store.clearOwes(chatId) && settles.some((r) => r.state === "done")) wakesProgress(chatId);
+  // It works again on what it had reported, and its parent had not heard yet (held back for a sibling): that is still to come.
+  if (open.some((r) => r.due && !count.includes(r) && ofTurn.some((now) => now.state === "working" && reportEntry(now) === reportEntry(r)))) store.setOwes(chatId);
 }
 
 /** Observer of the turns inside a run (runs/human-input.js setTurnStepObserver). */
@@ -129,10 +219,11 @@ export function turnEvents({ chatId, event, inputs = [], follows = false, text =
   // A turn at a usage limit is not over, although its process may stay open for a command in the background: it goes on after the
   // reset. Whether it does is known at the end of the run (runOver).
   const atLimit = failed.get(chatId)?.limit === true;
-  if (event === "rests") { if (atLimit) return; closeTurn(chatId); resting.add(chatId); settleSoon(); return; }
+  if (event === "rests" || (event === "begins" && follows)) { boardTurnOver(chatId); settleSoon(); } // at a limit too: before anything below returns
+  if (event === "rests") { if (!atLimit) { closeTurn(chatId); resting.add(chatId); } return; }
   if (event !== "begins") return;
   // The turn before it ended in the same run: no hook fired between the two.
-  if (follows && !atLimit) { closeTurn(chatId, { inputs }); settleSoon(); }
+  if (follows && !atLimit) closeTurn(chatId, { inputs });
   else { failed.delete(chatId); resting.delete(chatId); }
   if (inputs.some((e) => e.cause === "user")) wakesHuman(chatId);
 }
@@ -140,6 +231,7 @@ export function turnEvents({ chatId, event, inputs = [], follows = false, text =
 /** Hook "beforeRunBroadcast": the run is over, at every outcome. Parked at a limit it is not: its turn goes on later. */
 export function runOver({ chat, error = "", aborted = false, stoppedBy = "", parked = false } = {}) {
   if (!chat?.id) return;
+  boardTurnOver(chat.id);
   if (parked) { failed.delete(chat.id); resting.delete(chat.id); }
   // "steer" stops a turn FOR the next message — the work goes on.
   else closeTurn(chat.id, { error: aborted ? "" : error, stopped: aborted && stoppedBy !== "steer" });
@@ -148,6 +240,7 @@ export function runOver({ chat, error = "", aborted = false, stoppedBy = "", par
 
 /** Hooks "end" and "turnEnd". `abandoned`: a turn the restart no longer repeats (runs/resume.js) — it never comes to an end of its own. */
 export function runEnded({ chat, abandoned = false } = {}) {
+  if (abandoned && chat?.id) boardTurnOver(chat.id);
   if (abandoned && chat?.id) closeTurn(chat.id, { error: T("The turn was interrupted by a restart and could not be resumed.") });
   settleSoon();
 }
@@ -159,10 +252,6 @@ export function parkedOver({ chat, row, kind = "cancel", reason = "", by = "" } 
 }
 
 // ── Who owes ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** A chat wrote to another (communication/target-chat.js): if it is the direct parent, the child owes a result from now on. */
-export function messageSent(fromId, target) {
-  if (isAgentChild(target) && target.parentChatId === fromId) store.setOwes(target.id);
-}
 /** The parent stopped a child that was not running: it waits for nothing any more — except for an answer to a message still to be read. */
 export function parentStopped(childId) {
   const child = store.getChat(childId);
@@ -175,10 +264,14 @@ export function parentStopped(childId) {
  */
 export function leavesFamily(child) {
   if (!isAgentChild(child)) return;
-  const said = store.openTurnReports(child.id).at(-1);
-  const report = said && WAKING.has(said.state) && store.familyOf(child.id).wakeMode !== "never" ? said : store.dueReport(child.id);
-  const parent = report ? store.getChat(child.parentChatId) : null;
-  if (parent && !parent.archivedAt && deliver(parent, [reportPart(child, report)])) store.reportsDelivered([report.id]);
+  const never = store.familyOf(child.id).wakeMode === "never";
+  const waiting = reportsThatCount(store.openReports(child.id)).filter((r) => WAKING.has(r.state) && (r.due || !never));
+  const parent = store.getChat(child.parentChatId);
+  if (!parent || parent.archivedAt || interrupted(parent.id)) return;
+  boardTurnOver(child.id);
+  const { reports, board } = notGiven(parent, { reports: waiting, board: boardParts(parent.id), silent: [] });
+  if ((!reports.length && !board.length) || !wakes(parent, [...reports.map((r) => reportPart(child, r)), ...board])) return;
+  given(parent, { reports, board, silent: [] });
 }
 
 const cardsOf = (id) => [...pendingPermissions.values()].filter((p) => p.chatId === id);
@@ -202,15 +295,19 @@ function chatRests(id) {
   if (waits === "run" || waits === "judge") return false;
   return !store.listActiveRuns().some((r) => r.chatId === id); // interrupted by a server end: it is repeated
 }
+/** Its turn was cut off by a server end and is not taken up again yet: a message now would begin another turn in its place. */
+const interrupted = (id) => !running.has(id) && store.listActiveRuns().some((r) => r.chatId === id);
 const subtreeRests = (id) => [id, ...store.chatDescendantIds(id)].every(chatRests);
 
-/** Was the child's last word a message to its parent — after its newest input, and no `working` after it? */
+/** Was the child's last word a message to its parent, or one to it on the board — after its newest input, and no `working` after it? */
 function heardByMessage(child) {
-  const input = store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["user"]) || 0;
-  const sent = store.messagesOf(child.id, [MESSAGE_OUT], { after: input }).filter((r) => sentCard(r.text)?.to.chatId === child.parentChatId).at(-1);
-  if (!sent) return false;
+  const input = store.newestMessage(child.id, ["user"]);
+  const sent = store.messagesOf(child.id, [MESSAGE_OUT], { after: input?.id }).filter((r) => sentCard(r.text)?.to.chatId === child.parentChatId).at(-1)?.ts || 0;
+  const onBoard = store.boardLastWord(child.id, child.parentChatId);
+  const said = Math.max(sent, onBoard >= (input?.ts || 0) ? onBoard : 0);
+  if (!said) return false;
   const report = store.lastReport(child.id);
-  return !(report?.state === "working" && report.at >= sent.ts);
+  return !(report?.state === "working" && report.at >= said);
 }
 
 // ── Settling: what goes to a parent now ─────────────────────────────────────────────────────────────────────────────────
@@ -223,92 +320,126 @@ let asked = false;
 export function reportsAtServerStart() {
   failed.clear();
   resting.clear();
+  handed.clear();
   asked = false;
   netWaits = new Set(store.parentsToSettle());
 }
 /** The restart pass is through: reports of turns nobody repeats count now, and the net is checked once. */
 export function reportsRestartGrace() {
   const repeated = new Set(store.listActiveRuns().map((r) => r.chatId));
-  for (const id of store.chatsWithOpenReports()) {
-    if (!running.has(id) && !repeated.has(id) && store.getPendingResume(id)?.kind !== "run") closeTurn(id);
-  }
+  const goesOn = (id) => running.has(id) || repeated.has(id);
+  for (const id of store.boardWakesHeldBy()) if (!goesOn(id)) boardTurnOver(id);
+  for (const id of store.chatsWithOpenReports()) if (!goesOn(id) && store.getPendingResume(id)?.kind !== "run") closeTurn(id);
   netWaits.clear();
   settleSoon();
+}
+
+const handed = new Set(); // "<chat> report 7", "<chat> wake 3", "<chat> silent <child>": given, and its row did not take the mark
+const keysOf = (id, { reports, board, silent }) => [...reports.map((r) => `${id} report ${r.id}`), ...board.map((p) => `${id} wake ${p.wakeId}`), ...silent.map((child) => `${id} silent ${child}`)];
+/** `chat` has all of it (`reports`: rows, `board`: parts, `silent`: ids of children): it is used up. */
+function given(chat, what) {
+  const keys = keysOf(chat.id, what);
+  for (const k of keys) handed.add(k);
+  const attempt = (fn) => { try { fn(); } catch (e) { console.error(`[child-reports] ${chat.id}: given, but not marked — it is not given again:`, e?.message || e); } };
+  attempt(() => store.reportsDelivered(what.reports.map((r) => r.id)));
+  attempt(() => boardPartsDelivered(chat, what.board));
+  for (const child of what.silent) attempt(() => store.clearOwes(child));
+  attempt(() => {
+    const open = new Set(keysOf(chat.id, {
+      reports: what.reports.flatMap((r) => store.openReports(r.chatId)), board: store.openBoardWakes({ target: chat.id }).map((w) => ({ wakeId: w.id })), silent: what.silent.filter((child) => store.familyOf(child).owes),
+    }));
+    for (const k of keys) if (!open.has(k)) handed.delete(k);
+  });
+}
+/** `what` without what the chat already has; the marks of that are made up for. */
+function notGiven(chat, what) {
+  if (!handed.size) return what;
+  const has = (kind, one) => handed.has(keysOf(chat.id, { reports: [], board: [], silent: [], [kind]: [one] })[0]);
+  const split = (is) => Object.fromEntries(Object.entries(what).map(([kind, list]) => [kind, list.filter((one) => has(kind, one) === is)]));
+  const old = split(true), left = split(false); // both before `given`: it forgets what took its mark
+  if (Object.values(old).some((list) => list.length)) given(chat, old);
+  return left;
+}
+/** → does the chat have it? What throws after its turn has begun has reached it. */
+function wakes(chat, parts) {
+  try { return wakeChat(chat, parts); } catch (e) {
+    if (!running.has(chat.id)) throw e;
+    console.error(`[child-reports] ${chat.id}: woken, then`, e?.message || e);
+    return true;
+  }
 }
 
 export function settleSoon() {
   if (asked) return;
   asked = true;
-  queueMicrotask(() => {
+  // What asks may be a call of the model, whose answer is English (i18n.js inEnglish): what the chats and the person get is not.
+  queueMicrotask(() => inUiLanguage(() => {
     asked = false;
-    let parents = [];
-    try { parents = store.parentsToSettle(); } catch (e) { console.error("[child-reports]", e?.message || e); }
-    // From the bottom up: a report that wakes a child is delivered before the chat above asks whether that child has come to rest.
-    const depth = new Map(parents.map((id) => [id, treeDepth(id)]));
-    parents.sort((a, b) => depth.get(b) - depth.get(a));
-    for (const id of parents) {
-      try { settleParent(id); } catch (e) { console.error(`[child-reports] ${id}: not settled:`, e?.message || e); }
-    }
-  });
+    const quiet = (what, fn, otherwise) => { try { return fn(); } catch (e) { console.error(`[child-reports] ${what}:`, e?.message || e); return otherwise; } };
+    quiet("chats that left", freeLeavers);
+    const read = boardReader(); // every board once, however many chats look at it
+    quiet("unread messages", () => recheckUnread(read));
+    quiet("the person", () => tellPerson(read));
+    const chats = quiet("who hears", () => [...new Set([...store.parentsToSettle(), ...store.boardTargetsDue().filter((t) => t !== HUMAN)])], []);
+    // From the bottom up: a report or a task that wakes a child is delivered before the chat above asks whether that child has come to rest.
+    const depth = new Map(chats.map((id) => [id, treeDepth(id)]));
+    chats.sort((a, b) => depth.get(b) - depth.get(a));
+    for (const id of chats) quiet(`${id} not settled`, () => settleChat(id, read));
+  }));
 }
 
-function settleParent(parentId) {
+function settleChat(parentId, read) {
   const parent = store.getChat(parentId);
   if (!parent || parent.archivedAt) return; // no agent brings a chat back; what is open stays open
+  if (interrupted(parentId)) return;
+  const { board: due } = notGiven(parent, { reports: [], board: boardParts(parentId, read), silent: [] }); // first: what falls here has not been heard either
   const children = store.childChatIds(parentId).map((id) => store.getChat(id)).filter(Boolean)
-    .map((chat) => ({ chat, ...store.familyOf(chat.id), report: store.dueReport(chat.id) }));
+    .map((chat) => ({ chat, ...store.familyOf(chat.id) }));
   const counted = children.filter((c) => !c.chat.archivedAt && c.wakeMode !== "never");
   const rests = new Map(counted.filter((c) => c.owes).map((c) => [c.chat.id, subtreeRests(c.chat.id)]));
   const known = !netWaits.has(parentId);
   if (known) for (const c of counted) if (c.owes && rests.get(c.chat.id) && heardByMessage(c.chat)) { store.clearOwes(c.chat.id); c.owes = false; }
 
   const held = (c) => c.wakeMode === "all" && c.report.state === "done";
-  const open = children.filter((c) => c.report);
+  const waiting = notGiven(parent, { reports: children.flatMap((c) => store.dueReports(c.chat.id)), board: [], silent: [] }).reports;
+  const open = children.flatMap((c) => waiting.filter((report) => report.chatId === c.chat.id).map((report) => ({ ...c, report })));
   let ready = open.filter((c) => !held(c));
   let silent = [];
   if (!running.has(parentId) || runWaiting.has(parentId)) { // not in the middle of a turn of its own (header)
     const owing = counted.filter((c) => c.owes);
-    if (owing.length && known && counted.every((c) => rests.get(c.chat.id) ?? subtreeRests(c.chat.id))) silent = owing;
-    if (silent.length || !owing.some((c) => c.wakeMode === "all")) ready = open;
+    // Of children that report together one whose task waits for others owes nothing yet, and is missing all the same.
+    const toCome = open.some(held) ? counted.filter((c) => !c.owes && c.wakeMode === "all" && waitsOnOthers(c.chat, read)?.comes) : [];
+    const allRest = owing.length + toCome.length > 0 && known && counted.every((c) => rests.get(c.chat.id) ?? subtreeRests(c.chat.id));
+    if (allRest) {
+      const left = notGiven(parent, { reports: [], board: [], silent: owing.map((c) => c.chat.id) }).silent;
+      silent = owing.filter((c) => left.includes(c.chat.id));
+    }
+    if (silent.length || (allRest && !owing.length) || !(toCome.length || owing.some((c) => c.wakeMode === "all"))) ready = open;
   }
-  if (!ready.length && !silent.length) return;
+  // A report held back for its siblings will name its entry: that the child changed it is not told apart from it (as bundle in board-message.js).
+  const later = new Set(open.filter((c) => !ready.includes(c)).map((c) => `${c.chat.id} ${c.report.refs[0]}`));
+  const board = due.filter((p) => !(p.reason === "followed" && later.has(`${p.actor.chatId} ${boardRef(p.entryId)}`)));
+  if (!ready.length && !silent.length && !board.length) return;
   ready.sort((a, b) => a.report.id - b.report.id);
-  const parts = [...ready.map((c) => reportPart(c.chat, c.report)), ...silent.map((c) => silentPart(c.chat))];
-  if (!deliver(parent, parts)) return;
-  store.reportsDelivered(ready.map((c) => c.report.id));
-  for (const c of silent) store.clearOwes(c.chat.id);
+  const parts = [...ready.map((c) => reportPart(c.chat, c.report)), ...silent.map((c) => silentPart(c.chat, { left: tasksOwed(c.chat, c, read), waits: waitsOnOthers(c.chat, read)?.ids || [] })), ...board];
+  if (!wakes(parent, parts)) return;
+  given(parent, { reports: ready.map((c) => c.report), board: due, silent: silent.map((c) => c.chat.id) });
 }
 
 // ── The message ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const place = (chat) => { const wt = store.chatWorktree(chat.id); return wt ? { branch: wt.branch, dir: wt.dir } : {}; };
 const reportPart = (chat, r) => ({ chatId: chat.id, title: (chat.title || "Chat").trim(), state: r.state, text: r.text, refs: r.refs, ...place(chat) });
-/** A child that came to rest without a report: its last answer — only one it gave after its newest input. */
-function silentPart(chat) {
+/** A child that came to rest without a report: its last answer — only one it gave after its newest input. `left`: the tasks it still owes, `waits`: what
+ *  stands before all of them. */
+function silentPart(chat, { left, waits }) {
   const newest = (roles) => store.lastLimitUntil(chat.id, Number.MAX_SAFE_INTEGER, roles) || 0;
   const answerId = newest(["assistant"]);
   const answer = answerId > newest(["user"]) ? String(store.getMessageRow(chat.id, answerId)?.text || "").trim() : "";
   const said = () => [
-    waitsForPerson(chat.id) || store.loginOpen(chat.id) || standsAtCard(chat.id) ? T("It waits for an answer from the person.") : T("It has stopped working."),
+    waitsForPerson(chat.id) || store.loginOpen(chat.id) || standsAtCard(chat.id) || store.boardAsksOf(chat.id).length ? T("It waits for an answer from the person.")
+      : waits.length ? T`It waits on the board for: ${waits.map(entryKey).join(", ")}.` : T("It has stopped working."),
+    ...(left.length ? [T`Unfinished on the board: ${left.map((e) => entryKey(e.id)).join(", ")}.`] : []),
     answer ? `${T("Its last answer")}: ${answer.length > LAST_ANSWER_MAX ? `${answer.slice(0, LAST_ANSWER_MAX)} ${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
   ].join("\n");
   return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text: said(), english: inEnglish(said), refs: [], ...place(chat) };
-}
-
-// The frame of every message, and what a report is — the state is an attribute, the text does not repeat it.
-const reportFrame = () => `${messageFrame()} ${"This one is a report of child chats of this chat: `state` on the block, or the word in front of each line, says how the work stands — done, blocked, question or error; silent = no report, the child has stopped working."}`;
-const inputOf = (parts, sentence) => {
-  const display = messageOf(parts);
-  // The person reads the server's own words in their language, the model in English.
-  const words = inEnglish(() => messageOf(parts.map((p) => ({ ...p, text: p.english || p.text }))));
-  return { prompt: `${reportFrame()}\n${words}${sentence ? `\n${sentence}` : ""}`, display, report: { parts, sentence } };
-};
-
-function deliver(parent, parts) {
-  // Added to a message nobody read yet: no wake more, so nothing is counted.
-  if (amendReport(parent.id, (r) => inputOf([...r.parts, ...parts], r.sentence))) return true;
-  const wake = nextWake(parent.id);
-  const r = deliverUserPrompt(parent, { ...inputOf(parts, wake.sentence), cause: "message" });
-  if (r?.ok === false) { console.log(`[child-reports] ${parent.id}: not delivered — ${r.error || "refused"}`); return false; }
-  wake.count();
-  return true;
 }

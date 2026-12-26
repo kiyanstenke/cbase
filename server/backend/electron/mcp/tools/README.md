@@ -2,7 +2,7 @@
 
 **What lives here:** the tool array of the server cut into contiguous groups, one file per area: `export const <x>Tools = [ … ]`,
 each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spreads them back together into `TOOLS` in THIS order
-(74 tools).
+(75 tools).
 
 | File | Area | Tools |
 |---|---|---|
@@ -24,6 +24,7 @@ each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spread
 | `childchats.js` | Child chats | `cbase_child_chat` (actions `start`, `list`, `stop`, `report`): the main agent of a coding chat starts a full chat of its own under its chat (same project and instance; provider, model and effort the same unless named; optional `fork`, `worktree`, `wake`, `role`), lists its children and stops one; follow-ups go through `cbase_agent_send` `chat:<id>`. A child reports to its parent with `report`; the end of its turn alone is not reported (`server/chats/child-chats.js`, `child-reports.js`). Only the main run of a coding chat (`../visibility.js`) |
 | `questions.js` | Code map question threads | `cbase_instance_http`: GET/HEAD/OPTIONS to a registered port of the project in the thread's instance (10 s, body cut after 64 KB; `server/questions/http.js`). Only the run of the named set `question` (`../visibility.js` lockedForToolset) |
 | `login.js` | Signing in through a person | `cbase_login`: a person approves, the value goes past the agent into the page of its browser (`server/vault/`). Main agents, subagents and workflow agents, only with the marker `CBASE_LOGIN` (`../offering.js`) |
+| `board.js` | The board of a tree of chats | `cbase_board` (actions `read`, `create`, `change`, `take`, `reply`, `delete`, `restore`, `follow`; `server/board/`): only the main agent of a coding chat, and not where its tree cannot have a board (marker `CBASE_NO_BOARD`, `../offering.js`) |
 
 **What does NOT live here:** the helpers (everything a group imports comes from `../lib.js`: `api`, `enc`, `qs`, `str`/`int`/`obj`,
 `need*`, the scope checks, `timeText`/`parseSince`, text blocks); the sets and filter inputs (`../toolsets.js`); the catalog

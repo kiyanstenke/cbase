@@ -47,7 +47,8 @@ this folder.
   (`CBASE_WORKFLOW_AGENT`) instead of the depth minus `lockedForWorkflowAgent`; `StructuredOutput` comes only with a schema set
   and survives every one of these cuts. Further cuts: project state (`lockedForInstance`: the copy tools only for a run with an
   instance identifier), the fence (`lockedForFence`: with a token the tools whose route the fence ALWAYS rejects are missing),
-  the outer loop (the analysis tool only with its marker). What a subagent gets at all is computed by the server
+  the outer loop (the analysis tool only with its marker), the board (`cbase_board` not with `CBASE_NO_BOARD`: a forbidding marker, so
+  the MCP file of every run that has a board stays as it was). What a subagent gets at all is computed by the server
   (`server/runs/agent-set.js:agentToolset`) and handed over as an explicit list in `CBASE_TOOLS` from depth 2 on. `TOOL_MAP` knows
   only what is visible: a resumed run that remembers a foreign name hits "Unknown tool".
 - How does a new tool get in? → into the matching group under `tools/` at EXACTLY the spot intended in the catalog; update the

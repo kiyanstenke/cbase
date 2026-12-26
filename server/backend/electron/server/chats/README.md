@@ -17,7 +17,7 @@
   level, ultracode, instance). Two readers: `routes.js:chatCreateRoute` and the creation path of scheduled jobs
   (`../scheduled/routes.js` — a job chat is a coding chat). Guard `server/backend/test/chat-creation.test.js`.
 - **Genus** (`genus.js`, a leaf: imports only store and i18n): `archivable` (coding chat, no special chat, no app agent, no
-  child chat of a background run), `isChildChat`, `chatKind` (the kind of a non-archivable chat in words) and `forkRefusal`.
+  child chat of a background run), `isChildChat`, `treeRoot`/`treeDepth`, `canHaveBoard`, `chatKind` (the kind of a non-archivable chat in words) and `forkRefusal`.
   Two readers: `routes.js` and `runs/routes.js` (`/fork`) — an import of `routes.js` there would close a cycle.
 - **The ONE archive path** (`archive.js`): `chatArchive(chatId, { reason, dismissQuestion })` — check open work
   (`runs/archive.js:openWork`), write (`store.archiveChat` → `chats.archive_reason`), end the shells of the chat rail, send
@@ -36,7 +36,7 @@
 - **Child chats an agent starts** (`child-chats.js`, routes `child-routes.js` → `childChatRoutes` in the sub-table): MCP
   `cbase_child_chat` — `POST /api/chats/:id/child-chats` (start: same place as the parent, and its run values unless `model`/`effort`
   name others — `../providers/model-choice.js`, the rule of `cbase_agent`; the task as a `<cbase-message>` from
-  `chat:<parent>`, optional `fork`/`worktree`/`wake`/`role`), `GET …/child-chats` (the direct children with state, report,
+  `chat:<parent>`, optional `fork`/`worktree`/`wake`/`role`; `entry` = put on that task of the board, whose title and text it reads), `GET …/child-chats` (the direct children with state, report,
   model and `owes`), `POST …/child-chats/:child/stop`, `POST …/child-chats/report` (`:id` is the child); only the role "coding"
   (`../communication/sender.js`). `childWorktreeClosed` (hook "chatClosed") removes an unchanged own worktree. The link is `chats.parent_chat_id` (`../store/child-chats.js`: archive triggers, descendants); a
   graph run's child chat shares the column but stays `isChildChat` and is never handled here. Archive (`archive.js`
@@ -44,20 +44,24 @@
   moves in `routes.js`. Guard `server/backend/test/child-chats.test.js`.
 - **Reports of child chats and what wakes the parent** (`child-reports.js`, its header is the rule book; states in
   `report-states.js`, rows in `../store/chat-family.js`): the end of a child's turn alone is NOT reported. A child reports with
-  `cbase_child_chat` action `report`; the last report of a turn is delivered when that turn is over (`turnEvents`, `runOver`),
+  `cbase_child_chat` action `report`; the last report of a turn, on tasks of the board the last one per entry, is delivered when that turn is over (`turnEvents`, `runOver`),
   as ONE `<cbase-message kind="report">`, by the child's `wake` mode (each · all · never). One child: `address="chat:<id>"` and
   `state` (done · blocked · question · error; left out for a silent child) as attributes. Several: neither, one line each,
   `- "<title>" (chat:<id>) — <state>: <text>`, where a silent child's word is `silent`; the clients read that form, never translate it. A child that OWES a result and rests
-  without one is caught by the net, once (`settleParent`). Every event that can change the answer calls `settleSoon()`; a new
+  without one is caught by the net, once (`settleChat`). Every event that can change the answer calls `settleSoon()`; a new
   one must do so too, otherwise only the sweep in `server.js` finds it. A new kind of open work belongs into `chatRests`: what it
-  does not know there, the net takes for silence. Parents are settled from the bottom of the tree up. Guards
-  `chat-tree-reports.test.js`, `chat-tree-rests.test.js`, `chat-tree-restart.test.js`.
+  does not know there, the net takes for silence. Parents are settled from the bottom of the tree up. The delivery itself —
+  one queued message that is added to, the frame, the counter — is `wake.js` (`wakeChat`). What happens on the board of the
+  tree (`../board/`) is settled in the same pass and goes in the same message (`kind="board"`, `boardChanged`), and a report moves
+  the entry it is about (`reportOnBoard`). Guards `chat-tree-reports.test.js`, `chat-tree-rests.test.js`,
+  `chat-tree-restart.test.js`, `board-wake.test.js`, `board-report.test.js`, `board-lifecycle.test.js`.
 - **The tree of a chat** (`tree.js`): root, members and their state (`GET /api/chats/:id/tree`), the fields `report`, `role`,
-  `wakeMode` on every chat object (`withFamily`), and what a run gets of it through `../runs/tree.js`: the FIXED part in the
+  `wakeMode`, `board` (there is something on the board of its tree, `../board/`) on every chat object (`withFamily`), and what a run gets of it through `../runs/tree.js`: the FIXED part in the
   system prompt (`familyPrompt`: how a child reports, the role), the changes since the chat's last turn in front of the input
-  (`treeDigest`, at most 12 lines). Only a person changes a role (`PATCH /api/chats/:id`, 403 through the fence or with an
+  (`treeDigest`, at most 12 lines; `../board/digest.js` puts the board's part behind it, and remembers for both which words the
+  provider refused twice in a row: such a report is only named, `words`). Only a person changes a role (`PATCH /api/chats/:id`, 403 through the fence or with an
   agent's marker). `tree-notice.js` counts the automatic deliveries in a tree and says something at every N-th (setting
-  `/api/tree-wake-notice`); it holds nothing back. Guard `chat-tree.test.js`.
+  `/api/tree-wake-notice`); it holds nothing back. Guards `chat-tree.test.js`, `chat-tree-refused.test.js`.
 - **Fork** (`fork.js`): `forkChat(chat, { child })` — the ONE fork (copied history, inherited session, artifacts, agenda), for
   `POST /api/chats/:id/fork` (`../runs/routes.js`) and a child chat with `fork: true`. At EVERY provider: where the session cannot be
   branched off (`branchesSession`: no `caps.fork`, or a child at another provider), the first input carries the history as text
@@ -119,7 +123,8 @@
 - **Folders:** `chatFolderRoutes` carries `GET`/`PUT /archive` and `DELETE ?permanently=1`. The pre-check names what the
   NEXT action affects: on an active folder `chats` = the chats archiving would take along (`store.chatsInFolder`), on an
   archived one exactly those `?permanently=1` deletes (`finalSet` — ONE function for confirmation and deletion);
-  `contextFiles` in both cases, `null` if counting fails (`contextFilesCount` — never a guessed 0). An active chat with open
+  `contextFiles` in both cases, `null` if counting fails (`contextFilesCount` — never a guessed 0); `boards` in both cases: those of
+  the topmost chats among them (`folderBoards`), which can then only be read, or are deleted. An active chat with open
   work or a non-archivable chat in the folder (`folderLocks`, reason `not_archivable`, way out `PATCH {folderId: null}`)
   yields 409 and nothing changes. `?permanently=1` only works on an archived folder (else 400), any other value is 400.
 - **Genus:** `POST /api/chats` refuses a folder of another genus (400), `PATCH folderId` likewise and also every

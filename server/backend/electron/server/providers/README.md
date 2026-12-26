@@ -124,7 +124,9 @@ contract (`contract.js`), not a byte proof.
 - `too-long.js` — "does not fit into the context window", the wordings of all providers in ONE place (leaf): for the
   compaction and for `tooLong` in the `RunResult` of every connector.
 - `input-refused.js` — did the provider refuse the INPUT itself, or did the request fail for another reason (leaf)? `inputRefused` in the
-  `RunResult` of the CLIs: only then is the session of that input given up (`../runs/do-run.js`).
+  `RunResult`: only then is the session of that input given up (`../runs/turn-session.js`), and only that counts against the words of the board
+  that stood in it (`../board/digest.js`). A turn that is refused begins once more without what may be the reason (`../runs/refused-attempts.js`). `refusalStated`: did the provider say so (a status, a filter, too long), or does only nobody know the words? What
+  costs something for good asks for the first. `droppedByTheCli`: does the CLI take that input out of its session by itself (`inputDropped`)? Measured per version.
 
 ## The loop engine (`engine.js`)
 

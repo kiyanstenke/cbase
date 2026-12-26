@@ -140,6 +140,7 @@ const BEHIND = {
   cbase_agenda_maintain: () => ["base", "title", "description", "steps", ...steps(quoted(part("server/agenda/operations.js", "const UPKEEP_FIELDS =", ";")))],
   cbase_skill_write: () => reads(part("server/toolchain/skill-routes.js", "function toolAction(chat, b) {", "\n}\n"), "b"),
   cbase_timeline_write: () => [...new Set(Object.values(AGENT_FIELDS).flat()), "revision", "action"],
+  cbase_board: () => [...new Set(quoted(part("server/board/routes.js", "const ACTIONS = {", "\n};"))), "action"],
 };
 
 // Functions of the MCP server itself that take the whole input: what they read counts for every handler that calls them.

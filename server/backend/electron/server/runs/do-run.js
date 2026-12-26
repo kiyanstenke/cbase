@@ -38,7 +38,7 @@ import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clear
 import { onlyReadable } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
 import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, begunBefore, sentBefore, waitPayload, wordingAround } from "./limit-gate.js";
-import { deliverUserPrompt, enqueueRunInput, injectNextRunInput, controlActive, takeNextRunInput } from "./queue.js";
+import { deliverUserPrompt, digestOfNextTurn, enqueueRunInput, injectNextRunInput, controlActive, takeNextRunInput } from "./queue.js";
 import { fireHooks, runKindFor, runKindDefault, turnout } from "./hooks.js";
 import { turnWaitsForPerson } from "./logins.js";
 import { coresElsewhereWithAgents, liveRows, reportAgentsElsewhere, reportBackground, reportTurnElsewhere, openAgents, closeAgents, tickMarker } from "./agents.js";
@@ -46,15 +46,18 @@ import { observeBackground, backgroundWork } from "./background.js";
 import { afterCompactionAttachment } from "./after-compaction.js";
 import { staysInArchive, fetchBack } from "./archive.js";
 import { offeringNames } from "../../mcp/offering.js";
-import { SESSION_TRANSFER_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction, earmarkLimited, earmarkLostInput, withdrawHints } from "./hints.js";
+import { SESSION_TRANSFER_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction, earmarkLimited, withdrawHints } from "./hints.js";
 import { inputLost } from "./input-lost.js";
+import { hintSkipped, refusedInput, rowOfFailure, turnSession } from "./turn-session.js";
+import { attemptNote } from "./refused-attempts.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
-import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
+import { announcementsFrom, inputsInTurn, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
 import { forkHistoryText, lookBack, summaryBefore } from "./fork-history.js";
-import { digestSeen, familyPrompt, reportsToParent, treeDigest, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
+import { boardAgain, digestCarried, digestHoldable, digestOfTurn, digestSeen, familyPrompt, inputAccepted, inputRefused, inputTakenBack, reportsToParent, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
+import { droppedByTheCli, refusalIn } from "../providers/input-refused.js";
 import { pinSettings, releaseSettings, settingsOf, turnSettingsDifferent } from "./turn-settings.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
 import { yieldNotice } from "./wait-phase-yield.js";
@@ -94,6 +97,9 @@ function turnPreamble(chat, toolset, inputs, resumed = true) {
 }
 /** The toolset of the running run ("" = the full one), `undefined` without one. */
 export const toolsetOfRun = (chatId) => runToolset.get(chatId);
+// chatId → how much its provider still takes beside an input (providers/index.js inputRoom) — for a turn that begins inside the run.
+const runInputRoom = new Map();
+export const roomBeside = (chatId, input) => runInputRoom.get(chatId)?.(input) ?? Infinity;
 /** The preamble of a turn that begins at the handover of the queue into the running process (queue.js). */
 export function injectionPreamble(chatId, inputs) {
   if (!runToolset.has(chatId)) return null;
@@ -129,7 +135,8 @@ function turnCompletion(chat, u) {
 // `waits` with the turn's beginning, not with the time of the retry (otherwise its subagents would wait for the
 // takeover that waits for the turn).
 // `inputFrom`: the history row this turn's input begins with, 0 = unknown (providers/transcript.js) — a message before it stays history.
-async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [], turnPreambleText = null, parentSince = null, turnBegin = null, inputFrom = 0 } = {}) {
+// `attempt`: only the repetition of a turn whose input was refused — what it leaves out (refused-attempts.js).
+async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments = null, cause = "user", overruled = false, resumption = false, inputs = [], turnPreambleText = null, parentSince = null, turnBegin = null, inputFrom = 0, attempt = null } = {}) {
   // A chat that is only readable begins no turn (runs/only-readable.js) — the catch for every path without its own check.
   if (onlyReadable(chat)) { clearAwayOnlyReadable(chat.id); return; }
   if (managerLocked(chat)) return; // no turn of a manager chat (runs/manager-lock.js), on any path — the catch
@@ -226,7 +233,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   let handedOff = false; // the resume retry hands the run to a recursive doRun call
   let hintIds = []; // the silent hints this turn carries (runs/hints.js)
   let hintsUnread = false; // … and its input never reached the model: they stay open (runs/input-lost.js)
-  let modelAnswered = false; // did the model give one answer in this run? (see keepSession)
+  let modelAnswered = false; // did the model give one answer in this run? (turn-session.js)
   let answeredTurn = null; // … and the turn it last did so in (human-input.js)
   const inputsUnanswered = []; // this run's input rows (see handleRunEvent) behind the model's last answer
   let providerMonitorStart = null;
@@ -440,7 +447,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const ctxWindow = (PROVIDERS[providerId]?.models || [])
         .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId)))?.context || 0;
       // A summary not yet brought in goes with this turn's input (injectSummary); later the look-back keeps it in front.
-      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending), inputFrom });
+      engineTranscript = attempt?.text === false ? [] : lookBack(chat.id, { contextWindow: ctxWindow, withoutRefused: Boolean(attempt), doubtful: attempt?.step === "doubtful", summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending), inputFrom });
       engineCtx = {
         requestPermission: (a) => requestPermission(chat.id, a),
         hooks: loadAgentHooks(),
@@ -448,10 +455,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         allowRules: loadPermissionRules(),
         rememberRule: (rule) => rememberPermissionRule(rule),
         webSearch: loadWebSearchConfig(), // real search API if configured (otherwise DuckDuckGo)
-        // The engine compacts in the middle of a turn: what the start of the session said, unless `said` (what the turn was asked) has it.
+        // The engine compacts in the middle of a turn: what the start of the session and the board said, unless `said` (what the turn was asked) has it.
         sessionStart: (said) => [
           said.includes("<cbase-agenda") ? "" : agendaPreamble(chat, { toolset }),
           said.includes("<cbase-ultracode-guide>") ? "" : turnPreamble(chat, toolset, inputs, false)?.text,
+          boardAgain(chat, toolset, { said, room: () => inputRoom(providerId, spec) }),
         ].filter(Boolean).join("\n\n---\n\n"),
         // No startMonitor/stopMonitor/startAgent: the engine provides neither Monitor, TaskStop, ScheduleWakeup nor
         // Task — monitor and subagent go, as for Claude and Codex, via cbase_monitor (route /monitor, the same runtime
@@ -482,7 +490,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const injectSummary = !useResume && chat.contextSummary && chat.contextSummary.trim();
     // Silent hints (runs/hints.js): fenced BEFORE the input, never in `text` (that stays what was typed) and never in
     // the system prompt. Consumed in the finally — that way a resume retry carries them again.
-    const hints = hintPreamble(chat.id, { cause });
+    const hints = hintPreamble(chat.id, { cause, skip: hintSkipped(attempt) });
     hintIds = hints.ids;
     // "Resumed" means: the model already has the preambles from the session's beginning (agenda, full ultracode
     // reminder with guide) in its context. For Claude and Codex the CLI's resumed session carries them. The loop engine
@@ -493,8 +501,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // in the next turn.
     // Also NOT resumed: a session the provider itself compacted since the last turn (the open hint of the compaction
     // source, runs/hints.js) — the same answer applies to the ultracode reminder.
-    const preambleResumed = !hints.compacted
-      && (ownsLoop ? Boolean(useResume) : Boolean(useResume) && engineTranscript?.beginningPreserved === true);
+    const sessionResumed = ownsLoop ? Boolean(useResume) : Boolean(useResume || attempt) && engineTranscript?.beginningPreserved === true;
+    const preambleResumed = !hints.compacted && sessionResumed;
     // Ultracode reminder and guide: computed once per turn — a resume retry gets the text passed (`turnPreambleText`)
     // and does not count again; unless it was computed for a resumed session (see there).
     if (turnPreambleText === null) {
@@ -502,14 +510,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       v?.confirm();
       turnPreambleText = v?.text || "";
     }
-    const digest = treeDigest(chat, toolset);
-    digest?.carried();
-    const inputValue = withAgenda(agendaPreamble(chat, { toolset, resumed: preambleResumed }), withHints(hints.preamble, withHints(digest?.text, withTurnPreamble(text, turnPreambleText))));
+    const agenda = attempt?.extras === "none" ? "" : agendaPreamble(chat, { toolset, resumed: preambleResumed });
     // After a compaction (modelled on Claude Code): the summary as a message (contextSummary, runs/post-run.js), then
     // the attachments — files, background work, skills (runs/after-compaction.js) —, then the input.
     const attachment = injectSummary && !preambleResumed
       ? afterCompactionAttachment(chat, { withFiles: providerId !== "codex", location: runLocation || undefined }) : "";
-    const inputWith = (history) => [injectSummary ? chat.contextSummary.trim() : "", attachment, history, inputValue].filter(Boolean).join("\n\n---\n\n");
+    let digest = null; // what happened around the chat (runs/tree.js): asked for once the spec says how much the provider still takes
+    const note = attemptNote(attempt, chat.id);
+    const inputWith = (history = "") => [injectSummary ? chat.contextSummary.trim() : "", attachment, history, note,
+      withAgenda(agenda, withHints(hints.preamble, withHints(digest?.text, withTurnPreamble(text, turnPreambleText))))].filter(Boolean).join("\n\n---\n\n");
 
     sse(chat.id, { type: "harness", subtype: "run_started", resume: Boolean(useResume), provider: providerId });
 
@@ -542,7 +551,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       effort: effortRunning(providerId, runModel, chat.effort, { report: true }),
       sessionId: useResume ? chat.claudeSessionId : null,
       forkPending: Boolean(chat.forkPending) && !forkAsText,
-      input: inputWith(""),
+      input: inputWith(),
       // Claude CLI: its builtin ToolSearch added to the `--tools` allowlist (see toolSearchNeeded).
       toolSearch: toolSearchNeeded,
       // Only completion providers (loop engine); native connectors ignore these fields.
@@ -559,8 +568,14 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         absolute: autocompactMax(chat),
       }),
     };
+    runInputRoom.set(chat.id, (input) => inputRoom(providerId, { ...spec, input }));
+    // Not `preambleResumed`: what the digest told before a compaction by the provider it knows to be gone by itself (treeForgotten), and a turn
+    // of the same run may have told it again since.
+    digest = attempt?.extras === "none" ? null : digestOfTurn(chat, toolset, { resumed: sessionResumed, room: () => inputRoom(providerId, spec), held: attempt?.extras === "held" });
+    if (digest) { digest.carried(); spec.input = inputWith(); }
     // The loop engine has it in its look-back.
-    if (forkAsText && ownsLoop) spec.input = inputWith(forkHistoryText(chat.id, { room: inputRoom(providerId, spec), inputFrom }));
+    const historyText = forkAsText && ownsLoop ? forkHistoryText(chat.id, { room: inputRoom(providerId, spec), inputFrom, doubtful: attempt?.step === "doubtful" }) : "";
+    if (historyText) spec.input = inputWith(historyText);
 
     const runStart = Date.now();
     // Workflow assignment for consumption tracking — read HERE, not at the run end. The driver writes the step number
@@ -637,7 +652,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const all = [...limitedTurns.values()];
       const files = all.flatMap((t) => t.attachments);
       return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements), { inputFrom: all[0]?.inputFrom, begun: [...limitedTurns.keys()].some((t) => turnsBegun.has(t)),
-        sent: sentEarlier || Boolean(liveSession && store.getChat(chat.id)?.claudeSessionId === liveSession) }) };
+        sent: sentEarlier || Boolean(attempt) || Boolean(session.live && store.getChat(chat.id)?.claudeSessionId === session.live) }) };
     };
     // Model/credit switches of this run already reported. The CLI likes to repeat its message (the result event
     // carries the same sentence once more) — without this set the row would be in the history twice. Checked is the
@@ -772,10 +787,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (typeof child?.cbaseInject !== "function") return false;
       const batch = agentController.takeReports();
       const report = agentController.reportText(batch);
-      if (!child.cbaseInject(report, { synthetic: true })) {
+      const digest = digestOfNextTurn(chat.id, report);
+      if (!child.cbaseInject(withHints(digest?.text, report), { synthetic: true })) {
         agentController.createBack(batch);
         return false;
       }
+      digest?.carried();
       turnTakesOver(chat.id, { prompt: report });
       turnBegins(chat.id, [{ cause: "agent" }]); // a new turn, without human input
       setWaiting(false);
@@ -805,7 +822,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         : "[Scheduled continuation — the deadline you set has passed. Carry on.]";
       // The chat stands elsewhere — the continuation becomes the next turn THERE, not a new one in this process.
       if (turnInstanceDifferent(chat.id) || turnSettingsDifferent(chat.id)) { wakeupRelease(); publishBackground(); return inNewInstance(text); }
-      if (!child.cbaseInject(text, { synthetic: true })) return false;
+      const digest = digestOfNextTurn(chat.id, text);
+      if (!child.cbaseInject(withHints(digest?.text, text), { synthetic: true })) return false;
+      digest?.carried();
       turnTakesOver(chat.id, { prompt: text });
       turnBegins(chat.id, [{ cause: "wakeup" }]); // a new turn, without human input
       wakeupRelease();
@@ -930,26 +949,27 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       drainTimer.unref?.();
     };
     // If the chat stands in ANOTHER instance than this turn (turnInstanceDifferent) or carries other settings than this process
-    // (turnSettingsDifferent), and an input waits, the waiting phase ends: stdin closed, the finally starts the queue there. Why, what falls, the boundary (holding):
+    // (turnSettingsDifferent), and an input waits, the waiting phase ends: stdin closed, the finally starts the queue there. The same, input or
+    // not and whoever still works, when the turn begins once more in a new session (`session.stuck`). Why, what falls, the boundary (holding):
     // runs/wait-phase-yield.js. Called at the `result`, from queue.js deliverUserPrompt (runWaitPhaseYield) and from
     // `inNewInstance`.
     waitPhaseYield = () => {
       if (yielded) return true;
-      const moved = turnInstanceDifferent(chat.id);
-      if (!(pendingRunInputs.get(chat.id) || []).length || !(moved || turnSettingsDifferent(chat.id))) return false;
-      if (holdAgents && (agentController?.workingCount() || agentController?.reportsOpen())) return false;
+      const moved = turnInstanceDifferent(chat.id), refused = session.stuck;
+      if (!refused && (!(pendingRunInputs.get(chat.id) || []).length || !(moved || turnSettingsDifferent(chat.id)))) return false;
+      if (!refused && holdAgents && (agentController?.workingCount() || agentController?.reportsOpen())) return false;
       const child = runChildren.get(chat.id);
       if (typeof child?.cbaseEndInput !== "function") return false;
       yielded = true;
-      const notice = () => yieldNotice({ moved, identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
+      const notice = () => yieldNotice({ refused, moved, identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
         crons: [...crons.values()], monitors: [...monitors.values()], bgTasks: [...bgTasks.values()] });
       const text = notice();
       if (text) {
         try { store.addMessage(chat.id, "hint", text); } catch (e) { console.error("[instance] yield notice:", e?.message || e); }
-        depositHint(chat.id, notice, { source: moved ? "instance-switch" : "settings-switch" });
+        depositHint(chat.id, notice, { source: refused ? "session-refused" : moved ? "instance-switch" : "settings-switch" });
       }
       wakeupRelease(); clearDrain(); publishBackground(); setWaiting(false);
-      console.log(`[run] ${chat.id}: the chat ${moved ? `stands in another instance than its turn (${turnIdentifier(chat.id) || "?"})` : "has other settings than its process"} — the waiting phase ends, the queue runs anew`);
+      console.log(`[run] ${chat.id}: the chat ${refused ? "begins its refused turn once more in a new session" : moved ? `stands in another instance than its turn (${turnIdentifier(chat.id) || "?"})` : "has other settings than its process"} — the waiting phase ends, the queue runs anew`);
       child.cbaseEndInput();
       return true;
     };
@@ -1059,48 +1079,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // The provider-neutral wakeup (cbase_wakeup) belongs to the CHAT (runs/wakeup.js); the route `POST …/wakeup`
     // sets it there. This turn does not hold its process open for it.
 
-    // The chat's session is kept from the first moment it is known (`init`), not only at a clean end: a turn that dies, runs into
-    // a limit or is forked while it runs must not cost the memory. Where something else still carries the memory — the session
-    // a fork branches off, the summary of a compaction in this input —, the new session replaces it only once the model has
-    // answered in it: a process that dies before that may have written nothing, and the next start would find an empty one.
-    // Not after a provider switch in between: the id would belong to a foreign CLI.
-    // A model's answer is one the model gave: the Claude CLI writes an API error as an assistant message of the model "<synthetic>".
-    const memoryElsewhere = Boolean(chat.forkPending || injectSummary);
-    let liveSession = "";
-    let sessionKept = false;
-    const keepSession = (answered = false) => {
-      if (sessionKept || !liveSession) return;
-      try {
-        const now = store.getChat(chat.id);
-        if (!now || providerForChat(now) !== providerId) return;
-        store.updateChat(chat.id, { claudeSessionId: liveSession, ...(answered ? { forkPending: 0, contextSummary: "" } : {}) });
-        sessionKept = true;
-        sessionSettled(chat.id); // a fork may be waiting for it
-      } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
-    };
-    // The turn failed and the model never answered. Three cases (at the loop engine only the second: its look-back has every message):
-    //   refused  The provider refused the input itself (RunResult `inputRefused`). The session the turn opened holds nothing else — kept,
-    //            every further message would resume it and fail the same way: the value from before the turn comes back, and the model
-    //            learns that a message is missing. A resumed session has the same id, nothing changes then.
-    //   failed   The request failed for another reason (overload, network, sign-in, the limit): the input is sound and stands in the
-    //            session, which is kept — also where the memory was elsewhere, it went into this session with the input. Should the CLI not
-    //            have it, `sessionMissing` below starts the next turn with the conversation as text.
-    //   died     The process ended without a word from the provider. A session opened for this turn is kept as well, but where the memory is
-    //            elsewhere it may be empty (./input-lost.js).
-    // The hints of an input that is not in the next turn's session stay open. Refused twice in a row they go: they may be the reason.
-    const withoutAnswer = ({ limited }) => {
-      const now = store.getChat(chat.id);
-      if (!now || providerForChat(now) !== providerId) return;
-      if (!ownsLoop) {
-        if (inputIds.length) keepSession(true);
-      } else if (res.inputRefused && !limited) {
-        if (sessionKept && liveSession === chat.claudeSessionId) return;
-        if (sessionKept && now.claudeSessionId === liveSession) store.updateChat(chat.id, { claudeSessionId: chat.claudeSessionId || null });
-        // … and no history that goes out as text carries it again: a marker behind its rows (providers/transcript.js).
-        store.addMessage(chat.id, "input", JSON.stringify({ refused: inputFrom ? store.countMessages(chat.id, ["user"], inputFrom - 1) : 1 }));
-        hintsUnread = !earmarkLostInput(chat.id, { refused: true });
-      } else if (liveSession && (resultFailed || res.providerError)) keepSession(true);
-      else hintsUnread = inputLost(chat.id, { provider: providerId, live: liveSession === chat.claudeSessionId ? "" : liveSession });
+    const session = turnSession({ chat, providerId, ownsLoop, injectSummary, inputFrom: () => runningTurn(chat.id)?.inputFrom || 0, from: useResume || "", hintIds: hints.foreign, agenda: Boolean(agenda), attempt,
+      text: Boolean(injectSummary || historyText || engineTranscript?.length) }); // what becomes of the chat's session
+    // The provider refused the input of the running turn, or, once the model had begun with it, something later.
+    const refusedNow = (stated, dropped) => {
+      const turn = currentTurn(chat.id);
+      if (session.refused({ turn, stated, dropped, begun: answeredTurn === turn })) inputRefused(chat.id);
     };
 
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
@@ -1133,7 +1117,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (!parentId && typeof evt.text === "string") {
           try {
             const row = store.addMessage(chat.id, "input", JSON.stringify({ text: evt.text, beginning: !inputIds.length && !preambleResumed }));
-            if (row) { inputIds.push(row); inputsUnanswered.push(row); }
+            if (row) { inputIds.push(row); inputsUnanswered.push(row); inputAccepted(chat.id); session.inputStored(); }
           } catch (e) { console.error("[run] input not stored:", e?.message || e); }
         }
         return;
@@ -1141,10 +1125,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (evt.type === "assistant") {
         if (!parentId && evt.message?.model !== "<synthetic>") {
           modelAnswered = true;
+          if (ownsLoop) inputAccepted(chat.id);
           answeredTurn = currentTurn(chat.id);
           turnsBegun.add(currentTurn(chat.id));
           inputsUnanswered.length = 0;
-          if (memoryElsewhere) keepSession(true);
+          session.answered();
         }
         const u = evt.message?.usage;
         if (u && !parentId) {
@@ -1157,7 +1142,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
             // and tool calls. Without the second row it would stand live in the fold and be gone after a reload. Own
             // role, because an `assistant` row is pure text WITHOUT a parent; older clients skip it.
             if (!parentId) {
-              store.addMessage(chat.id, "assistant", blk.text);
+              const row = store.addMessage(chat.id, "assistant", blk.text);
+              if (evt.message.model === "<synthetic>") session.wroteError(row);
               persistedText = true;
               // The block now stands in the history — the buffer would otherwise have it a second time.
               runStreamText.delete(chat.id);
@@ -1267,8 +1253,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // lengths of time.
         if (evt.subtype === "init" && !parentId) {
           rememberTurnSession(chat.id, { session: evt.session_id, provider: providerId, model: spec.model || "" }); // late booking after a crash
-          if (evt.session_id && evt.session_id !== liveSession) { liveSession = String(evt.session_id); sessionKept = false; }
-          if (!memoryElsewhere) keepSession();
+          session.named(evt.session_id);
           // New turn: the scheduled continuation is redeemed and the idle clock of the background commands starts over.
           // Every new turn redeems the PROVIDER'S OWN wakeup (if the provider does wake itself, the timer must find
           // nothing afterwards). The native one (cbase_wakeup) stands at the chat (runs/wakeup.js) — so a turn for
@@ -1363,6 +1348,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
           if (t) {
             limitEvidence.push(t.slice(0, 2000));
             if (limit) limitStrikes();
+            else if (!abortedRuns.has(chat.id)) { // the process may go on with the next turn
+              const dropped = droppedByTheCli(evt), refusal = refusalIn(t);
+              if (dropped || refusal.inputRefused) refusedNow(dropped || refusal.refusalStated === true, dropped);
+            }
           }
         }
         // The switch wording can stand here too (and not only as answer text) — both are checked, thanks to
@@ -1374,7 +1363,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         queueMicrotask(() => {
           const child = runChildren.get(chat.id);
           if (typeof child?.cbaseEndInput !== "function") return;
-          // If the chat now stands in another instance or has other settings, and an input waits, no turn begins here any more (see there).
+          // If the chat now stands in another instance or has other settings, and an input waits, or its turn begins once more in a new session, no turn begins here any more (see there).
           if (waitPhaseYield()) return;
           // A run released via "start anyway" does NOT take the queue into its process: this one turn is released.
           // What waits behind it is started by the finally as a run of its own (takeNextRunInput ⇒ doRun), and that
@@ -1437,17 +1426,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // ONLY when the CLI itself says it does not know the session (contract.js `sessionMissing`, e.g. after a migration) → retry
     // once without resume. Every other end without a result — a limit, a crash, the network — keeps the session and goes the
     // normal error or limit way below: the next turn continues where this one broke off.
-    if (!aborted && useResume && res.sessionMissing) {
-      // The memory goes on without the session, like in a fork whose session cannot be branched off (chats/fork.js): the marker stays on
-      // the chat until the model has answered, and until then every start carries the conversation as text, with the last summary.
-      const contextSummary = chat.contextSummary || summaryBefore(chat.id);
-      store.updateChat(chat.id, { claudeSessionId: null, forkPending: 1, contextSummary });
-      treeForgotten(chat.id); // digests are no rows: the text does not have them
-      // The failed attempt's input goes out once more — the lookback then has it once, not twice.
+    // The same after a refused input, `next`: what the attempt leaves out (turn-session.js again).
+    // `turn`: not the turn the process began with, but this later one of it.
+    const onceMore = (without, said, turn = null, next = null) => {
+      // The failed attempt's input goes out once more — the lookback then has it once, not twice. The repetition asks for its digest
+      // anew, so what the attempt's input told counts as not read (runs/tree.js inputAccepted).
       if (inputIds.length) { try { store.deleteInputs(chat.id, inputIds); } catch { /* the lookback then shows it twice */ } }
       sse(chat.id, { type: "harness", subtype: "resume_failed_retrying" });
       turnEvent(chat.id, "fails", { text: "" }); // the same turn once more
-      store.addMessage(chat.id, "hint", sessionLostText(chat.claudeSessionId)); // the person sees why the agent may ask again
+      if (said) store.addMessage(chat.id, "hint", said); // the person sees why the agent may ask again
       running.delete(chat.id);
       // The recursive call sends its own run-true/false broadcasts and from here owns `running` and `runOverruled`
       // (it enters both itself, the finally here leaves both). It does not ask its gate again (`noResume`): a retry
@@ -1455,24 +1442,31 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       handedOff = true;
       // The preamble goes along — unless it was computed for the resumed session, which no longer exists: then the
       // retry computes it anew (without a session, hence with the full ultracode reminder; the counter starts anew anyway).
-      return doRun({ ...chat, claudeSessionId: null, contextSummary, forkPending: true }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince, inputFrom });
-    }
-    // Does the end write this session's id — unless the chat has another provider by now (then it is a foreign one)?
-    const sessionStands = () => {
-      const now = store.getChat(chat.id);
-      return Boolean(res.sessionId && now && providerForChat(now) === providerId);
+      return doRun({ ...chat, ...without }, turn ? turn.prompt : text, { noResume: true, goalDepth, attachments: turn ? turn.attachments : attachments, cause, overruled, resumption,
+        inputs: turn ? turn.inputs : inputs, turnPreambleText: preambleResumed || turn ? null : turnPreambleText, turnBegin: turnSince, inputFrom: next ? next.inputFrom : inputFrom, attempt: next?.attempt || null });
     };
+    if (!aborted && useResume && res.sessionMissing) return onceMore(session.missing(), sessionLostText(chat.claudeSessionId));
     const limitHit = () => limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
+    // The request failed for a reason of its own ("failed", turn-session.js withoutAnswer): the session has the input, and with it what its digest told.
+    if (ownsLoop && !aborted && session.live && (res.providerError || (resultFailed && turnDone === currentTurn(chat.id))) && !res.inputRefused && !limitHit()) inputAccepted(chat.id);
+    if (!aborted && res.inputRefused && turnDone === currentTurn(chat.id) && !limitHit()) {
+      refusedNow(res.refusalStated === true, res.inputDropped === true);
+      // … for the second time in a row, with the same session, look-back or text in it: the turn begins once more without what may be the reason.
+      const later = currentTurn(chat.id) === firstTurn ? null : runningTurn(chat.id);
+      const next = serverEnds() ? null : session.again({ words: digestHoldable(chat.id), hints: !later, extras: Boolean(digestCarried(chat.id)) || (!later && hints.foreign.length > 0) || Boolean(agenda) });
+      refusedInput(chat.id, inputsUnanswered, hints.preamble);
+      if (next) {
+        agentsStay = true; // its agents have their own sessions
+        digestSeen(chat.id); // the board and the tree are asked again
+        runCompacted.delete(chat.id);
+        return onceMore(next.chat, "", later && { ...later, attachments: later.attachments.length ? later.attachments : null, inputs: inputsInTurn(chat.id) }, next);
+      }
+    }
     const endAborted = () => {
       runAborted = true;
       stoppedBy = abortedBy;
-      // Aborted on purpose: save the session (as far as known) so a follow-up prompt can continue; not an error but a
-      // clean "aborted" signal. Blocks already streamed stay persisted.
-      // If the model has answered, the summary of the last compaction this turn carried stands in the saved session and
-      // goes. Before the first answer it stays next to the session until a turn has ended cleanly in it (below) — if the
-      // CLI had written nothing yet, the retry without a session still begins with it. A fork aborted that early
-      // branches off its source once more.
-      if (!chat.forkPending || sessionKept) store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(injectSummary && sessionKept ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+      // Aborted on purpose: not an error but a clean "aborted" signal. Blocks already streamed stay persisted.
+      session.aborted(res);
       const runMeta = { secs: Math.max(1, Math.round((Date.now() - runStart) / 1000)), inTok: ctxIn, outTok: runOut, aborted: true };
       store.addMessage(chat.id, "meta", JSON.stringify(runMeta));
       sse(chat.id, { type: "harness", subtype: "run_aborted", meta: runMeta });
@@ -1481,7 +1475,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // does not), and not in a chat deleted meanwhile.
       const through = !turnActive && !resultFailed && res.turnOpen !== true && currentTurn(chat.id) === turnDone;
       // Stopped before the session was there, or while the memory still stood elsewhere: the message is in no session.
-      if (!modelAnswered && !through && !inputsUnanswered.length) hintsUnread = inputLost(chat.id, { provider: providerId, live: liveSession });
+      if (!modelAnswered && !through && attempt) hintsUnread = true; // it stands where the refused one stood
+      else if (!modelAnswered && !through && !inputsUnanswered.length) hintsUnread = inputLost(chat.id, { provider: providerId, live: session.live });
       if (STOPPED_TURN[abortedBy] && !through && store.getChat(chat.id) && (abortedBy === "workflow" || !store.workflowOpenFor(chat.id))) {
         withdrawHints(chat.id, [STOPPED_TURN_SOURCE]); // the last stop counts
         depositHint(chat.id, STOPPED_TURN[abortedBy], { source: STOPPED_TURN_SOURCE });
@@ -1521,10 +1516,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // Only the run row: a parked compaction or a parked verdict wait for something else and stay.
       if (!parkedAfterOk) clearAwayRunRow(chat.id);
       if (!modelAnswered && resultFailed && res.inputRefused && !limitHit()) {
-        withoutAnswer({ limited: false });
+        hintsUnread = session.withoutAnswer({ res, limited: false, resultFailed, inputStored: inputIds.length > 0 });
         store.updateChat(chat.id, { updatedAt: Date.now() });
       } else {
-        store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+        session.ended(res, ctxTokens);
         // The first confirmed turn at the new location — only now does the old copy of the session go.
         sessionConfirmed(sessionTransaction, res.sessionId);
       }
@@ -1579,7 +1574,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // `limit_wait: null` open clients would keep a strip that no longer exists on the server, and the button in
         // it would run into a 404.
         try { clearAwayRunRow(chat.id); } catch {}
-        if (!modelAnswered) withoutAnswer({ limited: limitHit() });
+        if (!modelAnswered) hintsUnread = session.withoutAnswer({ res, limited: limitHit(), resultFailed, inputStored: inputIds.length > 0 });
         // Died in a later turn of this process, handed over at a result, before a word in it: whether the session has that message, nobody knows.
         else if (ownsLoop && answeredTurn !== currentTurn(chat.id) && (res.turnOpen || turnDone !== currentTurn(chat.id)) && !res.providerError && !res.inputRefused && !limitHit()) inputLost(chat.id, { provider: providerId });
         // The reason: what the failed result of the turn says (the Claude CLI writes an API error there and nothing to stderr), else
@@ -1594,7 +1589,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     }
   } catch (e) {
     scheduleError = scheduleError || String(e?.message || e).slice(0, 300);
-    if (!modelAnswered && !inputsUnanswered.length) { try { hintsUnread = inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the throw stands */ } }
+    if (!modelAnswered && !attempt && !inputsUnanswered.length) { try { hintsUnread = inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the throw stands */ } }
     // A continuation that throws here clears its run row like an error without a limit — otherwise it would stand 6 h
     // ahead (fireAutoContinueInner), the chat would count as parked that long, every message only queued.
     if (resumption && !scheduleParked) { try { clearAwayRunRow(chat.id); } catch {} }
@@ -1636,6 +1631,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       runOverruled.delete(chat.id);
       turnPast(chat.id);
       runToolset.delete(chat.id);
+      runInputRoom.delete(chat.id);
       runCompacted.delete(chat.id);
       runCause.delete(chat.id);
     }
@@ -1663,12 +1659,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       airlockExpiry(chat.id); // the run token of the Coding MCP airlock (on the retry the recursive call writes a new one)
       // Parked at the limit before the model said a word: the continuation sends the input again, so its wording goes — the look-back
       // would show it once per attempt (what the person wrote stays as their row).
-      if (scheduleParked && inputsUnanswered.length) { try { store.deleteInputs(chat.id, inputsUnanswered); } catch { /* it then stands there twice */ } }
+      if (scheduleParked && inputsUnanswered.length) { inputTakenBack(chat.id); try { store.deleteInputs(chat.id, inputsUnanswered); } catch { /* it then stands there twice */ } }
+      // An attempt nobody answered: in the look-back stands what the turn was asked, without what this attempt said in front of it.
+      else if (attempt && !modelAnswered && inputsUnanswered.length) { inputTakenBack(chat.id); store.changeInput(chat.id, inputsUnanswered[0], () => text, { beginning: false }); }
       // Exactly those carried; on the retry the recursive call carries them, at the server's end the repetition does — and so does
       // that continuation.
       if (!atServerEnd) {
         if (!scheduleParked || modelAnswered) {
-          if (!hintsUnread) { hintsConsumed(hintIds); digestSeen(chat.id); }
+          if (!hintsUnread) hintsConsumed(hintIds);
+          digestSeen(chat.id); // asks by itself whether the model had it (runs/tree.js inputAccepted)
         }
         try { store.clearActiveRun(chat.id); } catch {}
       }
@@ -1941,13 +1940,6 @@ function agentContextWithoutTurn(chatId, { identifier } = {}) {
     extraServers: store.effectiveMcpServers(chat.workspaceId, focusProj?.id ?? null),
     runSkills: chatSkills(chat), hold: false, booking: { chatId: chat.id }, overruled: false, instance,
   });
-}
-
-// Why a turn ended without an answer, as a row of the history: the event reaches only the clients that have the chat open, and after a
-// reload the question stood there without an answer and without a reason. The row itself is not sent live — `run_error` names it (`rowId`),
-// and a client keeps its own error only as long as it does not show the row. No row (the database does not answer): the event alone, as before.
-function rowOfFailure(chatId, text) {
-  try { return { rowId: store.addUnreportedRow(chatId, "hint", text) }; } catch (e) { console.error("[run] reason of the failure:", chatId, e?.message || e); return {}; }
 }
 
 // Start a run WITHOUT waiting for it — the one form for all places doing that (queue, steering, follow-up run,

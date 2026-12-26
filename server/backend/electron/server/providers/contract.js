@@ -72,8 +72,11 @@
  *                                           of the CLI) nor on an abort. Read where the difference matters (outerloop/track.js).
  * @property {boolean}     [tooLong]         the turn failed because the request does not fit into the model's context window
  *                                           (too-long.js) — then `providerError` stays away: the same request fails again.
- * @property {boolean}     [inputRefused]    CLIs: the last turn failed because the provider refused the input itself, or for a
- *                                           reason nobody knows (input-refused.js) — not for overload, network, sign-in or a crash.
+ * @property {boolean}     [inputRefused]    the last turn failed because the provider refused the input itself, or for a
+ *                                           reason nobody knows (input-refused.js) — not for overload, network, sign-in or a crash. At the
+ *                                           loop engine not for a request that is too long either (`tooLong`).
+ * @property {boolean}     [refusalStated]   … and the provider said so (input-refused.js inputRefusedStated): only that is evidence against what stood in the request.
+ * @property {boolean}     [inputDropped]    … and the CLI takes that input out of its session by itself (input-refused.js droppedByTheCli).
  */
 
 /**

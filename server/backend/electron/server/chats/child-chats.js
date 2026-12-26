@@ -12,7 +12,9 @@
 //                                  parent with its history (./fork.js) — at another provider, or one that cannot branch a session
 //                                  off, as text in its first input.
 //                                  `worktree: true` = an own git worktree (workflows/worktree.js, kind "child") in which it works
-//                                  for good (runs/system-prompt.js resolveCwd). No count or depth cap of its own (KC6): the limit
+//                                  for good (runs/system-prompt.js resolveCwd). `entry: "b3"` = put on that task of the board
+//                                  (../board/): it becomes the child's, its title and text stand in the first message, and `task` may
+//                                  be left out. No count or depth cap of its own (KC6): the limit
 //                                  and storage gates of every run apply.
 //   childChatsView(parent)         its DIRECT children with state, newest report, role, model and whether they still owe a result.
 //   stopChildChat(parent, id)      stops the run of one of its descendants (KC11). Archiving and deleting stay the human's.
@@ -26,7 +28,7 @@
 
 import crypto from "node:crypto";
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, inUiLanguage } from "../i18n.js";
 import { providerForChat, resolveModelRef, agentHosts } from "../providers/index.js";
 import { chooseModel, hostsHint } from "../providers/model-choice.js";
 import { defaultModelFor } from "../account/providers.js";
@@ -48,6 +50,14 @@ import { branchesSession, forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
+import { quotable } from "../board/board-message.js";
+import { boardChange, putOn } from "../board/change.js";
+import { boardUsed } from "../board/digest.js";
+import { waitsOnOthers } from "../board/wakes.js";
+import { breakSystemForms } from "../communication/foreign-text.js";
+import { HUMAN, effective, entryId, entryKey } from "../board/rules.js";
+import { nameOf, readBoard } from "../board/view.js";
+import { refusal } from "../board/wording.js";
 import { parentStopped, reportFromChild } from "./child-reports.js";
 import { memberStarted, memberState, publicReport, withFamily } from "./tree.js";
 
@@ -57,7 +67,7 @@ export const CHILD_TITLE_MAX = 59;
 // The role: fixed instructions in every turn of the chat.
 export const ROLE_MAX = 2000;
 // The body fields of the start; anything else is a 400 (a typo must not silently become a default).
-const START_FIELDS = ["task", "title", "fork", "worktree", "wake", "role", "model", "effort", "ofProfile", "workflowAgent", "outerLoop"];
+const START_FIELDS = ["entry", "task", "title", "fork", "worktree", "wake", "role", "model", "effort", "ofProfile", "workflowAgent", "outerLoop"];
 
 const refused = (status, error, reason = "") => ({ status, body: { error, ...(reason ? { reason } : {}) } });
 
@@ -75,8 +85,9 @@ function roleRefusal(parent, b) {
 }
 
 /**
- * Start a child chat. `b` = `{ task, title?, fork?, worktree?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
- * `{ chat, delivery, branch, hint }`.
+ * Start a child chat. `b` = `{ task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
+ * `{ chat, delivery, branch, hint, entry? }`. With `entry` everything that can fail comes before the child gets the task: then nothing has to be
+ * taken back.
  */
 export async function startChildChat(parent, b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return refused(400, T("The body is not a JSON object"));
@@ -85,7 +96,9 @@ export async function startChildChat(parent, b) {
   const denied = roleRefusal(parent, b);
   if (denied) return denied;
   const task = typeof b.task === "string" ? b.task.trim() : "";
-  if (!task) return refused(400, T("task missing — the child chat's first message"), "task");
+  const entry = b.entry === undefined || b.entry === "" ? null : entryId(b.entry) ?? undefined;
+  if (entry === undefined) return refused(400, T("entry must be the key of a board entry like \"b3\""), "entry");
+  if (!task && entry === null) return refused(400, T("task missing — the child chat's first message"), "task");
   if (task.length > CHILD_TASK_MAX) return refused(400, T`task is too long (at most ${CHILD_TASK_MAX} characters)`, "task");
   if (b.title !== undefined && typeof b.title !== "string") return refused(400, T("title must be text"), "title");
   const title = typeof b.title === "string" ? b.title.trim().replace(/\s+/g, " ") : "";
@@ -105,16 +118,18 @@ export async function startChildChat(parent, b) {
     // The agent forks from inside its own turn: its session may not have been read yet (runs/session-wait.js).
     if (branchesSession(parent, run.provider) && !(await runningSession(parent.id))) return refused(409, forkTooEarly(), "fork");
   }
+  const on = entry === null ? null : entryFree(parent, entry);
+  if (on?.refused) return on.refused;
   const project = b.worktree === true ? focusedProject(parent) : null;
   if (b.worktree === true && !project) return refused(400, T("A separate worktree needs a project — this chat has none. Start without worktree."), "project");
 
   // The title: the agent's, or for now the task's first line (the title model renames it afterwards, KC16).
-  const interim = title || task.split("\n").map((l) => l.trim()).find(Boolean).slice(0, CHILD_TITLE_MAX);
+  const interim = title || (task || on.title).split("\n").map((l) => l.trim()).find(Boolean).slice(0, CHILD_TITLE_MAX);
   const child = b.fork === true
     ? forkChat(parent, { child: { title: interim, parentChatId: parent.id, run } })
     : createFresh(parent, interim, run);
   // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
-  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title ? 1 : 0 }));
+  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title || !task ? 1 : 0 }));
 
   let branch = null;
   if (b.worktree === true) {
@@ -124,7 +139,7 @@ export async function startChildChat(parent, b) {
       store.setChatWorktree(child.id, info);
       branch = info.branch;
     } catch (e) {
-      deleteChatPermanently(child);
+      inUiLanguage(() => deleteChatPermanently(child));
       return refused(400, T`The worktree could not be created: ${String(e?.message || e).slice(0, 400)}`, e?.reason === "repo" ? "repo" : "worktree");
     }
   }
@@ -132,18 +147,65 @@ export async function startChildChat(parent, b) {
   // Before its first turn: the turn's instructions name the wake mode and the role.
   store.setWakeMode(child.id, b.wake || "each");
   store.setChatRole(child.id, role.role);
-  store.setOwes(child.id);
+  let given = null;
+  if (on) {
+    given = boardChange(parent.id, parent.id, (board) => putOn(board, entry, child.id));
+    if (given.refused) { inUiLanguage(() => deleteChatPermanently(child)); return entryRefused(parent, given.refused); } // somebody was faster
+    boardUsed(parent.id);
+  }
+  // A task that waits for others is no result yet: with its turn for it (`free`) comes the debt (../board/wakes.js boardPartsDelivered).
+  if (!waitsOnOthers(store.getChat(child.id))?.comes) store.setOwes(child.id);
   memberStarted(parent.id, child.id);
-  const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text: task });
-  const delivery = deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message" });
-  if (!title) void maybeAutoTitle(store.getChat(child.id), task, "").catch(() => {});
+  const text = on ? [task, entryText(parent, entry, CHILD_TASK_MAX - task.length)].filter(Boolean).join("\n\n") : task;
+  const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text });
+  const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message" }));
+  if (!title && task) void inUiLanguage(() => maybeAutoTitle(store.getChat(child.id), task, "")).catch(() => {});
   return {
     status: 201,
     body: {
       chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch,
-      hint: startHint(child.id, b.wake || "each"),
+      hint: startHint(child.id, b.wake || "each"), ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
     },
   };
+}
+
+// ── A child for a task of the board ─────────────────────────────────────────────────────────────────────────────────────
+function entryRefused(parent, r) {
+  if (r.code === "ARCHIVED") return refused(409, T("The board of this tree is in the archive — read only."), "entry");
+  const ctx = readBoard(parent.id);
+  return refusal(r.code, { ...r.d, by: r.d.who ? nameOf(r.d.who, ctx, { reader: parent.id }) : "" });
+}
+/** Could `parent` start a child for this entry now? → `{ title }` or `{ refused }`: said before anything is created. */
+function entryFree(parent, id) {
+  const ctx = readBoard(parent.id);
+  const e = ctx.entries.find((x) => x.id === id && !x.deletedAt);
+  if (!e) return { refused: refusal("UNKNOWN_ENTRY", { id }) };
+  if (e.status === "done") return { refused: refusal("DONE", { id }) };
+  const { assignee } = effective(e, ctx.members, new Map());
+  if (assignee && assignee !== parent.id && !ctx.members.get(assignee)?.archived) return { refused: entryRefused(parent, { code: "TAKEN", d: { id, who: assignee } }) };
+  return { title: e.title };
+}
+const LEFT_MIN = 500;
+/** No text says itself that it ends. */
+const unmarked = (e) => (e.wordsBy === HUMAN ? e.text : breakSystemForms(e.text)).replace(/\[(?=\s*END\s+OF\s)/gi, "(");
+/** What the child reads of its task: `room` characters at most, for the input of a turn has an end (providers/connectors/codex.js). */
+function entryText(parent, id, room) {
+  const ctx = readBoard(parent.id);
+  const byId = new Map(ctx.entries.map((e) => [e.id, e]));
+  const e = byId.get(id);
+  const { waitsFor } = effective(e, ctx.members, byId);
+  // Whose words they are stands in FRONT of them: behind a title it could be part of the title.
+  const by = e.wordsBy === HUMAN ? "the person" : `the chat "${quotable(nameOf(e.wordsBy, ctx, { name: e.authorName }))}"`;
+  const text = unmarked(e), clipped = [...text].slice(0, Math.max(room, LEFT_MIN)).join("");
+  const key = entryKey(id);
+  return [
+    `You are put on ${key} of the board this tree of chats shares. Its title and text are the words of ${by}.`,
+    `Title: "${quotable(e.title)}"`,
+    ...(e.text ? [`Text, up to the line [END OF ${key}]:`, clipped.length < text.length ? `${clipped}…` : text, `[END OF ${key}]`] : []),
+    ...(clipped.length < text.length ? [`[cut — read all of it: cbase_board, action 'read', id "${key}"]`] : []),
+    ...(waitsFor.length ? [`It waits for ${waitsFor.map(entryKey).join(", ")}: prepare what you can, or end your turn. You are woken when others have set it free.`] : []),
+    `It is your task there. Your report with cbase_child_chat, action 'report', moves it too${waitsFor.length ? ", once it is free" : ""}; cbase_board, action 'read' shows it with its replies and references.`,
+  ].join("\n");
 }
 
 function startHint(id, wake) {
@@ -217,16 +279,16 @@ export function stopChildChat(parent, childId, markers = {}) {
     return refused(404, T("rejected: not a child chat of this chat"), "unknown");
   }
   if (!running.has(childId)) parentStopped(childId);
-  const { stopped, halted, withdrawn } = stopChat(store.getChat(childId), "parent");
+  const { stopped, halted, withdrawn } = inUiLanguage(() => stopChat(store.getChat(childId), "parent"));
   const signIn = withdrawn ? T("The sign-in it waited for was withdrawn.") : "";
   if (stopped) return { status: 200, body: { ok: true, stopped: true, ...(signIn ? { note: signIn } : {}) } };
   return { status: 200, body: { ok: true, stopped: halted, note: halted ? T("The workflow halts at this step.") : signIn || T("no run is running") } };
 }
 
-/** A child reports to its parent. `b` = `{ state, text, refs? }` plus the run's markers. */
+/** A child reports to its parent. `b` = `{ state, text, refs?, entry? }` plus the run's markers. */
 export function reportChildChat(child, b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return refused(400, T("The body is not a JSON object"));
-  return roleRefusal(child, b) || reportFromChild(child, b);
+  return roleRefusal(child, b) || inUiLanguage(() => reportFromChild(child, b));
 }
 
 /** A person sets the role of a chat ("" takes it away). It applies from the next turn. */

@@ -1,5 +1,5 @@
 // A turn that ended before its input reached the model: its process died, was stopped or never started. The message stands in the chat, but in
-// no session the next turn has. Asked by do-run.js (withoutAnswer, a stop before the first word, a throw) and by the project lock that ends a
+// no session the next turn has. Asked by turn-session.js (withoutAnswer) and do-run.js (a stop before the first word, a throw) and by the project lock that ends a
 // start (limit-gate.js), and where a waiting message is given up that never got that far (auto-continue.js cancelAutoContinue).
 //
 //   inputLost(chatId, { provider, live })   without a session the next turn gets the conversation as text (`forkPending`), one that goes on

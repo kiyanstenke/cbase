@@ -87,10 +87,10 @@ test("schema: old DB (without column, without triggers) — a second initStore r
     folder("f");
     chat("old", { folderId: "f" });
     // This is how a store lay on disk before the archive.
-    // The child-chat triggers (store/child-chats.js, store/chat-family.js) came after the archive and name `archived_at` — they go first.
+    // The child-chat triggers (store/child-chats.js, store/chat-family.js) and the board's (store/board.js) came after the archive and name `archived_at` — they go first.
     raw.exec(`${TRIGGER.map((t) => `DROP TRIGGER ${t};`).join("\n")}
       DROP TRIGGER chats_archive_takes_children; DROP TRIGGER chats_active_restores_parent; DROP TRIGGER chats_active_restores_parent_new;
-      DROP TRIGGER chat_family_archived;
+      DROP TRIGGER chat_family_archived; DROP TRIGGER board_archived;
       ALTER TABLE chats DROP COLUMN archived_at;
       ALTER TABLE chat_folders DROP COLUMN archived_at;`);
     assert.ok(!columns(raw, "chats").includes("archived_at") && !columns(raw, "chat_folders").includes("archived_at"), "old state produced");

@@ -482,7 +482,7 @@ test("folders: archive with content, only those that went along come back, a cha
     const individual = await archive(base, c[3]);
     const individualAt = individual.body.chat.archivedAt;
     await waitFor(async () => Date.now() > individualAt, "the clock is past the timestamp of the individually archived one");
-    assert.deepEqual(await ok(`${base}/api/chat-folders/${f.id}/archive`), { archived: false, archivedAt: null, chats: 3, contextFiles: 0, open: [], terminals: 0 });
+    assert.deepEqual(await ok(`${base}/api/chat-folders/${f.id}/archive`), { archived: false, archivedAt: null, chats: 3, contextFiles: 0, boards: [], open: [], terminals: 0 });
     for (const wrong of [{}, { archived: "yes" }]) assert.equal((await json(`${base}/api/chat-folders/${f.id}/archive`, { method: "PUT", body: JSON.stringify(wrong) })).status, 400);
 
     const stream = await openStream(`${base}/api/events`);
@@ -959,7 +959,7 @@ test("folders: no new mixed folder, a manager folder is frozen (409), a non-arch
 
     // Archiving takes the coding chat along, the number before it names it.
     assert.equal((await upload(cf.id)).status, 201);
-    assert.deepEqual(await ok(`${base}/api/chat-folders/${cf.id}/archive`), { archived: false, archivedAt: null, chats: 1, contextFiles: 1, open: [], terminals: 0 });
+    assert.deepEqual(await ok(`${base}/api/chat-folders/${cf.id}/archive`), { archived: false, archivedAt: null, chats: 1, contextFiles: 1, boards: [], open: [], terminals: 0 });
     const way = await folderArchive(base, cf.id, true);
     assert.equal(way.status, 200, JSON.stringify(way.body));
     assert.deepEqual(way.body.chatIds, [coding.id]);

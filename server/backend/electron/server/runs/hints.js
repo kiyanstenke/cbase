@@ -51,14 +51,14 @@ export function hintFence(hints) {
 /**
  * The open hints of a chat as the preamble for the next turn's input. A scheduled run (`cause` "schedule") does not read that a
  * turn was stopped — its date applies as always, whatever was stopped before it —, but it uses the hint up: afterwards it is no
- * longer the last turn that was stopped.
- * @returns {{ preamble: string, ids: number[], compacted: boolean }}  preamble "" ⇒ nothing open
+ * longer the last turn that was stopped. `skip(hint)`: neither read nor used up by this turn.
+ * @returns {{ preamble: string, ids: number[], foreign: number[], compacted: boolean }}  preamble "" ⇒ nothing open; `foreign`: those a provider may refuse (`ownWords`)
  */
-export function hintPreamble(chatId, { cause = "" } = {}) {
+export function hintPreamble(chatId, { cause = "", skip = () => false } = {}) {
   let open = [];
-  try { open = store.openHints(chatId); } catch { /* the table is missing only before initStore */ }
+  try { open = store.openHints(chatId).filter((h) => !skip(h)); } catch { /* the table is missing only before initStore */ }
   const read = cause === "schedule" ? open.filter((h) => h.source !== STOPPED_TURN_SOURCE) : open;
-  return { preamble: hintFence(read), ids: open.map((h) => h.id), compacted: open.some((h) => h.source === COMPACTION_SOURCE) };
+  return { preamble: hintFence(read), ids: open.map((h) => h.id), foreign: read.filter((h) => !ownWords(h)).map((h) => h.id), compacted: open.some((h) => h.source === COMPACTION_SOURCE) };
 }
 
 // ── Compaction by the provider ─────────────────────────────────────────────────────────────────────────────────────────
@@ -132,19 +132,17 @@ export const LIMITED_TURN = "The usage limit of your provider cut this turn off 
 export const earmarkLimited = (chatId) => earmarkOnce(chatId, LIMITED_TURN, LIMITED_TURN_SOURCE);
 
 // ── A turn that failed before the model said a word ───────────────────────────────────────────────────────────────────────
-// Its message stands in the history, but the session the next turn has does not hold it (runs/do-run.js withoutAnswer): the provider refused it
+// Its message stands in the history, but the session the next turn has does not hold it (runs/turn-session.js withoutAnswer): the provider refused it
 // — then it is not sent again —, or the process died and an earlier session goes on.
 export const LOST_INPUT_SOURCE = "turn-lost";
 export const REFUSED_INPUT = "What was written to you right before this message is missing here: the provider refused it, so you never read it, and it is not sent to you "
   + "again. The human still sees it in the chat. If the next message refers to it, say so and ask what it was about — do not guess.";
 export const lostInput = (chatId) => "Your last turn broke off before you said a word, and the message it was for may be missing here. The human still sees it in the chat. If the "
   + `next message refers to something you do not know, read it with cbase_agents_list, view 'chat', chatId "${chatId}" — do not guess.`;
-/** One open hint, always a NEW one: the turn that failed may carry one itself, which goes with it. → true: it did, or one stood open. */
+/** One open hint, always a NEW one: the turn that failed may carry one itself, which goes with it. */
 export function earmarkLostInput(chatId, { refused = false } = {}) {
-  const before = store.openHints(String(chatId)).some((h) => h.source === LOST_INPUT_SOURCE);
   withdrawHints(chatId, [LOST_INPUT_SOURCE]);
   depositHint(chatId, refused ? REFUSED_INPUT : lostInput(chatId), { source: LOST_INPUT_SOURCE });
-  return before;
 }
 
 // At most ONE open hint of a source per chat.
@@ -160,6 +158,8 @@ function earmarkOnce(chatId, text, source) {
 // state that still holds — instance, project, monitors, orphaned agents — stays.
 export const SESSION_TRANSFER_SOURCE = "session_transfer";
 export const CONVERSATION_SOURCES = Object.freeze([COMPACTION_SOURCE, STOPPED_TURN_SOURCE, RESTARTED_TURN_SOURCE, LIMITED_TURN_SOURCE, LOST_INPUT_SOURCE, SESSION_TRANSFER_SOURCE]);
+/** Is a hint cbase's own wording from beginning to end? No provider refuses an input for that, so it is never left out for one (turn-session.js). */
+export const ownWords = (h) => CONVERSATION_SOURCES.includes(h.source);
 /** Withdraw the open hints of these sources. Never throws. */
 export function withdrawHints(chatId, sources) {
   try { store.deleteHints(store.openHints(String(chatId)).filter((h) => sources.includes(h.source)).map((h) => h.id)); }

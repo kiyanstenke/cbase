@@ -1,13 +1,13 @@
 // A message nobody answered is not lost for the model. The turn failed at the provider before the model said a word: the message stands
 // in the history, so the agent must know it in its next turn — unless the provider refused the message itself, then it is told that
-// one is missing (runs/do-run.js withoutAnswer, providers/input-refused.js). Real server, faked providers (chat-tree-harness.mjs).
+// one is missing (runs/turn-session.js withoutAnswer, providers/input-refused.js). Real server, faked providers (chat-tree-harness.mjs).
 //
 //   (1) every provider: the first turn of a chat fails with an overload — the next message goes into the same session, or with the
 //       conversation as text; also the message that was queued meanwhile
 //   (2) every provider: the same for the first message after a compaction (the summary still once) and in a fork
 //   (3) the process dies without a word: after a compaction the next turn has summary and message; a session from before goes on with
 //       the notice that a message may be missing — also where a later turn of the same process died
-//   (4) refused (400): a CLI's session goes, the notice comes once, and the refused text is not sent again — also not as text of a
+//   (4) refused (400) in a chat without a session (one that had answers: turn-refused-session.test.js): the new session goes, the notice comes once, and the refused text is not sent again — also not as text of a
 //       fork's history or of a session the CLI no longer has
 //   (5) a Codex chat forked while its message is still unanswered: the fork knows it; a message is dropped only as part of the input
 //       itself, however many it is made of
@@ -19,26 +19,27 @@
 //   (10) a Claude chat without a session is forked: the fork gets the conversation as text
 //
 // Counter-tests (sabotage ⇒ red):
-//   do-run.js withoutAnswer: withdraw for every failure                         => (1), (2)
-//   do-run.js withoutAnswer: `keepSession(true)` out / `forkPending: 1` out     => (2) / (3)
-//   do-run.js withoutAnswer: earmarkLostInput out                               => (3), (4)
+//   turn-session.js withoutAnswer: withdraw for every failure                         => (1), (2)
+//   turn-session.js withoutAnswer: `keep(true)` out / `forkPending: 1` out     => (2) / (3)
+//   turn-session.js withoutAnswer: earmarkLostInput out                               => (3), (4)
 //   do-run.js: inputLost for a later turn out                                   => (3)
-//   do-run.js: no marker for a refused input / transcript.js: marker not read   => (4)
+//   turn-session.js refused: no marker / transcript.js: marker not read         => (4)
 //   transcript.js rowsOfTheInput: `from` ignored                                => (3), (5)
 //   queue.js: inputFrom not handed on                                           => (3), (5)
 //   do-run.js endAborted / the catch: inputLost out                             => (7), (10) / (8)
 //   do-run.js finally: the hints always consumed                                => (8), (9)
 //   hints.js earmarkLostInput: none while one is open                           => (9)
 //   input-lost.js: withdrawHints out / do-run.js endAborted: withdrawHints out   => (9) / (7)
-//   do-run.js withoutAnswer: the hints kept after every refusal                 => (9)
+//   turn-session.js withoutAnswer: the hints kept after every refusal                 => (9)
 //   fork.js: `parent.forkPending` out                                           => (10)
+//   input-refused.js: content_filter out of FILTER / the server's wordings out of SOUND / SETTING not asked => (6)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { isInputRefused } from "../electron/server/providers/input-refused.js";
+import { inputRefusedStated, isInputRefused } from "../electron/server/providers/input-refused.js";
 import { buildTranscript } from "../electron/server/providers/transcript.js";
 import { summaryMessage } from "../electron/server/runs/compaction-baseline.js";
 import { depositHint, earmarkRestart } from "../electron/server/runs/hints.js";
@@ -194,11 +195,25 @@ test("(5) a message that is still unanswered when the chat is forked", async () 
 
 test("(6) which wordings refuse the input", () => {
   for (const t of [REFUSED, "Prompt is too long", 'unexpected status 400 Bad Request: {"error":{"type":"invalid_request_error"}}', '{"type":"error","status":400,"error":{"message":"Invalid value"}}',
-    "Error: turn/start failed: Input exceeds the maximum length of 1048576 characters.", "API Error: 413 Request too large", "400 Bad Request", "something nobody has ever read"]) assert.equal(isInputRefused(t), true, t);
+    "Error: turn/start failed: Input exceeds the maximum length of 1048576 characters.", "API Error: 413 Request too large", "400 Bad Request", "API Error: 400 This model does not support image input.", "something nobody has ever read",
+    "stream disconnected before completion: Incomplete response returned, reason: content_filter",
+    'HTTP 403 Forbidden — {"error":{"code":403,"message":"Provider returned error","metadata":{"reasons":["violence"],"flagged_input":"..."}}}', 'HTTP 403 Forbidden — {"error":{"message":"No","metadata":{"error_type":"content_policy_violation"}}}', "HTTP 403 Forbidden — Request blocked: prompt injection patterns detected"]) assert.equal(isInputRefused(t), true, t);
   for (const t of ["", OVERLOAD, 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', "API Error: Connection error.", "Invalid API key · Please run /login",
     "stream disconnected before completion: error sending request", "exceeded retry limit, last status: 429 Too Many Requests", "unexpected status 503 Service Unavailable", "Failed to authenticate. API Error: 401",
     'unexpected status 400 Bad Request: {"detail":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}', "We're currently experiencing high demand", "Reconnecting... 2/5",
-    "API Error: 400 This organization has been disabled.", "503 upstream gone", 'API Error: 400 {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API."}}', "Quota exceeded. Check your plan and billing details.", "API Error: Request was aborted.", "The 'gpt-x' model requires a newer version of Codex."]) assert.equal(isInputRefused(t), false, t);
+    "HTTP 403 Forbidden — {\"error\":{\"message\":\"Key has no access\"}}", "API Error: 400 This organization has been disabled.", "503 upstream gone", 'API Error: 400 {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API."}}', "Quota exceeded. Check your plan and billing details.", "API Error: Request was aborted.", "The 'gpt-x' model requires a newer version of Codex.",
+    "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.", "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.", "API Error: 400 This model does not support the effort parameter.", "No space left on device (os error 28)",
+    "required MCP servers failed to initialize: cbase", "Reached maximum budget ($5)", "Unknown error",
+    "The server had an error while processing your request. Sorry about that!", "A server error occurred. Please try again.", "Service temporarily unavailable, please try again", "Claude Code is temporarily unavailable. Please try again later.",
+    "terminated", "other side closed", "Provider disconnected unexpectedly", "API Error: Response stalled mid-stream", "Your account does not have access to Claude Code. Please contact your administrator.", "User not found.",
+    'unexpected status 400 Bad Request: {"error":{"message":"Unsupported parameter: \'reasoning.summary\' is not supported","code":"unsupported_parameter"}}',
+    '{"error":{"message":"Unsupported value: \'xhigh\' is not supported. Supported values are: low","type":"invalid_request_error","code":"unsupported_value"}}']) assert.equal(isInputRefused(t), false, t);
+  // What the provider says, and what is only taken for a refusal because nobody knows the words: such a failure may pass, so it gives nothing up for good.
+  for (const t of [REFUSED, "Prompt is too long", '{"type":"error","status":400,"error":{"message":"Invalid value"}}', "API Error: 413 Request too large", "400 Bad Request", '{"error":{"type":"invalid_request_error","message":"No"}}',
+    "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "HTTP 403 Forbidden — Request blocked: prompt injection patterns detected", 'HTTP 400 Bad Request — {"error":{"message":"Unsupported value: \'input_image\'","code":"unsupported_value"}}',
+    'HTTP 400 Bad Request — {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"messages.3: invalid content"}}}']) assert.equal(inputRefusedStated(t), true, t);
+  for (const t of ["", OVERLOAD, "something nobody has ever read", "API Error: The response was empty.", 'HTTP 400 Bad Request — {"error":{"message":"Provider returned error"}}', 'HTTP 400 Bad Request — {"error":{"message":"Provider returned error","code":400,"metadata":{"raw":""}}}']) assert.equal(inputRefusedStated(t), false, t);
 });
 
 const LOST = 'source="turn-lost"';

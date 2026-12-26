@@ -393,10 +393,10 @@ test("(12) an archived parent: not woken, and back again it reads what waited", 
     // A report nobody delivered any more before the archive (the server ended between the two steps).
     store.addReport(a.id, { state: "blocked", text: "LEFT-OVER", due: true });
     await archive(true);
-    assert.equal(store.dueReport(a.id), null, "from now on it is only shown");
+    assert.deepEqual(store.dueReports(a.id), [], "from now on it is only shown");
     const late = store.addReport(a.id, { state: "blocked", text: "LATE", due: true });
     await settled();
-    assert.equal(store.dueReport(a.id)?.id, late, "nobody wakes a chat in the archive");
+    assert.equal(store.dueReports(a.id).at(-1)?.id, late, "nobody wakes a chat in the archive");
     store.reportsDelivered([late]);
     assert.equal((await reports(chat.id)).length, 1);
     await archive(false);

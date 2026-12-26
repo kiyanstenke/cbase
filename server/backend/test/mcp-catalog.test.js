@@ -33,16 +33,18 @@ import { skillTools } from "../electron/mcp/tools/skills.js";
 import { timelineTools } from "../electron/mcp/tools/timeline.js";
 import { taskTools } from "../electron/mcp/tools/tasks.js";
 import { childChatTools } from "../electron/mcp/tools/childchats.js";
+import { boardTools } from "../electron/mcp/tools/board.js";
 import { loginTools } from "../electron/mcp/tools/login.js";
 import { questionTools } from "../electron/mcp/tools/questions.js";
 
 const MCP_SCRIPT = fileURLToPath(new URL("../electron/mcp/cbase-mcp.js", import.meta.url));
 const SNAPSHOT = fileURLToPath(new URL("./fixtures/mcp-catalog.snapshot.txt", import.meta.url));
 const SNAPSHOT_NAMES = fs.readFileSync(SNAPSHOT, "utf8").split("\n").filter(Boolean);
-// Signing in through a person closes the catalog. Only a run with the marker CBASE_LOGIN sees it (last test); everything else here is
-// measured without the marker, so without it.
+// Signing in through a person and, behind it, the board of a tree of chats close the catalog. Only a run with the marker CBASE_LOGIN sees
+// the first (last test); everything else here is measured without the marker, so without it. The board rides along at the end.
 const LOGIN = loginTools.map((t) => t.name);
-const EXPECTED = SNAPSHOT_NAMES.slice(0, -LOGIN.length);
+const BOARD = boardTools.map((t) => t.name);
+const EXPECTED = SNAPSHOT_NAMES.filter((n) => !LOGIN.includes(n));
 // The identifier of an instance "<projectId>/<instance>" (toolchain/mcp-config.js CBASE_INSTANCE): the main of a relocated project and a copy.
 const INSTANCE_MAIN = "0123456789abcdef0123456789abcdef/main";
 const INSTANCE_COPY = "0123456789abcdef0123456789abcdef/copy-k1";
@@ -88,9 +90,10 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   // The order is the order of the group modules; groups that only some runs see (outer-loop, run-binding, copy tools, skill write,
   // timeline) stand at the end, so the prefix before them stays the same for every other run. A tool added, dropped or
   // moved changes the prompt prefix of every run once: update the snapshot knowingly.
-  assert.equal(SNAPSHOT_NAMES.length, 74, "the snapshot carries 74 names");
+  assert.equal(SNAPSHOT_NAMES.length, 75, "the snapshot carries 75 names");
   assert.deepEqual(LOGIN, ["cbase_login"]);
-  assert.deepEqual(SNAPSHOT_NAMES.slice(-LOGIN.length), LOGIN, "the sign-in tool stands at the very end");
+  assert.deepEqual(BOARD, ["cbase_board"]);
+  assert.deepEqual(SNAPSHOT_NAMES.slice(-(LOGIN.length + BOARD.length)), [...LOGIN, ...BOARD], "the sign-in tool and the board stand at the very end");
   // The catalog itself against the snapshot: the query below loads CBASE_TOOLS = snapshot, so a NEW tool the snapshot does not
   // know would go unnoticed there.
   assert.deepEqual([...CATALOG_NAMES], SNAPSHOT_NAMES, "catalog.js carries exactly the names of the snapshot, in this order");
@@ -99,15 +102,17 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   assert.deepEqual(TIMELINE, ["cbase_timeline", "cbase_timeline_write"]);
   assert.deepEqual(TASKS, ["cbase_task_list", "cbase_child_chat"]);
   assert.deepEqual(QUESTION, [...ONLY_QUESTION]);
+  // What the end is counted from: without the board, which stands behind all of it.
+  const FRONT = EXPECTED.filter((n) => !BOARD.includes(n));
   const REAR = AGENDA.length + SKILLS_WRITE.length + TIMELINE.length + TASKS.length + QUESTION.length;
-  assert.deepEqual(EXPECTED.slice(-(COPY_TOOLS.length + 1 + REAR), -(1 + REAR)), COPY_TOOLS, "the copy tools stand before the outer-loop group, in this order (cache prefix)");
-  assert.deepEqual(EXPECTED.slice(-(1 + REAR), -REAR), ONLY_OUTER_LOOP, "the outer-loop group stands before the agenda group");
+  assert.deepEqual(FRONT.slice(-(COPY_TOOLS.length + 1 + REAR), -(1 + REAR)), COPY_TOOLS, "the copy tools stand before the outer-loop group, in this order (cache prefix)");
+  assert.deepEqual(FRONT.slice(-(1 + REAR), -REAR), ONLY_OUTER_LOOP, "the outer-loop group stands before the agenda group");
   const AFTER_SKILLS = TIMELINE.length + TASKS.length + QUESTION.length;
-  assert.deepEqual(EXPECTED.slice(-REAR, -(SKILLS_WRITE.length + AFTER_SKILLS)), AGENDA, "the agenda group stands before the skill group");
-  assert.deepEqual(EXPECTED.slice(-(SKILLS_WRITE.length + AFTER_SKILLS), -AFTER_SKILLS), SKILLS_WRITE, "the skill group stands before the timeline");
-  assert.deepEqual(EXPECTED.slice(-AFTER_SKILLS, -(TASKS.length + QUESTION.length)), TIMELINE, "the timeline group stands before the task list");
-  assert.deepEqual(EXPECTED.slice(-(TASKS.length + QUESTION.length), -QUESTION.length), TASKS, "the task list stands before the question tool");
-  assert.deepEqual(EXPECTED.slice(-QUESTION.length), QUESTION, "the question tool stands before the sign-in tool");
+  assert.deepEqual(FRONT.slice(-REAR, -(SKILLS_WRITE.length + AFTER_SKILLS)), AGENDA, "the agenda group stands before the skill group");
+  assert.deepEqual(FRONT.slice(-(SKILLS_WRITE.length + AFTER_SKILLS), -AFTER_SKILLS), SKILLS_WRITE, "the skill group stands before the timeline");
+  assert.deepEqual(FRONT.slice(-AFTER_SKILLS, -(TASKS.length + QUESTION.length)), TIMELINE, "the timeline group stands before the task list");
+  assert.deepEqual(FRONT.slice(-(TASKS.length + QUESTION.length), -QUESTION.length), TASKS, "the task list stands before the question tool");
+  assert.deepEqual(FRONT.slice(-QUESTION.length), QUESTION, "the question tool stands before the sign-in tool");
   // Full list via CBASE_TOOLS (every group visible), CBASE_SKILLS (cbase_skill visible), CBASE_SCHEMA (the StructuredOutput
   // messenger visible) and CBASE_INSTANCE (a run in the relocated project: the copy tools visible).
   // cbase_chat_analyse is missing without the marker of an outer-loop run even in the explicit list (outerloop-visibility.test.js).
@@ -122,12 +127,13 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
 test("MCP catalog: the coding catalog (no set, no skills, no schema, no instance) is the order minus cbase_skill, StructuredOutput and the copy tools", async () => {
   const tools = await toolsList({});
   const expected = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !SKILLS_WRITE.includes(n) && !ONLY_QUESTION.includes(n));
-  // 59 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
+  // 60 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
   // every call failed in a coding chat), the copy tools (only in a relocated project), the outer-loop-only tools (cbase_agenda_maintain,
   // cbase_chat_analyse, timeline) and the skill write tool (needs CBASE_SKILL_WRITE).
-  assert.equal(expected.length, 59);
+  assert.equal(expected.length, 60);
   assert.ok(tools.some((t) => t.name === "cbase_child_chat"), "the main run of a coding chat has the child chats");
   assert.ok(tools.some((t) => t.name === "cbase_task_list"), "the main run of a coding chat has the task list");
+  assert.ok(tools.some((t) => t.name === "cbase_board"), "the main run of a coding chat has the board");
   assert.deepEqual(tools.map((t) => t.name), expected);
 });
 
@@ -135,7 +141,7 @@ test("MCP catalog: with the marker CBASE_SKILL_WRITE the coding main run has bot
   const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !SKILLS_WRITE.includes(n) && !ONLY_QUESTION.includes(n));
   const including = (await toolsList({ CBASE_SKILL_WRITE: "1" })).map((t) => t.name);
   assert.deepEqual(including, EXPECTED.filter((n) => coding.includes(n) || n === "cbase_skill" || SKILLS_WRITE.includes(n)), "catalog order, cbase_skill even without a catalog, the write tool last before the task list");
-  assert.deepEqual(including.slice(-(SKILLS_WRITE.length + TASKS.length)), [...SKILLS_WRITE, ...TASKS]);
+  assert.deepEqual(including.slice(-(SKILLS_WRITE.length + TASKS.length + BOARD.length)), [...SKILLS_WRITE, ...TASKS, ...BOARD]);
   // An explicit list (subagent from depth 2, special run) never makes it effective: without the marker it is missing.
   const list = (await toolsList({ CBASE_TOOLS: JSON.stringify(EXPECTED) })).map((t) => t.name);
   assert.equal(list.includes("cbase_skill_write"), false, "without the marker it is missing even in the explicit list");
@@ -148,10 +154,10 @@ test("MCP catalog: with the marker CBASE_SKILL_WRITE the coding main run has bot
 
 test("MCP catalog: the four copy tools stand last and only in the relocated project (all four in main, in a copy without the creation, none without instance, not even by explicit list)", async () => {
   // Without the agenda group, which stands BEHIND the copy tools (catalog order); it is appended at the end.
-  const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_OUTER_LOOP.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !AGENDA.includes(n) && !SKILLS_WRITE.includes(n) && !TIMELINE.includes(n) && !TASKS.includes(n) && !ONLY_QUESTION.includes(n));
+  const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_OUTER_LOOP.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !AGENDA.includes(n) && !SKILLS_WRITE.includes(n) && !TIMELINE.includes(n) && !TASKS.includes(n) && !BOARD.includes(n) && !ONLY_QUESTION.includes(n));
   // The agenda of a run without an outer-loop marker: without the keeper tool (agenda-keeper-only set).
-  // The task list stands behind the agenda (catalog order), so it rides along at the end.
-  const AGENDA_WITHOUT_MARKER = [...AGENDA.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n)), ...TASKS];
+  // The task list, the child chats and the board stand behind the agenda (catalog order), so they ride along at the end.
+  const AGENDA_WITHOUT_MARKER = [...AGENDA.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n)), ...TASKS, ...BOARD];
   assert.equal(coding.length, 55);
   const inMain = await toolsList({ CBASE_INSTANCE: INSTANCE_MAIN });
   assert.deepEqual(inMain.map((t) => t.name), [...coding, ...COPY_TOOLS, ...AGENDA_WITHOUT_MARKER], "main: the coding catalog + the four copy tools + the agenda last");
@@ -168,7 +174,7 @@ test("MCP catalog: cbase_login only with the marker CBASE_LOGIN, on every level 
   const names = async (env) => (await toolsList(env)).map((t) => t.name);
   const all = JSON.stringify(SNAPSHOT_NAMES);
   assert.equal((await names({ CBASE_TOOLS: all })).includes("cbase_login"), false, "without the marker not even by an explicit list");
-  assert.deepEqual((await names({ CBASE_LOGIN: "1" })).slice(-1), LOGIN, "main agent, behind everything else");
+  assert.deepEqual((await names({ CBASE_LOGIN: "1" })).slice(-2), [...LOGIN, ...BOARD], "main agent, behind everything but the board");
   for (const env of [{ CBASE_AGENT_DEPTH: "1" }, { CBASE_AGENT_DEPTH: "3", CBASE_TOOLS: all }, { CBASE_WORKFLOW_AGENT: "wf-1" }]) {
     assert.ok((await names({ ...env, CBASE_LOGIN: "1" })).includes("cbase_login"), JSON.stringify(env).slice(0, 60));
   }

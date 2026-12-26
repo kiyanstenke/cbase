@@ -622,7 +622,8 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
         detail: { command, native: false },
       });
       runStepStart.set(chatId, { rowId: commandRow, at: Date.now(), kind: "command", runId: run.id });
-      store.rowUnattended(store.addMessage(chatId, "user", command)); // the workflow's line, not a person's
+      const inputFrom = store.addMessage(chatId, "user", command);
+      store.rowUnattended(inputFrom); // the workflow's line, not a person's
       sse(chatId, { type: "harness", subtype: "user_message", text: command, attachments: [] });
       workflowNote(chatId, { kind: "command", step, title: node.title || "", command, native: false });
       emitWorkflowRun(chatId, store.getWorkflowRun(chatId));
@@ -636,7 +637,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
       const prompt = resolveSkillSlash(chat, command) || command;
       // The next step of a running graph workflow belongs to its run — the project-layout lock lets it through while
       // waiting if the run began before the job (`parentSince`).
-      doRun(chat, withEarmarked(chat, prompt), { parentSince: Number(run.startedAt) || null })
+      doRun(chat, withEarmarked(chat, prompt), { parentSince: Number(run.startedAt) || null, inputFrom })
         .catch((e) => console.error("[workflow] node command failed:", e?.message || e));
       return;
     }

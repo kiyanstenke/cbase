@@ -61,8 +61,7 @@ function serviceJob(proj, service, instructions = "") {
 function startServiceChat(proj, service, instructions = "") {
   const chat = jobChat({ workspaceId: proj.workspaceId, projectId: proj.id, title: T`Start service · ${service.name}` });
   const text = serviceJob(proj, service, instructions);
-  store.addMessage(chat.id, "user", text);
-  startRun(chat, text);
+  startRun(chat, text, { inputFrom: store.addMessage(chat.id, "user", text) });
   return chat.id;
 }
 

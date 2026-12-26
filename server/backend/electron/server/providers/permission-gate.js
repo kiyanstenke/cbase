@@ -37,7 +37,7 @@ export const CBASE_NEVER_ASKS = Object.freeze([
   // The chat's own plan, steps and waits.
   "cbase_agenda", "cbase_agenda_write", "cbase_task_list", "cbase_wakeup", "cbase_monitor_stop",
   // Subagents, other chats, child chats, workflows: whoever is started works under the permission mode of this chat.
-  "cbase_agent", "cbase_agent_send", "cbase_agent_output", "cbase_agent_stop", "cbase_agents_list", "cbase_child_chat",
+  "cbase_agent", "cbase_agent_send", "cbase_agent_output", "cbase_agent_stop", "cbase_agents_list", "cbase_child_chat", "cbase_board",
   "cbase_dynamic_workflow", "cbase_dynamic_workflow_stop", "cbase_dynamic_workflow_list", "cbase_dynamic_workflow_save",
   "cbase_workflow_start", "cbase_workflow_status", "cbase_workflow_stop",
   // The result object of an agent(prompt, { schema }) — asked for, it could never deliver.

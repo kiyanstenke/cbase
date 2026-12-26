@@ -387,7 +387,7 @@ function parkOrQueue(chat, row, { resumption = false, cause = "user", inputs = [
     const entry = {
       // Behind the foreign row nothing remembers that this turn had begun: its input says so itself.
       id: crypto.randomUUID(), prompt: withHints(row.payload?.begun ? hintFence([{ source: LIMITED_TURN_SOURCE, text: LIMITED_TURN }]) : "", row.prompt || ""), display: promptShort(row.prompt),
-      attachments: row.attachments || [], cause: CAUSES.has(cause) ? cause : "user", silent: true,
+      attachments: row.attachments || [], cause: CAUSES.has(cause) ? cause : "user", silent: true, inputFrom: row.payload?.inputFrom || 0,
       ...(occurrence ? { causeSpecified: "schedule", human: occurrence.text || "", scheduledRun: occurrence.scheduledRun, ...(occurrence.announcement ? { announcement: occurrence.announcement } : {}) } : {}),
     };
     const position = enqueueRunInput(chat.id, entry);

@@ -2,7 +2,7 @@
 // without it — with the conversation as text in its input, as in a fork (runs/fork-history.js), and the person is told.
 //
 //   (1) the turn that finds it gone carries what was said and done, once, its own message behind it; a row says so; the next turn goes on in
-//       the new session without the text. The chat's child chats are named again: digests are no rows
+//       the new session without the text. The chat's child chats and the pinned rules of its board are told again, once: digests are no rows
 //   (2) after a compaction the summary comes along
 //   (3) the repeated turn ends before any answer (a crash, a usage limit): the one after it still begins with the conversation
 //   (4) a subagent whose own session is gone: its follow-up runs, with its own task and report as text
@@ -50,8 +50,9 @@ const hints = (id) => store.listMessages(id).filter((m) => m.role === "hint").ma
 
 for (const p of ["claude", "codex"]) {
   test(`(1) ${p}: the conversation comes along as text, once, and the person is told`, async () => {
-    await withSessions(async ({ chatAt, kid, write, turns, waitForQuiet, forget }) => {
+    await withSessions(async ({ call, chatAt, kid, write, turns, waitForQuiet, forget }) => {
       const c = await chatAt(p);
+      assert.equal((await call("POST", `/api/chats/${c.id}/board`, { title: "Rule", text: "BOARD-RULE", pinned: true })).status, 201);
       const child = await kid(c.id, "Kid", say("k"));
       await write(c.id, [["tool", "cbase_agenda", {}], ["say", "ANSWER-ONE"]]);
       await waitForQuiet();
@@ -62,6 +63,7 @@ for (const p of ["claude", "codex"]) {
       const t = turns().at(-1);
       assert.deepEqual([t.resume, count(t.text, FENCE), count(t.text, "ANSWER-ONE") > 0], [null, 1, true], t.text.slice(-1200));
       assert.ok(t.text.slice(t.text.lastIndexOf("</cbase-history>")).includes(child.id), "its child chat");
+      assert.deepEqual(["<cbase-tree>", "<cbase-board>", "\nBOARD-RULE\n"].map((w) => count(t.text, w)), [1, 1, 1], "tree and board, once");
       if (p === "codex") assert.ok(t.text.includes("cbase_agenda"), "what was done"); // the fake Claude calls its tools without an event
       assert.equal(count(t.text, plan(say("TWO"))), 1, "its own message once");
       assert.ok(t.text.lastIndexOf(plan(say("TWO"))) > t.text.lastIndexOf("</cbase-history>"), "and behind it");
@@ -70,7 +72,7 @@ for (const p of ["claude", "codex"]) {
       assert.deepEqual([own.forkPending, Boolean(own.claudeSessionId), own.claudeSessionId === gone], [false, true, false]);
       await write(c.id, say("THREE"));
       await waitForQuiet();
-      assert.deepEqual([turns().at(-1).resume, count(turns().at(-1).text, FENCE)], [own.claudeSessionId, 0]);
+      assert.deepEqual([turns().at(-1).resume, ...[FENCE, "<cbase-tree>", "<cbase-board>"].map((w) => count(turns().at(-1).text, w))], [own.claudeSessionId, 0, 0, 0]);
     });
   });
 

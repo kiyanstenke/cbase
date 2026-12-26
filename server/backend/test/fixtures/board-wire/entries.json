@@ -1,0 +1,781 @@
+{
+ "b1": {
+  "entry": {
+   "id": "b1",
+   "title": "How we work here",
+   "excerpt": "Every change comes with a test. - Write decisions down **here**, not in a chat. - Ask me before anything is deleted.",
+   "words": "human",
+   "restoredBy": null,
+   "author": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "status": null,
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [
+    "rules"
+   ],
+   "pinned": true,
+   "pinnedBy": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "replies": [],
+   "forYou": false,
+   "version": 1,
+   "createdAt": 1800000060000,
+   "changedAt": 1800000060000,
+   "changedBy": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "text": "Every change comes with a test.\n\n- Write decisions down **here**, not in a chat.\n- Ask me before anything is deleted.",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [
+    {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    }
+   ],
+   "asks": []
+  }
+ },
+ "b2": {
+  "entry": {
+   "id": "b2",
+   "title": "Orders are paged by date",
+   "excerpt": "50 per page, the newest first.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": null,
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [
+    "API"
+   ],
+   "pinned": true,
+   "pinnedBy": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "replies": [],
+   "forYou": false,
+   "version": 3,
+   "createdAt": 1800000120000,
+   "changedAt": 1800000180000,
+   "changedBy": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "text": "50 per page, the newest first.",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b3": {
+  "entry": {
+   "id": "b3",
+   "title": "Build the endpoint for orders",
+   "excerpt": "`GET /orders`, paged as in b2.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": "in_progress",
+   "assignee": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "after": [],
+   "waitsFor": [],
+   "refs": [
+    "docs/orders.md",
+    "https://example.com/spec",
+    "b2"
+   ],
+   "refsBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "tags": [
+    "api",
+    "backend"
+   ],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [
+    {
+     "n": 1,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-api",
+      "title": "Orders API",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "The table has no index on the date.",
+     "state": "blocked",
+     "refs": [
+      "db/orders.sql"
+     ],
+     "mentions": [],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 6,
+     "at": 1800000360000,
+     "changedAt": null,
+     "deleted": false
+    },
+    {
+     "n": 2,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-root",
+      "title": "Shop relaunch",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "Add one, the migration is yours too.",
+     "state": null,
+     "refs": [],
+     "mentions": [
+      {
+       "kind": "chat",
+       "chatId": "chat-api",
+       "title": "Orders API",
+       "archived": false,
+       "gone": false
+      }
+     ],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 7,
+     "at": 1800000420000,
+     "changedAt": null,
+     "deleted": false
+    }
+   ],
+   "forYou": false,
+   "version": 5,
+   "createdAt": 1800000240000,
+   "changedAt": 1800000300000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "text": "`GET /orders`, paged as in b2.",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b4": {
+  "entry": {
+   "id": "b4",
+   "title": "Show the orders",
+   "excerpt": "",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": "open",
+   "assignee": {
+    "kind": "chat",
+    "chatId": "chat-web",
+    "title": "Web pages",
+    "archived": false,
+    "gone": false
+   },
+   "after": [
+    "b3"
+   ],
+   "waitsFor": [
+    "b3"
+   ],
+   "refs": [],
+   "refsBy": null,
+   "tags": [
+    "web"
+   ],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 8,
+   "createdAt": 1800000480000,
+   "changedAt": 1800000480000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "text": "",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b5": {
+  "entry": {
+   "id": "b5",
+   "title": "Keep orders of deleted customers?",
+   "excerpt": "Should they stay in the list, and in the export?",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "status": null,
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [
+    {
+     "n": 1,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-api",
+      "title": "Orders API",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "I would keep them with name and address.",
+     "state": null,
+     "refs": [],
+     "mentions": [
+      {
+       "kind": "human",
+       "chatId": null,
+       "title": "",
+       "archived": false,
+       "gone": false
+      }
+     ],
+     "earlier": {
+      "title": "Keep orders of deleted customers?",
+      "text": "Should they stay in the list?"
+     },
+     "earlierReplies": [],
+     "version": 13,
+     "at": 1800000600000,
+     "changedAt": 1800000780000,
+     "deleted": false
+    },
+    {
+     "n": 2,
+     "author": {
+      "kind": "human",
+      "chatId": null,
+      "title": "",
+      "archived": false,
+      "gone": false
+     },
+     "words": "human",
+     "text": "Yes, keep them.\nBut show no address.",
+     "state": null,
+     "refs": [],
+     "mentions": [],
+     "earlier": {
+      "title": "Keep orders of deleted customers?",
+      "text": "Should they stay in the list?"
+     },
+     "earlierReplies": [
+      {
+       "n": 1,
+       "text": "I would keep them without a name."
+      }
+     ],
+     "version": 11,
+     "at": 1800000660000,
+     "changedAt": null,
+     "deleted": false
+    },
+    {
+     "n": 3,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-web",
+      "title": "Web pages",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "",
+     "state": null,
+     "refs": [],
+     "mentions": [],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 15,
+     "at": 1800000840000,
+     "changedAt": null,
+     "deleted": true
+    }
+   ],
+   "forYou": false,
+   "version": 12,
+   "createdAt": 1800000540000,
+   "changedAt": 1800000720000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "text": "Should they stay in the list, and in the export?",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [
+    {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    }
+   ],
+   "asks": []
+  }
+ },
+ "b6": {
+  "entry": {
+   "id": "b6",
+   "title": "Send the logo as a vector file",
+   "excerpt": "The one we have is too small.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-web",
+    "title": "Web pages",
+    "archived": false,
+    "gone": false
+   },
+   "status": "open",
+   "assignee": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [
+    {
+     "n": 1,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-old",
+      "title": "First draft",
+      "archived": true,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "Is there a dark version too?",
+     "state": null,
+     "refs": [],
+     "mentions": [
+      {
+       "kind": "human",
+       "chatId": null,
+       "title": "",
+       "archived": false,
+       "gone": false
+      }
+     ],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 17,
+     "at": 1800001020000,
+     "changedAt": null,
+     "deleted": false
+    }
+   ],
+   "forYou": true,
+   "version": 17,
+   "createdAt": 1800000960000,
+   "changedAt": 1800000960000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-web",
+    "title": "Web pages",
+    "archived": false,
+    "gone": false
+   },
+   "text": "The one we have is too small.",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-web",
+    "title": "Web pages",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [
+    {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    }
+   ],
+   "unreachable": [
+    {
+     "kind": "chat",
+     "chatId": "chat-old",
+     "title": "First draft",
+     "archived": true,
+     "gone": false
+    }
+   ],
+   "followers": [],
+   "asks": [
+    {
+     "who": {
+      "kind": "chat",
+      "chatId": "chat-old",
+      "title": "First draft",
+      "archived": true,
+      "gone": false
+     },
+     "version": 17
+    }
+   ]
+  }
+ },
+ "b7": {
+  "entry": {
+   "id": "b7",
+   "title": "Remove the old checkout",
+   "excerpt": "Nobody links to it any more.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-gone",
+    "title": "Old checkout",
+    "archived": false,
+    "gone": true
+   },
+   "status": "done",
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 18,
+   "createdAt": 1800001080000,
+   "changedAt": 1800001080000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-gone",
+    "title": "Old checkout",
+    "archived": false,
+    "gone": true
+   },
+   "text": "Nobody links to it any more.",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b8": {
+  "entry": {
+   "id": "b8",
+   "title": "Write the guide",
+   "excerpt": "",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": "open",
+   "assignee": {
+    "kind": "chat",
+    "chatId": "chat-old",
+    "title": "First draft",
+    "archived": true,
+    "gone": false
+   },
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 19,
+   "createdAt": 1800001140000,
+   "changedAt": 1800001140000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "text": "",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b9": {
+  "entry": {
+   "id": "b9",
+   "title": "Measure the start page",
+   "excerpt": "",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": "open",
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 21,
+   "createdAt": 1800001200000,
+   "changedAt": 1800001260000,
+   "changedBy": {
+    "kind": "system",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "text": "",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b10": {
+  "entry": {
+   "id": "b10",
+   "title": "Try another database",
+   "excerpt": "Only an idea.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "status": null,
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [
+    "idea"
+   ],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 23,
+   "createdAt": 1800001320000,
+   "changedAt": 1800001380000,
+   "changedBy": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "text": "Only an idea.",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ },
+ "b11": {
+  "entry": {
+   "id": "b11",
+   "title": "Colours",
+   "excerpt": "The blue of the logo.",
+   "words": "agent",
+   "restoredBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "author": {
+    "kind": "human",
+    "chatId": null,
+    "title": "",
+    "archived": false,
+    "gone": false
+   },
+   "status": null,
+   "assignee": null,
+   "after": [],
+   "waitsFor": [],
+   "refs": [],
+   "refsBy": null,
+   "tags": [],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [],
+   "forYou": false,
+   "version": 26,
+   "createdAt": 1800001440000,
+   "changedAt": 1800001560000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "text": "The blue of the logo.",
+   "assignedBy": null,
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  }
+ }
+}

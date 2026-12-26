@@ -7,12 +7,15 @@
 //   (d) If it was deleted meanwhile => 409 `CHANGED`, `missing: true`; it is NOT recreated.
 //   (e) If it is no longer text (binary) => 409 (`current: null`).
 //   (f) A `base` that is not a sha256 => 400, nothing written (a client typo is no permission).
+//   (h) `base: "none"` ("I read that there is no file") writes a file that is not there, and never over one with something in it => 409.
 //   (g) The same check at workspace level (codeRoute has two callers). The copy: files-in-copy.test.js (2).
 //
 // COUNTER-TESTS (each shown red once):
 //   devtools/code-route.js without the precondition (no sha, no 409)                  => (a)(b)(c)(d)(e)(f)(g) red
 //   files.js `writeFile` without the comparison with `base` in the write              => (a)–(g) red
 //   files.js `readingOrMissing` without the ENOENT case (missing => throw)            => (d) red (400 instead of 409 missing)
+//   files.js `writeFile`: `NO_FILE` not compared (`base === NO_FILE ? false`)          => (h) red
+//   files-in-copy.js: `expect: base` for `NO_FILE`                                    => files-in-copy.test.js (2) red
 //
 // Run alone: CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_MAIN_AGENT_WAIT_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/files-base.test.js
@@ -84,9 +87,19 @@ async function checkLevel(base, route, root, prefix = "") {
     assert.equal(w.status, 400, `(f) base ${JSON.stringify(baseValue)}: ${JSON.stringify(w.body)}`);
   }
   assert.deepEqual([...fs.readFileSync(abs)], [0, 0, 1], "(f) nothing written");
+
+  // (h) "there is none": arises with this write; what appeared meanwhile stays, an empty one is as good as none.
+  const fresh = `${prefix}fresh/board.md`, at = path.join(root, fresh);
+  w = await write(base, route, { path: fresh, content: "whole\n", base: "none" });
+  assert.deepEqual([w.status, w.body?.sha, fs.readFileSync(at, "utf8")], [200, sha("whole\n"), "whole\n"], `(h) ${JSON.stringify(w.body)}`);
+  w = await write(base, route, { path: fresh, content: "second\n", base: "none" });
+  assert.deepEqual([w.status, w.body?.code, w.body?.current, fs.readFileSync(at, "utf8")], [409, "CHANGED", sha("whole\n"), "whole\n"], `(h) ${JSON.stringify(w.body)}`);
+  fs.writeFileSync(at, "");
+  w = await write(base, route, { path: fresh, content: "third\n", base: "none" });
+  assert.deepEqual([w.status, fs.readFileSync(at, "utf8")], [200, "third\n"], `(h) ${JSON.stringify(w.body)}`);
 }
 
-test("(a)–(f) project level: reading reports sha, writing with base holds or answers 409 CHANGED, never overwrites silently", async () => {
+test("(a)–(f), (h) project level: reading reports sha, writing with base holds or answers 409 CHANGED, never overwrites silently", async () => {
   await withServer(async ({ base, wsPath, projPath }) => {
     const ws = await makeWorkspace(base, "Base", wsPath);
     const proj = await makeProject(base, ws.id, projPath, "Till");

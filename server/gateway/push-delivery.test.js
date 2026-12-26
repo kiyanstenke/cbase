@@ -8,9 +8,11 @@
 //   (4) a connection that is refused at once: the second attempt waits a few seconds
 //   (5) the deadline runs out by itself (Node's own timer, its clock moved by the test); (6) a device Apple no longer knows goes
 //   (7) Apple is told to keep a notification for a device that is offline, the same time on the second attempt; the test one not
+//   (8) a notice about an entry of the board brings the entry to the phone
 // Counter-tests, each red: no deadline => (1) · without the second attempt => (1) · `session.destroy()` dropped => (1) · the
 // device row not written => (2) · a second attempt after every answer but 200 => (3) · no pause => (4) · the real deadline never fires => (5) · `removePushToken`
-// dropped => (6) · `apns-expiration` "0" => (7). What never comes fails after a number of turns, not by hanging.
+// dropped => (6) · `apns-expiration` "0" => (7) · `boardEntry` not passed on => (8). What never comes fails
+// after a number of turns, not by hanging.
 //
 // Run:  node --test server/gateway/push-delivery.test.js
 import assert from "node:assert/strict";
@@ -30,7 +32,7 @@ const users = await import("./users.js");
 
 // Apple's side: `answer(connection, path)` → status, or null = takes the request and stays silent.
 let answer = () => 200, connected = 0;
-const got = []; // { connection, title, expiration }
+const got = []; // { connection, title, payload, expiration }
 const apple = http2.createServer();
 const sessions = new Set();
 apple.on("session", (s) => { s.number = ++connected; sessions.add(s); s.on("error", () => {}); s.on("close", () => sessions.delete(s)); });
@@ -40,7 +42,8 @@ apple.on("stream", (stream, headers) => {
   stream.setEncoding("utf8");
   stream.on("data", (c) => { body += c; });
   stream.on("end", () => {
-    got.push({ connection: stream.session.number, title: JSON.parse(body).aps.alert.title, expiration: Number(headers["apns-expiration"]) });
+    const payload = JSON.parse(body);
+    got.push({ connection: stream.session.number, title: payload.aps.alert.title, payload, expiration: Number(headers["apns-expiration"]) });
     const status = answer(stream.session.number, headers[":path"]);
     if (status) { stream.respond({ ":status": status }); stream.end(status === 200 ? "" : JSON.stringify({ reason: "BadCollapseId" })); }
   });
@@ -194,4 +197,13 @@ test("(7) a notification is kept for a device that is offline, the test notifica
   answer = () => 200;
   await answered(push.sendTestPush(user), "the test notification");
   assert.deepEqual(got.map((g) => g.expiration), [0]);
+});
+
+test("(8) the phone gets the entry of the board a notice is about, beside its chat", async () => {
+  answer = () => 200;
+  got.length = 0;
+  const notice = { id: 9, kind: "question", title: "For you: T", chatId: "c1", collapseId: "board-3" };
+  await answered(push.dispatchPush(user, { type: "notice", notice: { ...notice, boardEntry: "b3" } }), "the notice about an entry");
+  await answered(push.dispatchPush(user, { type: "notice", notice }), "the same without one");
+  assert.deepEqual(got.map(({ payload: { aps, ...data } }) => [aps["thread-id"], data.chatId, data.kind, data.boardEntry]), [["c1", "c1", "question", "b3"], ["c1", "c1", "question", undefined]]);
 });

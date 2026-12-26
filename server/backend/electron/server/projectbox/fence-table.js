@@ -266,6 +266,12 @@ export const FENCE_TABLE = Object.freeze([
   // An agent's child chats (MCP cbase_child_chat): start, list and stop — the child inherits project and instance of `:chat`, and
   // the route only reaches descendants of `:chat` (chats/child-chats.js).
   Z("chat-child-chats", ["GET", "POST"], "/api/chats/:chat/child-chats/**", "allowed", MCP),
+  // The board of the tree `:chat` is in (MCP cbase_board, board/routes.js): the main agent of `:chat` acts. Like a message to another chat it
+  // reaches the whole tree, also chats of other instances. The routes under /board stand for the PERSON.
+  Z("chat-agent-board", "POST", "/api/chats/:chat/agent-board", "allowed", MCP),
+  Z("chat-board", "*", "/api/chats/:chat/board/**", "rejected", {
+    reason: "these routes write as the person — an agent uses cbase_board",
+    withoutMcp: "the board in the chat (web and iOS)" }),
   Z("chat-graph-start", "POST", "/api/chats/:chat/graph-workflows/start", "allowed", MCP),
   Z("chat-graph-stop", "POST", "/api/chats/:chat/graph-workflows/:start/stop", "allowed", MCP),
   Z("chat-captures", "POST", "/api/chats/:chat/captures/**", "allowed", MCP),

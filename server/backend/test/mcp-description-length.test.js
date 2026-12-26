@@ -47,7 +47,7 @@ const COPY = "0123456789abcdef0123456789abcdef/copy-k1";
 // Every variable that changes the set or a description; none of it is inherited from the process of this test.
 const EMPTY = Object.fromEntries(["CBASE_TOOLS", "CBASE_TOOLSET", "CBASE_SKILLS", "CBASE_AGENT_DEPTH", "CBASE_SCHEMA", "CBASE_WORKFLOW_AGENT",
   "CBASE_OUTER_LOOP", "CBASE_INSTANCE", "CBASE_TOKEN", "CBASE_WRITE_PERMISSION", "CBASE_ONLY_SUBAGENTS", "CBASE_DYNWF_SIZE", "CBASE_SKILL_WRITE",
-  "CBASE_APPROVAL", "CBASE_LOGIN"]
+  "CBASE_APPROVAL", "CBASE_LOGIN", "CBASE_NO_BOARD"]
   .map((k) => [k, undefined]));
 
 // The run environments as toolchain/mcp-config.js writes them to the MCP server (coding, instance, write permission, depth,

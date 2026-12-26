@@ -14,6 +14,7 @@ import { pdfImages } from "../doctext.js";
 import { connectMcpServers, mcpResourceBlocks, mcpResultBlocks } from "./mcp-client.js";
 import { builtinToolDefs, isBuiltinTool, newRegexDeadline, runBuiltinTool, killBackgroundShells } from "./tool-runtime.js";
 import { enforce } from "./permission-gate.js";
+import { refusalIn } from "./input-refused.js";
 import { isRequestTooLong } from "./too-long.js";
 import { visionBlocks } from "./vision-blocks.js";
 // The run's hooks (process, deadline, stdin, instance, LFS environment) — ONE path with the core's "SubagentStop".
@@ -1359,6 +1360,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   let hadFatalError = false;
   let providerError = false; // was it a request the provider did not answer? (contract.js RunResult)
   let tooLong = false; // … or one that does not fit into the context window?
+  let refusal = {}; // … or one whose input the provider refused (./input-refused.js)?
   let turnErrorText = ""; // wording of the limit (or of the step cap) that aborted this turn — for the result event
   try {
     // SessionStart: may put context in front of the run once (ticket, environment, warnings).
@@ -1384,6 +1386,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       hadFatalError ||= turn.errored && (turn.text === null || turn.limitAbort);
       tooLong = hadFatalError && isRequestTooLong(turn.errorText);
       providerError = hadFatalError && !tooLong; // the step cap below and a throw are the run's own
+      refusal = providerError && !turn.limitAbort ? refusalIn(turn.errorText) : {};
       turnErrorText = turn.limitAbort ? turn.errorText : "";
       // At the step cap of a SUBAGENT: the turn is not finished — failed as with the Claude CLI at `--max-turns`
       // (error_max_turns): exit 1, result as an error with the wording. It thus ends "failed" instead of "completed"
@@ -1429,7 +1432,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // evaluators (and the case "only one model") keep working.
   // `errorText`: the text the server's limit detection may read besides stderr. `resultText` is always MODEL TEXT
   // here — its errors (provider, limit, step cap) are on stderr. Empty means: nothing besides stderr.
-  return { code, sessionId, resultText, errorText: "", stderr, ...(turnOpen ? { turnOpen: true } : {}), ...(providerError && !aborted ? { providerError: true } : {}), ...(tooLong && !aborted ? { tooLong: true } : {}), usage: { ...runUsage, parts: partsWithWaiting() } };
+  return { code, sessionId, resultText, errorText: "", stderr, ...(turnOpen ? { turnOpen: true } : {}), ...(providerError && !aborted ? { providerError: true } : {}), ...(tooLong && !aborted ? { tooLong: true } : {}), ...(aborted ? {} : refusal), usage: { ...runUsage, parts: partsWithWaiting() } };
 }
 
 // What the engine does NOT provide: doubles of the cbase tools cbase_agent (Task), cbase_monitor/_monitor_stop

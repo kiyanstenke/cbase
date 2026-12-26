@@ -1753,13 +1753,14 @@ function targetsPerInstance(targets) {
 // chat would then be ONE notice.
 // `requestId`: the identifier of the question card this notice belongs to — resolveNotices finds it again by it once the card is closed.
 // `instance`: the copy in which a service failed to start — set only for a copy, otherwise the field is absent.
-export function recordNotice({ kind = "info", title, body = "", chatTitle = "", chatId = null, projectId = null, projectName = null, workspaceId = null, collapseId = null, requestId = null, instance = null, alwaysPush = false, neverPush = false } = {}) {
+export function recordNotice({ kind = "info", title, body = "", chatTitle = "", chatId = null, projectId = null, projectName = null, workspaceId = null, collapseId = null, requestId = null, instance = null, boardEntry = null, alwaysPush = false, neverPush = false } = {}) {
   // `alwaysPush`: the caller has a switch of its own for this notice — it goes to the phone whatever the kind's choice says
   // (workflows/run-state.js pushVerdictForNote).
   // `neverPush`: the phones hear of it in another way already.
+  // `boardEntry`: the entry of a board the notice leads to ("b3", board/person.js); its `requestId` alone settles it.
   // `chatTitle` is the BARE name of the chat — it stands at the top of the lock screen, where the bell title ("Question: Foo") would
   // cut off the name for every longer chat.
-  return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}), ...(neverPush ? { neverPush: true } : {}) });
+  return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(boardEntry ? { boardEntry: String(boardEntry) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}), ...(neverPush ? { neverPush: true } : {}) });
 }
 
 // Mark a question/review notice as resolved once its card is closed — answered or dismissed. Until then
@@ -1771,7 +1772,7 @@ export function recordNotice({ kind = "info", title, body = "", chatTitle = "", 
 // suffices; a review has no requestId, there the chat alone carries (at most one review waits per chat).
 export function resolveNotices({ id = null, requestId = null, kinds = ["question", "review"] } = {}) {
   let n = 0;
-  const chatOf = (e) => (id && e.chatId === id);
+  const chatOf = (e) => (id && e.chatId === id && !e.boardEntry); // a card of the chat that closes answers nothing on the board
   for (const e of monEvents) {
     if (e.resolved || !kinds.includes(e.kind)) continue;
     const hits = requestId && e.requestId ? e.requestId === String(requestId) : chatOf(e);
@@ -1783,6 +1784,9 @@ export function resolveNotices({ id = null, requestId = null, kinds = ["question
   if (n) persistEvents();
   return n;
 }
+
+/** The `requestId`s of the notices of `kind` that are still open. */
+export const openNotices = (kind) => new Set(monEvents.filter((e) => e.kind === kind && e.requestId && !e.resolved).map((e) => e.requestId));
 
 function persistEvents() {
   if (!EVENTS_FILE) return;

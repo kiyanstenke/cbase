@@ -140,10 +140,11 @@ function resumeInterruptedWork() {
     // Remove the partial output of the aborted turn (everything from the run start on), then run it again cleanly.
     // Resume automatically uses the stored claudeSessionId (previous turn) if there is one — otherwise a fresh run
     // with the same prompt.
+    // What it says of a conversation the turn goes on without stays (`settled`): the session it is resumed in does not have it.
     // If the process had already begun a later turn, only that one is repeated: the answers of the turns before stay.
     // A question card the turn had asked goes with it, and so does its notice: the repeated turn asks again.
     const asked = openAskOf(r.chatId)?.requestId || null;
-    try { if (r.turnAfter) store.deleteMessagesAfter(r.chatId, r.turnAfter); else if (r.startedAt) store.deleteMessagesFrom(r.chatId, r.startedAt); } catch {}
+    try { if (r.turnAfter) store.deleteMessagesAfter(r.chatId, r.turnAfter); else if (r.startedAt) store.deleteMessagesFrom(r.chatId, r.startedAt, { settled: r.settled }); } catch {}
     if (asked && openAskOf(r.chatId)?.requestId !== asked) resolveNotices({ id: r.chatId, requestId: asked, kinds: ["question"] });
     try { store.bumpActiveRunAttempts(r.chatId); } catch {}
     store.addMessage(r.chatId, "meta", JSON.stringify({ resumed: true, at: Date.now() }));

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as autocompact from "../autocompact.js";
 import { TARGET_MAX } from "./system-prompt.js";
-import { buildTranscript as buildEngineMessages } from "../providers/transcript.js";
+import { buildTranscript as buildEngineMessages, refusedRows } from "../providers/transcript.js";
 import { attachmentFile } from "./runtime-location.js";
 import { createOutputLocation } from "./outputs.js";
 import { writeInRuntimeFolder } from "./runtime-write.js";
@@ -27,6 +27,7 @@ import { defaultModelFor } from "../account/providers.js";
 import { startLock } from "./project-lock.js";
 import { doRun } from "./do-run.js";
 import { turnWaitsForPerson, withdrawLogins } from "./logins.js";
+import { lostBefore } from "./fork-history.js";
 import { historyBoundary } from "./history-boundary.js";
 import { COMPACTION_SOURCE, CONVERSATION_SOURCES, withdrawHints } from "./hints.js";
 import { treeForgotten } from "./tree.js";
@@ -320,6 +321,8 @@ function clearChatContext(chat) {
 // questions and answers (the same read as the loop engine's review, providers/transcript.js). Before it the message of the
 // previous compaction: in the model it is the first message after the boundary and so enters the next summary (the chain —
 // `summary` at the mark). compactConversation draws the boundary of the window.
+// What the provider refused is left out, everywhere: request, kept round, transcript file, files and skills. Sent again, it would be refused again, and the chat
+// could never be compacted. A line stands in its place, like in every other history that goes out as text (providers/transcript.js refusedRows, fork-history.js).
 // /compact keeps, like the model, the LAST API round verbatim and summarizes the rest; auto-compaction summarizes
 // everything. The model's partial compaction (from/up_to) exists only through its message selection — cbase does not build it.
 // What the mark carries: `summary` (formatted, for the chain), `keep` (the round kept verbatim as text, for the chain),
@@ -335,7 +338,7 @@ function clearChatContext(chat) {
 async function compactChatContext(chat, { auto = false, percent = 0, overruled = false, instruction = "", change = null } = {}) {
   const id = chat.id;
   const boundary = historyBoundary(id);
-  const section = store.listMessagesSince(id, boundary?.id);
+  const section = store.listMessagesSince(id, boundary?.id, { marked: true });
   const msgs = section.filter(spoken);
   // This early return too lies before the finally below that starts the queue — and the work end (do-run.js) has just
   // left it for the automatic compaction. Without the drain here a queued message would lie until the next one happened
@@ -367,9 +370,11 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
       } catch { /* see above */ }
       if (!previous.summary) previous.summary = String(chat.contextSummary || "").trim();
     }
+    const lost = lostBefore(id);
     const messages = [
+      ...(lost ? [{ role: "user", content: lost }] : []),
       ...(previous.summary ? [{ role: "user", content: summaryMessage(previous.summary, { keep: previous.keep }) }] : []),
-      ...buildEngineMessages(section, { contextWindow: Number.MAX_SAFE_INTEGER, dropTrailingUser: false, attachmentPath: (file) => attachmentFile(id, file) }),
+      ...buildEngineMessages(section, { contextWindow: Number.MAX_SAFE_INTEGER, dropTrailingUser: false, withoutRefused: true, attachmentPath: (file) => attachmentFile(id, file) }),
     ];
     // /compact: the last API round stays verbatim (only if an answer stands before it — otherwise there would be nothing to summarize).
     let toSummarize = messages;
@@ -420,11 +425,13 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     const message = summaryMessage(summary, { transcript, headerTruncated: raw.truncated, keep });
     // `auto` with its level at the mark: the divider in the history then says that cbase compacted by itself — otherwise
     // it would read like a click nobody made.
+    const { left } = refusedRows(section);
     store.recordCompaction(id, { ...(change || {}), contextSummary: message, claudeSessionId: null, contextTokens: 0, updatedAt: at }, {
       compacted: true, at, chars: summary.length, ...(auto ? { auto: true, percent } : {}), summary,
       ...(keep ? { keep } : {}), ...(raw.truncated ? { truncated: true } : {}), ...(transcript ? { transcript } : {}),
-      attachments: attachmentRefs(section, previous.attachments),
+      attachments: attachmentRefs(section.filter((_, i) => !left.has(i)), previous.attachments),
     });
+    store.closeRefusals(id, store.openRefusals(id)); // no session has them any more: the next refusal is the first of a row again
     // The next session knows the tree's child chats only as far as the summary names them: the next digest says it all again — before the
     // finally below starts the queue. An open hint about the provider's own compaction speaks of the session that is gone.
     treeForgotten(id);

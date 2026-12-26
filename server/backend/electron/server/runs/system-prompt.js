@@ -997,10 +997,10 @@ function wakeupFor(input, { round = true } = {}) {
 // The path of an earlier attachment comes from the READER WITH FALLBACK (runs/runtime-location.js attachmentFile):
 // while the move of the chat files is deferred (background work at the old place), it lies there — the engine reads
 // it in the backend but would otherwise see a path that does not exist.
-function buildEngineTranscript(chatId, { contextWindow = 0, forked = false, inputFrom = 0 } = {}) {
+function buildEngineTranscript(chatId, { contextWindow = 0, forked = false, inputFrom = 0, withoutRefused = false, doubtful = false } = {}) {
   // WITH the input rows: the wording that went out, not only what was typed.
   return buildEngineMessages(store.listMessagesWithInputs(chatId, lookBackStart(chatId)), {
-    contextWindow, forked, inputFrom,
+    contextWindow, forked, inputFrom, withoutRefused, doubtful,
     attachmentPath: (file) => attachmentFile(chatId, file),
   });
 }

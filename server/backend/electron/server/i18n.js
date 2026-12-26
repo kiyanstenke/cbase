@@ -84,12 +84,12 @@ export const getUiZone = () => uiZone;
 //   2. the zone of the human reported by the client (uiZone),
 //   3. outside the container the process's zone — in the local server that is the Mac's zone, hence right,
 //   4. in the container (CBASE_CONTAINER=1) without a known zone UTC WITH the label " UTC": never silently wrong.
-// Spelling as clockText always had: day.month and time, locale from the UI language (de-DE or en-GB).
-export function clockText(ts, { withDate = true, zone = "" } = {}) {
+// Spelling as clockText always had: day.month and time, locale from the UI language (de-DE or en-GB); `withYear` for what is kept.
+export function clockText(ts, { withDate = true, withYear = false, zone = "" } = {}) {
   if (!ts) return "";
   const z = zoneValid(zone) ? zone : uiZone;
   const inContainer = process.env.CBASE_CONTAINER === "1";
-  const opts = { ...(withDate ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" };
+  const opts = { ...(withDate ? { day: "2-digit", month: "2-digit" } : {}), ...(withYear ? { year: "numeric" } : {}), hour: "2-digit", minute: "2-digit" };
   if (z) opts.timeZone = z;
   else if (inContainer) opts.timeZone = "UTC";
   const text = new Date(ts).toLocaleString(uiLang === "en" ? "en-GB" : "de-DE", opts);

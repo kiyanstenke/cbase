@@ -9,7 +9,7 @@ import { materialMessage } from "../contract.js";
 // Every write to a child's stdin goes through this helper — it registers the error handler BEFORE writing (a dead
 // process otherwise throws EPIPE as an unhandled exception and takes the server process down).
 import { closeStdin, writeStdin } from "../kind-stdin.js";
-import { isInputRefused } from "../input-refused.js";
+import { droppedByTheCli, refusalIn } from "../input-refused.js";
 import { anthropicConsumption, reportConsumption } from "./consumption.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
 import { inProject } from "../../runtime/inProject.js";
@@ -633,7 +633,8 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     let missing = false; // the CLI does not know the session to resume (claudeSessionMissing)
     let providerError = false; // the last turn failed on a request to the provider (claudeProviderError)
     let tooLong = false; // … or on one that does not fit into the context window
-    let inputRefused = false; // … or on an input the provider refused (../input-refused.js)
+    let refusal = {}; // … or on an input the provider refused (../input-refused.js)
+    let inputDropped = false; // … which the CLI itself takes out of its session
     child.stdout.on("data", (d) => {
       buf += d.toString();
       let idx;
@@ -661,7 +662,8 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
           errorText = error ? error.message : "";
           providerError = claudeProviderError(evt);
           tooLong = claudeTooLong(evt);
-          inputRefused = Boolean(error) && (OWN_REQUEST.has(String(evt.terminal_reason || "")) || isInputRefused([...(Array.isArray(evt.errors) ? evt.errors : []), evt.result].filter((x) => typeof x === "string").join("\n")));
+          refusal = error ? { ...(OWN_REQUEST.has(String(evt.terminal_reason || "")) ? { inputRefused: true } : {}), ...refusalIn([...(Array.isArray(evt.errors) ? evt.errors : []), evt.result].filter((x) => typeof x === "string").join("\n")), ...(droppedByTheCli(evt) ? { inputRefused: true, refusalStated: true } : {}) } : {};
+          inputDropped = Boolean(refusal.inputRefused) && droppedByTheCli(evt);
           missing ||= claudeSessionMissing(spec.sessionId, evt);
         }
         onEvent(evt);
@@ -669,6 +671,6 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("error", (e) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code: -1, sessionId, resultText, errorText, stderr: String(e) }); });
-    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(providerError ? { providerError: true } : {}), ...(tooLong ? { tooLong: true } : {}), ...(inputRefused ? { inputRefused: true } : {}), ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
+    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(providerError ? { providerError: true } : {}), ...(tooLong ? { tooLong: true } : {}), ...refusal, ...(inputDropped ? { inputDropped: true } : {}), ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
   });
 }

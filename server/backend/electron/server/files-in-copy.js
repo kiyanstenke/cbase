@@ -16,7 +16,7 @@
 import path from "node:path";
 import * as access from "./runtime/fileAccess.js";
 import { T } from "./i18n.js";
-import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, textReading, toRel, writeError } from "./files.js";
+import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, NO_FILE, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, textReading, toRel, writeError } from "./files.js";
 
 const error = (text) => new Error(text);
 // What files.js asks via `fs.statSync(abs).isDirectory()` / `statType`: the kind after following the reference.
@@ -103,7 +103,7 @@ export async function writeFile(inst, projectPath, rel, content, { base = null }
   const abs = resolveInside(projectPath, rel);
   const data = Buffer.from(String(content ?? ""), "utf8");
   try {
-    const w = await access.write(inst, abs, data, { ...(base ? { expect: base } : { onlyOverText: true }), keepLineEndings: true });
+    const w = await access.write(inst, abs, data, { ...(base ? { expect: base === NO_FILE ? null : base } : { onlyOverText: true }), keepLineEndings: true });
     return { ok: true, path: toRel(projectPath, abs), size: w.size, sha: w.sha256 };
   } catch (e) { throw writeError(e, base); }
 }

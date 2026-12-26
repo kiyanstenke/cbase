@@ -27,6 +27,14 @@ test("push payload takes over navigation from an existing bell notice", () => {
   assert.equal(notification.data.projectId, "proj-1");
 });
 
+// Sabotage: push.js without the field, or passing on whatever stands in it ⇒ red.
+test("a notice about a board entry carries the entry, every other one stays as it was", () => {
+  const notice = { id: 18, kind: "question", title: "For you: Keep the old data?", body: "Anna: ...", chatId: "chat-1", workspaceId: "ws-1", collapseId: "board-3" };
+  const data = (more) => notificationForEvent({ type: "notice", notice: { ...notice, ...more } }).data;
+  assert.deepEqual(data({ boardEntry: "b3" }), { ...data(), boardEntry: "b3" });
+  for (const boardEntry of [undefined, null, "", "b0", "../b3", 3, `b${"1".repeat(5000)}`]) assert.equal("boardEntry" in data({ boardEntry }), false, String(boardEntry).slice(0, 20));
+});
+
 test("only answered, finished runs become push notifications", () => {
   assert.equal(notificationForEvent({ type: "run", running: true }), null);
   assert.equal(notificationForEvent({ type: "run", running: false, answered: false }), null);

@@ -23,7 +23,7 @@ import { healOwnCodexLogin } from "./codex-login.js";
 import { codexAccountNow } from "./codex-account.js";
 import { successorOf } from "../retired.js";
 import { isPromptTooLong } from "../too-long.js";
-import { isInputRefused } from "../input-refused.js";
+import { refusalIn } from "../input-refused.js";
 import { codexCatalogModels } from "../native-catalog.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
 import { bOwnInOps, inProject, withGitWrapperFront } from "../../runtime/inProject.js";
@@ -1222,7 +1222,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}),
         ...(code !== 0 && turnFailed && !turnCompleted && !aborted ? (tooLong ? { tooLong: true } : { providerError: true }) : {}),
         // Without turn.failed the CLI itself turned the input away, before anything was sent — or it died.
-        ...(code !== 0 && !turnCompleted && !aborted && (failedWith ? isInputRefused(failedWith) : isPromptTooLong(stderr)) ? { inputRefused: true } : {}) });
+        ...(code !== 0 && !turnCompleted && !aborted && (failedWith || isPromptTooLong(stderr)) ? refusalIn(failedWith || stderr) : {}) });
     };
 
     // `codex exec` is one process per prompt. The handle still keeps the logical cbase run open: an injection starts

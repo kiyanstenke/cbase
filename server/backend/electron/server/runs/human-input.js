@@ -184,6 +184,9 @@ function announcementsFrom(inputs) {
   return out;
 }
 
+/** The inputs of the running turn, for a repetition of it — `[]` if none is running. */
+const inputsInTurn = (chatId) => [...(turnInputs.get(chatId) || [])];
+
 // The announcements of the running turn — `null` means "no turn is running", `[]` "a turn is running, without an
 // announcement". A pickup in the middle of the turn belongs to it (pickedUpInTurn), a new turn begins without those
 // of the previous one.
@@ -193,4 +196,4 @@ function announcementsInTurn(chatId) {
   return announcementsFrom(list);
 }
 
-export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, lastTurnBegan, setTurnStepObserver, turnBegins, turnEvent, turnIdentifier, turnWithoutHuman, turnPast };
+export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, inputsInTurn, lastTurnBegan, setTurnStepObserver, turnBegins, turnEvent, turnIdentifier, turnWithoutHuman, turnPast };

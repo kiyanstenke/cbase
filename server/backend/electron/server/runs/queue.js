@@ -8,7 +8,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { cancelAutoContinue } from "./auto-continue.js";
 import { abortedRuns, compacting, inputFitsIntoTheRun, pendingRunInputs, persistRunInputs, runChildren, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides } from "./state.js";
-import { injectionPreamble, toolsetOfRun, withTurnPreamble, startRun } from "./do-run.js";
+import { injectionPreamble, roomBeside, toolsetOfRun, withTurnPreamble, startRun } from "./do-run.js";
 import { fireHooks } from "./hooks.js";
 import { runOverruled } from "./limit-gate.js";
 import { sse } from "../runtime/sse.js";
@@ -23,7 +23,7 @@ import { managerLocked, managerLockText } from "./manager-lock.js";
 import { staysInArchive } from "./archive.js";
 import { bypassedCard, bypassedSet } from "./ask.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
-import { digestSeen, treeDigest } from "./tree.js";
+import { digestOfTurn, digestSeen } from "./tree.js";
 import { serverEnds } from "./server-end.js";
 import { turnPicksUp, turnTakesOver } from "./active-turn.js";
 
@@ -85,12 +85,13 @@ function cardsFence(chatId, entries) {
   return card ? hintFence([{ source: "question", text: bypassedSet(card) }]) : "";
 }
 // The digest of the chat's tree for a turn that begins inside the running process (runs/tree.js). The process accepts the input of a
-// new turn only when the one before is over — so what that one carried counts as read.
-function digestOfNextTurn(chatId) {
+// new turn only when the one before is over — so what that one carried counts as read, if the model had it. `input`: the rest of it,
+// `entries`: what of the queue is in it.
+function digestOfNextTurn(chatId, input, entries = []) {
   const toolset = toolsetOfRun(chatId);
   if (toolset === undefined) return null;
   digestSeen(chatId);
-  return treeDigest(store.getChat(chatId), toolset);
+  return digestOfTurn(store.getChat(chatId), toolset, { typed: humanFrom(entries.map(inputOf)).length > 0, room: () => roomBeside(chatId, input) });
 }
 // Take a bundle's entries out of the queue — by identity, not from the head: a held entry may stand in front.
 function bundleWithdraw(queue, block) {
@@ -108,8 +109,12 @@ function writeInputRow(chatId, entry) {
   if (entry.typedAt) store.rowTyped(id, entry.typedAt);
   return id;
 }
-// The row a bundle's input begins with (do-run.js `inputFrom`). 0 = unknown: a silent entry has its row somewhere before.
-const inputBegin = (block, rows) => (block.some((e) => e.silent) ? 0 : rows[0] || 0);
+// The row a bundle's input begins with (do-run.js `inputFrom`), 0 = unknown. A silent entry whose message stands in the history already says where
+// (`inputFrom`); every other one has no row at all (a wakeup, a finished sign-in): its input begins behind everything that stands there.
+const inputBegin = (chatId, block, rows) => {
+  const begins = block.filter((e) => e.silent).map((e) => e.inputFrom ?? store.newestRowId(chatId) + 1);
+  return begins.includes(0) ? 0 : Math.min(...begins, ...rows);
+};
 function enqueueRunInput(chatId, entry) {
   if ((entry.cause || "user") === "user") entry.typedAt = Date.now();
   const queue = pendingRunInputs.get(chatId) || [];
@@ -123,7 +128,7 @@ function enqueueRunInput(chatId, entry) {
 // phase); otherwise it starts a new run. ONE place for both paths, so the semantics do not drift apart.
 // `cause`: where the turn comes from — "user" (default), "event", "schedule" (job run), "agent" (completion notice),
 // "message" (an agent's or another chat's message, runs/message-marker.js), "login" (a sign-in is over, vault/waking.js).
-// `silent`: the caller has already written the message into the history as a row of its own — then NO
+// `silent`: the message gets no row of its own (a wakeup, a finished sign-in, whose card says it) — then NO
 // user row and no user_message event is created, neither now nor at a later injection/takeover from the queue.
 // `causeSpecified`: the cause as the CALLER named it — never filled in. The run goes on by `cause` (missing ⇒ "user");
 // the turn's human input reads only the specified one (runs/human-input.js).
@@ -142,7 +147,7 @@ function enqueueRunInput(chatId, entry) {
 // turn's input; runs/human-input.js reads it as "scheduled".
 // `scheduledRun`: likewise only with cause "schedule" — the id of the job run this occurrence carries. Run start and
 // run end (scheduled/run.js) assign the turn to its run through it instead of guessing "the oldest open one".
-// `report`: only with cause "message" — the parts of a child chat's report (chats/child-reports.js). They travel in the entry, so a
+// `report`: only with cause "message" — the parts of a child chat's report, or of the board (chats/wake.js). They travel in the entry, so a
 // report arriving while this one still waits is added to it (amendReport) instead of becoming a second message.
 function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: causeSpecified, silent = false, announcement = null, toolLimit = false, human = null, scheduledRun = null, report = null }) {
   // A read-only chat accepts nothing — no user row, no entry, no turn, no hook. The routes answer 409 beforehand
@@ -255,22 +260,29 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     return { ok: true, queued: true, injected: false, locked: true, position, queue: publicPendingInputs(id), entryId: entry.id };
   }
   cardsHintDeposit(id, [{ silent, display }]);
-  let inputFrom = 0;
+  const rows = [];
   if (!silent) {
-    inputFrom = store.addMessage(id, "user", display, Date.now(), attachments, cause);
+    rows.push(store.addMessage(id, "user", display, Date.now(), attachments, cause));
     sse(id, { type: "harness", subtype: "user_message", text: display, attachments: attachments || [], ...(systemNotice({ cause, display }) ? { systemNotice: true } : {}) });
   }
-  startRun(chat, prompt, { attachments, cause, inputs: [inputOf({ causeSpecified, display, ...withDetails })], inputFrom });
+  startRun(chat, prompt, { attachments, cause, inputs: [inputOf({ causeSpecified, display, ...withDetails })], inputFrom: inputBegin(id, [{ silent }], rows) });
   return { ok: true, queued: false, injected: false };
 }
 /**
  * A report still waiting in this chat's queue takes up more: `change(report)` → `{ prompt, display, report }`, in place — it keeps its
- * position. → false if none waits.
+ * position. `null` takes it out, the same report changes nothing. → false if none waits.
  */
 function amendReport(chatId, change) {
-  const entry = (pendingRunInputs.get(chatId) || []).find((e) => e.cause === "message" && e.report);
+  const queue = pendingRunInputs.get(chatId) || [];
+  const entry = queue.find((e) => e.cause === "message" && e.report);
   if (!entry) return false;
-  Object.assign(entry, change(entry.report));
+  const next = change(entry.report);
+  if (next === entry.report) return true;
+  if (next) Object.assign(entry, next);
+  else {
+    bundleWithdraw(queue, [entry]);
+    if (!queue.length) pendingRunInputs.delete(chatId);
+  }
   persistRunInputs(chatId);
   emitPendingInputs(chatId);
   return true;
@@ -292,7 +304,7 @@ function injectEntry(chatId, entry) {
   const synthetic = humanFrom([inputOf(entry)]).length === 0;
   const input = withHints(cardsFence(chatId, [entry]), entry.prompt);
   // In the wait phase this begins a turn, and it carries what happened in the chat's tree; mid-turn it does not.
-  const digest = runWaiting.has(chatId) ? digestOfNextTurn(chatId) : null;
+  const digest = runWaiting.has(chatId) ? digestOfNextTurn(chatId, input, [entry]) : null;
   if (!child.cbaseInject(withHints(digest?.text, input), { synthetic })) return false;
   digest?.carried();
   // Before the entry leaves the queue: from here the restart has it (runs/active-turn.js).
@@ -404,7 +416,7 @@ function injectNextRunInput(chatId) {
   const prompt = block.map((e) => e.prompt).filter(Boolean).join("\n\n");
   const input = withTurnPreamble(prompt, preamble?.text || "");
   const fence = cardsFence(chatId, block);
-  const digest = digestOfNextTurn(chatId);
+  const digest = digestOfNextTurn(chatId, withHints(fence, input), block);
   // A bundle without any human input is marked as not typed (providers/connectors/claude.js); one human line keeps the bundle the user's.
   const synthetic = humanFrom(inputs).length === 0;
   if (!child.cbaseInject(withHints(fence, withHints(digest?.text, input)), { synthetic })) return false;
@@ -493,7 +505,7 @@ function takeNextRunInput(chatId) {
     cause: block[0].cause || "user",
     // Per input its specified cause — the follow-up run carries them into its turn.
     inputs: block.map(inputOf),
-    inputFrom: inputBegin(block, rows),
+    inputFrom: inputBegin(chatId, block, rows),
   };
 }
 
@@ -576,11 +588,11 @@ async function controlNow(chat) {
     const prompt = including.map((e) => e.prompt).filter(Boolean).join("\n\n");
     const attachments = including.flatMap((e) => e.attachments || []);
     const current = store.getChat(id) || chat;
-    startRun(current, prompt, { attachments: attachments.length ? attachments : null, cause: "user", inputs: including.map(inputOf), inputFrom: inputBegin(including, rows) });
+    startRun(current, prompt, { attachments: attachments.length ? attachments : null, cause: "user", inputs: including.map(inputOf), inputFrom: inputBegin(id, including, rows) });
   } finally {
     controlActive.delete(id);
   }
   return { ok: true, sent: including.length, queue: publicPendingInputs(id) };
 }
 
-export { amendReport, cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, noticeStands, takeNextRunInput, withdrawQueued };
+export { amendReport, cancelRunInput, deliverUserPrompt, digestOfNextTurn, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, noticeStands, takeNextRunInput, withdrawQueued };

@@ -338,10 +338,12 @@ function reportRow(chatId, row) {
 // leave it out, and with them every server reader of `listMessages`. It is only read through
 // `listMessagesWithInputs` (runs/system-prompt.js buildEngineTranscript → providers/transcript.js).
 const WITHOUT_INPUT = "role <> 'input'";
+// `marked`: with the markers of the inputs a provider refused (openRefusals), for a history that leaves them out (providers/transcript.js refusedRows).
+const WITHOUT_WORDING = `(${WITHOUT_INPUT} OR text LIKE '{"refused":%')`;
 const UPPER_LIMIT_ID = Number.MAX_SAFE_INTEGER;
 const withAppend = (m) => ({ ...m, attachments: m.attachments ? JSON.parse(m.attachments) : null });
-export const listMessages = (chatId) =>
-  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND ${WITHOUT_INPUT} ORDER BY id ASC`).all(chatId)
+export const listMessages = (chatId, { marked = false } = {}) =>
+  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND ${marked ? WITHOUT_WORDING : WITHOUT_INPUT} ORDER BY id ASC`).all(chatId)
     .map(withAppend);
 // A long chat has tens of thousands of rows and tens of megabytes, and SQLite reads on the event loop of all users: reading all of it
 // stops the server for a third of a second, under load for seconds. So whoever needs only some rows asks for them (index
@@ -364,6 +366,8 @@ const newestMessage = (chatId, roles, { before = UPPER_LIMIT_ID } = {}) => {
   const id = Math.max(0, ...roles.map((role) => newest.get(chatId, role, before)?.id ?? 0));
   return id ? withAppend(db.prepare("SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE id = ?").get(id)) : null;
 };
+/** The id of the newest row, whatever its role: what is written from now on stands behind it. */
+const newestRowId = (chatId) => db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE chat_id = ?").get(chatId).id;
 /** When the newest row was written (0 = none), and how many rows there are since `since`. */
 const messagesSince = (chatId, since) => ({
   last: db.prepare(`SELECT created_at AS ts FROM messages WHERE chat_id = ? AND ${WITHOUT_INPUT} ORDER BY id DESC LIMIT 1`).get(chatId)?.ts ?? 0,
@@ -374,8 +378,8 @@ const listMessagesWithInputs = (chatId, after = 0) =>
   db.prepare("SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND id > ? ORDER BY id ASC").all(chatId, Number(after) || 0)
     .map(withAppend);
 // Only the rows AFTER `sinceId` — basis of the incremental reload on chat switch.
-export const listMessagesSince = (chatId, sinceId) =>
-  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND id > ? AND ${WITHOUT_INPUT} ORDER BY id ASC`)
+export const listMessagesSince = (chatId, sinceId, { marked = false } = {}) =>
+  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND id > ? AND ${marked ? WITHOUT_WORDING : WITHOUT_INPUT} ORDER BY id ASC`)
     .all(chatId, Number(sinceId) || 0)
     .map(withAppend);
 // The WINDOW of the history (chats/log-window.js — the rule is there, only the queries here): the most recent
@@ -412,6 +416,39 @@ function deleteInputs(chatId, ids) {
   if (!list.length) return 0;
   return db.prepare(`DELETE FROM messages WHERE chat_id = ? AND role = 'input' AND id IN (${list.map(() => "?").join(",")})`).run(chatId, ...list).changes;
 }
+/** Rows that stand there as an answer although no model gave it: the error the Claude CLI wrote for a refused input that is sent again (runs/turn-session.js). */
+function deleteAnswers(chatId, ids) {
+  for (const id of ids) db.prepare("DELETE FROM messages WHERE chat_id = ? AND role = 'assistant' AND id = ?").run(String(chatId), Number(id));
+}
+/** The markers of the inputs a provider refused in a row (runs/turn-session.js), oldest first: `[{ id, session, apart, doubt, hints }]`. */
+const openRefusals = (chatId) => db.prepare("SELECT id, text FROM messages WHERE chat_id = ? AND role = 'input' AND text LIKE '{\"refused\":%' ORDER BY id").all(String(chatId))
+  .map((r) => ({ ...JSON.parse(r.text), id: r.id })).filter((r) => r.open);
+/** The row is over: what they mark stays left out, but they do not count any more. */
+function closeRefusals(chatId, markers) {
+  for (const { id, refused, answers, begun } of markers) db.prepare("UPDATE messages SET text = ? WHERE chat_id = ? AND id = ?").run(JSON.stringify({ refused, answers, ...(begun ? { begun } : {}) }), String(chatId), id);
+}
+/**
+ * The row id behind which a history begins whose older part the provider refused (runs/turn-session.js, marker `{ lost }`), 0 = none. It stands behind the input of the
+ * turn that began anew: before that input's first `lost` user rows, or before its `input` row if it has none.
+ */
+function lostHistoryEnd(chatId) {
+  const mark = db.prepare("SELECT id, text FROM messages WHERE chat_id = ? AND role = 'input' AND text LIKE '{\"lost\":%' ORDER BY id DESC LIMIT 1").get(String(chatId));
+  if (!mark) return 0;
+  const n = JSON.parse(mark.text).lost;
+  const first = n > 0
+    ? db.prepare("SELECT id FROM messages WHERE chat_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?").get(String(chatId), mark.id, n - 1)
+    : db.prepare("SELECT id FROM (SELECT id, role, text FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT 1) WHERE role = 'input' AND text LIKE '{\"text\":%'").get(String(chatId), mark.id);
+  return first ? first.id - 1 : mark.id;
+}
+/** Change the wording of an input row (`{ text, … }`): `change(text)` → the new one, `fields`: what else is different in it. → whether it is another wording now. */
+function changeInput(chatId, id, change, fields = {}) {
+  const row = db.prepare("SELECT text FROM messages WHERE chat_id = ? AND role = 'input' AND id = ?").get(String(chatId), Number(id));
+  const input = row ? JSON.parse(row.text) : null;
+  const text = typeof input?.text === "string" ? change(input.text) : undefined;
+  if (text === undefined || (text === input.text && !Object.keys(fields).length)) return false;
+  db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(JSON.stringify({ ...input, ...fields, text }), Number(id));
+  return true;
+}
 // Chats with an OPEN question card (cbase_ask): of the roles that open or close a card (question, its answer, any
 // other user message, clear), the MOST RECENT must be the question itself. Deliberately ONE query over all chats
 // instead of reading the whole history per chat — the header pill asks every second.
@@ -436,10 +473,12 @@ export const listOpenAsks = () =>
 // Clean up the partial output of an interrupted run: delete all messages from a point in time (>= ts). The user
 // message is stored BEFORE doRun with a smaller ts and stays. EXCLUDED are rows that are not output: the step row
 // of a workflow is written right before the turn and would fall with it on the same millisecond — the history
-// then showed an answer without its step header.
-export const deleteMessagesFrom = (chatId, ts) =>
-  db.prepare("DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user','login')")
-    .run(chatId, ts).changes;
+// then showed an answer without its step header. Nor what the turn goes on without (`settled`, store/runs.js settleActiveRun) — but the
+// wording of its input is, for it is sent again.
+export const deleteMessagesFrom = (chatId, ts, { settled = 0 } = {}) =>
+  db.prepare(`DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user','login')
+              AND (id > ? OR (role = 'input' AND text LIKE '{"text":%'))`)
+    .run(chatId, ts, Number(settled) || 0).changes;
 // A compaction in ONE transaction: the chat's fields (summary, session gone, for a provider switch provider and model) and its mark
 // in the history. A crash between them would leave a boundary without its summary, or the reverse.
 const recordCompaction = (chatId, fields, mark) => inOneTransaction(() => { updateChat(chatId, fields); addMessage(chatId, "meta", JSON.stringify(mark)); });
@@ -559,6 +598,7 @@ function initTargetPauseSchema() {
  * stays in `chats/genus.js`, which the pass asks again per candidate.
  * A chat with a live monitor (e.g. a watch on a WebSocket) stays too — not here but in the pass: a monitor is process state,
  * and the pass asks open work per candidate (runs/archive.js, reason "monitor").
+ * A chat with an unfinished task on the board of its tree, or with a question there the person has not answered (./board.js), stays.
  * Oldest activity first.
  */
 const AUTO_ARCHIVE_SQL = `SELECT c.*, MAX(
@@ -570,6 +610,8 @@ const AUTO_ARCHIVE_SQL = `SELECT c.*, MAX(
       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
       AND c.job_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM chats k WHERE k.parent_chat_id = c.id AND k.archived_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM board_entries e WHERE e.assignee = c.id AND e.status IS NOT NULL AND e.status <> 'done' AND e.deleted_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM board_asks a WHERE a.chat_id = c.id)
       AND last_activity < ?`;
 const limitCheck = (who, limit) => {
   if (!Number.isSafeInteger(limit)) throw new Error(`${who}: limit must be an integer (ms), not ${JSON.stringify(limit)}`);
@@ -788,8 +830,8 @@ export { initArchiveReasonSchema, autoArchiveCandidates, autoArchiveCandidate };
 export { setRowsObserver, addUnreportedRow };
 
 // The role `input` (see listMessages): the look-back of the loop engine and the retry in runs/do-run.js — wrapper.
-export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter, recordCompaction };
+export { listMessagesWithInputs, deleteInputs, deleteAnswers, openRefusals, closeRefusals, lostHistoryEnd, changeInput, deleteMessagesAfter, recordCompaction };
 // The window of the history (chats/log-window.js — the rule is there, the queries here).
 export { listMessagesBefore, listMessagesArea, lastLimitUntil, hasMessagesBefore, getMessageRow };
 // Some rows of a history instead of all of them (see messagesOf).
-export { messagesOf, messagePart, countMessages, newestMessage, messagesSince };
+export { messagesOf, messagePart, countMessages, newestMessage, newestRowId, messagesSince };

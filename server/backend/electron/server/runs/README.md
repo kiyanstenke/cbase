@@ -67,7 +67,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input), with the history row its input begins with (`inputFrom`). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
 | `fork-history.js` | The conversation as fenced, capped text for a run that inherits it but cannot branch the session off: the first turn of a fork, a turn whose session the provider no longer has (`do-run.js`) and a subagent of the type "fork" (`agents.js`). `lookBack`: the loop engine's memory of a chat, with the last summary and what is missing in front of a cut. |
-| `history-boundary.js` | Where a chat's conversation begins (newest /clear or compaction), read without the history before it. |
+| `history-boundary.js` | Where a chat's conversation begins (newest /clear or compaction, or where it went on without a history the provider refused), read without the history before it. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |
 | `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, worktree section — `worktreeSection`, `worktreeAsCwd` —, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |
 | `hooks.js` | Hook registry: run kinds, event hooks (`HOOK_KINDS`), switches (`SWITCHES_KINDS`), `observeHooks` for the golden harness. |
@@ -82,9 +82,11 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `completionNotice.js`, `message-marker.js`, `monitor-notice.js` | The forms of system notices under the user role: completion notice, agent message, monitor notice. |
 | `monitors.js`, `wakeup.js` | Owners of monitors and of the wakeup per chat — both outlive the turn; the wakeup and a persistent monitor also a restart (the monitor starts again with the same id and log; a crash loop is given up after `CBASE_MONITOR_RESUME_MAX` attempts with one notice). A persistent monitor has no total event cap, only the throttle. |
 | `hints.js` | The silent hint to the next turn; the words after a turn that was stopped (`STOPPED_TURN`, deposited at the abort in `do-run.js` unless the result had come, and when a person discards or steers away a waiting one, `auto-continue.js`; a scheduled run does not read them); the words in front of a turn a restart runs again (`RESTARTED_TURN`) or one that goes on after the usage limit struck in its middle (`LIMITED_TURN`, by the wait row's `payload.begun`); the words after a message the model never got (`earmarkLostInput`). /clear withdraws all of them (`CONVERSATION_SOURCES`). |
+| `turn-session.js` | What becomes of the chat's session with a turn (kept as soon as it is known, taken back, given up) and what a turn without an answer leaves behind: `withoutAnswer`, the marker behind an input the provider refused (`refused`), the turn that begins once more after the second in a row (`again`), the row with the reason (`rowOfFailure`), a refused input without what cbase put in front of it (`refusedInput`). |
+| `refused-attempts.js` | In which order a turn whose input was refused begins once more, each time without another part of the request that may be the reason, and what the model is told of it. |
 | `input-lost.js` | A turn that ended before its input reached the model (its process died, it was stopped before the session was there, its start threw, the project lock ended it, or it waited at the limit and its row was discarded): the next turn gets the conversation as text or the notice that a message may be missing, and the hints the input carried once more. |
 | `human-input.js` | ONE reading of what the human typed in this turn; the announcement `/workflow:<short name>`; the observer of the turns inside a run (`setTurnStepObserver`): a run carries several, and no hook fires between two. |
-| `tree.js` | What a run carries of its chat's family: the fixed part for the system prompt, the digest in front of a turn's input, its watermark (forgotten when the provider compacts, also in the middle of a run, and after cbase's own compaction). A leaf with a setter, filled by `../chats/tree.js`. |
+| `tree.js` | What a run carries of its chat's family: the fixed part for the system prompt, the digest in front of the input at EVERY beginning of a turn (`digestOfTurn`; inside the running process through `queue.js` `digestOfNextTurn`), its watermark, and the one signal that says the model had the input (`inputAccepted`): only then does the watermark count; `inputRefused` says that the provider refused it, which the board remembers. A leaf with a setter, filled by `../board/digest.js`, which puts the tree (`../chats/tree.js`) and the board together. The digest is forgotten when the provider compacts, also in the middle of a run, after cbase's own compaction and when the session is gone (`treeForgotten`); where cbase itself compacts in the middle of a turn, the loop engine, the board is put behind the summary at once (`boardAgain`). |
 | `agenda-block.js` | Who keeps the agenda, and the fenced block that brings it into a turn without a resumed session. |
 | `archive.js` | The archive seen from the runs: open work (`openWork`, the reasons `ARCHIVE_REASONS`), fetching a chat back at every run start, the event `chat_archive`. |
 | `only-readable.js`, `manager-lock.js` | Chats that only stay readable. |
@@ -156,10 +158,24 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   continues at once with the new provider, the queue behind it follows; what waits for a container keeps waiting.
 - When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,
   `providers/contract.js`): then `do-run.js` starts the turn once more without it, with the conversation as text like a fork
-  (`fork-history.js`), and a hint row tells the person. Every other failure keeps it — except a session
-  nobody ever answered in whose input the provider refused (`do-run.js:withoutAnswer`, `../providers/input-refused.js`): it holds
+  (`fork-history.js`), and a hint row tells the person. And when the provider refused the SECOND input in a row in it, and the model has answered the same
+  turn in a new one (`turn-session.js`, "REFUSED FOR GOOD"): the CLI keeps a refused message, and what a tool brought in, and sends it with every later request, so no
+  turn would ever be answered again. Every other failure keeps the session — except one
+  nobody ever answered in, whose input the provider refused (`turn-session.js:withoutAnswer`, `../providers/input-refused.js`): it holds
   nothing else, and the next turn learns that a message is missing. After an overload, a network or sign-in error, the usage limit
   or a dead process the message is not lost: the session stays, or the next turn gets the conversation as text (`input-lost.js`).
+- What does a turn do whose input was refused for the second time in a row? → it begins once more at once (`do-run.js:onceMore`), also a later one of the same
+  process, a scheduled one or a step of a workflow, at every provider: without the refused inputs (first still with those that were only refused beside another one); then with the words of cbase that may be the reason only named or left out;
+  then without anything cbase puts in front; then with nothing but the input (`refused-attempts.js`). So the conversation goes last, only for what nothing else explains, and only if the
+  provider STATED the refusal (`../providers/input-refused.js`): after words nobody knows only the refused inputs are left out. It costs at most six requests, as a rule two. What was left out when the model answers
+  stays out, the agent reads in its place what is missing, and the person gets a row. If nothing is answered, the input is the reason itself: the
+  chat keeps its session, and the next message begins there. The marker of the input stays while the attempts run, so a stop, a limit or an overload in between costs nothing either, and
+  a restart keeps what the turn goes on without (`store.settleActiveRun`). A turn refused in its middle, after the model had begun, counts as the first of a row, and no text has any of it again.
+  Limits: a subagent's session is not given up — its parent starts another; what stands in the instructions (a goal, a project's own rules) is never left out.
+- What does a compaction by cbase do with what the provider refused? → it leaves it out (`post-run.js:compactChatContext`, by the markers:
+  `../providers/transcript.js` `refusedRows`): in the request, the kept round, the transcript file and what the first turn afterwards is told beside the summary. A line
+  stands in its place, also for a history that is lost as a whole (`fork-history.js:lostBefore`). The markers are closed then, so the next refusal is the first of a row. Limit: words the
+  provider once took and refuses now have no marker; a compaction with them fails until the chat has gone on without that history.
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`
   (owner per chat) and `completionNotice.js` through `queue.js:deliverUserPrompt` (cause `agent`).
 - Where does a runtime file of a chat live? → `runtime-location.js:locationFor`/`locationForChat`.

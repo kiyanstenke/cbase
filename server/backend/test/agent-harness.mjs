@@ -245,7 +245,8 @@ let done = false;
 // the real CLI does) and do not become their own.
 let stdinTo = false, running = false;
 const inlet = [];
-const finished = () => { done = true; };
+const finished = (code = 0) => { done = true; endCode = code; };
+let endCode = 0; // of the last turn: the real CLI ends with 1 when that one failed
 // A oneshot (title, verdict of a workflow gate) has no --input-format: the prompt arrives as plain text on stdin.
 // Answered only with \`oneshot\` (body with \`prompt\`, \`respond(text)\`); without it it ends with exit 3 as before.
 const isOneshot = ${oneshot ? "!argv.includes(\"--input-format\")" : "false"};
@@ -382,7 +383,7 @@ function end() {
     say({ type: "assistant", message: { content: [{ type: "text", text: "FOLLOW-UP-TURN" }] } });
     say({ type: "result", result: "FOLLOW-UP-TURN", session_id: lastSession || "follow-up-session" });
   }
-  process.exit(done ? 0 : 3);
+  process.exit(done ? endCode : 3);
 }
 
 // The gate: the fake reports that it stands in front of it and waits until the test opens it. What the server wrote to stdin
@@ -500,7 +501,7 @@ say({ type: "turn.completed", usage: { input_tokens: 9, output_tokens: 4 } });
 // `GET /models/<id>/endpoints` (the median of the context window). Every answer carries a generation id (`gen-harness-<n>`) and
 // in the usage chunk an amount (`cost`, `is_byok: false`) like the real API.
 // `round(request)` (optional) decides per streaming request: `{ toolCalls: [{ id, name, arguments }] }` answers with tool calls in
-// ONE answer, everything else with the text.
+// ONE answer, everything else with the text. `once(request)` (optional) answers a oneshot, a request without a stream, with `{ text }` or `{ status, body }`.
 // `tool` (optional, a function → { name, input }): the FIRST stream answer with a tool list is then a tool call instead of
 // text — that is how the engine reads a file, and its result stands in the next request (`requests`, role "tool"). A function
 // because the path is usually only known after the chat is created.
@@ -519,7 +520,7 @@ const harnessUsage = () => ({ prompt_tokens: 13, completion_tokens: 6, cost: HAR
 /** The credit that `/credits` reports (USD). */
 export const HARNESS_CREDIT = Object.freeze({ total: 10, consumed: 2.5 });
 
-async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, tool = null } = {}) {
+async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, once = null, tool = null } = {}) {
   const requests = [];
   const query = [];
   let generation = 0;
@@ -552,7 +553,9 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, to
     requests.push(b);
     const genId = `gen-harness-${++generation}`;
     if (b.stream === false) {
-      return json(200, { id: genId, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: harnessUsage() });
+      const said = once?.(b);
+      if (said?.status) return json(said.status, said.body ?? {});
+      return json(200, { id: genId, choices: [{ index: 0, message: { role: "assistant", content: said?.text ?? text }, finish_reason: "stop" }], usage: harnessUsage() });
     }
     // `round` may wait (a promise — that is how a test holds a subagent at a point that IT opens) and deliver its own text
     // instead of tool calls (`{ text }`) — or an HTTP error (`{ status, body }`, e.g. a 429 at the usage limit).
@@ -564,6 +567,7 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, to
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const row = (o) => res.write(`data: ${JSON.stringify({ id: genId, ...o })}\n\n`);
     if (choice?.toolCalls?.length) {
+      if (choice.text) row({ choices: [{ index: 0, delta: { role: "assistant", content: choice.text } }] }); // words in front of the calls
       choice.toolCalls.forEach((c, index) => row({ choices: [{ index: 0, delta: { ...(index ? {} : { role: "assistant" }),
         tool_calls: [{ index, id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments) } }] } }] }));
       row({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });

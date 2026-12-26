@@ -311,11 +311,11 @@ test("(11) a parent in the middle of its turn is not told that all are done", as
     await write(chat.id, [["gate", "parent"], ["say", "p"]]);
     await gate.reached("parent");
     const a = await kid(chat.id, "Anna", [["report", "done", "RESULT-A"], ["say", "a"]], { wake: "all" });
-    await waitForTruthy(() => store.dueReport(a.id) && !running.has(a.id), "Anna is done");
+    await waitForTruthy(() => store.dueReports(a.id).length && !running.has(a.id), "Anna is done");
     await settled();
     assert.equal(store.lastReport(a.id).deliveredAt, null, "the parent is about to start the next one");
     const b = await kid(chat.id, "Bert", [["report", "done", "RESULT-B"], ["say", "b"]], { wake: "all" });
-    await waitForTruthy(() => store.dueReport(b.id) && !running.has(b.id), "Bert too");
+    await waitForTruthy(() => store.dueReports(b.id).length && !running.has(b.id), "Bert too");
     gate.open("parent");
     await waitForQuiet();
     const got = await reports(chat.id);

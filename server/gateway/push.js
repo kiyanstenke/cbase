@@ -94,6 +94,8 @@ export function notificationForEvent(event) {
         kind: String(n.kind || "notice"), category, noticeId: Number(n.id) || 0,
         chatId: n.chatId || "", agentChatId: n.agentChatId || "",
         workspaceId: n.workspaceId || "", projectId: n.projectId || "",
+        // The entry of the chat's board it is about ("b3"): a tap opens it there. Not there for any other notice; an older app does not read it.
+        ...(/^b[1-9]\d{0,14}$/.test(n.boardEntry) ? { boardEntry: n.boardEntry } : {}),
       },
     };
   }

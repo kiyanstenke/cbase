@@ -1,0 +1,216 @@
+{
+ "b3": {
+  "versions": [
+   {
+    "version": 7,
+    "at": 1800000420000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": null,
+    "text": "Add one, the migration is yours too.",
+    "replyN": 2
+   },
+   {
+    "version": 6,
+    "at": 1800000360000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": null,
+    "text": "The table has no index on the date.",
+    "replyN": 1
+   },
+   {
+    "version": 4,
+    "at": 1800000240000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": "Build the endpoint for orders",
+    "text": "`GET /orders`, paged as in b2."
+   }
+  ],
+  "events": [
+   {
+    "at": 1800000300000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "kind": "status",
+    "detail": {
+     "from": "open",
+     "to": "in_progress"
+    }
+   }
+  ]
+ },
+ "b5": {
+  "versions": [
+   {
+    "version": 14,
+    "at": 1800000840000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": null,
+    "text": "Wrong entry.",
+    "replyN": 3
+   },
+   {
+    "version": 13,
+    "at": 1800000780000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": null,
+    "text": "I would keep them with name and address.",
+    "replyN": 1
+   },
+   {
+    "version": 12,
+    "at": 1800000720000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": "Keep orders of deleted customers?",
+    "text": "Should they stay in the list, and in the export?"
+   },
+   {
+    "version": 11,
+    "at": 1800000660000,
+    "by": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "words": "human",
+    "title": null,
+    "text": "Yes, keep them.\nBut show no address.",
+    "replyN": 2
+   },
+   {
+    "version": 10,
+    "at": 1800000600000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": null,
+    "text": "I would keep them without a name.",
+    "replyN": 1
+   },
+   {
+    "version": 9,
+    "at": 1800000540000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": "Keep orders of deleted customers?",
+    "text": "Should they stay in the list?"
+   }
+  ],
+  "events": [
+   {
+    "at": 1800000900000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "kind": "delete",
+    "detail": {
+     "reply": 3
+    }
+   }
+  ]
+ },
+ "b9": {
+  "versions": [
+   {
+    "version": 20,
+    "at": 1800001200000,
+    "by": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "words": "agent",
+    "title": "Measure the start page",
+    "text": ""
+   }
+  ],
+  "events": [
+   {
+    "at": 1800001260000,
+    "by": {
+     "kind": "system",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "kind": "freed",
+    "detail": {
+     "from": {
+      "kind": "chat",
+      "chatId": "chat-gone",
+      "title": "",
+      "archived": false,
+      "gone": true
+     },
+     "to": null
+    }
+   }
+  ]
+ }
+}

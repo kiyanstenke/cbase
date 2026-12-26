@@ -17,7 +17,7 @@ export function setActiveRun(chatId, { kind = "chat", prompt = "", goalDepth = 0
               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
               ON CONFLICT(chat_id) DO UPDATE SET kind=excluded.kind, prompt=excluded.prompt,
                 goal_depth=excluded.goal_depth, attachments=excluded.attachments, announcements=excluded.announcements,
-                started_at=excluded.started_at, turn_after=0, input_from=excluded.input_from`)
+                started_at=excluded.started_at, turn_after=0, settled=0, input_from=excluded.input_from`)
     .run(chatId, kind, prompt || "", goalDepth | 0, attachments ? JSON.stringify(attachments) : "",
       Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", startedAt, Number(inputFrom) || 0);
 }
@@ -33,6 +33,9 @@ const setActiveRunTurn = (chatId, { prompt = "", attachments = null, announcemen
                 turn_after = (SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ?) WHERE chat_id = ?`)
     .run(prompt || "", attachments ? JSON.stringify(attachments) : "",
       Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", chatId, chatId).changes > 0;
+/** What stands in the history up to here says what the running turn goes on without (runs/turn-session.js goesOnWithout): no partial output of it, so a repetition keeps it. */
+const settleActiveRun = (chatId) =>
+  db.prepare("UPDATE active_runs SET settled = (SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ?) WHERE chat_id = ?").run(chatId, chatId).changes > 0;
 /** An input picked up in the middle of the running turn: added to its prompt, attachments and announcements. */
 const extendActiveRunTurn = (chatId, { prompt = "", attachments = null, announcements = null } = {}) => {
   const r = listActiveRuns().find((x) => x.chatId === chatId);
@@ -58,7 +61,7 @@ export const listActiveRuns = () =>
     .all().map((r) => ({
       chatId: r.chat_id, kind: r.kind, prompt: r.prompt, goalDepth: r.goal_depth, attempts: r.attempts, startedAt: r.started_at,
       attachments: r.attachments ? JSON.parse(r.attachments) : null, announcements: announcementsRead(r.announcements),
-      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0, inputFrom: Number(r.input_from) || 0,
+      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0, settled: Number(r.settled) || 0, inputFrom: Number(r.input_from) || 0,
     }));
 /**
  * Record the session of the running turn (see listActiveRuns) — a missing row is not created. Returns whether set.
@@ -202,10 +205,10 @@ function initActiveRunConsumptionSchema() {
   }
 }
 // The running turn of a process that carries several: column `active_runs.turn_after` (see setActiveRunTurn), and the history row its
-// input begins with: `input_from` (see setActiveRun). Registration "active-runs-turn" in store.js.
+// input begins with: `input_from` (see setActiveRun); `settled`: see settleActiveRun. Registration "active-runs-turn" in store.js.
 function initActiveRunTurnSchema() {
   const have = new Set(db.prepare("PRAGMA table_info(active_runs)").all().map((c) => c.name));
-  for (const col of ["turn_after", "input_from"]) {
+  for (const col of ["turn_after", "input_from", "settled"]) {
     if (!have.has(col)) db.exec(`ALTER TABLE active_runs ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
   }
 }
@@ -225,4 +228,4 @@ function deleteHints(ids) {
 }
 const deleteChatHints = (chatId) =>
   db.prepare("DELETE FROM chat_hints WHERE chat_id = ?").run(chatId).changes;
-export { initAnnouncementsSchema, initActiveRunConsumptionSchema, initActiveRunTurnSchema, setActiveRunTurn, extendActiveRunTurn, movePendingResume, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };
+export { initAnnouncementsSchema, initActiveRunConsumptionSchema, initActiveRunTurnSchema, setActiveRunTurn, extendActiveRunTurn, settleActiveRun, movePendingResume, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };

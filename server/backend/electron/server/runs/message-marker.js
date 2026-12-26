@@ -3,13 +3,14 @@
 // For the recipient it is the input of a turn and is stored as role `user` — but it is a KIND OF ITS OWN, recognised by its start,
 // like a subagent's completion notice (runs/completionNotice.js):
 //
-//   <cbase-message from="<display name of the sender>" kind="agent|outer_loop|report" address="<chat:<id>|graph:<startId>|…>"[ state="…"]>
+//   <cbase-message from="<display name of the sender>" kind="agent|outer_loop|report|board" address="<chat:<id>|graph:<startId>|…>"[ state="…"]>
 //   <text, XML-defused>
 //   </cbase-message>
 //
 // `report`: what child chats tell the chat that started them (chats/child-reports.js); of several children the address is empty, theirs
 // stand in the lines. `state` is the report of the ONE child behind the address, as a raw word (done, blocked, question, error); without
 // a value the attribute is left out, so every other message keeps its form. The clients show an unknown kind as a message, so an older one shows it too.
+// `board`: something on the board of the chat tree, reports of child chats possibly among it (board/board-message.js, the form of its lines too).
 //
 // The content is FOREIGN TEXT: in the prompt it stands fenced like this (a `</cbase-message>` in the text arrives as `&lt;/…&gt;` and
 // does not close the fence), in the history the UIs show it as a card "Message from <from>" instead of a user bubble — read with THE
@@ -19,7 +20,7 @@
 // A leaf without imports — domain-free like the hub (import-direction.test.js).
 
 export const MESSAGE_MARKER = "<cbase-message";
-export const MESSAGE_KINDS = Object.freeze(["agent", "outer_loop", "report"]);
+export const MESSAGE_KINDS = Object.freeze(["agent", "outer_loop", "report", "board"]);
 
 const END = "</cbase-message>";
 

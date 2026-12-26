@@ -2,7 +2,7 @@
 // (check.js: 400 ONLY_READING or 400 NO_PROOF). Two lists:
 //
 //   READ_TOOLS    whoever only read changed nothing in the world — a read is no evidence for an event.
-//   INTERN_TOOLS  bookkeeping and control of cbase itself: maintaining agenda and task list, asking the user, planning,
+//   INTERN_TOOLS  bookkeeping and control of cbase itself: maintaining agenda, task list and board, asking the user, planning,
 //                 STARTING or stopping a subagent or workflow, wakeups, monitors, subscriptions, screenshots. They change
 //                 nothing in the project or outside — "started" is no event, and a subagent's work sits in the index with
 //                 its own citation (`from`).
@@ -26,8 +26,8 @@ export const READ_TOOLS = Object.freeze([
   "cbase_agenda", "cbase_timeline", "cbase_codemap",
 ]);
 export const INTERN_TOOLS = Object.freeze([
-  // the agent's agenda and task list ("done" in the agenda is no evidence)
-  "cbase_agenda_write", "cbase_agenda_maintain", "cbase_task_list", "TodoWrite", "TaskCreate", "TaskUpdate",
+  // the agent's agenda and task list and the board ("done" there is no evidence)
+  "cbase_agenda_write", "cbase_agenda_maintain", "cbase_task_list", "cbase_board", "TodoWrite", "TaskCreate", "TaskUpdate",
   // asking the user, planning
   "cbase_ask", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode",
   // starting and stopping — "started" is no event

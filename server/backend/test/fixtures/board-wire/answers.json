@@ -1,0 +1,345 @@
+{
+ "written": {
+  "entry": {
+   "id": "b3",
+   "title": "Build the endpoint for orders",
+   "excerpt": "`GET /orders`, paged as in b2.",
+   "words": "agent",
+   "restoredBy": null,
+   "author": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "status": "in_progress",
+   "assignee": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "after": [],
+   "waitsFor": [],
+   "refs": [
+    "docs/orders.md",
+    "https://example.com/spec",
+    "b2"
+   ],
+   "refsBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "tags": [
+    "api",
+    "backend"
+   ],
+   "pinned": false,
+   "pinnedBy": null,
+   "replies": [
+    {
+     "n": 1,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-api",
+      "title": "Orders API",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "The table has no index on the date.",
+     "state": "blocked",
+     "refs": [
+      "db/orders.sql"
+     ],
+     "mentions": [],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 6,
+     "at": 1800000360000,
+     "changedAt": null,
+     "deleted": false
+    },
+    {
+     "n": 2,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-root",
+      "title": "Shop relaunch",
+      "archived": false,
+      "gone": false
+     },
+     "words": "agent",
+     "text": "Add one, the migration is yours too.",
+     "state": null,
+     "refs": [],
+     "mentions": [
+      {
+       "kind": "chat",
+       "chatId": "chat-api",
+       "title": "Orders API",
+       "archived": false,
+       "gone": false
+      }
+     ],
+     "earlier": null,
+     "earlierReplies": [],
+     "version": 7,
+     "at": 1800000420000,
+     "changedAt": null,
+     "deleted": false
+    }
+   ],
+   "forYou": false,
+   "version": 5,
+   "createdAt": 1800000240000,
+   "changedAt": 1800000300000,
+   "changedBy": {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   },
+   "text": "`GET /orders`, paged as in b2.",
+   "assignedBy": {
+    "kind": "chat",
+    "chatId": "chat-root",
+    "title": "Shop relaunch",
+    "archived": false,
+    "gone": false
+   },
+   "answerGoesTo": [],
+   "unreachable": [],
+   "followers": [],
+   "asks": []
+  },
+  "version": 26,
+  "woken": [
+   {
+    "kind": "chat",
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "archived": false,
+    "gone": false
+   }
+  ]
+ },
+ "refusals": [
+  {
+   "status": 400,
+   "body": {
+    "error": "“status” is missing or not in the right form.",
+    "code": "FIELD"
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": "The title is too long (at most 200 characters).",
+    "code": "LIMIT"
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": "b3 is no task: it has no status. Give it one first.",
+    "code": "NO_TASK"
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": "b3 would wait for itself.",
+    "code": "CYCLE"
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": "This chat has no board: it is no coding chat, or it belongs to a workflow running in the background.",
+    "code": "NO_BOARD"
+   }
+  },
+  {
+   "status": 404,
+   "body": {
+    "error": "b3 is not on the board of this chat.",
+    "code": "UNKNOWN_ENTRY"
+   }
+  },
+  {
+   "status": 404,
+   "body": {
+    "error": "The chat chat-gone does not belong to this tree.",
+    "code": "UNKNOWN_CHAT"
+   }
+  },
+  {
+   "status": 409,
+   "body": {
+    "error": "Changed in the meantime by Orders API. Read it again before you change it.",
+    "code": "STALE",
+    "entry": {
+     "id": "b3",
+     "title": "Build the endpoint for orders",
+     "excerpt": "`GET /orders`, paged as in b2.",
+     "words": "agent",
+     "restoredBy": null,
+     "author": {
+      "kind": "chat",
+      "chatId": "chat-root",
+      "title": "Shop relaunch",
+      "archived": false,
+      "gone": false
+     },
+     "status": "in_progress",
+     "assignee": {
+      "kind": "chat",
+      "chatId": "chat-api",
+      "title": "Orders API",
+      "archived": false,
+      "gone": false
+     },
+     "after": [],
+     "waitsFor": [],
+     "refs": [
+      "docs/orders.md",
+      "https://example.com/spec",
+      "b2"
+     ],
+     "refsBy": {
+      "kind": "chat",
+      "chatId": "chat-root",
+      "title": "Shop relaunch",
+      "archived": false,
+      "gone": false
+     },
+     "tags": [
+      "api",
+      "backend"
+     ],
+     "pinned": false,
+     "pinnedBy": null,
+     "replies": [
+      {
+       "n": 1,
+       "author": {
+        "kind": "chat",
+        "chatId": "chat-api",
+        "title": "Orders API",
+        "archived": false,
+        "gone": false
+       },
+       "words": "agent",
+       "text": "The table has no index on the date.",
+       "state": "blocked",
+       "refs": [
+        "db/orders.sql"
+       ],
+       "mentions": [],
+       "earlier": null,
+       "earlierReplies": [],
+       "version": 6,
+       "at": 1800000360000,
+       "changedAt": null,
+       "deleted": false
+      },
+      {
+       "n": 2,
+       "author": {
+        "kind": "chat",
+        "chatId": "chat-root",
+        "title": "Shop relaunch",
+        "archived": false,
+        "gone": false
+       },
+       "words": "agent",
+       "text": "Add one, the migration is yours too.",
+       "state": null,
+       "refs": [],
+       "mentions": [
+        {
+         "kind": "chat",
+         "chatId": "chat-api",
+         "title": "Orders API",
+         "archived": false,
+         "gone": false
+        }
+       ],
+       "earlier": null,
+       "earlierReplies": [],
+       "version": 7,
+       "at": 1800000420000,
+       "changedAt": null,
+       "deleted": false
+      }
+     ],
+     "forYou": false,
+     "version": 5,
+     "createdAt": 1800000240000,
+     "changedAt": 1800000300000,
+     "changedBy": {
+      "kind": "chat",
+      "chatId": "chat-api",
+      "title": "Orders API",
+      "archived": false,
+      "gone": false
+     },
+     "text": "`GET /orders`, paged as in b2.",
+     "assignedBy": {
+      "kind": "chat",
+      "chatId": "chat-root",
+      "title": "Shop relaunch",
+      "archived": false,
+      "gone": false
+     },
+     "answerGoesTo": [],
+     "unreachable": [],
+     "followers": [],
+     "asks": []
+    }
+   }
+  },
+  {
+   "status": 409,
+   "body": {
+    "error": "b3 already belongs to Orders API.",
+    "code": "TAKEN",
+    "assignee": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    }
+   }
+  },
+  {
+   "status": 409,
+   "body": {
+    "error": "b3 is already done.",
+    "code": "DONE"
+   }
+  },
+  {
+   "status": 409,
+   "body": {
+    "error": "“First draft” is in the archive and cannot be reached. Bring the chat back or choose another one.",
+    "code": "ARCHIVED_TARGET"
+   }
+  },
+  {
+   "status": 409,
+   "body": {
+    "error": "b3 is not in the trash.",
+    "code": "NOT_IN_TRASH"
+   }
+  }
+ ]
+}

@@ -312,11 +312,11 @@ export function writeFile(projectPath, rel, content, { limit, base = null } = {}
   const data = Buffer.from(String(content ?? ""), "utf8");
   const isText = onlyOverText(abs);
   const judge = (old) => {
-    if (!base) isText(old); else if (shaOf(old) !== base) throw changed();
+    if (!base) isText(old); else if (base === NO_FILE ? old.length > 0 : shaOf(old) !== base) throw changed();
     return keepLineEndings(old, data);
   };
   try {
-    const written = replaceTextFile(abs, areaFor(limit, abs), data, judge, { create: !base });
+    const written = replaceTextFile(abs, areaFor(limit, abs), data, judge, { create: !base || base === NO_FILE });
     return { ok: true, path: toRel(projectPath, abs), size: written.length, sha: shaOf(written) };
   } catch (e) { throw writeError(e, base); }
 }
@@ -341,11 +341,14 @@ export function writeError(e, base = null) {
 export const contentSha = (text) => crypto.createHash("sha256").update(String(text ?? ""), "utf8").digest("hex");
 /** A readFile response with `sha` when it carries text (binary, too large, image, not UTF-8: without). */
 export const withSha = (r) => (r && typeof r.content === "string" && !r.notUtf8 ? { ...r, sha: contentSha(r.content) } : r);
-/** `base` from the body: missing/null ⇒ null (no precondition); 64 hex ⇒ the value; anything else throws (the route answers 400). */
+export const NO_FILE = "none";
+/** `base` from the body: missing/null ⇒ null (no precondition); 64 hex or `NO_FILE` ⇒ the value; anything else throws (the route answers 400).
+ *  `NO_FILE` = "I read that there is none": the file arises whole with this one write, or not at all, and what has appeared there meanwhile
+ *  stays (409 `CHANGED`; in the main an empty file counts as none). */
 export function baseFromBody(b) {
   const v = b?.base;
   if (v === undefined || v === null) return null;
-  if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new Error(T("base must be a sha256 (64 hex characters) or absent"));
+  if (typeof v !== "string" || (v !== NO_FILE && !/^[0-9a-f]{64}$/.test(v))) throw new Error(T("base must be a sha256 (64 hex characters), “none” or absent"));
   return v;
 }
 /** The 409 body after `writeFile` threw `CHANGED`. `reading` = what /files/read says now, null = the file does not exist. */

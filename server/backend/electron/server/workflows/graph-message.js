@@ -253,7 +253,7 @@ export function putBackInput(chatId, next) {
   const occurrence = (next.inputs || []).find((e) => e?.scheduledRun);
   const entry = {
     id: crypto.randomUUID(), prompt: String(next.prompt || ""), display: String(next.prompt || ""), attachments: next.attachments || [],
-    cause: next.cause, causeSpecified: next.cause, silent: true,
+    cause: next.cause, causeSpecified: next.cause, silent: true, inputFrom: next.inputFrom || 0,
     ...(occurrence ? { human: occurrence.text || "", scheduledRun: occurrence.scheduledRun, ...(occurrence.announcement ? { announcement: occurrence.announcement } : {}) } : {}),
   };
   pendingRunInputs.set(chatId, [entry, ...(pendingRunInputs.get(chatId) || [])]);

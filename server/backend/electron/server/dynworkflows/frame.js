@@ -10,7 +10,9 @@
 // are the wrong frame for an agent whose last text is literally the return value. The marker line "WORKFLOW AGENT of
 // cbase" stays verbatim (the tests' fake CLIs recognise the role by it, like a model).
 //
-// A leaf: no imports.
+// A leaf: imports nothing but another leaf.
+
+import { breakSystemTags } from "../communication/foreign-text.js";
 
 // What goes back to the script: the last text — or, with a schema, the object (structured.js STRUCTURE_FRAME). An agent
 // reads exactly one of the two.
@@ -68,7 +70,6 @@ export const EMPTY_FOLLOW_UP = "Your turn ended without an answer. The text of y
 // messages get a zero-width space that keeps them from closing or opening anything from inside the content. Quotes
 // stay: a JSON string is content.
 const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
-const SYSTEM_TAGS = /<(\/?)(system-reminder|task-notification|system|instructions?|instruction|user|assistant|human|tool_use|tool_result|function_calls|antml:[a-z_]+)(?=[\s>/])/gi;
 const FRAME_ROW = /^([ \t]*)\[(Workflow harness|Workflow-Harness)/gim;
 
 /** The result of a workflow agent as the script receives it. Strings only; everything else stays as it is. */
@@ -77,7 +78,5 @@ export function sanitizeResult(value) {
   let s = value.replace(INVISIBLE, "");
   const fence = s.trim().match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$/);
   if (fence) s = fence[1];
-  return s
-    .replace(SYSTEM_TAGS, (_m, slash, name) => `<\u200b${slash}${name}`)
-    .replace(FRAME_ROW, (_m, margin, word) => `${margin}\u200b[${word}`);
+  return breakSystemTags(s).replace(FRAME_ROW, (_m, margin, word) => `${margin}\u200b[${word}`);
 }

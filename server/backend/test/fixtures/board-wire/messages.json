@@ -1,0 +1,434 @@
+[
+ {
+  "name": "assigned by a chat",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "assigned",
+    "entryId": 3,
+    "title": "Build the endpoint for orders",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "text": "GET /orders, paged as in b2.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Shop relaunch\" kind=\"board\" address=\"chat:chat-root\">\n- [b3] assigned by &quot;Shop relaunch&quot; (chat:chat-root) — &quot;Build the endpoint for orders&quot;: GET /orders, paged as in b2.\n</cbase-message>"
+ },
+ {
+  "name": "mentioned by a chat",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "mentioned",
+    "entryId": 3,
+    "title": "Build the endpoint for orders",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "text": "Which name has the field?\nI need it today.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Web pages\" kind=\"board\" address=\"chat:chat-web\">\n- [b3] mentioned by &quot;Web pages&quot; (chat:chat-web) — &quot;Build the endpoint for orders&quot;: Which name has the field? I need it today.\n</cbase-message>"
+ },
+ {
+  "name": "a task became free",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "free",
+    "entryId": 4,
+    "title": "Show the orders",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "text": "",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Orders API\" kind=\"board\" address=\"chat:chat-api\">\n- [b4] free, by &quot;Orders API&quot; (chat:chat-api) — &quot;Show the orders&quot;\n</cbase-message>"
+ },
+ {
+  "name": "followed, three changes",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "followed",
+    "entryId": 2,
+    "title": "Orders are paged by date",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "text": "100 per page.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "changes": 3
+   }
+  ],
+  "text": "<cbase-message from=\"Web pages\" kind=\"board\" address=\"chat:chat-web\">\n- [b2] followed, 3 changes by &quot;Web pages&quot; (chat:chat-web) — &quot;Orders are paged by date&quot;: 100 per page.\n</cbase-message>"
+ },
+ {
+  "name": "followed, changes of several",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "followed",
+    "entryId": 2,
+    "title": "Orders are paged by date",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "text": "100 per page.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "changes": 4,
+    "others": true
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b2] followed, 4 changes by &quot;Web pages&quot; (chat:chat-web) and others — &quot;Orders are paged by date&quot;: 100 per page.\n</cbase-message>"
+ },
+ {
+  "name": "set free by the server",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "free",
+    "entryId": 9,
+    "title": "Measure the start page",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "system",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "text": "",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b9] free, by cbase — &quot;Measure the start page&quot;\n</cbase-message>"
+ },
+ {
+  "name": "an answer of the person",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "answer",
+    "entryId": 5,
+    "title": "Keep orders of deleted customers?",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "text": "Yes, keep them.\nBut show no address.",
+    "textBy": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b5] answer from the person — &quot;Keep orders of deleted customers?&quot; (title by &quot;Orders API&quot;)\n&gt; Yes, keep them.\n&gt; But show no address.\n</cbase-message>"
+ },
+ {
+  "name": "an answer to one of two who asked, and to one in the archive",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "answer",
+    "entryId": 6,
+    "title": "Send the logo as a vector file",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "text": "Yes.",
+    "textBy": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "asked": {
+     "own": [
+      "Is there a dark version, too?"
+     ],
+     "instead": [
+      {
+       "name": "First draft",
+       "texts": [
+        "May I use the old one?",
+        "And the font?"
+       ]
+      }
+     ],
+     "others": [
+      "Orders API"
+     ]
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b6] answer from the person — &quot;Send the logo as a vector file&quot; (title by &quot;Web pages&quot;), to your question &quot;Is there a dark version, too?&quot;, to the questions of &quot;First draft&quot;, who is in the archive &quot;May I use the old one?&quot; and &quot;And the font?&quot;; also asked there: &quot;Orders API&quot;\n&gt; Yes.\n</cbase-message>"
+ },
+ {
+  "name": "assigned by the person, the text is a chat's",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "assigned",
+    "entryId": 8,
+    "title": "Write the guide",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "text": "Two pages are enough.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b8] assigned by the person — &quot;Write the guide&quot; (text by &quot;Shop relaunch&quot;): Two pages are enough.\n</cbase-message>"
+ },
+ {
+  "name": "mentioned by the person",
+  "parts": [
+   {
+    "kind": "board",
+    "reason": "mentioned",
+    "entryId": 1,
+    "title": "How we work here",
+    "titleBy": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    },
+    "text": "Please read this again.",
+    "textBy": {
+     "kind": "human",
+     "chatId": null,
+     "title": "",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- [b1] mentioned by the person — &quot;How we work here&quot;\n&gt; Please read this again.\n</cbase-message>"
+ },
+ {
+  "name": "a report and the board together",
+  "parts": [
+   {
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "state": "done",
+    "text": "The endpoint is there.",
+    "refs": [
+     "board:b3",
+     "src/orders.js"
+    ]
+   },
+   {
+    "kind": "board",
+    "reason": "free",
+    "entryId": 4,
+    "title": "Show the orders",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-api",
+     "title": "Orders API",
+     "archived": false,
+     "gone": false
+    },
+    "text": "",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    }
+   },
+   {
+    "kind": "board",
+    "reason": "assigned",
+    "entryId": 9,
+    "title": "Measure the start page",
+    "titleBy": {
+     "kind": "chat",
+     "chatId": "chat-root",
+     "title": "Shop relaunch",
+     "archived": false,
+     "gone": false
+    },
+    "actor": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    },
+    "text": "The load time.",
+    "textBy": {
+     "kind": "chat",
+     "chatId": "chat-web",
+     "title": "Web pages",
+     "archived": false,
+     "gone": false
+    }
+   }
+  ],
+  "text": "<cbase-message from=\"Board\" kind=\"board\" address=\"\">\n- &quot;Orders API&quot; (chat:chat-api) — done: The endpoint is there. · References: board:b3, src/orders.js\n- [b4] free, by &quot;Orders API&quot; (chat:chat-api) — &quot;Show the orders&quot;\n- [b9] assigned by &quot;Web pages&quot; (chat:chat-web) — &quot;Measure the start page&quot;: The load time.\n</cbase-message>"
+ }
+]

@@ -62,7 +62,7 @@ export function kindLabel(kind) {
 
 export function kindHint(kind) {
   switch (kind) {
-    case "question": return T("A run needs your answer and is paused until it arrives.");
+    case "question": return T("An agent needs your answer: a run is paused until it arrives, or a question or a task on a board waits for you.");
     case "approval": return T("An agent wants to run a tool that needs your approval — the run is waiting.");
     case "login": return T("An agent needs you to sign in to a website — it waits until you do.");
     case "review": return T("A review node is waiting for your verdict.");

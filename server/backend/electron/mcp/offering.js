@@ -8,7 +8,7 @@
 //   BASE    outer-loop run (CBASE_OUTER_LOOP): explicit list + outside, without a list ONLY the analysis tool;
 //           otherwise explicit list (CBASE_TOOLS, unreadable = EMPTY) + ALWAYS + outside > named set
 //           (CBASE_TOOLSET, unknown = none) + outside > full catalog.
-//   then    skillGate (cbase_skill only with skills), the markers of cbase_skill_write and cbase_login, messengerGate (StructuredOutput only with a schema), depth resp. marker of the
+//   then    skillGate (cbase_skill only with skills), the markers of cbase_skill_write, cbase_login and cbase_board, messengerGate (StructuredOutput only with a schema), depth resp. marker of the
 //           workflow agent (the messenger survives both, an outer-loop run has no depth), outer-loop cut,
 //           instance cut (copy tools), fence cut (with token), special run, and the run binding
 //           (permission prompt — visibility.js ONLY_WITH_RUN_BINDING), the toolset binding (HTTP tool of a question thread).
@@ -17,7 +17,7 @@
 // against this computation.
 
 import { CATALOG_NAMES } from "./catalog.js";
-import { LOGIN_TOOL, ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence, lockedForToolset } from "./visibility.js";
+import { BOARD_TOOL, LOGIN_TOOL, ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence, lockedForToolset } from "./visibility.js";
 import { ALWAYS, TOOLSETS } from "./toolsets.js";
 
 const jsonList = (raw, unreadable) => {
@@ -48,6 +48,8 @@ export function offeringEnvironment(env = {}) {
     skillWrite: e.CBASE_SKILL_WRITE === "1",
     // Where a person can sign in for the agent (server/vault/seam.js loginOffered): only then cbase_login.
     login: e.CBASE_LOGIN === "1",
+    // A coding chat whose tree cannot have a board (server/toolchain/mcp-config.js): then no cbase_board.
+    noBoard: e.CBASE_NO_BOARD === "1",
     // The run binding (visibility.js lockedForRunBinding): a run whose CLI asks for approvals via
     // cbase_permission_prompt.
     runBinding: {
@@ -80,6 +82,7 @@ export function offeringNames(env = {}, catalog = CATALOG_NAMES) {
     .filter((n) => n !== SKILL_WRITE || u.skillWrite)
     // Signing in through a person: likewise only by the marker.
     .filter((n) => n !== LOGIN_TOOL || u.login)
+    .filter((n) => n !== BOARD_TOOL || !u.noBoard)
     .filter((n) => n !== STRUCTURE_TOOL || u.schema !== null)
     // The depth table (visibility.js): locked for every subagent what is never its own; the cbase_agent family only at the limit. A
     // workflow agent carries its OWN marker: it replaces the depth table — the set of the chat 1:1 minus delegation, workflows,

@@ -14,6 +14,7 @@ import { instanceNameForChat } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
 import { summaryBefore } from "../runs/fork-history.js";
 import { deleteChatPermanently } from "./erase.js";
+import { treeRoot } from "./genus.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 
 /** Can a fork of `chat` at `provider` branch off its session? Only then does it matter whether the session is known yet. */
@@ -68,9 +69,19 @@ export function forkChat(chat, { child = null } = {}) {
     deleteChatPermanently(forked);
     throw e;
   }
-  if (child) return store.getChat(forked.id);
+  const root = treeRoot(id);
+  if (child) {
+    // It may begin with its parent's session, but of the board it is told what every child is told first, and that what its parent was told
+    // there of tasks and questions is not meant for it (../board/digest.js INHERITED).
+    if (store.boardVersion(root)) store.setBoardSeen(forked.id, { rootId: root, logId: 0, pinned: {}, forgotten: true, inherited: true });
+    return store.getChat(forked.id);
+  }
   // Its role is part of what this chat is (a child gets its own at the start).
   store.setChatRole(forked.id, store.familyOf(id).role);
+  // It has no part in the original's board, but its history tells of it: what the original was told goes along, and its first digest says
+  // that none of it applies here (../board/digest.js LEFT_TREE).
+  const from = store.boardVersion(root) ? root : store.boardSeen(id)?.rootId ?? root; // the original may not have heard yet that it left one
+  if (from !== root || store.boardVersion(root)) store.setBoardSeen(forked.id, { rootId: from, logId: 0, pinned: {} });
   // A fork begins in main — even if the original works in a copy (it does not inherit `chats.instance`); the
   // silent hint says so (its files and git states are main's, not the copy's): where the original works, where
   // the fork works, and how it switches (cbase_switch_instance; the human via the instance choice in the chat).

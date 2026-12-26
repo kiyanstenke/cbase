@@ -12,6 +12,7 @@ import { loginStockRoot, opensPort, playwrightHeadless, playwrightMcpEntry, play
 import { sizeForMcp } from "../dynworkflows/size.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { senderOf, sendPermissionsOfTheRun } from "../communication/sender.js";
+import { canHaveBoard } from "../chats/genus.js";
 import { skillAgentsWrite } from "../store.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { lockedForDepth } from "../../mcp/visibility.js";
@@ -162,9 +163,13 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   // depth 0, no profile, no workflow or outer-loop marker, no named set and no explicit list, role "coding" from the SAME
   // computation as the route (communication/sender.js) — and only with the workspace's toggle on. The route checks both
   // again (toolchain/skill-routes.js). Subagent, workflow and outer-loop files are written by runs/agents.js with depth ≥ 1.
-  if (chatId && workspaceId && agentDepth === 0 && !profileKey && !workflowAgent && !outerLoop && !toolset && !Array.isArray(tools)) {
+  if (chatId && agentDepth === 0 && !profileKey && !workflowAgent && !outerLoop && !toolset && !Array.isArray(tools)) {
     try {
-      if (senderOf(chatId) === "coding" && skillAgentsWrite(workspaceId)) env.CBASE_SKILL_WRITE = "1";
+      const coding = senderOf(chatId) === "coding";
+      if (coding && workspaceId && skillAgentsWrite(workspaceId)) env.CBASE_SKILL_WRITE = "1";
+      // The other way round for cbase_board: the main run of a coding chat has it, and only where its tree cannot have a board (the chat
+      // of a workflow in the background, chats/genus.js) the marker takes it out. The route checks the same (board/routes.js).
+      if (coding && !canHaveBoard(chatId)) env.CBASE_NO_BOARD = "1";
     } catch { /* without a chat row (database closed) no marker */ }
   }
   // Signing in through a person (cbase_login): THE switch is vault/seam.js. Whoever works in a chat has it, on every level; not the

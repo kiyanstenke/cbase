@@ -37,6 +37,7 @@ export * from "./store/timeline.js";
 export * from "./store/instructions.js";
 export * from "./store/child-chats.js";
 export * from "./store/chat-family.js";
+export * from "./store/board.js";
 export * from "./store/questions.js";
 export * from "./store/notes.js";
 export * from "./store/login-requests.js";
@@ -79,6 +80,7 @@ import { initTimelineSchema } from "./store/timeline.js";
 import { initInstructionsSchema } from "./store/instructions.js";
 import { initChildChatSchema } from "./store/child-chats.js";
 import { initChatFamilySchema } from "./store/chat-family.js";
+import { initBoardSchema } from "./store/board.js";
 import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
 import { initLoginRequestsSchema } from "./store/login-requests.js";
@@ -247,6 +249,9 @@ registerSchema("child-chats", initChildChatSchema);
 // deletion of the chat (store/chat-family.js). AFTER "child-chats" (the triggers name `parent_chat_id`). Without this line every chat
 // list would answer 500 (no such table), and no child chat could report.
 registerSchema("chat-family", initChatFamilySchema);
+// The board of a tree of chats: eight tables `boards` and `board_*` and two triggers on `chats` (store/board.js). AFTER "child-chats" and
+// the archive (a query names `parent_chat_id`, a trigger `archived_at`). Without this line nothing could be written down (no such table).
+registerSchema("board", initBoardSchema);
 // The code map's questions: tables `question_asks` and `question_refs` (store/questions.js), bound to no order (only CREATE TABLE;
 // the threads themselves are chat rows of kind 'question'). Without this line every question route would answer 500 (no such table).
 registerSchema("questions", initQuestionsSchema);

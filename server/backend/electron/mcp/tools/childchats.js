@@ -34,10 +34,11 @@ const childChatTools = [
       + "A child reports by itself, the end of its turn alone is not reported. Its report arrives here as a message — do not poll. `wake` decides when: each (default) = done, blocked, a question or an error at once; "
       + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. If your children come to rest without a report, you hear it once (not for never, not after a stop by the human). "
       + "Follow-up messages: cbase_agent_send to \"chat:<id>\". 'list': your children with state, last report and whether a result is still due (`owes`). 'stop': stop the run of child `chatId`. "
-      + "'report' (only in a chat another chat started): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts. "
+      + "'report' (only in a chat another chat started): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts, for each `entry` its own. "
       + "Use a subagent (cbase_agent) for a bounded side task, a child chat for a separate line of work the human may open, read and continue.",
     inputSchema: obj({
       action: { type: "string", enum: [...CHILD_CHAT_ACTIONS], description: "start | list | stop | report" },
+      entry: str("start, optional: the board entry (\"b3\") the child is put on, free or yours; it becomes the child's, and `task` may then be left out. report, optional: the board entry this report moves, \"none\" = none; without it, the one task the parent chat gave you that is in progress or that you had blocked"),
       task: { type: "string", maxLength: 16000, description: "start: the child's first message, the complete task (at most 16,000 characters)" },
       title: { type: "string", maxLength: 59, description: "start, optional: a short title (under 60 characters); without it the chat is titled automatically" },
       fork: { type: "boolean", description: "start, optional: true = the child begins with your chat's history (at Codex or another provider than yours as text, cut to what fits). Default: false (only the task)" },
@@ -62,7 +63,7 @@ const childChatTools = [
       }
       if (action === "report") {
         return api("POST", `/api/chats/${enc(chatId())}/child-chats/report`, {
-          state: a.state, text: typeof a.text === "string" ? a.text : "", ...(a.refs === undefined ? {} : { refs: a.refs }), ...markers(),
+          state: a.state, text: typeof a.text === "string" ? a.text : "", ...(a.refs === undefined ? {} : { refs: a.refs }), ...(a.entry === undefined ? {} : { entry: a.entry }), ...markers(),
         });
       }
       return api("POST", `/api/chats/${enc(chatId())}/child-chats`, {
@@ -72,7 +73,7 @@ const childChatTools = [
         ...(a.fork === true ? { fork: true } : {}),
         ...(a.worktree === true ? { worktree: true } : {}),
         // An empty text is no choice; anything else goes to the server, which refuses a wrong one.
-        ...Object.fromEntries(["wake", "role", "model", "effort"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
+        ...Object.fromEntries(["entry", "wake", "role", "model", "effort"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
         ...markers(),
       });
     },

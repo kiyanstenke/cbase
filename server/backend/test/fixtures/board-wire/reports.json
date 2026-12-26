@@ -1,0 +1,40 @@
+[
+ {
+  "name": "blocked on one entry, done with another",
+  "parts": [
+   {
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "state": "done",
+    "text": "The endpoint is there.",
+    "refs": [
+     "board:b3",
+     "src/orders.js"
+    ]
+   },
+   {
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "state": "blocked",
+    "text": "The key is missing.",
+    "refs": [
+     "board:b4"
+    ]
+   }
+  ],
+  "text": "<cbase-message from=\"Orders API\" kind=\"report\" address=\"chat:chat-api\" state=\"blocked\">\nThe key is missing.\nReferences: board:b4\n\nAlso reported (done): The endpoint is there.\nReferences: board:b3, src/orders.js\n</cbase-message>"
+ },
+ {
+  "name": "stopped with tasks unfinished",
+  "parts": [
+   {
+    "chatId": "chat-api",
+    "title": "Orders API",
+    "state": "silent",
+    "text": "It has stopped working.\nUnfinished on the board: b3, b4.\nIt gave no final answer.",
+    "refs": []
+   }
+  ],
+  "text": "<cbase-message from=\"Orders API\" kind=\"report\" address=\"chat:chat-api\">\nNo report. It has stopped working.\nUnfinished on the board: b3, b4.\nIt gave no final answer.\n</cbase-message>"
+ }
+]

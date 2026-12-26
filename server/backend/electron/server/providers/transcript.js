@@ -28,6 +28,16 @@ export function transcriptBudgetChars(contextWindow) {
  *  A chat says more there: what is missing and how to read it (runs/fork-history.js lookBack). */
 export const CONTINUATION_ROW = "[Continuation of an earlier conversation — the older part was left out for lack of space.]";
 
+/** What stands in the place of an input the provider refused, and of what belongs to it (runs/turn-session.js). */
+export const REFUSED_NOTE = "[cbase — a message stood here that your provider refused. You never read it, and it is not sent to you again; the human still sees it in the chat. "
+  + "If a later message refers to it, say so and ask what it was about — do not guess.]";
+export const REFUSED_AGAIN_NOTE = "[cbase — here stood the message that what follows was done for. Your provider refused it when it was sent once more, so it is not sent to you again; the human still sees it "
+  + "in the chat. The work on it was not finished. If a later message refers to it, say so and ask what it was about — do not guess.]";
+export const REFUSED_TURN_NOTE = "[cbase — a turn stood here that your provider refused in the middle: a message to you and what you had said and done for it until then. None of it is sent to you again; the "
+  + "human still sees it in the chat. Part of that work may be done: file changes, commands, messages you sent. Check the state before you do a step a second time, and if a later message refers to it, say so and ask — do not guess.]";
+/** The `session` of a marker at the loop engine, whose memory is the look-back: its next request still has the input. */
+export const LOOK_BACK = "look-back";
+
 const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
 
 const SHORTENED_MIN = 200; // characters a shortened text keeps in any case
@@ -87,7 +97,7 @@ const ASIDE = new Set(["sub_text", "login", "workflow_marker", "capture", "appro
  * behind them (their calls and texts, a card, the report added to the call that started one) — they say nothing here and end nothing.
  * A turn that is sent AGAIN (after a restart, at a usage limit) or that a workflow's command step sends has rows of that behind its
  * message: `behind`, as long as no message was found — further back they belong to an earlier one, and that one stays. The same for a
- * `hint` for the person (a scheduled run that closes what was open).
+ * `hint` for the person (a scheduled run that closes what was open), and for a marker behind an input that is sent once more (runs/turn-session.js).
  * `from`: the row the input begins with, if the caller knows it — a message before it that nobody answered (its turn failed, or still runs
  * in the chat this one was forked from) is no part of the input and stays.
  */
@@ -102,7 +112,7 @@ function rowsOfTheInput(list, from = 0) {
   const aside = (r, i) => ASIDE.has(r.role) || ((r.role === "tool" || r.role === "thinking") && Boolean(json(r).parent)) || (r.role === "tool_result" && !answers.has(i))
     || (r.role === "monitor" && json(r).event !== "fired");
   const behind = (r) => r.role === "hint" || r.role === "limit" || (r.role === "meta" && json(r).resumed === true)
-    || (r.role === "workflow" && json(r).kind === "command" && json(r).native === false);
+    || (r.role === "workflow" && json(r).kind === "command" && json(r).native === false) || (from > 0 && r.role === "input" && !isInput(r));
   const input = new Set();
   for (let i = list.length - 1; i >= 0; i--) {
     if (from && list[i].id < from) break;
@@ -110,6 +120,35 @@ function rowsOfTheInput(list, from = 0) {
     else if (!aside(list[i], i) && (input.size || !behind(list[i]))) break;
   }
   return input;
+}
+
+const parsed = (s) => { try { return JSON.parse(s); } catch { return null; } };
+/** The wording of an input as it went out, not one of the markers that share its role. */
+const isInput = (r) => r.role === "input" && typeof parsed(r.text)?.text === "string";
+/**
+ * The inputs the provider refused (runs/turn-session.js refused): a marker stands behind their rows. Sent again, the request would fail again. `answers`: how many
+ * rows of answers go with one, counted from the marker: the error the Claude CLI wrote as one, or (`begun`) all of the turn that was refused in the middle.
+ * `withoutRefused`, `doubtful`: see buildTranscript. `inputFrom`: what stands from that row on is sent now, so nothing is said in its place.
+ * → `left`: the indexes of all these rows; `notes`: index of the first row of each → what stands there instead.
+ */
+export function refusedRows(list, { withoutRefused = true, doubtful = false, inputFrom = 0 } = {}) {
+  const left = new Set(), notes = new Map();
+  list.forEach((r, i) => {
+    const mark = r.role === "input" ? parsed(r.text) : null;
+    if (typeof mark?.refused !== "number" || (mark.open && ((mark.session === LOOK_BACK && !withoutRefused) || (mark.doubt && doubtful)))) return;
+    let { refused: messages, answers = 0 } = mark;
+    let first = -1, others = false, j = i - 1;
+    for (; j >= 0 && (messages > 0 || answers > 0); j--) {
+      const { role } = list[j];
+      if (role === "user" && messages > 0) { messages--; left.add(j); first = j; }
+      else if (role === "assistant" || (role === "tool" && (mark.begun || !parsed(list[j].text)?.parent))) {
+        if (answers > 0 && (mark.begun || role === "assistant")) { answers--; left.add(j); if (mark.begun) first = j; } else others = true;
+      } else if (isInput(list[j]) || (mark.begun && ["ask", "ask_answer", "monitor"].includes(role))) left.add(j); // a result without its call says nothing by itself
+    }
+    if (!mark.refused) for (; j >= 0 && isInput(list[j]); j--) left.add(j); // no row of the person: its wording stands alone
+    if (first >= 0 && !(inputFrom && list[first].id >= inputFrom)) notes.set(first, mark.begun ? REFUSED_TURN_NOTE : others ? REFUSED_AGAIN_NOTE : REFUSED_NOTE);
+  });
+  return { left, notes };
 }
 
 /**
@@ -124,6 +163,8 @@ function rowsOfTheInput(list, from = 0) {
  *   project-container fallback: an attachment may still lie in the old runtime folder). It takes precedence.
  *   budgetChars — the budget in characters itself, instead of the one computed from the window (runs/fork-history.js).
  *   forked — the history of ANOTHER run, taken while its last calls may still be running (one of them started the reader): they did not fail.
+ *   withoutRefused — also what the provider refused only now and the look-back would still have (`LOOK_BACK`). A text leaves out every refused input.
+ *   doubtful — but not what was only refused beside another refused input (`doubt`, runs/refused-attempts.js).
  *   keepFirst — the first message stays in front of a cut: a subagent's task (providers/agent-runtime.js).
  * @returns {Array<{role:string, content:string|Array}>}  Plus (non-enumerable) `beginningPreserved`: does the lookback
  *   contain the `input` row that carried the preambles from the start of the session (runs/do-run.js `preambleResumed`)?
@@ -138,23 +179,28 @@ function rowsOfTheInput(list, from = 0) {
  * `input` (Claude/Codex turns, older chats, a silent abort before sending) stays as it was. The order within the gap
  * does not matter — an injection writes its user row sometimes before, sometimes after the input.
  */
-export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, forked = false, dropTrailingUser = true, inputFrom = 0, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
+export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, forked = false, withoutRefused = false, doubtful = false, dropTrailingUser = true, inputFrom = 0, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
   const attachmentPath = typeof attachmentPath2 === "function" ? attachmentPath2 : attachmentDir ? (f) => `${attachmentDir}/${f}` : null;
   const list = Array.isArray(rows) ? rows : [];
   const end = list.length;
-  const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
+  const json = parsed;
   const left = dropTrailingUser ? rowsOfTheInput(list, inputFrom) : new Set();
 
-  // An input the provider refused (runs/do-run.js withoutAnswer): a marker stands behind its rows. Sent again, the request would fail again.
-  list.forEach((r, i) => {
-    let n = r.role === "input" ? Number(json(r.text)?.refused) || 0 : 0;
-    for (let j = i - 1; n > 0 && j >= 0; j--) if (list[j].role === "user") { left.add(j); n--; }
-  });
+  const refused = refusedRows(list, { withoutRefused, doubtful, inputFrom }), { notes } = refused;
+  for (const i of refused.left) left.add(i);
 
-  // Start boundary: after /clear (hard boundary) or after a compaction (doRun prepends its summary once).
+  // Start boundary: after /clear (hard boundary), after a compaction (doRun prepends its summary once), or where the conversation went on without what stood before.
   let start = 0;
   for (let i = 0; i < end; i++) {
     if (list[i].role === "clear") { start = i + 1; continue; }
+    if (list[i].role === "input") { // the provider refused what stood before (store/chats.js lostHistoryEnd)
+      let n = json(list[i].text)?.lost;
+      if (typeof n !== "number") continue;
+      start = i;
+      if (!n) while (start > 0 && isInput(list[start - 1])) start--;
+      for (let j = i - 1; j >= 0 && n > 0; j--) if (list[j].role === "user") { n--; start = j; }
+      continue;
+    }
     if (list[i].role !== "meta") continue;
     try { if (JSON.parse(list[i].text).compacted) start = i + 1; } catch { /* run metas and the like */ }
   }
@@ -198,6 +244,7 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keep
 
   for (let i = start; i < end; i++) {
     const r = list[i];
+    if (notes.has(i)) { pushText("user", notes.get(i)); gapFrom = items.length; gapWithInput = false; } // no input of the gap covers it
     if (left.has(i)) continue;
     if (r.role === "input") {
       const b = json(r.text);
