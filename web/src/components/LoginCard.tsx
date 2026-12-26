@@ -4,7 +4,7 @@
 // such — and what became of it, each in one sentence with what the person can do.
 //
 // NOTHING IS TYPED IN THE CARD. "Sign in…" opens the sheet (components/vault/LoginSheet.tsx) or, in the Mac app, its own window. The card
-// itself sends only "Decline" (gateway) and "Done" (backend); both carry no value. A typed login may be saved from here afterwards, once
+// itself sends only "Decline" (gateway), "Done" and "Start anew in the browser" (backend); none carries a value. A typed login may be saved from here afterwards, once
 // the website has taken it (lib/vault/login-flow.ts). Guard: web/test/login-card.test.mjs.
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ic } from "@/components/CbKit";
@@ -85,13 +85,17 @@ export function LoginCard({ card }: { card: LoginCardData }) {
     try { await openShellVault(window, "confirm", requestId); } finally { setInApp(false); }
   };
   const decline = () => void work.run(async () => { if (card.requestId) await declineRequest(card.requestId); });
-  const done = () => void work.run(async () => {
-    try { take(await api<{ card?: unknown }>(path, { method: "POST", body: "{}" })); } catch (e) {
-      // Over already: the refusal brings the card as it is.
+  /** → whether it was done; over already: the refusal brings the card as it is. */
+  const tell = async (what: "done" | "anew") => {
+    try { return take(await api<{ card?: unknown }>(`${path}/${what}`, { method: "POST", body: "{}" })); } catch (e) {
       if (!take(e as { card?: unknown })) throw e;
+      return false;
     }
-  });
-  const path = `/api/chats/${encodeURIComponent(card.chatId)}/logins/${encodeURIComponent(card.id)}/done`;
+  };
+  const done = () => void work.run(async () => { await tell("done"); });
+  // The browser is locked while it waits for the code, nobody could do anything in it: first the server gives up what waits there.
+  const anew = () => void work.run(async () => { if (await tell("anew")) toBrowser(); });
+  const path = `/api/chats/${encodeURIComponent(card.chatId)}/logins/${encodeURIComponent(card.id)}`;
   const take = (answer: { card?: unknown }) => { const c = readLoginCard(answer?.card); if (c) host.take(c); return !!c; };
   const toBrowser = () => { setByHand(!unsafe); host.showBrowser(card.chatId, card.agentId); };
   const locked = work.running || inApp;
@@ -114,12 +118,14 @@ export function LoginCard({ card }: { card: LoginCardData }) {
       {result && <div className="mt-2 text-[12.5px] leading-snug text-fg" role="status" data-login-result={card.status}>{result}</div>}
       {sent?.arrived === false && <div className="mt-2 text-[12.5px] leading-snug text-fg" role="status" data-login-sent="unclear">{t("It is not clear whether your login arrived. Look in the browser before you send it again.")}</div>}
       {sent?.arrived === "no" && !busy && sent.requestId === card.requestId && <div className="mt-2 text-[12.5px] leading-snug text-fg" role="status" data-login-sent="no">{t("Your login did not arrive. Try again.")}</div>}
-      {byHand && !humanOnly && !busy && <div className="mt-2 text-[12.5px] leading-snug text-dim">{t("Press “Done” when you are signed in there.")}</div>}
+      {byHand && !humanOnly && may("done") && <div className="mt-2 text-[12.5px] leading-snug text-dim">{t("Press “Done” when you are signed in there.")}</div>}
       {work.error && <div className="mt-2 text-[12.5px] leading-snug text-danger" role="alert">{work.error}</div>}
       {!busy && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           {may("decline") && <button type="button" className={`${BUTTON_BESIDE} mr-auto`} disabled={locked} onClick={decline} data-login-decline>{t("Decline")}</button>}
-          <button type="button" className={BUTTON_BESIDE} onClick={toBrowser} data-login-browser>{unsafe ? t("Show the browser") : t("Finish it in the browser")}</button>
+          {may("anew")
+            ? <button type="button" className={BUTTON_BESIDE} disabled={locked} onClick={anew} data-login-anew>{t("Start anew in the browser")}</button>
+            : <button type="button" className={BUTTON_BESIDE} onClick={toBrowser} data-login-browser>{unsafe ? t("Show the browser") : t("Finish it in the browser")}</button>}
           {humanOnly || byHand ? [confirmButton, doneButton] : [doneButton, confirmButton]}
         </div>
       )}

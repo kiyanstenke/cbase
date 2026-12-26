@@ -4,6 +4,7 @@
 //   measure(target)      looks NOW → { browser, url, origin, topOrigin, fields } or { code, detail? }: `browser_missing`, `after_a_step`, or a status of
 //                        the gateway's list
 //   fill(request, value) types it in, once → { status, domains, detail? }
+//   kept(browser)        does it wait for a one-time code, locked?   giveUp(browser) ends that, → when it is unlocked
 //   hold(target)         keeps the browser of an agent whose run has ended → a function that lets go
 //
 // `target`: { chatId, agentId ("" = the chat's main agent), profile (of its MCP server), instance, url, reopen }. `url` only chooses the tab; what counts
@@ -98,4 +99,4 @@ function hold(target) {
   return () => { if (s) { measuredIn.delete(s.id); void releaseHeld(s.id); } kept?.release(); };
 }
 
-export const loginBrowserHalf = Object.freeze({ measure, fill, hold });
+export const loginBrowserHalf = Object.freeze({ measure, fill, hold, kept: (browser) => measureHeld(browser) !== null, giveUp: releaseHeld });

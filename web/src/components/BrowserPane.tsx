@@ -83,6 +83,7 @@ function BrowserStream({
   const [kind, setKind] = useState<"user" | "agent">(fixedId ? "agent" : "user");
   const [label, setLabel] = useState("");
   const [held, setHeld] = useState(false); // an agent's turn works in this browser right now (input stays allowed)
+  const [locked, setLocked] = useState(false); // cbase fills a sign-in in: the server sends no picture and drops every input
   const [display, setDisplay] = useState<Display | null>(null);
   const [shown, setShown] = useState(false); // the first picture is drawn
   const [error, setError] = useState("");
@@ -132,6 +133,7 @@ function BrowserStream({
     shownRef.current = false;
     setShown(false);
     setHeld(false);
+    setLocked(false);
     setError("");
     setGone(false);
     setLost(false);
@@ -252,6 +254,7 @@ function BrowserStream({
           setKind(d.kind === "agent" ? "agent" : "user");
           setLabel(typeof d.label === "string" ? d.label : "");
           setHeld(d.held === true);
+          setLocked(d.locked === true);
           setGone(false);
           setLost(false);
           applyDisplay(readDisplay(d.display));
@@ -259,6 +262,8 @@ function BrowserStream({
           applyDisplay(readDisplay(d));
         } else if (m.event === "held") {
           setHeld(d.held === true);
+        } else if (m.event === "locked") {
+          setLocked(d.locked === true);
         } else if (m.event === "textCut") {
           if (typeof d.max === "number") setCut({ max: d.max });
         } else if (m.event === "gone") {
@@ -522,6 +527,11 @@ function BrowserStream({
         ) : lost ? (
           <div role="status" data-browser-lost className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
             <span className="rounded-full bg-dark px-3 py-1.5 text-[12px] text-white">{t("Connection lost — connecting again …")}</span>
+          </div>
+        ) : locked ? (
+          // Over the last picture too: it is an old one, and nothing in it can be pressed.
+          <div role="status" data-browser-locked className="absolute inset-0 flex flex-col bg-panel/90">
+            <Placeholder title={t("cbase is signing in here")}>{t("Until that is done, nobody can watch or type here. If a one-time code is needed, enter it on the card in the chat.")}</Placeholder>
           </div>
         ) : !shown && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-dim">

@@ -56,7 +56,8 @@ else is `unknown`: then a person is asked to look, and the agent looks for itsel
 
 **A second step.** A one-time code is asked for on the card, also when its field turns up beside the password; the browser stays locked until then if the page still
 has the password. A field for a few signs that calls itself
-no more than "code" counts as one right after the password only, so the browser stays locked for it, too. An approval on the phone, a choice of methods or a confirmation ends as `second_step`, if the
+no more than "code" counts as one right after the password only, so the browser stays locked for it, too. Nobody can do anything in a locked browser, so the card
+then offers "Start anew in the browser" (`anew`) in place of "Done": what waits there is given up, and the person signs in by hand on the fresh page. An approval on the phone, a choice of methods or a confirmation ends as `second_step`, if the
 page is about it or tells somebody to do it: a page that came by GET stays as it is, and the person goes on
 there. One that answered the form itself, or stands in the same document, can still be asked for the password: it is waited for some twenty seconds, for
 a quick approval, then it has to go, and the person signs in by hand.

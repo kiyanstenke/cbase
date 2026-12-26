@@ -24,6 +24,7 @@ export function content() {
     ["waiting, for a subagent", { ...OPEN, agentId: "agent-7", agentName: "Invoice reader" }],
     ["waiting, other_site", { ...OPEN, ...ELSEWHERE, status: "other_site" }],
     ["needs_code", { ...code, ...OPEN, status: "code_needed" }],
+    ["needs_code, in a browser that is kept locked for it", { ...code, ...OPEN, status: "code_needed", kept: true }],
     ["signing_in", FILLING],
     ["signing_in, the code", { ...code, ...FILLING, status: "code_needed" }],
     ...STATUSES.filter((s) => !["other_site", "code_needed"].includes(s))

@@ -9,6 +9,8 @@ struct LoginRowActions {
     let logins: LoginStore
     let answer: (LoginCard) -> Void
     let openBrowser: (LoginCard) -> Void
+    /// The browser is locked for the code: give that up first, then go there.
+    let anew: (LoginCard) -> Void
     let done: (LoginCard) -> Void
     let decline: (LoginCard) -> Void
     let save: (LoginOffer) -> Void
@@ -206,7 +208,11 @@ private struct LoginCardFoot: View {
                 .buttonStyle(CardsButtonStyle(main: browserFirst))
                 .accessibilityIdentifier("chat-login-done")
         }
-        if !finishes || card.goesOnInBrowser {
+        if card.actions.contains(.anew) {
+            Button(L("Start anew in the browser")) { actions.anew(card) }
+                .buttonStyle(CardsButtonStyle())
+                .accessibilityIdentifier("chat-login-anew")
+        } else if !finishes || card.goesOnInBrowser {
             Button(card.unsafe ? L("Show the browser") : browserFirst ? L("Finish it in the browser") : L("Browser")) { actions.openBrowser(card) }
                 .buttonStyle(CardsButtonStyle(main: browserFirst && !finishes))
                 .accessibilityIdentifier("chat-login-browser")

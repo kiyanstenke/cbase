@@ -62,4 +62,13 @@ extension ChatViewModel {
     func finishLogin(_ card: LoginCard) {
         Task { if let now = await logins?.done(card) { show(now) } }
     }
+
+    /// `then`: the browser can be used now.
+    func startLoginAnew(_ card: LoginCard, then: @escaping (LoginCard) -> Void) {
+        Task {
+            guard let now = await logins?.anew(card) else { return }
+            show(now)
+            if now.open { then(now) }
+        }
+    }
 }

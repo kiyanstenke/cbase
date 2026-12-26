@@ -14,6 +14,7 @@
 // code is a request of its own, so is a second page that asks again): always take the one of the latest card. It is null exactly
 // when the card is over. The accounts to choose from and what is sealed come from the gateway's answer, never from here.
 // "Decline" goes to the gateway too; "Done" (the person signed in by hand in the browser) goes to the backend, it carries no secret.
+// While the browser is kept locked for a one-time code nobody can do anything in it: the card then offers `anew` in place of `done`.
 
 /** The history role, and the subtype of the stream event. */
 export const LOGIN_ROLE = "login";
@@ -37,8 +38,9 @@ export const STATUSES = Object.freeze(["signed_in", "rejected", "code_needed", "
 export const PAGE_STATUSES = Object.freeze(["no_form", "timeout", "certificate_warning", "ambiguous", "unsupported", "foreign_frame", "page_changed"]);
 export const PURPOSES = Object.freeze(["login", "code", "human"]);
 export const FIELDS = Object.freeze(["username", "password", "code"]);
-/** What the card offers. `confirm` opens the request at the gateway, `decline` says no there, `done` is the route below. */
-export const ACTIONS = Object.freeze(["confirm", "decline", "done"]);
+/** What the card offers. `confirm` opens the request at the gateway, `decline` says no there, `done` and `anew` are the routes below. `anew` gives up what was
+ *  begun in the browser and hands it to the person, at the sign-in page; an open card offers either that or `done`. */
+export const ACTIONS = Object.freeze(["confirm", "decline", "done", "anew"]);
 
 /**
  * `id` the card · `requestId` see above · `state`, `status` (null before the first result; kept while the person tries again) ·
@@ -55,6 +57,7 @@ export const CLIENT_ROUTES = Object.freeze({
   open: "POST /gw/vault/requests/:requestId/open",
   decline: "POST /gw/vault/requests/:requestId/decline",
   done: "POST /api/chats/:chatId/logins/:cardId/done", // {} → { card }; 409 when the card is over, with the card as it is
+  anew: "POST /api/chats/:chatId/logins/:cardId/anew", // {} → { card }, when the browser can be used again; 409 like `done`
   list: "GET /api/chats/:chatId/logins", // → { cards }: the open ones, the oldest first
 });
 
@@ -70,10 +73,10 @@ export const isOver = (state, status) => state === "declined" || state === "take
 
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return String(origin ?? ""); } };
 
-/** The card, from what the backend knows. */
-export function cardOf({ id, requestId, state, status = null, purpose, fields, origin, topOrigin, reason, account = null, detail = null, chatId, agentId = null, agentName = null, createdAt, updatedAt, endedAt = null }) {
+/** The card, from what the backend knows. `kept`: the browser is locked and waits for the code. */
+export function cardOf({ kept = false, id, requestId, state, status = null, purpose, fields, origin, topOrigin, reason, account = null, detail = null, chatId, agentId = null, agentName = null, createdAt, updatedAt, endedAt = null }) {
   const open = !isOver(state, status);
-  const actions = !open ? [] : state === "signing_in" ? [] : [...ACTIONS];
+  const actions = !open ? [] : state === "signing_in" ? [] : ACTIONS.filter((a) => a !== (kept ? "done" : "anew"));
   return {
     id, requestId: open ? requestId : null, state, status, purpose, fields: [...fields], origin, topOrigin, site: hostOf(origin), reason, account, detail,
     chatId, agentId, agentName, open, actions, createdAt, updatedAt, endedAt: open ? null : endedAt ?? updatedAt,

@@ -14,7 +14,8 @@ struct LoginCard: Hashable, Identifiable, Sendable {
         case ambiguous, unsupported, noForm = "no_form", timeout, otherSite = "other_site"
         case secondStep = "second_step", tooLong = "too_long", certificateWarning = "certificate_warning", nameMissing = "name_missing"
     }
-    enum Action: String, Sendable { case confirm, decline, done }
+    /// `anew` stands in place of `done` while the browser is kept locked for a one-time code.
+    enum Action: String, Sendable { case confirm, decline, done, anew }
 
     let id: String
     /// What the gateway opens. Another one within the same card for the one-time code, none when it is over.

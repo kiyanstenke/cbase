@@ -38,9 +38,13 @@ test("(3) a card that is over names no request and offers nothing; an open one d
     assert.equal(card.open, !isOver(card.state, card.status), card.state);
     assert.equal(card.requestId === null, !card.open, `${card.state}/${card.status}`);
     assert.equal(card.endedAt === null, card.open);
-    assert.deepEqual(card.actions, card.open && card.state !== "signing_in" ? [...ACTIONS] : []);
+    // "Done" and "Start anew" exclude each other: in a locked browser nobody can have signed in by hand.
+    const last = card.actions.includes("anew") ? "anew" : "done";
+    assert.deepEqual(card.actions, card.open && card.state !== "signing_in" ? ["confirm", "decline", last] : []);
+    if (last === "anew") assert.equal(card.state, "needs_code");
     assert.ok(PURPOSES.includes(card.purpose) && card.fields.every((f) => FIELDS.includes(f)));
   }
+  assert.deepEqual([...new Set(cards.flatMap((c) => c.actions))].sort(), [...ACTIONS].sort(), "every action has a case");
   assert.ok(isOver("result", "signed_in") && !isOver("result", "rejected"));
 });
 

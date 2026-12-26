@@ -190,6 +190,7 @@ var draft = VaultDraft(), fresh = VaultRandom.id()
     task.cancel(); try await task.value
   case "typeCode": try await vault.logins.approve(card!, opening!, code: o.a!)
   case "declineLogin": return await vault.logins.decline(card!)
+  case "anewLogin": let now = await vault.logins.anew(card!); return now.map { "\\($0.state.rawValue) \\($0.actions.map(\\.rawValue).joined(separator: ","))" } ?? vault.logins.errors[card!.id] ?? "-"
   case "doneLogin": let now = await vault.logins.done(card!); return now?.state.rawValue ?? vault.logins.errors[card!.id] ?? "-"
   case "saveOffer":
     // As the sheet does it: the vault is loaded, and what is replaced was named.

@@ -621,6 +621,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
                                 logins: logins,
                                 answer: { parent?.model.loginSheet = .answer($0) },
                                 openBrowser: { parent?.onOpenBrowser($0) },
+                                anew: { parent?.model.startLoginAnew($0) { parent?.onOpenBrowser($0) } },
                                 done: { parent?.model.finishLogin($0) },
                                 decline: { parent?.model.declineLogin($0) },
                                 save: { parent?.model.loginSheet = .save($0) }

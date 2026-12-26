@@ -5,6 +5,7 @@
 //   (2) one opening = one value, for exactly this grant, website and entry; whatever else arrives changes nothing and the request waits on
 //   (3) the code after the password, and a page that asks again elsewhere: a NEW request, announced, the same card
 //   (4) not signed in: the request waits on with its status, and can be answered again   (4b) `unknown`: the agent is told to look for itself, and how it ends   (4c) the detail of a status
+//  (4d) a browser that is kept locked for the code: no "Done" on the card, which would throw the sign-in away; the way by hand starts it anew
 //   (5) declined: the same website in the same tree of chats only after a person has written
 //   (6) one open request per agent, one per browser
 //   (7) the page is measured anew at every opening; no form ⇒ refused, and the card says so; another website ⇒ over, and the agent is told
@@ -22,7 +23,7 @@
 //  (6b) another website or purpose ⇒ a new request with its own words   (8b) taken back and asked again ⇒ one call in ten minutes, never none
 //
 // Sabotages, each seen red: dropOpening dropped in deliver ⇒ (2) "two keys for one value"; the origin not compared ⇒ (2); fits always true ⇒ (2);
-// the state not asked in deliver ⇒ (2); follow keeps the id ⇒ (3); announce dropped in follow ⇒ (3); codeNext not passed in open ⇒ (3b); landed ends on every status ⇒ (4); answerFor without TRIED ⇒ (4b); `detail` not kept, not checked, not shown ⇒ (4c); `after_a_step` as `unsupported` ⇒ (6);
+// the state not asked in deliver ⇒ (2); follow keeps the id ⇒ (3); announce dropped in follow ⇒ (3); codeNext not passed in open ⇒ (3b); landed ends on every status ⇒ (4); answerFor without TRIED ⇒ (4b); `detail` not kept, not checked, not shown ⇒ (4c); `after_a_step` as `unsupported` ⇒ (6); `kept` not asked, "Done" taken all the same, `giveUp` left out, no look afterwards ⇒ (4d);
 // declinedBefore always false, only the own chat, a schedule's line, a start command or a copied history taken for a person ⇒ (5); mine() dropped, the browser not compared ⇒ (6);
 // open without change, going on for another website, not telling why ⇒ (7); noticeNow at once, `noticedAt` ignored or kept over a delivery, the reason in the body, noticeOver dropped ⇒ (8); changeLoginRequest changing what has
 // ended, the race against fillMs dropped ⇒ (9); resume leaves `filling`, holdOn dropped in open, `era` not compared ⇒ (10); loginOffered without either half, not asked in mcp-config.js ⇒ (11);
@@ -238,6 +239,32 @@ test("(4b) sent, and nobody can tell what came of it: the agent looks for itself
   assert.equal(loginDone(b.chat.id, b.cards().at(-1).id).status, 200);
   assert.equal(b.open(), null);
   assert.equal(JSON.parse(wakeText(store.loginRequest(id)).split("\n")[1]).status, "taken_over");
+}, { grace: NEVER }));
+
+test("(4d) a browser that waits for the code, locked: the way by hand starts anew, and Done throws nothing away", () => bench(async (b) => {
+  const page = (over = {}) => form({ browser: `${b.chat.id}|`, ...over });
+  const kept = new Set(), given = [], at = () => b.cards().at(-1);
+  b.half.kept = (browser) => kept.has(browser);
+  b.half.giveUp = async (browser) => { given.push(browser); kept.delete(browser); };
+  b.half.seen = (t) => page(kept.has(`${t.chatId}|`) ? { fields: ["code"] } : {});
+  b.half.outcome = (r) => { kept.add(`${b.chat.id}|`); return { status: r.purpose === "code" ? "signed_in" : "code_needed", domains: [] }; };
+  const post = async (what, id = at().id) => { const r = await fetch(`${b.base}/api/chats/${b.chat.id}/logins/${id}/${what}`, { method: "POST", headers: { connection: "close" } }); return { status: r.status, body: await r.json() }; };
+  const call = b.ask();
+  const first = await b.waitForTruthy(() => b.open(), "request");
+  assert.deepEqual(at().actions, ["confirm", "decline", "done"]);
+  await b.gate.approve(first.id);
+  await b.waitForTruthy(() => at().state === "needs_code", "asked for the code");
+  assert.deepEqual(at().actions, ["confirm", "decline", "anew"], "nobody can sign in by hand in a locked browser");
+  // An app that still shows "Done": the sign-in goes on, and it gets the card as it is.
+  const done = await post("done");
+  assert.deepEqual([done.status, done.body.card.actions, b.open()?.state, given], [409, ["confirm", "decline", "anew"], "waiting", []]);
+  // By hand all the same: what waits there is given up, and the card asks for what the page asks for now.
+  const anew = await post("anew");
+  assert.deepEqual([anew.status, given], [200, [`${b.chat.id}|`]]);
+  assert.deepEqual([anew.body.card, anew.body.card.state, anew.body.card.fields, anew.body.card.actions], [at(), "waiting", ["username", "password"], ["confirm", "decline", "done"]]);
+  assert.equal((await post("done")).status, 200);
+  assert.equal((await call).status, "taken_over");
+  assert.deepEqual([(await post("anew")).status, (await post("anew", "0".repeat(32))).status], [409, 404], "over, and never there");
 }, { grace: NEVER }));
 
 test("(4c) what belongs to a status reaches the card and the agent, and nothing else does", () => bench(async (b) => {

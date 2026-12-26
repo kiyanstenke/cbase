@@ -9,6 +9,7 @@
 //   A person (vault/wire.js CLIENT_ROUTES):
 //     GET  /api/chats/:id/logins                 → { cards }, the open ones
 //     POST /api/chats/:id/logins/:cardId/done    {} → { card }
+//     POST /api/chats/:id/logins/:cardId/anew    {} → { card }
 //   The tool cbase_login (mcp/tools/login.js):
 //     POST /api/chats/:id/login                  { reason, url?, account?, ofProfile? } → { status, site?, note }
 import { NEXT, readBodyOrEmpty, send } from "../runtime/http.js";
@@ -19,11 +20,11 @@ import { FOREIGN_INSTANCE } from "../communication/target-subagent.js";
 import { turnIdentifier as currentTurn } from "../runs/human-input.js";
 import { abortedRuns, running } from "../runs/state.js";
 import { turnIdentifier } from "../runs/instance.js";
-import { askLogin, loginDone, loginGate, openCards } from "./requests.js";
+import { askLogin, loginAnew, loginDone, loginGate, openCards } from "./requests.js";
 import { loginOffered } from "./seam.js";
 
 const GATE = /^\/api\/login-gate(?:\/([A-Za-z0-9_-]{16,64})\/(open|deliver|decline|outcomes))?$/;
-const CHAT = /^\/api\/chats\/([^/]+)\/(?:login|(logins)(?:\/([0-9a-f]{32})\/done)?)$/;
+const CHAT = /^\/api\/chats\/([^/]+)\/(?:login|(logins)(?:\/([0-9a-f]{32})\/(done|anew))?)$/;
 
 /** Is this agent in its turn? Only then can a call be its own, and only then does it hear the answer of one: a parked agent has no process. */
 const inItsTurn = (chatId, agentId) => (agentId ? coreOfLiving(chatId, agentId)?.get(agentId)?.status === "running" : running.has(chatId));
@@ -61,14 +62,14 @@ export async function loginRoutes(ctx) {
   return NEXT;
 }
 
-/** The cards of a chat, "done" at one of them, and the question of an agent. */
+/** The cards of a chat, "done" and "anew" at one of them, and the question of an agent. */
 async function chatLogin(ctx, chatRoute) {
   const { req, res, m } = ctx;
   const id = decodeURIComponent(chatRoute[1]);
   if (!store.getChat(id)) return send(res, 404, { error: "chat not found" });
   if (chatRoute[3]) {
     if (m !== "POST") return send(res, 405, { error: "method not allowed" });
-    const r = loginDone(id, chatRoute[3]);
+    const r = chatRoute[4] === "anew" ? await loginAnew(id, chatRoute[3]) : loginDone(id, chatRoute[3]);
     return send(res, r.status, r.body);
   }
   if (chatRoute[2]) return m === "GET" ? send(res, 200, { cards: openCards(id) }) : send(res, 405, { error: "method not allowed" });

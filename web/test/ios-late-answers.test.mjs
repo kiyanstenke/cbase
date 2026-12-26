@@ -33,12 +33,11 @@ final class FakeSocket {
     private(set) var pings = 0
     func send(_ m: Message, completionHandler: @escaping (Error?) -> Void) { pings += 1 }
     /// The server says something; what nobody waits for yet is there when somebody does.
-    private var said = 0
-    private static let pong = Message.string("{\\"type\\":\\"pong\\"}")
-    func say() { if let w = waiting { waiting = nil; w.resume(returning: Self.pong) } else { said += 1 } }
+    private var said: [String] = []
+    func say(_ text: String = "{\\"type\\":\\"pong\\"}") { if let w = waiting { waiting = nil; w.resume(returning: .string(text)) } else { said.append(text) } }
     /// On the main actor like the model: off it, an answer would come when a thread is free, on a loaded machine only after three pings.
     @MainActor func receive() async throws -> Message {
-        if said > 0 { said -= 1; return Self.pong }
+        if !said.isEmpty { return .string(said.removeFirst()) }
         return try await withCheckedThrowingContinuation { waiting = $0 }
     }
     /// The line breaks, or the server no longer knows the browser.
@@ -89,6 +88,16 @@ var out: [String: String] = [:]
     m.show(); await settle()
     await c.ensures.answer(own("own"))
     out["started"] = "\(c.open)|\(m.starting)"
+
+    // While cbase signs in the pane says so: from the first word of the line, and in between; another browser is not locked by it.
+    let line = c.sockets[0].socket
+    var locks: [Bool] = []
+    for text in [#"{"event":"hello","data":{"kind":"user","locked":true}}"#, #"{"event":"locked","data":{"locked":false}}"#, #"{"event":"locked","data":{"locked":true}}"#] {
+        line.say(text); await settle()
+        locks.append(m.locked)
+    }
+    m.watch(agent: agent)
+    out["locked"] = "\(locks)|\(m.locked)"
 
     // Left during the start; back after it.
     (c, m) = fresh()
@@ -179,7 +188,7 @@ await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
 `;
 const BROWSER_EXPECTED = {
-  started: "own?w=390&h=700|false", left: "|0", back: "own?w=390&h=700|1", backDuring: "1", backDuringThen: "own?w=390&h=700",
+  started: "own?w=390&h=700|false", locked: "[true, false, true]|false", left: "|0", back: "own?w=390&h=700|1", backDuring: "1", backDuringThen: "own?w=390&h=700",
   agent: "agent-7|true|agent-7?w=390&h=700", agentLateError: "agent-7|", ownAgain: "2", ownAgainThen: "second|false|false|second?w=390&h=700",
   restart: "/api/browsers/second|third?w=390&h=700", restartAgent: "1|agent-7",
   backToADeadOne: "false", backToADeadOneThen: "new?w=390&h=700", refused: "true|new|busy", reasonLeft: "", reasonOther: "", restarting: "false|true|",
@@ -193,6 +202,8 @@ const browserRun = (model, driver = BROWSER_DRIVER) => runSwift({
 test("(1) the browser's model: late answers and a pane that went", () => assert.deepEqual(browserRun(MODEL), BROWSER_EXPECTED));
 test("(1) counter-tests: each sabotage is caught", () => caught(MODEL, BROWSER_EXPECTED, browserRun, [
   ["guard shown, !browserId.isEmpty", "guard !browserId.isEmpty"],
+  ["            locked = payload[\"locked\"]?.boolValue ?? false\n            applyDisplay", "            applyDisplay"],
+  ["case \"locked\":", "case \"-\":"],
   ["post(\"\\(apiBase)/browser/ensure\")\n            guard mine == choice else { return }", "post(\"\\(apiBase)/browser/ensure\")"],
   ["        } catch {\n            guard mine == choice else { return }\n", "        } catch {\n"],
   ["        starting = false\n        ", "        "],

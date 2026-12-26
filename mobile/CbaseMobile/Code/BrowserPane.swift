@@ -14,6 +14,8 @@ final class BrowserSessionModel: ObservableObject {
     @Published var label = ""
     /// An agent's turn currently works in this browser — input stays allowed, the pane shows a slim strip.
     @Published var held = false
+    /// cbase fills a sign-in in: the server sends no picture and drops every input until that is over.
+    @Published var locked = false
     /// The browser window in CSS pixels (`hello`/`display`); zero until the server named it.
     @Published var displaySize = CGSize.zero
     /// At least one frame of the current browser arrived — until then the pane shows the loading state.
@@ -197,6 +199,7 @@ final class BrowserSessionModel: ObservableObject {
         renderer.clear()
         hasPicture = false
         held = false
+        locked = false
         displaySize = .zero
     }
 
@@ -357,6 +360,7 @@ final class BrowserSessionModel: ObservableObject {
             kind = payload["kind"]?.stringValue ?? "user"
             label = payload["label"]?.stringValue ?? ""
             held = payload["held"]?.boolValue ?? false
+            locked = payload["locked"]?.boolValue ?? false
             applyDisplay(payload["display"])
             gone = false
             error = ""
@@ -365,6 +369,8 @@ final class BrowserSessionModel: ObservableObject {
             applyDisplay(payload)
         case "held":
             held = payload["held"]?.boolValue ?? false
+        case "locked":
+            locked = payload["locked"]?.boolValue ?? false
         case "textCut":
             let max = Int(payload["max"]?.doubleValue ?? 0)
             told.say(L("Only the first {max} characters were pasted: this place takes text only key by key.", ["max": max.formatted()]))
@@ -481,14 +487,17 @@ struct BrowserPane: View {
                         BrowserDisplay(
                             renderer: model.renderer,
                             displaySize: model.displaySize,
-                            keyboard: keyboard && active,
+                            keyboard: keyboard && active && !model.locked,
                             onInput: { model.send($0) },
                             onKeyboardChange: { up in
                                 if keyboard != up { keyboard = up }
                             }
                         )
 
-                        if !model.hasPicture && active {
+                        if model.locked {
+                            // Over the last picture too: it is an old one, and nothing in it can be pressed.
+                            lockedNote
+                        } else if !model.hasPicture && active {
                             // Animate only in the visible tab — a permanent animation in a hidden pane never lets the app
                             // come to rest.
                             CbLoading(label: L("Browser starting …"))
@@ -497,8 +506,10 @@ struct BrowserPane: View {
                                 .allowsHitTesting(false)
                         }
 
-                        keyboardButton
-                            .padding(10)
+                        if !model.locked {
+                            keyboardButton
+                                .padding(10)
+                        }
                     }
                     .onAppear { model.layout(box: geo.size) }
                     .onChange(of: geo.size) { _, size in model.layout(box: size) }
@@ -549,6 +560,23 @@ struct BrowserPane: View {
         .background(Color.accentColor.opacity(0.10))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("browser-held")
+    }
+
+    private var lockedNote: some View {
+        VStack(spacing: 6) {
+            Text(L("cbase is signing in here"))
+                .cbFont(14, weight: .semibold)
+            Text(L("Until that is done, nobody can watch or type here. If a one-time code is needed, enter it on the card in the chat."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CbColor.ground)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("browser-locked")
     }
 
     /// The keyboard has no field of its own: the picture is the field, characters go straight into the focused element of the

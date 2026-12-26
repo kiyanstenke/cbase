@@ -89,7 +89,8 @@ export async function sentences(replace) {
       assert.deepEqual([there("confirm"), there("decline")], [card.actions.includes("confirm"), card.actions.includes("decline")], name);
       // The host of a warning is drawn like every website; no word that a password may be typed in such a browser.
       assert.deepEqual([el.querySelector("[data-login-result] [data-site]")?.getAttribute("data-site") ?? null, el.querySelector("[data-login-browser]")?.textContent ?? null],
-        card.status === "certificate_warning" ? ["https://cdn.example.org", "Show the browser"] : [null, card.actions.length ? "Finish it in the browser" : null], name);
+        card.status === "certificate_warning" ? ["https://cdn.example.org", "Show the browser"] : [null, card.actions.includes("done") ? "Finish it in the browser" : null], name);
+      assert.equal(el.querySelector("[data-login-anew]")?.textContent ?? null, card.actions.includes("anew") ? "Start anew in the browser" : null, name);
       if (card.status === "second_step") assert.ok(there("done"), "a person goes on in the browser: Done is there at once");
       // "Done" comes with the results only a person can finish, and after the jump to the browser.
       if (card.status === "certificate_warning") { b.click(el.querySelector("[data-login-browser]")); await b.settle(); assert.ok(!there("done"), `${name}: Done for a browser nobody should sign in with`); b.M.put([]); continue; }
@@ -150,7 +151,7 @@ const world = ({ vault = true, logins = vault, more = "", ...options } = {}) => 
     /** After every step: nobody but the container could read a value. */
     clean() {
       for (const value of [SECRET, TYPED, CODE, PW, GOOD]) assert.deepEqual([value, v.sent(value), v.leaks(value)], [value, 0, []]);
-      assert.deepEqual(v.log.filter((l) => /^(POST|PUT|PATCH|DELETE) \/api\//.test(l) && !/^POST \/api\/chats\/chat-1\/logins\/card-\d+\/done \{\}$/.test(l)), [], "a request of the card to the container");
+      assert.deepEqual(v.log.filter((l) => /^(POST|PUT|PATCH|DELETE) \/api\//.test(l) && !/^POST \/api\/chats\/chat-1\/logins\/card-\d+\/(done|anew) \{\}$/.test(l)), [], "a request of the card to the container");
     },
     /** A flow asks on while an answer is missing, like a page that stays open: ended here, or this process would live on. */
     async end() { for (const id of w.ids) b.M.flowOf(id).end(); b.M.vault.lock(); await v.end(); await gw.end(); },
@@ -460,6 +461,23 @@ export const answers = within(async (w) => {
   await v.press("[data-login-done]");
   await v.see("Signed in by hand in the browser");
   assert.equal(b.M.took.length, 1);
+  // The browser is locked while it waits for the code: "Done" would throw the sign-in away, so the way there goes over the container first.
+  const code = { state: "needs_code", status: "code_needed", purpose: "code", fields: ["code"], actions: ["confirm", "decline", "anew"], requestId: R2, agentId: "a7" };
+  await w.card(code);
+  assert.deepEqual([b.doc.querySelector("[data-login-done]"), b.doc.querySelector("[data-login-browser]")], [null, null]);
+  assert.ok(!b.doc.body.textContent.includes("Press “Done”"), "nothing asks for a button that is not there");
+  let card = { ...w.last, state: "waiting", status: null, purpose: "login", fields: ["username", "password"], actions: ["confirm", "decline", "done"], updatedAt: w.last.updatedAt + 1 };
+  let answer = { status: 200, json: { card } };
+  b.on("POST", /^\/api\/chats\/chat-1\/logins\/card-\d+\/anew$/, () => answer);
+  await v.press("[data-login-anew]");
+  await b.until(() => b.doc.querySelector("[data-login-done]"), "Done, now that the browser can be used");
+  assert.deepEqual(b.M.browsers, [["chat-1", "a7"], ["chat-1", "a7"]]);
+  // Over meanwhile: the card says so, and no browser is opened.
+  await w.card(code);
+  answer = { status: 409, json: { error: "over", card: { ...over, id: w.id, updatedAt: w.last.updatedAt + 1 } } };
+  await v.press("[data-login-anew]");
+  await v.see("Signed in by hand in the browser");
+  assert.equal(b.M.browsers.length, 2);
 });
 
 export const older = within(async (w) => {

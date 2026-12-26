@@ -12,7 +12,8 @@ export const LOGIN_ROLE = "login";
 export const LOGIN_SUBTYPE = "login";
 
 export type LoginState = "waiting" | "needs_code" | "signing_in" | "result" | "declined" | "taken_over" | "withdrawn";
-export type LoginAction = "confirm" | "decline" | "done";
+/** `anew` stands in place of `done` while the browser is kept locked for a one-time code. */
+export type LoginAction = "confirm" | "decline" | "done" | "anew";
 export type LoginField = "username" | "password" | "code";
 export type LoginCardData = {
   id: string;
@@ -72,7 +73,7 @@ export function readLoginCard(raw: unknown): LoginCardData | null {
   return {
     id: str(c.id), requestId: open ? requestId : null, state: str(c.state), status: orNull(c.status), purpose: str(c.purpose), fields: some(["username", "password", "code"], c.fields),
     origin, topOrigin, site: new URL(origin).host, reason: words(c.reason, 500), account: words(c.account, 320) || null, detail: detailOf(c.status, c.detail),
-    chatId: str(c.chatId), agentId: orNull(c.agentId), agentName: words(c.agentName, 40) || null, open, actions: open ? some(["confirm", "decline", "done"], c.actions) : [],
+    chatId: str(c.chatId), agentId: orNull(c.agentId), agentName: words(c.agentName, 40) || null, open, actions: open ? some(["confirm", "decline", "done", "anew"], c.actions) : [],
     createdAt: ms(c.createdAt), updatedAt: ms(c.updatedAt), endedAt: typeof c.endedAt === "number" ? c.endedAt : null,
   };
 }

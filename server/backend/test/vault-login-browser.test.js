@@ -6,12 +6,13 @@
 //   (2) `fill` types into the tab of the last look; without a browser it lets go of the value all the same.
 //   (3) A browser that is gone comes back with `reopen`, at the address; without it, it does not.
 //   (4) `hold` keeps the browser when the run ends; letting go gives up a sign-in that waits for its code, and the browser ends.
+//  (4b) Kept for a code: `kept` says so, and `giveUp` ends it: the sign-in page stands there anew, for a person too, and the browser is locked no more.
 //   (6) A dialog that stands open in the tab, for an agent alone and where a person watches: the look ends with `timeout`, the filling goes through.
 //   (7) A warning somebody clicked away is known at the look.
 //   (5) The longest a filling can take, from the taking of the lock to the clean page, fits into what the asking side waits (requests.js).
 //
 // Sabotages, each red in the test of its number: `agentId` ignored in browserOf, pickTab taking the first, no `s.lock` in measure, `detach` empty, measureAnew not asked, its tab not closed, `covered` not handed on (1);
-// `measuredIn` not asked, the value kept without a browser (2); `reopen` ignored, always taken (3); `releaseHeld` left out (4);
+// `measuredIn` not asked, the value kept without a browser (2); `reopen` ignored, always taken (3); `releaseHeld` left out (4), in `giveUp` (4b);
 // the look without its deadline (6); `warnedNow` not asked (7).
 //
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/vault-login-browser.test.js
@@ -155,6 +156,20 @@ test("(4) held beyond the run, and let go", { skip }, () => world(async ({ chat,
   letGo();
   await waitFor(async () => !getBrowser(s.id), "let go: the browser of a run that is over ends");
   assert.ok(!site.posts().some((x) => x.path === "/session-three"), "nothing was sent");
+}));
+
+test("(4b) kept for a code, and given up for a person who wants to sign in by hand", { skip }, () => world(async ({ target, agent }) => {
+  const { s, line } = await agent("a1", "/three");
+  const seen = await formAt(target("a1", { url: `${site.machine}/three` }));
+  assert.equal(half.kept(s.id), false);
+  assert.equal((await half.fill(login(target("a1"), seen), { username: "ada", password: site.right })).status, "code_needed");
+  assert.deepEqual([half.kept(s.id), browserLocked(s.id)], [true, true]);
+  await half.giveUp(s.id);
+  assert.deepEqual([half.kept(s.id), browserLocked(s.id)], [false, false]);
+  assert.deepEqual((await formAt(target("a1", { url: `${site.machine}/three` }))).fields, ["username", "password", "code"], "the page from the beginning");
+  assert.ok(!site.posts().some((x) => x.path === "/session-three"), "nothing was sent");
+  await half.giveUp(s.id); // nothing waits there: nothing happens
+  line.close();
 }));
 
 // A dialog freezes the page, and everybody who asks it something. Where a person watches the display it is left to them, however long that takes.

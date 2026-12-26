@@ -2548,6 +2548,7 @@ export const DE = {
   "Signing in: {}": "Anmeldung läuft: {0}",
   "The form is being filled in right now": "Das Formular wird gerade ausgefüllt",
   "This sign-in is already over": "Diese Anmeldung ist schon beendet",
+  "The browser is locked until the one-time code is there": "Der Browser ist gesperrt, bis der Einmal-Code da ist",
   "The attachment \"{}\" is no longer on the server. Remove it, or attach it again.": "Der Anhang „{0}“ ist nicht mehr auf dem Server. Entferne ihn oder häng ihn noch einmal an.",
   "This sign-in no longer exists": "Diese Anmeldung gibt es nicht mehr",
   "The open sign-in was withdrawn — the next scheduled run begins.": "Die offene Anmeldung wurde zurückgezogen — der nächste geplante Lauf beginnt.",

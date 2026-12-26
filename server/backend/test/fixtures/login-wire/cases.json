@@ -9,6 +9,7 @@
   "open": "POST /gw/vault/requests/:requestId/open",
   "decline": "POST /gw/vault/requests/:requestId/decline",
   "done": "POST /api/chats/:chatId/logins/:cardId/done",
+  "anew": "POST /api/chats/:chatId/logins/:cardId/anew",
   "list": "GET /api/chats/:chatId/logins"
  },
  "cases": [
@@ -196,6 +197,37 @@
      "confirm",
      "decline",
      "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "needs_code, in a browser that is kept locked for it",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a2",
+    "state": "needs_code",
+    "status": "code_needed",
+    "purpose": "code",
+    "fields": [
+     "code"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "anew"
     ],
     "createdAt": 1800000000000,
     "updatedAt": 1800000000000,

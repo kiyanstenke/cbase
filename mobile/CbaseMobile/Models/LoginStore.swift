@@ -362,11 +362,16 @@ final class LoginStore: ObservableObject {
     }
 
     /// The person signed in by hand. Returns the card as it is now.
-    func done(_ card: LoginCard) async -> LoginCard? {
+    func done(_ card: LoginCard) async -> LoginCard? { await tell(card, "done") }
+
+    /// The person wants to sign in by hand although the browser waits, locked, for the code: that is given up. The card is still open when it was.
+    func anew(_ card: LoginCard) async -> LoginCard? { await tell(card, "anew") }
+
+    private func tell(_ card: LoginCard, _ what: String) async -> LoginCard? {
         var now: LoginCard?
         await act(card) { client in
             do {
-                let answer: JSONValue = try await client.post("/api/chats/\(card.chatId)/logins/\(card.id)/done", body: EmptyBody())
+                let answer: JSONValue = try await client.post("/api/chats/\(card.chatId)/logins/\(card.id)/\(what)", body: EmptyBody())
                 now = LoginCard(json: answer["card"])
             } catch let refused as APIError where refused.status == 409 {
                 // Over already, or a form is being filled in right now: the card says which.

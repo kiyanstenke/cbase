@@ -2,7 +2,7 @@
 // iOS app's code (Models/LoginStore.swift, LoginModels.swift), COMPILED for this Mac, reads the backend's own rows and answers. Played are the browser half, the CLI and docker.
 //   (1) a login of the vault: the row of the history opens, the value arrives in the form, the card ends signed in
 //   (2) a typed login, then the code the website asks for on the same card; then saving is offered
-//   (3) "Done" after signing in by hand, and once more when it is over; declined
+//   (3) "Done" after signing in by hand, and once more when it is over; a browser that is kept for the code is given up first; declined
 //   (4) no value is in the backend's folder
 // The rules of the phone on this way have their tests and sabotages in ios-login-gateway.test.mjs; what is bound here is that fixture's container half: it says what this backend says.
 // Sabotages, each seen red: another key for the request in the backend's row ⇒ (1); the app's "Done" under another path ⇒ (3); the gateway's body named otherwise ⇒ (1).
@@ -70,6 +70,21 @@ test("a sign-in answered by the phone, through the real gateway and the real bac
       assert.equal((await phone.ok("doneLogin")).is, "taken_over");
       assert.equal((await phone.ok("doneLogin")).is, "taken_over", "over already");
       assert.equal((await card("taken_over", third.id)).open, false);
+      // The browser is kept for the code: "Done" is not taken, the way by hand starts anew.
+      half.kept = () => half.filled.length > n;
+      half.giveUp = async () => { n = half.filled.length; };
+      let n = half.filled.length;
+      half.outcome = () => ({ status: "code_needed", domains: [] });
+      half.seen = () => form({ browser: "main", ...(half.kept() ? { fields: ["code"] } : {}) });
+      const kept = await ask();
+      await phone.ok("openLogin");
+      await phone.ok("useLogin", { a: "ada" });
+      await card("needs_code", kept.id);
+      assert.notEqual((await phone.ok("doneLogin")).is, "taken_over");
+      assert.equal((await phone.ok("anewLogin")).is, "waiting confirm,decline,done");
+      await card("waiting", kept.id);
+      assert.equal((await phone.ok("doneLogin")).is, "taken_over");
+      half.seen = () => form({ browser: "main" });
       const fourth = await ask();
       assert.equal((await phone.ok("declineLogin")).is, true);
       await card("declined", fourth.id);

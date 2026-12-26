@@ -60,7 +60,7 @@ struct TimelineItem {
   init(id: String, role: TimelineRole, blocks: [ChatBlock] = [], login: LoginCard? = nil, at: Double = 0) { self.id = id; self.role = role; self.blocks = blocks; self.login = login; self.at = at }
 }
 final class APIClient { var answer = "{}"; func get<T: Decodable>(_ p: String, timeout: Double) async throws -> T { try JSONDecoder().decode(T.self, from: Data(answer.utf8)) } }
-@MainActor final class LoginStore { var latest: [String: LoginCard] = [:]; func saw(_ c: LoginCard) { if latest[c.id].map(c.follows) != false { latest[c.id] = c } }; func decline(_ c: LoginCard) async {}; func done(_ c: LoginCard) async -> LoginCard? { nil } }
+@MainActor final class LoginStore { var latest: [String: LoginCard] = [:]; func saw(_ c: LoginCard) { if latest[c.id].map(c.follows) != false { latest[c.id] = c } }; func decline(_ c: LoginCard) async {}; func done(_ c: LoginCard) async -> LoginCard? { nil }; func anew(_ c: LoginCard) async -> LoginCard? { nil } }
 struct Chat { let id = "chat-1" }
 @MainActor final class ChatViewModel {
   var timeline: [TimelineItem] = [], loginsBeforeWindow: [LoginCard] = [], logins: LoginStore? = LoginStore(), chat = Chat(), isDraft = false, client = APIClient(), closed = 0

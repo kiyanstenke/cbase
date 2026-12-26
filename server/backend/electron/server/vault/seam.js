@@ -7,6 +7,8 @@
 //                                                      there is a form, but something lies over it
 //   fill(request, value) types the value in and waits for what the page makes of it
 //     → { status, domains, detail? }                   `status` of wire.js STATUSES, `domains` the websites it went through, `detail` as on the card
+//   kept(browser)        (optional) is this browser locked right now because it waits for a one-time code? Synchronous
+//   giveUp(browser)      (optional) no longer: what was begun there is gone, the page stands there anew; → when the browser can be used again
 //   hold(target)         (optional) keeps the browser of an agent whose run has ended; → a function that lets go
 //
 // `target`  { chatId, agentId, dynRun, profile, instance, url, reopen }: whose browser (`agentId` "" = the chat's main agent, `profile`

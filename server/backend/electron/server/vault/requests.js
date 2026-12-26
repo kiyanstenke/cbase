@@ -74,6 +74,7 @@ const quiet = (what, fn) => { try { return fn(); } catch { console.error(`[vault
 
 // ── The card ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const cardFrom = (row) => cardOf({
+  kept: row.state === "waiting" && Boolean(quiet("asking about the browser", () => loginBrowser()?.kept?.(row.browser))),
   id: row.signIn, requestId: row.id, state: stateOf(row), status: row.status, purpose: row.purpose, fields: row.fields, origin: row.origin, topOrigin: row.topOrigin,
   reason: row.reason, account: row.account || null, detail: row.detail || null, chatId: row.chatId, agentId: row.agentId || null, agentName: row.agentName || null,
   createdAt: row.beganAt, updatedAt: row.updatedAt, endedAt: row.endedAt,
@@ -529,12 +530,32 @@ async function landed(id, grantId, status, domains, detail) {
 }
 
 // ── A person at the card, and everything that ends the waiting ───────────────────────────────────────────────────────────────
-/** "Done": the person signed in by hand. → `{ status, body }` */
-export function loginDone(chatId, cardId) {
-  const row = store.loginOf(cardId);
+const refusedAt = (row, chatId) => {
   if (!row || row.chatId !== chatId) return { status: 404, body: { error: T("This sign-in no longer exists") } };
   if (row.state !== "waiting") return { status: 409, body: { error: row.ended ? T("This sign-in is already over") : T("The form is being filled in right now"), card: cardFrom(row) } };
+  return null;
+};
+/** "Done": the person signed in by hand. → `{ status, body }` */
+export function loginDone(chatId, cardId) {
+  const row = store.loginOf(cardId), refused = refusedAt(row, chatId);
+  if (refused) return refused;
+  const card = cardFrom(row);
+  // Nobody can have done anything in a locked browser, and the end would throw away what waits there.
+  if (!card.actions.includes("done")) return { status: 409, body: { error: T("The browser is locked until the one-time code is there"), card } };
   return { status: 200, body: { card: cardFrom(end(row, "taken_over")) } };
+}
+/** The person wants to sign in by hand although the browser is kept for a code: that is given up, and the card says what stands there now. */
+export async function loginAnew(chatId, cardId) {
+  const before = store.loginOf(cardId), refused = refusedAt(before, chatId);
+  if (refused) return refused;
+  try { await loginBrowser()?.giveUp?.(before.browser); } catch { console.error("[vault] giving up the page failed:", before.id); }
+  const seen = await look({ ...targetOf(before), reopen: false });
+  const row = store.loginOf(cardId), late = refusedAt(row, chatId); // both took time
+  if (late) return late;
+  const there = seen.code || !sameSites(row, seen)
+    ? { purpose: "login", fields: ["username", "password"], status: seen.code && PAGE_STATUSES.includes(seen.code) ? seen.code : null, detail: seen.detail || "" }
+    : lookedAt(row, seen) ?? {};
+  return { status: 200, body: { card: cardFrom(change(row.id, there)) } };
 }
 
 /** Nobody waits any more: an agent that ended or was stopped (`agentId`), the main agent (""), or everybody in the chat (null). */
