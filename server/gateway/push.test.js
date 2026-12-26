@@ -459,3 +459,52 @@ test("an event stream the backend closes at once is a violation — closing and 
     });
   } finally { await b.shutdown(); }
 });
+
+// A live notice moves the cursor while the catch-up is still on its way. Sabotages, each seen red: the cursor read again after the answer
+// as the lower border, the ids delivered live not remembered, the restart of the counter judged by the moved cursor; what a catch-up has
+// taken not remembered for the next one.
+test("a notice that arrives during the catch-up is sent once, and the missed ones before it are sent as well", async () => {
+  let stream, answers = [];
+  const b = http.createServer((req, res) => {
+    if (req.url === "/api/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": hello\n\n"); stream = res; return; }
+    answers.push((events, seq) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ events, seq })); });
+  });
+  await new Promise((r) => b.listen(0, "127.0.0.1", r));
+  try {
+    await withUser(async (u, dir) => {
+      process.env.GW_PUSH_GAP_MS = "10";
+      process.env.GW_PUSH_SHORT_MS = "1";
+      users.upsertPushDevice(u.id, DEVICE);
+      users.setPushCursor(u.id, 10);
+      const z = counter(dir);
+      const live = (id) => stream.write(`data: ${JSON.stringify({ type: "notice", notice: { id, kind: "info", title: `Note ${id}` } })}\n\n`);
+      // One pass over the event loop per delivery is enough for a wrong one to show up beside the expected ones.
+      const settled = async (n) => { const since = Date.now(); await until(() => z.deliveries() >= n || Date.now() - since > RIPCORD_MS); for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); return z.deliveries(); };
+      try {
+        push.watchBackend(u.id, b.address().port);
+        await until(() => answers.length === 1);
+        live(14);
+        assert.equal(await settled(1), 1);
+        answers.shift()(notes(4, 11), 14);
+        assert.equal(await settled(4), 4, "11 to 13 are missing, or 14 came twice");
+        assert.equal(users.getPushCursor(u.id), 14);
+
+        // The answer was made before the live notice: its number is lower than the cursor by now, but the counter did not start anew.
+        stream.destroy();
+        await until(() => answers.length === 1);
+        live(15);
+        assert.equal(await settled(5), 5);
+        answers.shift()([], 14);
+        // A second connection while the first catch-up is still on its way: the same notices once.
+        stream.destroy();
+        await until(() => answers.length === 1);
+        assert.equal(users.getPushCursor(u.id), 15, "the cursor went back behind a notice that was delivered");
+        stream.destroy();
+        await until(() => answers.length === 2);
+        for (const answer of answers.splice(0)) answer(notes(2, 16), 17);
+        assert.equal(await settled(7), 7, "two catch-ups sent the same notices");
+        assert.equal(users.getPushCursor(u.id), 17);
+      } finally { z.shutdown(); }
+    });
+  } finally { b.closeAllConnections(); await new Promise((r) => b.close(r)); }
+});

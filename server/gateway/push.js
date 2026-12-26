@@ -276,13 +276,14 @@ export async function sendTestPush(userId, { title = "cbase", subtitle = "Test",
 // run event that bypasses the cursor, would keep arriving). It is reset to the CURRENT position, not to 0: the backlog is
 // history, and 53 old lock-screen notifications at once are no service to the user — the same reason first activation only sets
 // a marker.
-function followUpReconcile(userId, seq) {
-  const cursor = users.getPushCursor(userId);
-  if (cursor == null || !Number.isFinite(seq) || seq >= cursor) return;
+// `cursor`: from before the question — a live notice may have moved it since. true = it was restarted.
+function followUpReconcile(userId, seq, cursor) {
+  if (!Number.isFinite(seq) || seq >= cursor) return false;
   console.warn(`[push] Backend event sequence restarted (highest number ${seq} < cursor ${cursor}) — cursor caught up.`);
   // resetPushCursor, not setPushCursor: normal setting clamps with MAX() and can never lower the position — the reconciliation
   // would otherwise be a call that does nothing.
   users.resetPushCursor(userId, seq);
+  return true;
 }
 
 // Catch-up via the bell route — with total deadline and cap: collecting the body without a limit or with only an idle deadline
@@ -307,7 +308,17 @@ const highestId = (notices) => notices.reduce((max, n) => {
   const id = Number(n?.id);
   return Number.isFinite(id) && id > max ? id : max;
 }, 0);
-async function fetchNotices(userId, port, { violation = () => {} } = {}) {
+// While a catch-up is on its way, live notices go on moving the cursor. So the cursor from BEFORE the question is its lower border, and
+// what was sent meanwhile — live, or by a catch-up of the connection before — is remembered by its id and left out.
+const catchingUp = new Map(); // userId → { sent: Set of ids, running: how many }
+async function fetchNotices(userId, port, options) {
+  const c = catchingUp.get(userId) ?? { sent: new Set(), running: 0 };
+  catchingUp.set(userId, c);
+  c.running += 1;
+  try { await catchUp(userId, port, c.sent, options); }
+  finally { c.running -= 1; if (!c.running) catchingUp.delete(userId); }
+}
+async function catchUp(userId, port, sent, { violation = () => {} } = {}) {
   const cursor = users.getPushCursor(userId);
   const since = cursor ?? 0;
   const r = await fetchJsonFromBackend(port, `/api/services/events?since=${since}`, { deadlineMs: CATCH_UP_DEADLINE_MS, capBytes: CATCH_UP_CAP_BYTES, user: userId });
@@ -330,10 +341,10 @@ async function fetchNotices(userId, port, { violation = () => {} } = {}) {
   }
   // BEFORE the loop: a restarted counter returns nothing for `since=cursor` anyway, so the reconciliation must happen
   // independently of the list.
-  followUpReconcile(userId, seq);
-  const state = users.getPushCursor(userId) ?? 0;
-  const open = notices.filter((n) => (Number(n?.id) || 0) > state);
+  const border = followUpReconcile(userId, seq, cursor) ? seq : cursor;
+  const open = notices.filter((n) => (Number(n?.id) || 0) > border && !sent.has(Number(n.id)));
   if (!open.length) return;
+  for (const n of open) sent.add(Number(n.id));
   users.setPushCursor(userId, highestId(open));
   for (const notice of open) {
     await dispatchPush(userId, { type: "notice", notice });
@@ -358,6 +369,7 @@ function consumeEvent(userId, event) {
     // Mark before the asynchronous send: the catch-up started right afterwards reads the same persisted notice and would
     // otherwise deliver it a second time.
     users.setPushCursor(userId, id);
+    catchingUp.get(userId)?.sent.add(id);
     dispatchPush(userId, event).catch(reportDelivery(userId));
     return;
   }
