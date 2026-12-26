@@ -7,7 +7,7 @@ import { cleanClaudeEnv, canVision, materialCapabilities, runOnce } from "./prov
 import * as baseline from "./runs/compaction-baseline.js";
 import { sandboxed } from "./runs/sandboxing.js";
 import { onceBooking } from "./runs/booking.js";
-import { T } from "./i18n.js";
+import { T, getUiLang } from "./i18n.js";
 
 export { cleanClaudeEnv, canVision, materialCapabilities, runOnce };
 
@@ -267,7 +267,7 @@ export async function routeDumpToProject({ text, projects = [], model, effort = 
     "Decide:",
     '- Text belongs UNAMBIGUOUSLY to exactly ONE project → decision "project" + its projectId.',
     '- Fits NO project (general / workspace-wide) → decision "none".',
-    '- Ambiguous, several would come into question or too little to go on → decision "unsure" + candidates (project ids) + a short follow-up question (question).',
+    '- Ambiguous, several would come into question or too little to go on → decision "unsure" + candidates (project ids) + a short ' + (getUiLang() === "de" ? "German" : "English") + ' follow-up question (question).',
     'When in doubt, prefer "unsure" over a wrong assignment.',
     "",
     "Answer with NOTHING but ONE JSON object:",

@@ -123,10 +123,12 @@ function autoTitleHook({ chat, text, resultText, approval }) {
 async function judgeGoal(chat, userText, assistantText, { overruled = false, target = null } = {}) {
   const goal = String(target ?? targetNow(chat.id).text).trim();
   if (!goal || !assistantText) return null;
+  // The note is read by the person (goal row) and by the agent (continuation): in the language of the interface.
+  const language = getUiLang() === "de" ? "German" : "English";
   const prompt = [
     "You soberly check whether the overarching target of a chat is ACHIEVED after the last answer.",
     "Judge strictly: achieved only if the target is completely fulfilled in substance (not merely begun or announced).",
-    'Answer with NOTHING but a JSON object in exactly this form: {"achieved": true, "note": "short reason, at most 12 words, in ' + (getUiLang() === "de" ? "German" : "English") + '"}',
+    `Answer with NOTHING but a JSON object in exactly this form: {"achieved": true, "note": "short reason, at most 12 words, in ${language}"}`,
     "",
     "Target:",
     // The full stored length: a target carrying a pasted list must not end for the judge after its first third.

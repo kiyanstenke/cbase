@@ -4,6 +4,8 @@
 //   (2) the silent hints: a text built with T() reaches depositHint as a function — read from the source, at every place
 //   (3) a rejected workflow card: the notice in the history in German, in the request in English
 //   (4) the system prompt of a scheduled chat names the message by the words it begins with
+//   (5) two oneshots whose words the person reads — the note of the goal check, the question which project a paste belongs to — are asked
+//       for in the language of the interface
 //
 // Sabotage ⇒ red:
 //   chats/child-reports.js: `prompt` from `display`; `english` missing in silentPart    => (1)
@@ -11,12 +13,14 @@
 //   runs/hints.js: the function called without inEnglish; a caller with a finished T text => (2)
 //   dynworkflows/run.js: one text for prompt and display                                 => (3)
 //   runs/system-prompt.js: "Scheduled run" fixed                                         => (4)
+//   runs/post-run.js judgeGoal / claude.js routeDumpToProject: "German" fixed            => (5)
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { MODEL, plan, withProviders } from "./chat-tree-harness.mjs";
-import { T, getUiLang } from "../electron/server/i18n.js";
+import { T, getUiLang, setUiLang } from "../electron/server/i18n.js";
+import { routeDumpToProject } from "../electron/server/claude.js";
 import { depositHint } from "../electron/server/runs/hints.js";
 import { scheduledPrompt } from "../electron/server/runs/system-prompt.js";
 import * as store from "../electron/server/store.js";
@@ -80,4 +84,24 @@ test("(4) a scheduled chat's prompt names the message as it arrives", () => {
   const text = scheduledPrompt({ timeZone: "UTC", instructions: "do it" });
   assert.ok(text.includes(`A message "${T("Scheduled run")} …"`), text);
   assert.ok(T`Scheduled run "${"x"}" — ${"now"}${""}`.startsWith(T("Scheduled run")));
+});
+
+test("(5) a note the person reads comes in the language of the interface", async () => {
+  await withProviders(async ({ chatAt, root, write, waitForQuiet }) => {
+    const asked = (what) => fs.readFileSync(path.join(root, "oneshots.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).findLast((p) => p.includes(what));
+    try {
+      for (const [lang, word, other] of [["en", "English", "German"], ["de", "German", "English"]]) {
+        setUiLang(lang);
+        const c = await chatAt("claude", { title: lang });
+        store.updateChat(c.id, { goal: `GOAL-${lang}` });
+        await write(c.id, [["say", "x"]]);
+        await waitForQuiet();
+        const judge = asked(`GOAL-${lang}`);
+        assert.ok(judge.includes(`at most 12 words, in ${word}"`) && !judge.includes(`in ${other}`), judge.slice(0, 500));
+        await routeDumpToProject({ text: `PASTE-${lang}`, projects: [{ id: "a", name: "A" }, { id: "b", name: "B" }] });
+        const route = asked(`PASTE-${lang}`);
+        assert.ok(route.includes(`a short ${word} follow-up question (question)`), route.slice(-500));
+      }
+    } finally { setUiLang("de"); }
+  });
 });
