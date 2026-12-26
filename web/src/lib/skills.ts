@@ -3,10 +3,11 @@
  * The top-level `/skills` page is only a redirect to Coding → Skills.
  *
  * DELIBERATELY here and not in the components: the gate runs `web/test/*.mjs`, and web/test/skills.test.mjs compiles
- * this file with the local `tsc` and imports it. That would not work with JSX or imports.
+ * this file with the local `tsc` and imports it. That would not work with JSX or `@/` imports.
  *
- * A leaf module without imports.
+ * A leaf module; its only import is one as well.
  */
+import { decimal } from "./decimal.js";
 
 /**
  * Sorted by name — the routes return creation order, which is the wrong order for finding a skill again.
@@ -36,12 +37,12 @@ export function hiddenText(projects: readonly { name: string }[] | null): string
 }
 
 /**
- * A token count at reading size. Below a thousand the number itself, above that "1,2k" — the message is the order of
+ * A token count at reading size. Below a thousand the number itself, above that "1.2k" — the message is the order of
  * magnitude (a few hundred or a few thousand tokens per request?), not the last digit.
  */
 export function tokenShort(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
   if (n < 1000) return String(Math.round(n));
-  if (n >= 999_950) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",")}M`; // otherwise "1000,0k"
-  return `${(n / 1000).toFixed(1).replace(".", ",")}k`;
+  if (n >= 999_950) return `${decimal((n / 1e6).toFixed(1).replace(/\.0$/, ""))}M`; // otherwise "1000.0k"
+  return `${decimal((n / 1000).toFixed(1))}k`;
 }

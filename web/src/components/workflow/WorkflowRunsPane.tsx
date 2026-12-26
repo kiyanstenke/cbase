@@ -6,6 +6,7 @@ import { Sheet } from "@/components/workflow/WorkflowEditor";
 import { Hint, Header, Loading, Empty, Menu, MenuEntry, Segments, Unread, ghostSm } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { useT, dateLocale } from "@/lib/i18n";
+import { decimal } from "@/lib/decimal";
 import { useRead } from "@/lib/useRead";
 import { runNoteShown } from "@/lib/workflow-note";
 import { sheetTakesEscape } from "@/lib/escape-level";
@@ -42,7 +43,7 @@ const FILTERS: { key: string; label: string }[] = [
 function dur(ms: number) {
   if (!ms) return "—";
   if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+  if (ms < 60_000) return `${decimal((ms / 1000).toFixed(1))} s`;
   if (ms < 3_600_000) {
     const m = Math.floor(ms / 60_000);
     return `${m} m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")} s`;

@@ -15,6 +15,7 @@ import { Segments } from "@/components/CbKit";
 import { ProgressBar, Group, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
 import type { RingWindow } from "@/components/TopNav";
 import { dateLocale, useT } from "@/lib/i18n";
+import { decimal } from "@/lib/decimal";
 import {
   WINDOW_LABEL, WINDOW_SLIDING_LABEL, EQUIVALENT_HINT, roleLabel,
   type ClaudeLimits, type LimitWindow, type UsageChat, type UsageWindow, type UsageBackground, type UsageModel,
@@ -31,7 +32,7 @@ export function usd(n: number | null | undefined, loc: string): string {
 /** A token count in short form: "1.3M", "48k", "120" — the same shape as every other token display; `null` is "—". */
 export function tok(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";
-  if (n >= 999_500) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",")}M`;
+  if (n >= 999_500) return `${decimal((n / 1e6).toFixed(1).replace(/\.0$/, ""))}M`;
   if (n >= 1000) return `${Math.round(n / 1000)}k`;
   return String(Math.round(n));
 }

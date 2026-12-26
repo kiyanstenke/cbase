@@ -81,8 +81,8 @@ test("tokens: the lower-bound marker is not lost in conversion", () => {
   const l = run("wf_4", [agent(1, "finished", "Read", { tokens: 4200, tokenKind: "only_output" }), agent(2, "finished", "Read", { tokens: 4200, tokenKind: "full" }), agent(3, "finished", "Read", { tokens: 10 })]);
   const t = (k, p) => k.replace("{tokens}", p?.tokens ?? "");
   const [a, b, c] = tree.treeModel(l).bands[0].rows;
-  assert.equal(tokenText(a.tokens, a.tokenKind, t), "at least 4,2k");
-  assert.equal(tokenText(b.tokens, b.tokenKind, t), "4,2k");
+  assert.equal(tokenText(a.tokens, a.tokenKind, t), "at least 4.2k");
+  assert.equal(tokenText(b.tokens, b.tokenKind, t), "4.2k");
   assert.equal(tokenText(c.tokens, c.tokenKind, t), "at least 10", "an unknown kind is not full");
 });
 

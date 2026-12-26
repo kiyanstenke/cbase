@@ -95,8 +95,8 @@ test("Computations: token count below a thousand exact, above that the order of 
   assert.equal(tokenShort(-5), "0");
   assert.equal(tokenShort(Number.NaN), "0");
   assert.equal(tokenShort(942), "942");
-  assert.equal(tokenShort(1000), "1,0k");
-  assert.equal(tokenShort(1234), "1,2k");
+  assert.equal(tokenShort(1000), "1.0k");
+  assert.equal(tokenShort(1234), "1.2k");
   assert.equal(tokenShort(999_950), "1M");
 });
 

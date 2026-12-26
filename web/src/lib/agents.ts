@@ -11,6 +11,7 @@
 //
 // The numbers of the FINISHED ones come from the subagent's report (totalTokens, totalDurationMs,
 // totalToolUseCount) — it lies as tool_result in the block. No server state, no table, no column.
+import { decimal } from "./decimal.js";
 import { agentState, type AgentState } from "./history-state.js";
 
 /** Does the provider report input AND output ("full") or only the output ("only_output", Codex and
@@ -438,8 +439,8 @@ export function durationShort(ms: number): string {
 /** Token count short: 940, "1.2k", "48k", "1M", "1.3M". From 999,500 in millions — otherwise "1000k" would
  *  show there. */
 export function fmtTokens(n: number): string {
-  if (n >= 999_500) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",")}M`;
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1).replace(".", ",")}k` : String(n);
+  if (n >= 999_500) return `${decimal((n / 1e6).toFixed(1).replace(/\.0$/, ""))}M`;
+  return n >= 1000 ? `${decimal((n / 1000).toFixed(n >= 10_000 ? 0 : 1))}k` : String(n);
 }
 
 type Translator = (k: string, p?: Record<string, string | number>) => string;

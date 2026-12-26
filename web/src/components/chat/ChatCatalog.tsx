@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/api";
+import { decimal } from "@/lib/decimal";
 import type { RunSummary } from "@/components/chat/chatBubbles";
 import type { RightSidebarTab } from "@/lib/chat-bar";
 
@@ -122,7 +123,7 @@ function fmtRunTime(ms: number): string {
 }
 
 const fmtTokens = (n: number) =>
-  n >= 999_500 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+  n >= 999_500 ? `${decimal((n / 1e6).toFixed(1).replace(/\.0$/, ""))}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 // Deterministic "done" verb from the metrics — identical live and after reload. The parser below already catches the
 // compaction meta; the safety net here covers any other incomplete metrics line. A word is not worth a failed page.
 const verbFor = (s?: RunSummary) => {

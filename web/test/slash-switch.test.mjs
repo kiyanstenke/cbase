@@ -29,6 +29,7 @@ try {
     path.join(webDir, "src", "components", "chat", "ChatIcons.tsx"),
     path.join(webDir, "src", "lib", "slash.ts"),
     path.join(webDir, "src", "lib", "effort.ts"),
+    path.join(webDir, "src", "lib", "decimal.ts"),
     "--outDir", out, "--rootDir", path.join(webDir, "src"), "--module", "es2022", "--target", "es2022",
     "--moduleResolution", "bundler", "--jsx", "react-jsx", "--noCheck", "--isolatedModules", "--skipLibCheck",
   ], { cwd: webDir, stdio: "pipe" });
@@ -38,7 +39,7 @@ try {
   // `@/…` -> relative (tsc does not rewrite paths)
   const rewrite = (file, depth) => {
     let s = fs.readFileSync(file, "utf8");
-    s = s.replace(/from "@\/lib\/api"/g, `from "${depth}lib/api.js"`).replace(/from "@\/lib\/slash"/g, `from "${depth}lib/slash.js"`).replace(/from "@\/lib\/effort"/g, `from "${depth}lib/effort.js"`)
+    s = s.replace(/from "@\/lib\/api"/g, `from "${depth}lib/api.js"`).replace(/from "@\/lib\/slash"/g, `from "${depth}lib/slash.js"`).replace(/from "@\/lib\/(effort|decimal)"/g, `from "${depth}lib/$1.js"`)
       .replace(/from "@\/components\/chat\/ChatCatalog"/g, `from "./ChatCatalog.js"`).replace(/from "@\/components\/chat\/(ChatIcons|chatPatch)"/g, `from "./$1.js"`);
     fs.writeFileSync(file, s);
   };

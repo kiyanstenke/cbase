@@ -116,7 +116,7 @@ test("finished agent after reloading: `tokenKind` comes from the report; a lower
   // Complete count (Claude): still no mark.
   const [claude] = agentsList([], [block({ result: report({ tokenKind: "full" }) })]);
   assert.equal(claude.tokenKind, "full");
-  assert.equal(tokenShort(claude.tokens, claude.tokenKind), "4,2k");
+  assert.equal(tokenShort(claude.tokens, claude.tokenKind), "4.2k");
 });
 
 // The title of the number breaks it down; cache reads stand last and expressly outside the sum. Without parts it stays
@@ -124,7 +124,7 @@ test("finished agent after reloading: `tokenKind` comes from the report; a lower
 test("title of a token count: the number, below it its parts; cache reads not counted", () => {
   const parts = { input: 10, cacheWrite: 19_288, cacheRead: 102_640, output: 3_431 };
   assert.equal(tokenTitle(22_729, "full", parts, t),
-    ["23k", "Input: 10", "Cache written: 19k", "Output: 3,4k", "Cache read: 103k (not counted)"].join("\n"));
+    ["23k", "Input: 10", "Cache written: 19k", "Output: 3.4k", "Cache read: 103k (not counted)"].join("\n"));
   assert.equal(tokenTitle(22_729, "full", undefined, t), "23k");
   assert.equal(tokenTitle(12_000, "only_output", undefined, t), "at least 12k");
   assert.equal(tokenTitle(undefined, "full", parts, t), "");
@@ -136,12 +136,12 @@ test("finished agent from old data (report WITHOUT `tokenKind`): unknown, not si
   assert.equal(old.tokenKind, undefined, "without the field the kind is unknown; nobody measured \"full\"");
   // The display also carries the mark for the unknown: whether the number is complete nobody measured, "at least" is
   // true for every counted one. Counter-test (tokenLowerLimit only for "only_output"): the two lines here are red.
-  assert.equal(tokenShort(old.tokens, old.tokenKind), "≥4,2k");
-  assert.equal(tokenText(old.tokens, old.tokenKind, t), "at least 4,2k");
+  assert.equal(tokenShort(old.tokens, old.tokenKind), "≥4.2k");
+  assert.equal(tokenText(old.tokens, old.tokenKind, t), "at least 4.2k");
   // A foreign value is just as unknown, not the first of the two kinds that happens to fit.
   const [foreign] = agentsList([], [block({ result: report({ tokenKind: "estimated" }) })]);
   assert.equal(foreign.tokenKind, undefined);
-  assert.equal(tokenShort(foreign.tokens, foreign.tokenKind), "≥4,2k");
+  assert.equal(tokenShort(foreign.tokens, foreign.tokenKind), "≥4.2k");
 });
 
 test("the same agent live AND as a block: exactly ONE entry, and live wins", () => {
@@ -208,7 +208,10 @@ test("tokens with \"at least\" for every kind except \"full\" (unknown included)
   // No number means no statement, not "0".
   assert.equal(tokenText(undefined, "full", t), "");
   assert.equal(fmtTokens(940), "940");
-  assert.equal(fmtTokens(1200), "1,2k");
+  assert.equal(fmtTokens(1200), "1.2k");
+  // The comma is German: an English reader takes it for a thousands separator (lib/decimal.ts reads the language on <html>).
+  globalThis.document = { documentElement: { lang: "de" } };
+  try { assert.deepEqual([1200, 1_300_000].map(fmtTokens), ["1,2k", "1,3M"]); } finally { delete globalThis.document; }
 });
 
 test("tokens short: \"≥\" stands for the words \"at least\" in the column, and ONLY where it applies", () => {

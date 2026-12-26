@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { loadAutocompact, saveAutocompact, type AutocompactDoc } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { decimal } from "@/lib/decimal";
 import { markerOnDenominator } from "@/lib/context-display";
 import { select } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
@@ -56,7 +57,7 @@ export function effectiveCap(chatMax: number | null | undefined, global: Autocom
 
 // Short form for token counts: "350k". The same spelling as in the context bar. From 999,500 in millions ("1M", "1.3M")
 // instead of "1000k" — like all token displays.
-export const tokenText = (n: number) => (n >= 999_500 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "").replace(".", ",")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+export const tokenText = (n: number) => (n >= 999_500 ? `${decimal((n / 1e6).toFixed(1).replace(/\.0$/, ""))}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /**
  * The hint row in the auto menu while a workflow run is open that carries its OWN compaction values. `null` = the workflow
