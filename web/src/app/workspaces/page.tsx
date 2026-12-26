@@ -86,7 +86,9 @@ export default function WorkspacesPage() {
   const [dumpSource, setDumpSource] = useState("");
   const [dumpStatus, setDumpStatus] = useState<{ cls: string; text: string }>({ cls: "", text: "" });
   const [dumpBusy, setDumpBusy] = useState(false);
-  const [dumpTarget, setDumpTarget] = useState("auto"); // "auto" | "workspace" | <projectId>
+  const [dumpChoice, setDumpTarget] = useState("auto"); // "auto" | "workspace" | <projectId>
+  // What the select shows: a project that is not (or no longer) in this workspace is no destination.
+  const dumpTarget = dumpChoice === "workspace" || overview?.projects.some((p) => p.id === dumpChoice) ? dumpChoice : "auto";
   const [dumpFiles, setDumpFiles] = useState<File[]>([]);
   const [dumpDragOver, setDumpDragOver] = useState(false);
   const [wsCtxSub, setWsCtxSub] = useState<"dumpster" | "memory">("memory"); // Sub-tab of the workspace context (as in the project)
@@ -314,6 +316,8 @@ export default function WorkspacesPage() {
     setCtxSearch("");
     setCtxAsked("");
     setCtxOpen(null);
+    setDumpTarget("auto"); // the destination was a project of the workspace before; what was typed stays
+    setDumpStatus({ cls: "", text: "" });
     // Restore the last active tab + open/entered project view of THIS workspace.
     let savedProject: OpenProject | null = null;
     try {
@@ -410,9 +414,10 @@ export default function WorkspacesPage() {
         item?: { category?: string; title?: string };
       }>(`/api/workspaces/${activeId}/context`, { method: "POST", body: JSON.stringify(body) });
 
+      // Only what was sent is cleared: the next note may already stand there.
+      setDumpText((now) => (now.trim() === text ? "" : now));
+      setDumpSource((now) => (now === dumpSource ? "" : now));
       if (r.target === "project") {
-        setDumpText("");
-        setDumpSource("");
         setDumpStatus({
           cls: "text-accent",
           text: t("Project \"{name}\": {status} — \"{title}\".", {
@@ -422,8 +427,6 @@ export default function WorkspacesPage() {
           }),
         });
       } else {
-        setDumpText("");
-        setDumpSource("");
         setDumpStatus({ cls: "text-accent", text: t("Workspace context: \"{category}\" — {title}", { category: r.item?.category ?? "", title: r.item?.title ?? "" }) });
       }
       await refreshDetail();
@@ -439,15 +442,16 @@ export default function WorkspacesPage() {
   // to the chat, send the job with the attachments and open the chat in Coding.
   async function ingestFiles() {
     if (!activeId || !dumpFiles.length) return;
+    const files = dumpFiles, text = dumpText.trim();
     setDumpBusy(true);
     setDumpStatus({ cls: "text-warn", text: t("Uploading {n} file(s)…", { n: dumpFiles.length }) });
     try {
       const { chatId, job } = await api<{ chatId: string; job: string }>(`/api/workspaces/${activeId}/context/ingest`, {
         method: "POST",
-        body: JSON.stringify({ target: dumpTarget, text: dumpText.trim() }),
+        body: JSON.stringify({ target: dumpTarget, text }),
       });
       const attachments: { name: string; file: string }[] = [];
-      for (const f of dumpFiles) {
+      for (const f of files) {
         const resp = await fetch(`/api/chats/${chatId}/attachments?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
         if (!resp.ok) throw new Error(t("Upload failed: {name}", { name: f.name }));
         const a = await resp.json();
@@ -457,8 +461,8 @@ export default function WorkspacesPage() {
         method: "POST",
         body: JSON.stringify({ text: job, attachments }),
       });
-      setDumpFiles([]);
-      setDumpText("");
+      setDumpFiles((now) => now.filter((f) => !files.includes(f)));
+      setDumpText((now) => (now.trim() === text ? "" : now));
       setDumpStatus({ cls: "text-accent", text: t("A coding chat is reading & filing {n} file(s).", { n: attachments.length }) });
       openCodingChat(chatId, activeId);
     } catch (err) {

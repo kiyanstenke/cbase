@@ -9,6 +9,7 @@
 //   (4) /api/agent-chats and /api/context/route are gone (404); cbase_context_route is in no catalog.
 //   (5) An old chat of a fallen kind (context, ingest, service, workflow) is in no list and starts no turn (409).
 //
+//   The dump route taking a project from any workspace (`|| store.getProject(…)`) => red ((2), "nothing is filed …").
 // Counter-tests: jobChat with kind "service" => red ("coding chat"); ONLY_READABLE_KINDS without "ingest" => red ((5), 409).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -71,6 +72,12 @@ test("(1)-(5) the app-agent jobs are coding chats; an unclear dump falls into th
     const other = await json(`${base}/api/workspaces`, { method: "POST", body: JSON.stringify({ name: "Other", path: path.join(root, "other") }) });
     const foreign = await raw(`${base}/api/workspaces/${other.id}/context/ingest`, { method: "POST", body: JSON.stringify({ target: shop.id }) });
     assert.equal(foreign.status, 400, "a project of another workspace is no target");
+    // The same for text: every agent of the project would read it.
+    fs.mkdirSync(shop.path, { recursive: true });
+    const drop = (w) => raw(`${base}/api/workspaces/${w}/context`, { method: "POST", body: JSON.stringify({ text: "The tills close at eight.", projectId: shop.id }) });
+    assert.deepEqual([(await drop(other.id)).status, store.listProjectContext(shop.id).length], [400, 0], "nothing is filed into a project of another workspace");
+    const own = await drop(ws.id);
+    assert.deepEqual([own.status, own.body.projectId, store.listProjectContext(shop.id).length], [201, shop.id, 1], JSON.stringify(own.body));
 
     // (3) Start service with agent.
     const service = await json(`${base}/api/project-services`, { method: "POST", body: JSON.stringify({ projectId: till.id, name: "web", startCommand: "true" }) });

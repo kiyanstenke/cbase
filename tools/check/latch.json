@@ -887,7 +887,8 @@
     "workflow-settings-binding.test.mjs",
     "workflow-node-form.test.mjs",
     "workflow-node-i18n.test.mjs",
-    "timeAxis.test.mjs"
+    "timeAxis.test.mjs",
+    "dumpster.test.mjs"
   ],
   "Client": [
     "browser-rules.test.mjs",

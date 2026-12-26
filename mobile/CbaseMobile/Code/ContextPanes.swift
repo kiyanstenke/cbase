@@ -245,6 +245,7 @@ struct WorkspaceContextPane: View {
     private func dump() async {
         let text = dumpText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let source = dumpSource
         dumpBusy = true
         dumpState = .running(dumpTarget == "auto" ? L("LLM is detecting the project…") : L("LLM is filing it…"))
         struct Body: Encodable {
@@ -258,13 +259,14 @@ struct WorkspaceContextPane: View {
                 "/api/workspaces/\(workspaceId)/context",
                 body: Body(
                     text: text,
-                    source: dumpSource.trimmingCharacters(in: .whitespaces),
+                    source: source.trimmingCharacters(in: .whitespaces),
                     route: dumpTarget == "workspace" ? "workspace" : nil,
                     projectId: dumpTarget != "auto" && dumpTarget != "workspace" ? dumpTarget : nil
                 )
             )
-            dumpText = ""
-            dumpSource = ""
+            // Only what was sent is cleared: the next note may already stand there.
+            if dumpText.trimmingCharacters(in: .whitespacesAndNewlines) == text { dumpText = "" }
+            if dumpSource == source { dumpSource = "" }
             // An unclear drop lands in the workspace dumpster.
             if response.target == "project" {
                 dumpState = .ok(L("Project \"{name}\": {status} — \"{title}\".", [
@@ -717,7 +719,7 @@ struct ProjectContextPane: View {
                 body: Body(text: text)
             )
             if response.status == "created" || response.status == "updated" {
-                dumpText = ""
+                if dumpText.trimmingCharacters(in: .whitespacesAndNewlines) == text { dumpText = "" } // the next note may already stand there
                 dumpState = .ok(response.status == "created"
                     ? L("New memory entry created")
                     : L("Existing memory entry extended"))

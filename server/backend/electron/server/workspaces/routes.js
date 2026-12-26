@@ -403,8 +403,8 @@ export async function tailWorkspaceRoutes(ctx) {
 
           // 2) A project chosen explicitly → sort it in there (autonomous project dump).
           if (b.projectId) {
-            const proj = projects.find((p) => p.id === b.projectId) || store.getProject(String(b.projectId));
-            if (!proj || !fs.existsSync(proj.path)) return send(res, 400, { error: T("Project not found") });
+            const proj = projects.find((p) => p.id === String(b.projectId)); // of THIS workspace, like createImportChat
+            if (!proj) return send(res, 400, { error: T("Project not found") });
             const r = await dumpIntoProject(proj.id, text, src || "dumpster");
             return send(res, r.status === "created" ? 201 : 200, { ...r, target: "project", projectId: proj.id, projectName: proj.name });
           }

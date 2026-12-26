@@ -92,6 +92,7 @@ export function ProjectContextPane({
   const [importMsg, setImportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; skipped?: string[] } | null>(null);
   const [dumpText, setDumpText] = useState("");
   const [dumpBusy, setDumpBusy] = useState(false);
+  const dumping = useRef(false); // a second key press can come before the render
   const [dumpResult, setDumpResult] = useState<DumpResult | null>(null);
   const [subTab, setSubTab] = useState<"dumpster" | "memory">("memory");
   const [showDeprecated, setShowDeprecated] = useState(false);
@@ -248,7 +249,8 @@ export function ProjectContextPane({
   // (new entry OR merge into an existing one). No follow-up question.
   async function dump() {
     const text = dumpText.trim();
-    if (!text) return;
+    if (!text || dumping.current) return;
+    dumping.current = true;
     setDumpBusy(true);
     setDumpResult(null);
     try {
@@ -258,12 +260,13 @@ export function ProjectContextPane({
       });
       setDumpResult(r);
       if (r.status === "created" || r.status === "updated") {
-        setDumpText("");
+        setDumpText((now) => (now.trim() === text ? "" : now)); // the next note may already stand there
         await refresh();
       }
     } catch (e) {
       setDumpResult({ status: "error", error: (e as Error).message });
     } finally {
+      dumping.current = false;
       setDumpBusy(false);
     }
   }
