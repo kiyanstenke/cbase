@@ -15,7 +15,7 @@
 //   (8) which app still sends the password: what a session was opened with counts, whatever the client says about itself
 //   (9) no account starts at scheme 1: setup, create, create again under the same name
 //  (10) a password set by a gateway from before 0.16 in between works, and is a reset for the vault; other accounts stay as they are
-//  (11) the phones of ended sessions get no notifications: own change, reset, device taken out — the caller's own stays
+//  (11) the phones of ended sessions get no notifications: own change, reset, lock, device taken out — the caller's own stays
 //
 // Sabotages, each seen red: the made-up salt from randomBytes ⇒ (1); start_secret not stored (a new one per start) ⇒ (1); the comparison
 // with the server's own proof out of upgradeSignIn ⇒ (2); `AND pass_hash = ?` out of its UPDATE ⇒ (2); the second check after a move that did not store ⇒ (2); `AND pass_hash = ?` out of changePassword ⇒ (2); `if (hasVault…) return null` out of
@@ -23,7 +23,7 @@
 // changePassword ⇒ (4); closeStreams out of it ⇒ (4) (by the emergency brake); provisional not set in the admin routes ⇒ (5); a readable password stored at
 // scheme 1, or without raw_seen_at ⇒ (9); a console.log of the body in login ⇒ (6); the proof stored as it came ⇒ (6); a 404 for a body that does not fit ⇒ (1);
 // `readable` always false or always true ⇒ (8), not set at the setup ⇒ (9); passwordsFromBefore dropped, without vaultAfterReset, or for every row ⇒ (10); each
-// DELETE of push_devices, the new session of the caller's phone, the dangling sessions in deleteDeviceSessions, endSession in deleteSession, in getSession or in the sweep ⇒ (11); a code beside the refusal of a readable password ⇒ (3).
+// DELETE of push_devices, the new session of the caller's phone, the dangling sessions in deleteDeviceSessions, endSession in deleteSession, in getSession or in the sweep, the phones in lockUser, those without a session in the sweep ⇒ (11); a code beside the refusal of a readable password ⇒ (3).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -268,6 +268,22 @@ test("(11) the phones of the sessions that end or run out get no notifications a
 
     assert.equal((await chief.ask("POST", `/gw/admin/users/${ids.ada}/password`, { password: "given-by-admin-1" })).status, 200);
     assert.deepEqual(phones(), []);
+    // Locked, because a phone was lost: unlocked again, it stays without notifications.
+    const gone = dev();
+    await gone.signIn("ada", "given-by-admin-1");
+    assert.equal((await register(gone, 8)).status, 200);
+    for (const locked of [true, false]) assert.equal((await chief.ask("PATCH", `/gw/admin/users/${ids.ada}`, { locked })).status, 200);
+    assert.deepEqual(phones(), [], "the lock ended the session and left its phone");
+    // A lock of an earlier version left the phone behind; one from before phones belonged to a session stays.
+    await gw.drain();
+    const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    try {
+      const row = db.prepare("INSERT INTO push_devices (installation_id, user_id, token, environment, locale, created_at, last_seen, session) VALUES (?, ?, ?, 'production', 'en', 1, 1, ?)");
+      row.run(id(8), ids.ada, "8".repeat(64), "f".repeat(64));
+      row.run(id(9), ids.ada, "9".repeat(64), null);
+    } finally { db.close(); }
+    await gw.start();
+    assert.deepEqual(phones(), [id(9)], "a phone without a session is notified for good");
   } finally { await gw.end(); }
 });
 

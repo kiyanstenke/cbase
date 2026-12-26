@@ -412,11 +412,14 @@ export function isActive(userId) {
   return !!u && !u.locked;
 }
 
-// Lock BEFORE the container is torn down — the sessions drop at once (an open request that has already passed authentication is
-// then stopped by ensureBackend, see index.js). Idempotent; a second call does not change the timestamp.
+// Lock BEFORE the container is torn down — the sessions drop at once, with the notifications of their phones (an open request that has
+// already passed authentication is then stopped by ensureBackend, see index.js). Idempotent; a second call does not change the timestamp.
 export function lockUser(userId) {
-  db.prepare("UPDATE users SET locked_at = ? WHERE id = ? AND locked_at = 0").run(Date.now(), userId);
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  transaction(db, () => {
+    db.prepare("UPDATE users SET locked_at = ? WHERE id = ? AND locked_at = 0").run(Date.now(), userId);
+    db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  });
 }
 
 // Lift the lock. Sessions do not come back — they dropped when locking; the user logs in again. After a failed delete ("delete
@@ -631,6 +634,8 @@ const endSession = (hash) => transaction(db, () => {
 /** The sessions that ran out without being used again: a phone that was put away goes on showing notifications otherwise. */
 export function sweepSessions(now = Date.now()) {
   for (const { token_hash: hash } of db.prepare("SELECT token_hash FROM sessions WHERE last_seen < ?").all(now - SESSION_TTL_MS)) endSession(hash);
+  // What a lock left behind before it took the phones along. Without a session at all: registered by a version from before 0.16.
+  db.exec("DELETE FROM push_devices WHERE session IS NOT NULL AND session NOT IN (SELECT token_hash FROM sessions)");
 }
 
 // ── Public file links (public-links.js) ──
