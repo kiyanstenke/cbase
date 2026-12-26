@@ -87,6 +87,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   that goes on after a restart no longer says that the next one begins.
 - A refused or failed file change, and one still waiting for your approval, no longer counts as "created one file".
 - Python: finding references or renaming right after a file was created no longer waits ten seconds now and then.
+- When Claude or Codex no longer has a chat's session, the agent goes on with the conversation as text instead of starting blank, and
+  the chat says so. The same holds for a follow-up to a subagent.
+- Long OpenRouter chats keep the summary of the last compaction, and the agent is told what was left out and how to read it. A chat that
+  is compacted in the middle of a turn keeps the message it is working on, attached images, the date and the agenda.
+- OpenRouter chats no longer see a message twice after a restart, a usage limit or a workflow's command step.
+- After a server restart the agent is told that its turn runs again and that part of the work may already be done.
+- A forked subagent or child chat no longer sees its own start as a failed call.
+- With the interface in German, messages between chats, reports of child chats and silent hints reach the agents in English.
 - Codex: compacting a long chat and sending a long paste no longer fail on Linux with "spawn E2BIG", and a message that begins with a
   dash (a list, for example) is no longer refused by the Codex CLI. A conversation longer than one input of Codex drops its oldest
   rounds and is compacted all the same.
