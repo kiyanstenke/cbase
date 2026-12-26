@@ -14,8 +14,9 @@ import * as store from "../electron/server/store.js";
 import { fakeClaude, fakeCodex, withAgentsServer } from "./agent-harness.mjs";
 
 const main = `
-  if (text.includes("AT-LIMIT")) { process.stderr.write("Claude usage limit reached|" + Math.floor(Date.now() / 1000 + 5400) + "\\n"); process.exit(1); }
-  if (text.includes("NO-LOGIN")) { finished(); say({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login", session_id: "s1" }); process.exit(1); }
+  const now = text.split("</cbase-history>").pop(); // a stopped question stands as text in front of the next one
+  if (now.includes("AT-LIMIT")) { process.stderr.write("Claude usage limit reached|" + Math.floor(Date.now() / 1000 + 5400) + "\\n"); process.exit(1); }
+  if (now.includes("NO-LOGIN")) { finished(); say({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login", session_id: "s1" }); process.exit(1); }
   say({ type: "assistant", message: { content: [{ type: "text", text: "The answer." }] } });
   finished(); say({ type: "result", result: "The answer.", session_id: "s1" });`;
 
