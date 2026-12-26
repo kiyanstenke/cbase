@@ -11,6 +11,7 @@
 //   (5) Whatever a client writes as an address, no page of Chrome's own is open afterwards, asked of Chromium itself: a table of beginnings,
 //       each with every disturbing character at every place where it matters, by every method that takes an address; and by what a page or an
 //       answer of the client's can do. The instrument: some of them do open such a page when nobody reads them first.
+//       None of them leaves a file in the Downloads folder of whoever runs the test (sabotage: `deny` as `default`, red).
 //   (6) A page of Chrome's own a person opens in the client's tab: no session, no script of the client in it, no way back to it through the
 //       history; with the next website the client has the tab again.
 //   (7) A proxy or a certificate authority in the profile is seen, whoever set it; a profile as it comes from the box is clean, also when no timer
@@ -70,6 +71,8 @@ async function browser(fn) {
   const { proc, gate } = await launchBrowser({ profileDir: path.join(root, `p${++n}`), window: { w: 1000, h: 700 } });
   const gone = new Promise((r) => { proc.once("exit", r); });
   try {
+    // Some of the addresses tried here are downloads. Without this they land in the Downloads folder of whoever runs the test.
+    await gate.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true });
     const { targetInfos } = await gate.send("Target.getTargets");
     await fn({ gate, tab: targetInfos.find((t) => t.type === "page").targetId });
   } finally { gate.end("the test is over"); void endGroup(proc, { graceMs: 0 }); await gone; }
@@ -277,6 +280,8 @@ test("(5) no address leads to a page of Chrome's own", { skip }, () => browser(a
     await waitFor(async () => !(await gate.send("Target.getTargets")).targetInfos.some((t) => t.targetId === targetId), "it is closed");
   }
   const seen = []; // from here on: every page of Chrome's own, however short it is there
+  const downloads = []; // how those among the addresses ended that Chromium takes for a download
+  gate.onEvent((e) => { if (e.method === "Browser.downloadProgress" && e.params.state !== "inProgress") downloads.push(e.params.state); });
   gate.onEvent((e) => { const t = e.params?.targetInfo; if (t?.type === "page" && chromesOwn(t.url)) seen.push(t.url); });
   for (const url of ["chrome://version/", "chrome://version:99999/", "\u0001chrome://version/"]) assert.ok(opens.includes(url), `${JSON.stringify(url)}: ${JSON.stringify(opens)}`);
 
@@ -304,6 +309,8 @@ test("(5) no address leads to a page of Chrome's own", { skip }, () => browser(a
     await c.send("Target.closeTarget", { targetId });
   }
   assert.ok(refused > 1000 && sent > 100, `${refused} refused, ${sent} sent`);
+  await waitFor(() => downloads.length > 0, "a download has ended");
+  assert.deepEqual([...new Set(downloads)], ["canceled"], "no address leaves a file with whoever runs this test");
 
   // What a page or an answer of the client's can do.
   await open(c, page, `${site}/one`);
