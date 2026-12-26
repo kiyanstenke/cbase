@@ -68,8 +68,8 @@ export type WorkflowRunView = { status?: string; step?: number; total?: number; 
 /** A question of an agent's follow-up question card (runs/ask.js normalizeAskQuestions). */
 export type GraphAskQuestion = { header?: string; question?: string; multiSelect?: boolean; options?: { label?: string; description?: string }[] };
 
-/** What is waited for (`waitDetail`): `kind` is question · cap · review · done · stopped · agent_ask · permission ·
- *  dyn_approval; `requestId` for agent_ask, permission, dyn_approval; `questions` for agent_ask; `tool` and `input` (≤ 2,000) for
+/** What is waited for (`waitDetail`): `kind` is question · cap · review · done · stopped · agent_ask · agent_login · permission ·
+ *  dyn_approval; `requestId` for agent_ask, agent_login (the id of the card), permission, dyn_approval; `questions` for agent_ask; `tool` and `input` (≤ 2,000) for
  *  permission; `dynName`/`dynDescription`/`dynPhases` for dyn_approval. */
 export type GraphWait = {
   kind: string;
@@ -283,6 +283,12 @@ export function responseForm(run: GraphRunView): GraphResponseForm | null {
       return requestId ? form("dyn-workflows/approval", [button("accept", "Accept", "accept"), button("reject", "Deny", "reject")], "") : null;
     default: return null;
   }
+}
+
+/** What a run waits for when its step needs a person to sign in: the server's sentence with the website, `null` otherwise. There is no form
+ *  for it here: a login goes through the card in the chat of the run and through no other way. */
+export function signInOf(run: GraphRunView): string | null {
+  return run.state === "waiting" && run.wait?.kind === "agent_login" ? (typeof run.wait.question === "string" ? run.wait.question.trim() : "") : null;
 }
 
 /** What the human did in the form: a button (`button` = its `id`, with "more" with chosen number `n`), a free text (`text`), on the

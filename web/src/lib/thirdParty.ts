@@ -205,6 +205,33 @@ export const ATTRIBUTIONS: readonly Attribution[] = [
       "mobile/CbaseMobile/Fonts/Manrope.ttf",
     ],
   },
+  {
+    name: "EFF Large Wordlist",
+    originator: "Electronic Frontier Foundation",
+    license: "Creative Commons Attribution 4.0 International (CC BY 4.0)",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+    source: "https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt",
+    what: "Words a vault password is suggested from (changed: dice numbers removed, hyphens of four words removed, \"meadow\" added for the word that then stood twice, sorted)",
+    files: ["server/gateway/vault-words.txt", "web/public/vault-words.txt"],
+  },
+  {
+    name: "SecLists",
+    originator: "Copyright (c) 2018 Daniel Miessler",
+    license: "MIT License",
+    licenseUrl: "https://github.com/danielmiessler/SecLists/blob/master/LICENSE",
+    source: "https://github.com/danielmiessler/SecLists",
+    what: "Common passwords a vault password is checked against (changed: lower case, letters and digits alone, at least four characters, sorted)",
+    files: ["server/gateway/vault-common-passwords.txt", "web/public/vault-common-passwords.txt"],
+  },
+  {
+    name: "Public Suffix List",
+    originator: "Mozilla Foundation and its contributors",
+    license: "Mozilla Public License 2.0",
+    licenseUrl: "https://mozilla.org/MPL/2.0/",
+    source: "https://publicsuffix.org/list/public_suffix_list.dat",
+    what: "Endings under which strangers register names, to tell two websites apart (changed: rules only, without the comments, in ASCII, sorted; written by tools/public-suffixes.mjs)",
+    files: ["server/backend/electron/server/vault/public-suffixes.txt"],
+  },
 ];
 /** An attribution's row — the same on the page and in the file. */
 export const attributionRow = (a: Attribution): string => `${a.name} — ${a.originator} — ${a.license} — ${a.licenseUrl} — ${a.source}`;
@@ -394,6 +421,29 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Codicons license text (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode`;
 
+/** SecLists' license text (LICENSE at the source above). */
+export const MIT_SECLISTS = `MIT License
+
+Copyright (c) 2018 Daniel Miessler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
 /** Where the file lives on the web (web/public → the site root). */
 export const HINT_FILE = "/THIRD_PARTY_NOTICES.txt";
 // `process` for the one build-time variable below. Declared here, module-scoped, because the guard (web/test/thirdParty.test.mjs)
@@ -448,6 +498,7 @@ export function hintText(): string {
   );
   parts.push("", stroke, "Visual Studio Code (Code - OSS) — MIT License", stroke, MIT_VSCODE);
   parts.push("", stroke, "VS Code Language Pack (German) — MIT License", stroke, MIT_VSCODE_LOC);
+  parts.push("", stroke, "SecLists — MIT License", stroke, MIT_SECLISTS);
   parts.push("", EXTRA_NOTICES);
   return `${parts.join("\n")}\n`;
 }

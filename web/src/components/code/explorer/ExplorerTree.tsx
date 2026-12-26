@@ -39,6 +39,7 @@ import { TEXT_SIZE_EVENT } from "@/lib/appearance";
 import { menuPlan, keyToAction, type MenuAction } from "@/lib/explorer-actions";
 import { isMarkdown } from "@/lib/md-preview";
 import { decoration, type Decoration, type Cards } from "@/lib/explorer-decoration";
+import { takePicked } from "@/lib/drop-files";
 import { TreeRow, inset, lineAt } from "@/components/code/explorer/TreeRow";
 import { TreeMenu, type MenuEntryKind, type MenuItem } from "@/components/code/explorer/TreeMenu";
 import { InlineField } from "@/components/code/explorer/InlineField";
@@ -142,8 +143,7 @@ export function ExplorerTree({ ex, name, copy, instance, apiBase, cards, onSearc
 
   // Stable — a new listener per render made React rewrite the field on every key in the editor (`name`/`type`, measured).
   const filesSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).map((file) => ({ rel: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, file }));
-    e.target.value = "";
+    const files = takePicked(e.target).map((file) => ({ rel: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, file }));
     void exRef.current.uploadIn(uploadTarget.current, files);
   }, []);
   const selectFiles = useCallback((dir: string) => {

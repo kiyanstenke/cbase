@@ -21,6 +21,7 @@ import { useEffect, useRef } from "react";
 import type { ChatFolder } from "@/lib/api";
 import { MAIN } from "@/lib/instances-tree";
 import { NEW_CHAT_EVENT, draftPreselection, readNewChatJob, type EntryPointTrace, type NewChatEntryPoint } from "@/lib/chat-draft";
+import { takeFocus } from "@/lib/modal-room";
 
 export type NewChatDeps = {
   wsId: string;
@@ -60,7 +61,7 @@ export function useNewChat(deps: NewChatDeps) {
     selectInstancePreselection(v.instance ?? MAIN);
     if (v.folderSel) revealFolder(v.folderSel);
     // The draft waits for text: the field gets focus as soon as the empty view stands.
-    requestAnimationFrame(() => taRef.current?.focus());
+    requestAnimationFrame(() => takeFocus(taRef.current));
   }).current;
 
   // "Start chat" on an instance (projects/InstancesPage.tsx): only a job for THIS workspace; the page holds exactly one

@@ -23,7 +23,7 @@
 //  · BranchSwitch per repo: choose a branch (local + remote); open files show BEFORE the switch, each with "Discard" after a
 //                   confirmation (discarding exists only here, file by file). After the switch "Restart stack" (nothing happens
 //                   automatically).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   errorFields, loadInstanceRepos, loadInstancesTree, loadCopyStatus, createCopy, deleteCopy, restartStack, subscribeGlobalEvents, dismissFiles, switchBranch,
   type WorkingChat, type ErrorFields, type InstanceRepo, type InstanceRepos, type CopyStatus, type PendingBackup,
@@ -31,6 +31,7 @@ import {
 import { MAIN, actionFrom, baseOptions, copyName, readTree, type Tree, type TreeAction } from "@/lib/instances-tree";
 import { clearAwayQuestion } from "@/lib/services-status";
 import { useT } from "@/lib/i18n";
+import type { Room } from "@/lib/modal-room";
 import { useConfirm } from "@/components/Prompts";
 import { Hint, Modal, ModalTitle, Spinner, field, ghost, primary, quietDanger, quietDangerSm, select } from "@/components/CbKit";
 
@@ -238,7 +239,7 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
   onDeleted: (body: Record<string, unknown>) => void;
 }) {
   const t = useT();
-  const question = useConfirm();
+  const own = useRef<Room | null>(null), question = useConfirm(own);
   const [status, setStatus] = useState<CopyStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   // The last deletion stopped because its backup is incomplete — only then "Delete anyway" exists.
@@ -274,7 +275,7 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
   const hint = clearAwayQuestion({ identifier: `${projectId}/copy-${name}`, name }, projectName, t);
   const run = status?.loaded ? status.chats.filter((c) => c.running) : [];
   return (
-    <Modal onClose={onClose} label={t("Delete copy {name}", { name })} width={560}>
+    <Modal own={own} onClose={onClose} label={t("Delete copy {name}", { name })} width={560}>
       <div data-copy-delete={name}>
         <ModalTitle hint={hint}>{t("Delete copy {name}", { name })}</ModalTitle>
         {pending ? (
@@ -359,7 +360,7 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
   onSwitched: () => void;
 }) {
   const t = useT();
-  const question = useConfirm();
+  const own = useRef<Room | null>(null), question = useConfirm(own);
   const [repo, setRepo] = useState<InstanceRepo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [target, setTarget] = useState("");
@@ -453,7 +454,7 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
 
   const title = repo ? repoName(repo, t) : rel || t("Project folder");
   return (
-    <Modal onClose={onClose} label={t("Switch branch")} width={560}>
+    <Modal own={own} onClose={onClose} label={t("Switch branch")} width={560}>
       <div data-branch-switch={rel}>
         <ModalTitle hint={t("{instance} · {repo}", { instance: instanceTitle(instance, t), repo: title })}>{t("Switch branch")}</ModalTitle>
         {loadError ? (

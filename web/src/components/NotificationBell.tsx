@@ -11,7 +11,7 @@ import { useEdgeClamp } from "@/lib/viewport";
 interface ServiceEvent {
   id: number;
   at: number;
-  kind: "down" | "up" | "question" | "trigger" | "review" | "workflow" | string;
+  kind: "down" | "up" | "question" | "login" | "trigger" | "review" | "workflow" | string;
   name?: string;
   projectName?: string | null;
   workspaceId?: string | null;
@@ -19,7 +19,7 @@ interface ServiceEvent {
   title: string;
   body: string;
   chatId?: string | null;      // if set: a click opens this regular chat (workflow trigger)
-  resolved?: boolean; // question/review: the card is closed (answered or dismissed)
+  resolved?: boolean; // question/review/login: the card is closed (answered or dismissed)
 }
 
 const SEEN_KEY = "cbase-notif-seen"; // highest event id already seen (localStorage)
@@ -122,9 +122,10 @@ export function NotificationBell() {
                   // A RESOLVED question no longer prompts: the card is closed (answered or dismissed).
                   // It stays as an entry (the bell is a history), but
                   // without a prompt and without an accent.
-                  const answered = (e.kind === "question" || e.kind === "review") && !!e.resolved;
+                  const answered = (e.kind === "question" || e.kind === "review" || e.kind === "login") && !!e.resolved;
                   const review = e.kind === "review" && !answered;
-                  const ask = (e.kind === "question" || review) && !answered;
+                  const login = e.kind === "login" && !answered; // an agent waits until somebody signs in
+                  const ask = (e.kind === "question" || review || login) && !answered;
                   const fired = e.kind === "trigger" || e.kind === "workflow";
                   // Managing is gone: an old notification that pointed only at the manager page (manager chat,
                   // extraction, suggestion batch) carries no `chatId` and is no longer clickable; a jump to
@@ -147,7 +148,7 @@ export function NotificationBell() {
                           down ? "bg-danger/12 text-danger" : answered ? "bg-edge text-dim" : ask || fired ? "bg-accent/15 text-accent" : "bg-ok/15 text-ok"
                         }`}
                       >
-                        {down ? <AlertIcon /> : answered ? <CheckIcon /> : review ? <ReviewIcon /> : fired ? <BoltIcon /> : ask ? <AskIcon /> : <CheckIcon />}
+                        {down ? <AlertIcon /> : answered ? <CheckIcon /> : review ? <ReviewIcon /> : login ? <KeyIcon /> : fired ? <BoltIcon /> : ask ? <AskIcon /> : <CheckIcon />}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline gap-2">
@@ -156,8 +157,8 @@ export function NotificationBell() {
                         </div>
                         <div className="line-clamp-2 text-[12px] text-dim">{e.body}</div>
                         {answered ? (
-                          <div className="mt-0.5 text-[11px] font-medium text-dim">{t("Answered")}</div>
-                        ) : clickable && <div className="mt-0.5 text-[11px] font-medium text-accent">{review ? t("Answer review →") : t("Open chat →")}</div>}
+                          <div className="mt-0.5 text-[11px] font-medium text-dim">{e.kind === "login" ? t("Done") : t("Answered")}</div>
+                        ) : clickable && <div className="mt-0.5 text-[11px] font-medium text-accent">{review ? t("Answer review →") : login ? t("Sign in →") : t("Open chat →")}</div>}
                       </div>
                     </div>
                   );
@@ -176,6 +177,14 @@ function ReviewIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M15 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-4A3.5 3.5 0 0 0 4 18.5V20" /><circle cx="9.5" cy="7.5" r="3.5" /><path d="m15.5 11 2.2 2.2L22 8.9" />
+    </svg>
+  );
+}
+
+function KeyIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="8" cy="15" r="4" /><path d="m10.8 12.2 8.2-8.2" /><path d="m16 7 3 3" />
     </svg>
   );
 }

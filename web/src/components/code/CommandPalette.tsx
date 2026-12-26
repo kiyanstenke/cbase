@@ -54,6 +54,7 @@ export function openPalette(a: { input?: string; markFrom?: number; source?: Pal
   if (!root) {
     const host = document.createElement("div");
     host.setAttribute("data-command-palette-root", "");
+    host.setAttribute("data-over-modal", ""); // made once, used from inside a sheet too (lib/modal-room.ts)
     document.body.appendChild(host);
     root = createRoot(host);
     root.render(<PaletteWrapper />);

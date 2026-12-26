@@ -5,7 +5,8 @@
 //   await b.until(() => b.doc.querySelector("…"), "what is waited for");
 //   await b.close();
 // Waiting is for a condition, checked after every task of the page and given up when the page has nothing left to do: no deadline
-// measures the machine. A test holds an answer back with a promise of its own and so decides the order of the answers. One bench per
+// measures the machine. What comes from outside the page — the answer of a real server, the arithmetic of the vault in its own threads — takes
+// the machine's time and not turns: it goes through `underway`, and both kinds of waiting reckon with it. A test holds an answer back with a promise of its own and so decides the order of the answers. One bench per
 // process at a time (the page's globals are the process's).
 import fs from "node:fs";
 import os from "node:os";
@@ -53,6 +54,18 @@ export async function bundle(entry, { replace = {}, stub = {} } = {}) {
 
 /** Longer than any timer a component sets to show something that is already there, chained ones included. */
 const SHORT_TIMER = 1000;
+
+let running = 0, begun = 0;
+/** Work outside of the page that arrives by itself. Not for an answer the test holds back: nobody could wait for that. */
+export async function underway(work) {
+  running++; begun++;
+  try { return await work; } finally { running--; }
+}
+const subtle = Object.getPrototypeOf(globalThis.crypto.subtle);
+for (const name of ["importKey", "deriveBits", "deriveKey", "encrypt", "decrypt", "digest", "sign", "verify", "generateKey", "exportKey"]) {
+  const real = subtle[name];
+  subtle[name] = function (...args) { return underway(real.apply(this, args)); };
+}
 
 export async function bench({ entry, replace, stub, url = "http://localhost/" }) {
   const { outfile, dir } = await bundle(entry, { replace, stub });
@@ -112,11 +125,12 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
     // Given up is a page in which nothing moves any more: after many turns AND after every short timer it had set. The page has some of
     // its own (React keeps a "Loading…" for 300 ms), and how many turns fit into them is the machine's affair. Timers fire in the order
     // of their end, so one set here with SHORT_TIMER fires after all of them — an order, no deadline.
-    let quiet = false, set = false;
+    // Something from outside that is under way then, or arrived in that time, may start more: once again, but not for ever, a page may ask in a circle.
+    let quiet = false, set = false, again = 3;
     for (let i = 0; i < 20_000 || !quiet; i++) {
       const v = condition();
       if (v) return v;
-      if (i >= 20_000 && !set) { set = true; setTimeout(() => { quiet = true; }, SHORT_TIMER); }
+      if (i >= 20_000 && !set) { set = true; const seen = begun; setTimeout(() => { if ((running || begun !== seen) && again-- > 0) set = false; else quiet = true; }, SHORT_TIMER); }
       await tick();
     }
     const v = condition();
@@ -136,8 +150,9 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
     stream: (address) => [...streams].reverse().find((s) => s.url === address && s.readyState !== 2) ?? null,
     w, doc: w.document, M, h: M.createElement, on, calls, until, type, click, key, button,
     render: (element) => root.render(element),
-    /** Lets everything already on its way arrive (a fixed number of turns; for "nothing happened"). */
-    settle: async () => { for (let i = 0; i < 60; i++) await tick(); },
+    /** Lets everything already on its way arrive, for "nothing happened": a number of turns in a row in which nothing comes from outside any more.
+     *  Turns alone are over before the answer of a server on a busy machine, and nothing has happened THEN for the wrong reason. */
+    settle: async () => { for (let i = 0, seen = begun; i < 60; i++) { await tick(); if (running || begun !== seen) { i = 0; seen = begun; } } },
     close: async () => {
       root.unmount();
       await tick();

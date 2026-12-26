@@ -52,6 +52,7 @@ export function openEditorMenu(a: MenuJob): void {
     const host = document.createElement("div");
     host.className = "cb-kit";
     host.setAttribute("data-editor-menu-root", "");
+    host.setAttribute("data-over-modal", ""); // made once, used from inside a sheet too (lib/modal-room.ts)
     document.body.appendChild(host);
     root = createRoot(host);
     root.render(<EditorMenuWrapper />);

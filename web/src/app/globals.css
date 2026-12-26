@@ -668,6 +668,9 @@ textarea {
 [data-codemap]:focus-visible {
   outline: none;
 }
+/* An open sheet holds the focus itself until something in it is chosen (lib/modal-room.ts); a ring around all of it says nothing. */
+.cb-sheet[tabindex="-1"]:focus-visible,
+[aria-modal="true"][tabindex="-1"]:focus-visible,
 .cb-menu-row:focus-visible,
 .cb-pop[role="menu"]:focus-visible,
 .cb-pop[role="listbox"]:focus-visible {

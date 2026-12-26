@@ -419,6 +419,10 @@ test("parked: the row carries parkedUntil, only with status \"parked\", and \"wa
   assert.equal(a.state?.identifier, "running", "parked is living");
   assert.equal(waitingUntilText(until, t), "waiting until 14:05");
   assert.equal(agentsList([{ ...live, parkedUntil: until }], [], new Set())[0].parkedUntil, undefined, "without \"parked\" no waiting");
+  // Parked until a person has signed in: no time, but the row has to say what it waits for.
+  const [login] = agentsList([{ ...live, status: "parked", parkedUntil: 0, resetsAt: 0, waitsFor: "login" }], [], new Set());
+  assert.deepEqual([login.waitsForLogin, login.parkedUntil], [true, undefined]);
+  for (const other of [{ status: "running", waitsFor: "login" }, { status: "parked", waitsFor: "something" }, { status: "parked" }]) assert.equal(agentsList([{ ...live, ...other }], [], new Set())[0].waitsForLogin, undefined);
 });
 
 // The button "To background" stands only on a foreground agent; the mark comes from the server's row (runs/agents.js

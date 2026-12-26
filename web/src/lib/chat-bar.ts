@@ -95,8 +95,8 @@ export const BAR_TITLE_FULL_CLASS = "min-w-fit flex-1 truncate text-[11px] font-
 /** An action in the panel header: 24 px, icon, no capsule. */
 export const BAR_ACTION_CLASS = "grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-dim";
 
-// Whether an agent browser of the registry belongs to a chat. Its `scopeKey` is `agent:<profile folder>:<port>` (browsers.js,
-// `startAgentScan`); the profile folder is `chat-<chatId>` for the main agent and `chat-<chatId>-agent-<n>` for a subagent
+// Whether an agent browser of the registry belongs to a chat. Its `scopeKey` is `agent:<profile folder>` (browsers.js,
+// `ensureAgentBrowser`; an older server adds `:<port>`); the profile folder is `chat-<chatId>` for the main agent and `chat-<chatId>-agent-<n>` for a subagent
 // (browser-profiles.js, do-run.js). The SEGMENT is compared, not a prefix: “chat-ab” would otherwise also hit “chat-abc”, and
 // `findAgentBrowser` in the backend computes it the same way.
 export function browserBelongsToChat(scopeKey: string, chatId: string): boolean {

@@ -179,11 +179,12 @@ test("(W4, wiring) the kit modal listens on document, only the topmost, with pre
   assert.ok(!modal.includes("stopImmediatePropagation") && !/addEventListener\("keydown", h, true\)/.test(modal),
     "capture phase or stopImmediatePropagation: a field in the sheet that takes Escape itself would no longer get it");
   const h = modal.slice(modal.indexOf("const h = (e: KeyboardEvent) => {"), modal.indexOf('document.addEventListener("keydown", h);'));
-  assert.ok(h.includes("if (modalStack.at(-1) !== me || !sheetTakesEscape(e)) return;"), "not only the topmost sheet, or past the rule");
+  assert.ok(h.includes("if (!isTopRoom(room) || !sheetTakesEscape(e)) return;"), "not only the topmost sheet, or past the rule");
   assert.ok(h.indexOf("e.preventDefault();") >= 0 && h.indexOf("e.preventDefault();") < h.indexOf("onClose();"), "the press is not consumed before closing");
-  assert.ok(modal.includes("modalStack.push(me);") && modal.includes("modalStack.splice(i, 1)"), "the stack of open sheets is missing");
+  // The one stack stands in lib/modal-room.ts; which sheet is on top is held there (web/test/modal-room.test.mjs).
+  assert.ok(modal.includes("const { shown, room, onKeyDown } = useModalRoom(root, panel);"), "the sheet is not in the stack of open sheets");
   const former = read("components/settings/SettingsModal.tsx");
-  assert.ok(former.includes("const onKey = (e: KeyboardEvent) => { if (sheetTakesEscape(e)) onClose(); };"), "the settings also close on a consumed press");
+  assert.ok(former.includes("const onKey = (e: KeyboardEvent) => { if (isTopRoom(room) && sheetTakesEscape(e)) onClose(); };"), "the settings also close on a consumed press, or under a sheet");
   assert.ok(former.includes('window.addEventListener("keydown", onKey);'), "the settings no longer listen on window (behind document)");
   // The case the rule protects is still there; if it falls, the rule may be renegotiated, not silently.
   assert.ok(read("components/projects/ProjectLayout.tsx").includes('if (e.key === "Escape") setRename(null); e.stopPropagation();'));

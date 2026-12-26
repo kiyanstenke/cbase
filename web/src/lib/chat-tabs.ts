@@ -790,11 +790,11 @@ export function writtenFiles(bubbles: ReadonlyArray<{ blocks: ReadonlyArray<Bloc
   return out;
 }
 
-/** Is the chat waiting for the human: an open question or an open approval in the history? The running approvals of the stream
+/** Is the chat waiting for the human: an open question, an open approval or a sign-in in the history? The running approvals of the stream
  *  (`permReqs`) are added by the caller. */
-export function waitingForHuman(bubbles: ReadonlyArray<{ role: string; ask?: { answerable?: boolean; answers?: unknown } | null; approval?: { open?: boolean; ruling?: unknown } | null; dimmed?: boolean }>): boolean {
+export function waitingForHuman(bubbles: ReadonlyArray<{ role: string; ask?: { answerable?: boolean; answers?: unknown } | null; approval?: { open?: boolean; ruling?: unknown } | null; login?: { open: boolean; actions: readonly unknown[] }; dimmed?: boolean }>): boolean {
   return bubbles.some((b) => !b.dimmed && ((b.role === "ask" && Boolean(b.ask?.answerable) && !b.ask?.answers)
-    || (b.role === "approval" && Boolean(b.approval?.open) && !b.approval?.ruling)));
+    || (b.role === "approval" && Boolean(b.approval?.open) && !b.approval?.ruling)) || (Boolean(b.login?.open) && b.login!.actions.length > 0));
 }
 
 /** The sign on the chat tab: the same ranking as the chat list's short info: an open question before the run, the run before the new

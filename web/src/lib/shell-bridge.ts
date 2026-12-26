@@ -25,7 +25,13 @@ export type CbaseShell = {
   // The desktop app's own version (`app.getVersion()`, channel `cbase:app-version`), client only. Missing in an older
   // client — then the settings say "unknown" for the desktop app, never a guessed number.
   appVersion?: () => Promise<unknown>;
+  // Since the client of 0.16: the app's own window for everything that needs a password or opens the vault. That page comes from the
+  // app and not from the server, so where it is present no page of the web asks for the password of the account: not to sign in, not to
+  // change it, not to delete the account. Resolves without a value once the window is
+  // closed: what became of it, the web asks the server.
+  vault?: { open: (what: { page: ShellVaultPage; requestId?: string }) => Promise<unknown> };
 };
+export type ShellVaultPage = "sign-in" | "setup" | "logins" | "confirm" | "password" | "delete-account";
 
 // The bridge of window `w`, else null (browser, foreign page in the client). Takes `unknown` because
 // the caller passes `window` and this leaf module knows no DOM types.
@@ -114,4 +120,13 @@ export async function shellAppVersion(w: unknown): Promise<string | null | undef
   } catch {
     return null;
   }
+}
+
+/** Does the shell have a window of its own for the vault? */
+export function hasShellVault(w: unknown): boolean {
+  return typeof shellBridge(w)?.vault?.open === "function";
+}
+/** Opens it and waits until it is closed. A throw of the bridge counts as closed: the caller asks the server in any case. */
+export async function openShellVault(w: unknown, page: ShellVaultPage, requestId?: string): Promise<void> {
+  try { await shellBridge(w)?.vault?.open(requestId === undefined ? { page } : { page, requestId }); } catch { /* closed */ }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api, changeOuterLoop, createOuterLoop, createOuterLoopChat, outerLoopTakeover, resetOuterLoop,
   type OuterLoopAgent, type OuterLoopTrigger, type OuterLoopInventory, type OuterLoopChatBody,
@@ -13,6 +13,7 @@ import { ModelChoice } from "@/components/ModelChoice";
 import { useConfirm } from "@/components/Prompts";
 import { type EffortCatalog, effortEntries, effortPicker, effortStandardLabel } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
+import type { Room } from "@/lib/modal-room";
 import { useRead } from "@/lib/useRead";
 import { fixedName, upkeepTallyText, ineffectiveText } from "@/components/outerloop/outerLoopText";
 
@@ -132,7 +133,7 @@ export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects
   onSaved: (a: OuterLoopAgent) => void;
 }) {
   const t = useT();
-  const question = useConfirm();
+  const own = useRef<Room | null>(null), question = useConfirm(own);
   const origin = agent?.origin ?? fresh?.origin ?? "workspace";
   const chatOrigin = origin === "chat";
   const [base, setBase] = useState<OuterLoopAgent | null>(agent);
@@ -255,7 +256,7 @@ export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects
   const countField = `${field} w-[84px] py-1 text-right tabular-nums`;
 
   return (
-    <Modal onClose={() => { void close(); }} width={760} className="p-0" label={title}>
+    <Modal own={own} onClose={() => { void close(); }} width={760} className="p-0" label={title}>
       <div className="flex min-h-0 flex-col" data-outerloop-editor={base?.id ?? "fresh"}>
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge/60 px-5 py-3.5">
           <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{title}</h2>

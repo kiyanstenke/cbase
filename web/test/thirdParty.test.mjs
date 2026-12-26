@@ -123,7 +123,7 @@ const SABOTAGES = {
   "source without tag": { old: "`https://github.com/${h.repo}/tree/${h.revision}`", fresh: "`https://github.com/${h.repo}`" },
   "Codicons without exact version": { old: "revision: \"v0.0.46-46\"", fresh: "revision: \"main\"" },
   "origin from the product": { old: "annotation: \"outlines from dist/codicon.ttf", fresh: "annotation: \"outlines from Visual Studio Code.app/Contents/Resources/app/out/media/codicon.ttf, dist/codicon.ttf" },
-  "license link wrong": { old: "licenseUrl: \"https://creativecommons.org/licenses/by/4.0/\"", fresh: "licenseUrl: \"\"" },
+  "license link wrong": { old: "licenseUrl: \"https://creativecommons.org/licenses/by/4.0/\",\n    changes:", fresh: "licenseUrl: \"\",\n    changes:" },
   "originator empty": { old: "    revision: \"1.143.1\",\n    originator: \"© Microsoft Corporation\",", fresh: "    revision: \"1.143.1\",\n    originator: \"\"," },
   "entry without identifier": { old: "name: \"Visual Studio Code (Code - OSS)\"", fresh: "name: \"VS Code\"" },
   "package missing": { old: "  { name: \"argparse\", version: \"2.0.1\", license: \"Python-2.0\", repo: \"nodeca/argparse\" },\n", fresh: "" },

@@ -18,6 +18,7 @@ import { anchorIndex, resolveReference } from "@/lib/md-preview";
 import { clampFont } from "@/lib/viewer/prefs";
 import { textPx } from "@/lib/appearance";
 import { textSizeMeasurement } from "@/lib/text-size-cm";
+import { takeFocus } from "@/lib/modal-room";
 import { useViewerPrefs } from "@/components/viewer/usePrefs";
 import { printDocument, copyDocument } from "@/components/viewer/output";
 import { enhance } from "@/components/viewer/enhance";
@@ -264,7 +265,7 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
     return () => s.removeEventListener("scroll", update);
   }, [view, outline]);
 
-  useEffect(() => { if (focus && view && editable) view.focus(); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focus && view && editable) takeFocus(view.contentDOM, { go: () => view.focus() }); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flash = (s: string) => { setNotice(s); window.setTimeout(() => setNotice(""), 1600); };
   /** The whole document as the reading view draws it — for print and copy (they take a rendered article). */

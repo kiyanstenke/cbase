@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   outerLoopInventory, outerLoopChat, outerLoopChatActive, outerLoopChatNotes, deleteOuterLoop, subscribeGlobalEvents,
   type OuterLoopInventory, type OuterLoopChatAgent, type OuterLoopChatState, type OuterLoopNote,
@@ -8,6 +8,7 @@ import {
 import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle, Unread } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { dateLocale, useT } from "@/lib/i18n";
+import type { Room } from "@/lib/modal-room";
 import { useRead } from "@/lib/useRead";
 import { OuterLoopEditor } from "@/components/outerloop/OuterLoopEditor";
 import { fixedName, originName, runError, sourceText, ineffectiveText, stateName } from "@/components/outerloop/outerLoopText";
@@ -31,7 +32,7 @@ function Marker({ children, tone = "dim" }: { children: React.ReactNode; tone?: 
 
 export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: string; workspaceId: string; onClose: () => void }) {
   const t = useT();
-  const question = useConfirm();
+  const own = useRef<Room | null>(null), question = useConfirm(own);
   const statusRead = useRead<OuterLoopChatState>(chatId, () => outerLoopChat(chatId));
   const [filter, setFilter] = useState("");
   const notesRead = useRead<{ items: OuterLoopNote[]; additional: boolean }>(`${chatId} ${filter}`, () => outerLoopChatNotes(chatId, { agentId: filter || null, limit: 20 }), chatId);
@@ -110,7 +111,7 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
   }
 
   return (
-    <Modal onClose={onClose} width={600} label={t("Outer loop")} className="h-[min(640px,100%)] p-0">
+    <Modal own={own} onClose={onClose} width={600} label={t("Outer loop")} className="h-[min(640px,100%)] p-0">
       {/* Fixed head and agents, only the notes scroll: the sheet keeps its height however many notes there are. */}
       <div className="flex min-h-0 flex-1 flex-col gap-4 px-6 pt-5" data-outerloop-chat={chatId}>
         <div className="flex items-start gap-3">

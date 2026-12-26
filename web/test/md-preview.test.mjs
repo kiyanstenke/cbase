@@ -187,7 +187,7 @@ function sources(q) {
     && r.includes("if (v.kind === \"anchor\") scrollTo(v.id);"), "an anchor does not scroll to the heading");
   assert.ok(!/querySelectorAll[^;]*h1, h2/.test(r), "the anchor searches h1–h6 instead of the marker");
   // The surface takes the focus — Cmd+Shift+V opens the tab WITH focus (the group focuses its preview), Cmd+K V without.
-  assert.ok(r.includes("          tabIndex={-1}\n") && r.includes("useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);"), "the preview does not take the focus");
+  assert.ok(r.includes("          tabIndex={-1}\n") && r.includes("useEffect(() => { if (focus) takeFocus(surface.current); }, []);"), "the preview does not take the focus");
   assert.ok(tab.includes("<MarkdownPreview t={t} path={path} text={text ?? own?.text ?? null} imageUrl={imageUrl} onFile={onFile} focus={focus} row={row}"), "the tab does not pass text, focus or start line to the preview");
   assert.ok(c.includes("el.querySelector<HTMLElement>(\"[data-preview-tab] [data-md-preview]\")") && c.includes("if (view) { view.focus({ preventScroll: true }); return true; }"), "a group's focus does not go into its preview");
   // If the tab is not in front yet (Cmd+Shift+V to the source, which is still loading; a diff that is reading), the focus waits on the
@@ -269,7 +269,7 @@ const SOURCE_SABOTAGES = [
   ["file reference dead", "reader", "else if (v.kind === \"file\") onFile(v.path, v.row, v.markdown);", ""],
   ["anchor dead", "reader", "if (v.kind === \"anchor\") scrollTo(v.id);", ""],
   ["anchor searches h1–h6", "reader", "const hs = [...a.querySelectorAll<HTMLElement>(\"[data-md-heading]\")];", "const hs = [...a.querySelectorAll<HTMLElement>(\"h1, h2, h3, h4, h5, h6\")];"],
-  ["preview without focus", "reader", "useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);", ""],
+  ["preview without focus", "reader", "useEffect(() => { if (focus) takeFocus(surface.current); }, []);", ""],
   ["preview not focusable", "reader", "          tabIndex={-1}\n", ""],
   ["focus not passed on", "tab", "onFile={onFile} focus={focus} row={row}", "onFile={onFile} line={line}"],
   ["start line not passed on", "tab", "focus={focus} row={row}", "focus={focus}"],

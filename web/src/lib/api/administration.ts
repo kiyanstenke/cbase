@@ -37,10 +37,13 @@ export const RESOURCES_FIELDS = ["ramGiB", "cpuPrio", "cpuMax"] as const;
 export const PATCH_FIELDS = ["role", "locked"] as const;
 export const CREATE_FIELDS = ["username", "password", "role"] as const;
 export const PASSWORD_FIELDS = ["password"] as const;
+/** What stands in place of `password` since 0.16 (NEW_PROOF_FIELDS and DELETE_PROOF_FIELDS of server/gateway/vault-contract.js). */
+export const NEW_PROOF_FIELDS = ["proof", "salt", "iterations"] as const;
+export const DELETE_PROOF_FIELDS = ["proof"] as const;
 /** Deleting the OWN account: the path and its body (exactly the current password). */
 export const ACCOUNT_DELETE_PATH = "/gw/account/delete";
 export const ACCOUNT_DELETE_FIELDS = ["password"] as const;
-/** The `code` of its refusals (403 wrong password, 409 last active admin) — `accountDeleteErrorText` has a sentence for each. */
+/** The `code` of its refusals (403 wrong password, 409 last active admin) — `accountDeleteErrorText` (lib/vault/accounts.ts) has a sentence for each. */
 export const ACCOUNT_DELETE_CODES = ["PASSWORD", "LAST_ADMIN"] as const;
 /** The fields of the responses — `norm*` delivers exactly these, in this order. */
 export const ADMINISTRATION_FIELDS = ["server", "user"] as const;
@@ -103,9 +106,14 @@ export type OwnResources = { resources: Resources | null; actual: ResourcesActua
 export type ResourcesBody = Resources;
 export type RoleBody = { role: Role };
 export type LockBody = { locked: boolean };
+/** Since 0.16 a password goes out as a proof (lib/vault/sign-in.ts); in readable form only to a server from before. A body carries one set or
+ *  the other, never a mix. */
+export type NewProof = { proof: string; salt: string; iterations: number };
 export type CreateBody = { username: string; password: string; role: Role };
+export type CreateProofBody = { username: string; role: Role } & NewProof;
 export type PasswordBody = { password: string };
 export type AccountDeleteBody = { password: string };
+export type AccountDeleteProofBody = { proof: string };
 
 /** `true` if the type `A` carries exactly the keys of the list `L` — otherwise `false`, and the assignment below is a type error. */
 type SameKeys<A, L extends readonly string[]> = [Exclude<keyof A, L[number]>, Exclude<L[number], keyof A>] extends [never, never] ? true : false;
@@ -124,7 +132,9 @@ export const ADMINISTRATION_TYPES_BOUND: [
   SameKeys<CreateBody, typeof CREATE_FIELDS>,
   SameKeys<PasswordBody, typeof PASSWORD_FIELDS>,
   SameKeys<AccountDeleteBody, typeof ACCOUNT_DELETE_FIELDS>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true];
+  SameKeys<NewProof, typeof NEW_PROOF_FIELDS>,
+  SameKeys<AccountDeleteProofBody, typeof DELETE_PROOF_FIELDS>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 const obj = (x: unknown): Record<string, unknown> | null => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
@@ -242,15 +252,17 @@ export async function containerAction(id: string, action: ContainerAction): Prom
   return userFromResponse(await api<unknown>(`${userPath(id)}/${action}`, { method: "POST", body: "{}" }));
 }
 
-/** POST /gw/admin/users — the new user gets the limits of the template; the page reloads afterwards. */
-export async function setUpUser(bodyText: CreateBody): Promise<void> {
-  const body: CreateBody = { username: bodyText.username, password: bodyText.password, role: bodyText.role };
+/** POST /gw/admin/users — the new user gets the limits of the template; the page reloads afterwards. The bodies with a password are made in
+ *  lib/vault/accounts.ts, which decides between the proof and the readable one; nothing else calls this and the two below. */
+export async function setUpUser(b: CreateBody | CreateProofBody): Promise<void> {
+  const body: CreateBody | CreateProofBody = "proof" in b
+    ? { username: b.username, role: b.role, proof: b.proof, salt: b.salt, iterations: b.iterations } : { username: b.username, password: b.password, role: b.role };
   await api<unknown>("/gw/admin/users", { method: "POST", body: JSON.stringify(body) });
 }
 
 /** POST /gw/admin/users/:id/password */
-export async function setPassword(id: string, password: string): Promise<void> {
-  const body: PasswordBody = { password };
+export async function setPassword(id: string, b: PasswordBody | NewProof): Promise<void> {
+  const body: PasswordBody | NewProof = "proof" in b ? { proof: b.proof, salt: b.salt, iterations: b.iterations } : { password: b.password };
   await api<unknown>(`${userPath(id)}/password`, { method: "POST", body: JSON.stringify(body) });
 }
 
@@ -267,19 +279,7 @@ export async function deleteUser(id: string, withData: boolean): Promise<void> {
  * both volumes). Wrong password: 403; the last active admin while other users exist: 409 (the gateway's sentence is the message).
  * On 202 the session is already gone and the server erases in the background; the caller reloads into the login.
  */
-export async function deleteOwnAccount(password: string): Promise<void> {
-  const body: AccountDeleteBody = { password };
+export async function deleteOwnAccount(b: AccountDeleteBody | AccountDeleteProofBody): Promise<void> {
+  const body: AccountDeleteBody | AccountDeleteProofBody = "proof" in b ? { proof: b.proof } : { password: b.password };
   await api<unknown>(ACCOUNT_DELETE_PATH, { method: "POST", body: JSON.stringify(body) });
-}
-
-/**
- * The refusal of `deleteOwnAccount` in the reader's language: per `code` of ACCOUNT_DELETE_CODES its own sentence (the gateway's
- * `error` is English); an unknown code or none — the server's sentence, then the error itself.
- */
-export function accountDeleteErrorText(e: unknown, t: (s: string) => string): string {
-  const f = (e && typeof e === "object" ? e : {}) as { code?: unknown; message?: unknown };
-  const code = f.code as (typeof ACCOUNT_DELETE_CODES)[number] | undefined;
-  if (code === "PASSWORD") return t("Wrong password.");
-  if (code === "LAST_ADMIN") return t("You are the last active admin. Make someone else an admin first, then delete your account.");
-  return str(f.message) || String(e);
 }

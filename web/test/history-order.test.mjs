@@ -154,7 +154,7 @@ const CACHE = "components/chat/chatCache";
 for (const [name, replace] of Object.entries({
   "the events run past the rows that are being fetched": { [CACHE]: [["waitingRef.current.todo.push(apply);", "apply();"]] },
   "a row behind the state of the \"connected\" is taken along": { [CACHE]: [["delta.rows.filter((r) => r.id <= lastId)", "delta.rows"]] },
-  "an older page replaces what came live": { [CACHE]: [["setBubbles((prev) => olderBefore(prev, all, page));", "setBubbles(() => buildBubbles(rows));"]] },
+  "an older page replaces what came live": { [CACHE]: [["setBubbles((prev) => { const l = loginsToOlder(all.slice(0, page.length), prev); return olderBefore(l.shown, [...l.page, ...all.slice(page.length)], page); });", "setBubbles(() => buildBubbles(rows));"]] },
   "the rows do not replace what stood before the gap": { "lib/history-reconcile": [["const next = own.length ? [...fresh, ...own] : fresh;", "const next = prev.length ? prev : fresh;"]] },
 })) {
   test(`counter-test: ${name}`, async () => {

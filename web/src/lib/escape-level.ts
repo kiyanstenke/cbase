@@ -11,7 +11,7 @@
 //     capture phase with `stopImmediatePropagation`: it would come before every element in the sheet, and exactly this renaming would close
 //     the whole create dialog.
 //   · If it takes it, it calls `preventDefault` — the settings (`window`) leave a consumed press alone.
-//   · Of several open kit modals only the TOPMOST (last opened; the stack stands in CbKit.tsx) takes it.
+//   · Of several open kit modals only the TOPMOST (last opened; the stack stands in lib/modal-room.ts) takes it.
 //
 // A leaf without imports; guard web/test/administration-proofread.test.mjs.
 

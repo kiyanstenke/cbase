@@ -22,8 +22,11 @@ import { useOlderReload } from "@/components/chat/chatOlder";
 import { EndAnchor, useUserInput } from "@/lib/scroll";
 import { useMarginWheel } from "@/lib/margin-wheel";
 import { dateLocale } from "@/lib/i18n";
+import type { LoginCardData } from "@/lib/login-card";
+import { SHOW_BROWSER } from "@/lib/browser-choice";
 import type { UploadSource } from "@/lib/drop-files";
 import { AutocompactMenu, ThresholdsMarker, workflowCompactionHint } from "@/components/Autocompact";
+import { LoginCard, LoginCards, type LoginHost } from "@/components/LoginCard";
 import { BubbleRow, ChatSkeleton } from "@/components/chat/ChatBubbleRow";
 import { RunDisplay } from "@/components/chat/RunDisplay";
 import { useRunningTasks } from "@/components/chat/chatTasks";
@@ -104,6 +107,7 @@ export type ChatStageProps = {
   workspace: Workspace; // projects (project choice in the hero), name (label "Whole workspace")
   focusProject: Project | null; // entered project: header without a chat, focus mark, hero without project choice
   projectSel: string; // preselection of the next chat; the project binding in the hero reads it
+  chats: Chat[]; // whether the chat of an open sign-in is still there
   setChats: React.Dispatch<React.SetStateAction<Chat[]>>; // the context bar writes the auto-compaction into the row
   activeId: string | null;
   bubbles: Bubble[];
@@ -150,6 +154,8 @@ export type ChatStageProps = {
   wfNow: number; // one-second tick of the workflow banner (ChatPane ticks)
   wfTicking: boolean;
   permReqs: PermReq[]; // open interactive approvals
+  openLogins: LoginCardData[]; // open sign-ins; shown here only where the history does not have the card
+  takeLoginCard: (card: LoginCardData) => void;
   providers: ProviderMeta[]; // context window per model
   runStartRef: React.RefObject<number | null>; // run start; read in render (run indicator, goal seconds)
   msgsRef: React.RefObject<HTMLDivElement | null>; // the scroll area; selectionInMessages reads it in ChatPane
@@ -216,11 +222,11 @@ function projectSituation(r: DOMRect): React.CSSProperties {
 
 export function ChatStage(props: ChatStageProps) {
   const {
-    t, workspace, focusProject, projectSel, setChats, activeId, bubbles, chatLoading, unread, loadChat, timeWindow, loadOlder, busy, waiting,
+    t, workspace, focusProject, projectSel, chats, setChats, activeId, bubbles, chatLoading, unread, loadChat, timeWindow, loadOlder, busy, waiting,
     waitMonitors, waitTasks, waitWakeupAt, waitWakeup, agents, dynTree, graphRuns, graphHidden, stopGraphStart, fadeGraphOut, copiedIdx, autoCopied,
     selMenu, setSelMenu, queued, setDragOver, folderView, setFolderView, folderContextTick,
     projPickerOpen, setProjPickerOpen, ctxTokens, outTokens, inTokens, statusPair, streamingText, controlRunning,
-    compacting, goal, goalPaused, wfRun, limitWait, wfBusy, wfNow, wfTicking, permReqs, providers,
+    compacting, goal, goalPaused, wfRun, limitWait, wfBusy, wfNow, wfTicking, permReqs, openLogins, takeLoginCard, providers,
     runStartRef, msgsRef, stickRef, headerMenu, setHeaderMenu, activeIdRef, folderChats,
     open, addFiles, pushInfo, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
     copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
@@ -313,6 +319,13 @@ export function ChatStage(props: ChatStageProps) {
   }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
   const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
+  // A sign-in card may jump to the browser of its agent; the right bar shows it (ChatRightSidebar listens).
+  const loginHost = useMemo<LoginHost>(() => ({
+    take: takeLoginCard,
+    showBrowser: (chatId, agentId) => { window.dispatchEvent(new CustomEvent(SHOW_BROWSER, { detail: { chatId, agentId } })); },
+  }), [takeLoginCard]);
+  const chatGone = (chatId: string) => chatId !== activeId && !chats.some((c) => c.id === chatId);
+  const loginCards = useMemo(() => [...bubbles.flatMap((b) => (b.login ? [b.login] : [])), ...openLogins], [bubbles, openLogins]);
   const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path, target: chatTabs.chatTarget }), [chatTabs.chatKey, fileRoot, workspace.path, chatTabs.chatTarget]);
   // The code map's agent marks: the files this chat's write tools wrote (lib/chat-tabs.ts `writtenFiles`, relative to the target like
   // the file buttons above) with the bubble that holds each call. Only while the map is mounted; the same list keeps its identity, so
@@ -427,6 +440,7 @@ export function ChatStage(props: ChatStageProps) {
   const onDecideApproval = useCallback((requestId: string, behavior: "allow" | "deny", extras?: { updatedInput?: Record<string, unknown>; message?: string }) => { void decidePermissionRef.current(requestId, behavior, extras); }, []);
 
   return (
+    <LoginCards host={loginHost} cards={loginCards} gone={chatGone}>
       <div
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         onDragOver={(e) => {
@@ -768,6 +782,8 @@ export function ChatStage(props: ChatStageProps) {
             chatId={activeId}
             onTaskOpen={onTaskOpen}
           />
+          {/* Sign-ins whose rows lie before the loaded history: without this the agent would wait for something nobody sees. */}
+          {openLogins.filter((c) => !bubbles.some((b) => b.login?.id === c.id)).map((c) => <LoginCard key={c.id} card={c} />)}
           {/* Interactive tool approvals (permission mode "Ask"/"Auto-Edit"): the run waits here. */}
           {permReqs.map((r) => (
             <PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} onShowAll={() => void showRequest(r.requestId)} />
@@ -812,7 +828,7 @@ export function ChatStage(props: ChatStageProps) {
         )}
         {/* The agent's task list (the CLI's own Task* tools): the technical step sequence of the running job. Stays here instead of
             moving with the history. */}
-        {activeId && <NativeTaskBar tasks={nativeTasks} />}
+        {activeId && <NativeTaskBar tasks={nativeTasks} running={busy && !waiting} />}
         {/* Dock, strips and input field as ONE unit: the jump arrow hangs on its top edge (`bottom-full`) and thus stands above the
             strips, not on them. */}
         <div className="relative flex w-full flex-col">
@@ -1019,5 +1035,6 @@ export function ChatStage(props: ChatStageProps) {
         </div>
         {outerLoopChat && <OuterLoopChatSheet chatId={outerLoopChat} workspaceId={wsId} onClose={() => setOuterLoopChat(null)} />}
       </div>
+    </LoginCards>
   );
 }

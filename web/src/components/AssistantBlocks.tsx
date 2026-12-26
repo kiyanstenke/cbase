@@ -176,7 +176,9 @@ export type { NativeTask } from "@/lib/task-list";
 // Fixed bar above the composer while the list is RELEVANT — i.e. at least one item is open. When all are done it disappears (as
 // in the CLI). Only the open items are shown, no count of the done ones: they would push the actual work out of long lists. Rows carry the task id as key — with the index everything flickered on ticking.
 const NATIVE_TASKS_SHOWN = 5;
-export function NativeTaskBar({ tasks }: { tasks: NativeTask[] }) {
+// `running`: a turn is at work. An open item outlives the turn (an agent that waits for a timer until tomorrow), and one endless
+// animation keeps a window drawing all day; so the ring turns only then and stands still otherwise, like the hexagon of the work row.
+export function NativeTaskBar({ tasks, running }: { tasks: NativeTask[]; running: boolean }) {
   const t = useT();
   const open = tasks.filter((task) => task.status !== "completed");
   if (!open.length) return null;
@@ -192,9 +194,9 @@ export function NativeTaskBar({ tasks }: { tasks: NativeTask[] }) {
           <div key={task.id} className="flex items-start gap-2 cb-cs-12-5">
             {active ? (
               // The item in work: a short arc turning on a faint ring (as iOS TaskActiveSpinner). A transform only — no
-              // pulse, which repaints every frame; with reduced motion it stands still.
+              // pulse, which repaints every frame; with reduced motion, and while no turn runs, it stands still.
               <svg viewBox="0 0 16 16" fill="none" role="img" aria-label={t("In progress")} data-task-active
-                className="mt-[3px] h-3.5 w-3.5 shrink-0 text-accent motion-safe:animate-spin" style={{ animationDuration: "0.9s" }}>
+                className={`mt-[3px] h-3.5 w-3.5 shrink-0 text-accent ${running ? "motion-safe:animate-spin" : ""}`} style={{ animationDuration: "0.9s" }}>
                 <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeOpacity=".22" strokeWidth="1.75" />
                 <path d="M8 1.75a6.25 6.25 0 0 1 6.25 6.25" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
               </svg>

@@ -8,14 +8,22 @@
 // Deliberately NO larger storage picture: the bar stays a bar. It comes only from `SettingsKit` instead of its own classes — the
 // same number thus carries the same thresholds as the header's usage ring.
 //
-// At the end the own account can be deleted (App Store guideline 5.1.1(v), the same route as iOS): re-authenticated with the
+// At the end the account; in the desktop app both of its steps open the app's own window, and no password is typed here. Its password can be changed (components/vault/ChangePassword.tsx, with or without a vault), and it can be deleted (App Store guideline 5.1.1(v), the same route as iOS): re-authenticated with the
 // password, everything on this server goes, and after the gateway's 202 the page reloads into the login.
 import { useCallback, useEffect, useState } from "react";
 import { Hint, Modal, ModalTitle, field, ghost, ghostSm, quietDangerSm } from "@/components/CbKit";
 import { ProgressBar, Group, Row } from "@/components/settings/SettingsKit";
 import { PublicLinksSettings } from "@/components/settings/PublicLinksSettings";
 import { useT, dateLocale } from "@/lib/i18n";
-import { accountDeleteErrorText, deleteOwnAccount, normOwnResources, type CpuPrio, type OwnResources } from "@/lib/api";
+import { ChangePasswordSheet } from "@/components/vault/ChangePassword";
+import { Fields } from "@/components/vault/parts";
+import { SecretField } from "@/components/vault/SecretField";
+import { useGateway } from "@/lib/gateway";
+import { hasShellVault, openShellVault } from "@/lib/shell-bridge";
+import { accountDeleteErrorText, deleteAccount } from "@/lib/vault/accounts";
+import { api } from "@/lib/vault/ask";
+import { vault } from "@/lib/vault/vault";
+import { normOwnResources, type CpuPrio, type OwnResources } from "@/lib/api";
 
 interface EnvInfo { state: string; startedAt?: string | null }
 interface StorageInfo { usedBytes: number; quotaBytes: number | null; hostFreeBytes: number | null }
@@ -36,6 +44,9 @@ function Value({ children }: { children: React.ReactNode }) {
   return <span className="font-mono text-[12.5px] font-medium tabular-nums">{children}</span>;
 }
 
+/** The account may be gone once the app's window is closed: then the reload lands in the login, as after deleting it here. */
+const reloadIfOver = async () => { if ((await api<{ authenticated?: boolean }>("/gw/info").catch(() => null))?.authenticated === false) window.location.reload(); };
+
 export function EnvironmentSettings() {
   const t = useT();
   const [env, setEnv] = useState<EnvInfo | null>(null);
@@ -44,6 +55,8 @@ export function EnvironmentSettings() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const gw = useGateway(), inApp = hasShellVault(typeof window === "undefined" ? null : window);
 
   const load = useCallback(async () => {
     setLoading(true); setErr("");
@@ -127,60 +140,57 @@ export function EnvironmentSettings() {
       <PublicLinksSettings />
 
       <Group title={t("Account")}>
+        <Row title={t("Password")}>
+          <button type="button" className={ghostSm} onClick={() => (inApp ? void openShellVault(window, "password").then(vault.load) : setChanging(true))} data-account-action="password">{t("Change password…")}</button>
+        </Row>
         <Row title={t("Delete account")}>
-          <button type="button" className={quietDangerSm} onClick={() => setDeleting(true)} data-account-action="delete">
+          <button type="button" className={quietDangerSm} onClick={() => (inApp ? void openShellVault(window, "delete-account").then(reloadIfOver) : setDeleting(true))} data-account-action="delete">
             {t("Delete account…")}
           </button>
         </Row>
       </Group>
       {deleting && <DeleteAccountSheet onClose={() => setDeleting(false)} />}
+      {changing && gw && <ChangePasswordSheet username={gw.user.username} onClose={() => setChanging(false)} />}
     </div>
   );
 }
 
 function DeleteAccountSheet({ onClose }: { onClose: () => void }) {
   const t = useT();
+  const gw = useGateway();
   const [password, setPassword] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   async function run() {
-    if (running || !password) return;
+    if (running || !password || !gw) return;
     setRunning(true); setError("");
     // 202: the session is gone — the reload lands in the login (or the setup, if this was the only account).
-    try { await deleteOwnAccount(password); window.location.reload(); }
+    try { await deleteAccount(gw.user.username, password); window.location.reload(); }
     catch (e) { setError(accountDeleteErrorText(e, t)); setRunning(false); }
   }
   return (
     <Modal onClose={onClose} width={460} label={t("Delete account")} z="z-[70]">
+      <form onSubmit={(e) => { e.preventDefault(); void run(); }}>
       <ModalTitle hint={t("All your workspaces, chats, projects and provider logins stored on this server are deleted. This cannot be undone.")}>
         {t("Delete your account?")}
       </ModalTitle>
-      <label className="block text-[12px] text-dim">
+      <Fields sending={running}><label className="block text-[12px] text-dim">
         {t("Password")}
-        <input
-          className={`${field} mt-1 w-full`}
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") run(); }}
-          autoComplete="current-password"
-          autoFocus
-          data-account-action="delete-password"
-        />
-      </label>
+        <SecretField className={`${field} mt-1 w-full`} text={password} onText={setPassword} autoComplete="current-password" autoFocus data={{ "data-account-action": "delete-password" }} />
+      </label></Fields>
       {error && <div className="mt-3"><Hint tone="danger">{error}</Hint></div>}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
         <button
-          type="button"
+          type="submit"
           className="rounded-full bg-danger px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-          onClick={run}
           disabled={running || !password}
           data-account-action="delete-confirm"
         >
           {running ? t("Deleting…") : t("Delete account")}
         </button>
       </div>
+      </form>
     </Modal>
   );
 }

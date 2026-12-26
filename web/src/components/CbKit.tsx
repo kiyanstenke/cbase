@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from "react-dom";
 
 import { useT } from "@/lib/i18n";
+import { RoomContext, isTopRoom, menuOf, useModalRoom, type Room } from "@/lib/modal-room";
 import { sheetTakesEscape } from "@/lib/escape-level";
 import { scrollNeed, scrollsNow } from "@/lib/scrollBand";
 
@@ -308,7 +309,7 @@ export function Hint({ tone, children }: { tone: "danger" | "warn" | "ok"; child
     tone === "danger" ? "bg-danger/10 text-danger"
     : tone === "warn" ? "bg-warn/15 text-warn"
     : "bg-ok/15 text-ok";
-  return <div role={tone === "ok" ? "status" : "alert"} className={`rounded-xl px-3 py-2 text-[12px] leading-relaxed ${cls}`}>{children}</div>;
+  return <div role={tone === "ok" ? "status" : "alert"} className={`rounded-xl px-3 py-2 text-[12px] leading-relaxed [overflow-wrap:anywhere] ${cls}`}>{children}</div>;
 }
 
 /**
@@ -399,6 +400,7 @@ export function Menu({
  // Escape returns focus to the trigger — it stood in the sheet, which is about to disappear.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault(); // the press is used up: a sheet the menu stands in stays open (lib/escape-level.ts)
       setOpen(false);
       trigger.current?.focus({ preventScroll: true });
     };
@@ -417,12 +419,12 @@ export function Menu({
       setOpen(false);
     };
     const size = () => setOpen(false);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", beside);
     document.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", size);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", beside);
       document.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", size);
@@ -455,6 +457,7 @@ export function Menu({
   useEffect(() => {
     if (!open || !situation) return;
     const b = sheet.current;
+    if (b && trigger.current) menuOf(b, trigger.current);
     if (!perKey.current) { b?.focus({ preventScroll: true }); return; }
     (b?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
       ?? b?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])'))?.focus({ preventScroll: true });
@@ -763,21 +766,20 @@ export type Tab = {
   separatorBeforehand?: boolean;
 };
 
-// The open kit modals in order of opening — Escape belongs to the last. Without the stack the one opened first would take the
-// press (it listens longer on `document`), and a sheet that cannot close right now would keep the one above it open.
-const modalStack: object[] = [];
-
 /**
  * A modal as a flat sheet — via portal on the body, a darkening scrim, Escape and a click outside close it. `cb-kit` on the
  * overlay node is mandatory: the sheet hangs on the body, so OUTSIDE the cool-colored view, and would otherwise carry the
  * house's warm color roles. The width is a cap (`min(width, 92vw)`); the content brings its padding via `className` (default
  * `p-6`) and scrolls in itself if it is taller than the window.
  *
- * Escape (rule in lib/escape-level.ts): belongs to the TOPMOST open sheet, on `document` instead of `window`, and only if no
+ * Escape (rule in lib/escape-level.ts): belongs to the TOPMOST open sheet (the one stack in lib/modal-room.ts), on `document` instead of `window`, and only if no
  * element inside has already taken it; taken means `preventDefault`, so the settings below (`window`) stay open.
+ *
+ * What lies behind is out of reach while it stands, and the focus stays in it and goes back afterwards. One that opens by itself while
+ * another sheet is in use waits until that is closed; nothing of it is drawn before (lib/modal-room.ts).
  */
 export function Modal({
-  onClose, children, width = 520, className = "p-6", label, z = "z-50",
+  onClose, children, width = 520, className = "p-6", label, z = "z-50", own,
 }: {
   onClose: () => void;
   children: React.ReactNode;
@@ -785,30 +787,31 @@ export function Modal({
   className?: string;
   label?: string;
   z?: string;
+  /** For a component that draws the sheet itself and asks something about it: `useConfirm(own)`. Outside its children it does not stand in it. */
+  own?: React.RefObject<Room | null>;
 }) {
-  // This sheet's id in the stack — an effect of its own WITHOUT `onClose`, so a new callback does not push the sheet to the top.
-  const [me] = useState<object>(() => ({}));
-  useEffect(() => {
-    modalStack.push(me);
-    return () => { const i = modalStack.indexOf(me); if (i >= 0) modalStack.splice(i, 1); };
-  }, [me]);
+  const root = useRef<HTMLDivElement>(null), panel = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(root, panel);
+  useLayoutEffect(() => { if (own) own.current = room; }, [own, room]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (modalStack.at(-1) !== me || !sheetTakesEscape(e)) return;
+      if (!isTopRoom(room) || !sheetTakesEscape(e)) return;
       e.preventDefault();
       onClose();
     };
     document.addEventListener("keydown", h);
     return () => document.removeEventListener("keydown", h);
-  }, [onClose, me]);
+  }, [onClose, room]);
   // A click outside closes — but only if the POINTER PRESS was outside too. A text selection that starts in a field of the sheet
   // and ends over the scrim is, for the browser, a click on the scrim; without this check the sheet would close along with the
   // input.
   const pressOnVeil = useRef(false);
   const flat = useFlat();
-  if (typeof document === "undefined") return null;
+  if (!shown) return null;
   return createPortal(
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       role="dialog"
       aria-modal="true"
       aria-label={label}
@@ -819,11 +822,13 @@ export function Modal({
       {/* The clip-path rounds the scrollbar too: `overflow` alone clips the content to the radius, but a classic scrollbar
           stood square in the right corners. */}
       <div
-        className={`cb-sheet cb-pop-in flex max-h-full min-h-0 flex-col overflow-y-auto rounded-3xl [clip-path:inset(0_round_1.5rem)] text-fg ${className}`}
+        ref={panel}
+        tabIndex={-1}
+        className={`cb-sheet cb-pop-in flex max-h-full min-h-0 flex-col overflow-y-auto rounded-3xl text-fg outline-none [clip-path:inset(0_round_1.5rem)] ${className}`}
         style={{ width: `min(${width}px, 92vw)` }}
         onClick={(e) => e.stopPropagation()}
       >
-        {children}
+        <RoomContext.Provider value={room}>{children}</RoomContext.Provider>
       </div>
     </div>,
     document.body,
@@ -847,12 +852,12 @@ export function Toggle({ on, onClick, title, disabled }: { on: boolean; onClick:
   );
 }
 
-/** The heading of a sheet: 15 px/600, optionally with a line below. */
+/** The heading of a sheet: 15 px/600, optionally with a line below. Both break inside a word: a name too long for the line is never cut. */
 export function ModalTitle({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
   return (
     <div className="mb-4">
-      <h2 className="text-[15px] font-semibold tracking-tight">{children}</h2>
-      {hint && <p className="mt-1 text-[12.5px] leading-relaxed text-dim">{hint}</p>}
+      <h2 className="text-[15px] font-semibold tracking-tight [overflow-wrap:anywhere]">{children}</h2>
+      {hint && <p className="mt-1 text-[12.5px] leading-relaxed text-dim [overflow-wrap:anywhere]">{hint}</p>}
     </div>
   );
 }

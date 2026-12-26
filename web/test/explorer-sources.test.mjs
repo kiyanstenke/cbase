@@ -178,7 +178,7 @@ function check(q) {
   // Question before moving (checkmark per device, storage in try/catch), "Replace?" for an occupied name.
   has(ex.hook, `const dragQuestions = () => { try { return localStorage.getItem(DRAG_QUESTIONS_KEY) !== "0"; } catch { return true; } };`, "the question before dragging does not read the storage protected");
   has(ex.hook, `checkMark: { text: t("Do not ask me again"), onConfirm: (enabled) => { if (enabled) dragNotMoreQuestions(); } }`, "\"Do not ask me again\" is missing");
-  has(q.prompts, "if (result) question?.checkMark?.onConfirm(checked);", "the question's checkmark is not reported (only after \"yes\")");
+  has(q.prompts, "if (yes) req.checkMark?.onConfirm(checked);", "the question's checkmark is not reported (only after \"yes\")");
   has(ex.hook, "if (replace.has(to)) { await calls(`/files?path=${encodeURIComponent(to)}`, { method: \"DELETE\" }); oRef.current.onDeleted(to); }", "replacing does not delete the old target");
   // Paste like VS Code; a single pasted file opens fixed.
   has(ex.hook, "const plan = insertTargets(el, kindOf(el), z.paths);", "paste does not compute through insertTargets");
@@ -362,7 +362,7 @@ const SABOTAGES = [
   ["drag without instance", "tree", "instance: location.instance, paths: q };", "instanceX: null, pathsX: q };"],
   ["foreign drag dropped", "tree", "d.apiBase !== apiBase || (d.instance ?? null) !== (instance ?? null)", "false"],
   ["storage unprotected", "hook", `const dragQuestions = () => { try { return localStorage.getItem(DRAG_QUESTIONS_KEY) !== "0"; } catch { return true; } };`, `const dragQuestions = () => localStorage.getItem(DRAG_QUESTIONS_KEY) !== "0";`],
-  ["checkmark also on abort", "prompts", "if (result) question?.checkMark?.onConfirm(checked);", "question?.checkMark?.onConfirm(checked);"],
+  ["checkmark also on abort", "prompts", "if (yes) req.checkMark?.onConfirm(checked);", "req.checkMark?.onConfirm(checked);"],
   ["replace without delete", "hook", "if (replace.has(to)) { await calls(`/files?path=${encodeURIComponent(to)}`, { method: \"DELETE\" }); oRef.current.onDeleted(to); }", ""],
   ["paste into the target folder as before", "hook", "const plan = insertTargets(el, kindOf(el), z.paths);", "const plan = { groupsX: [{ targetX: targetFolder(el) ?? \"\", sourcesX: z.paths }] };"],
   ["pasted file does not open", "hook", `if (finished.length === 1 && kindOf(finished[0].from) === "file") oRef.current.onOpen(finished[0].to, true);`, ""],

@@ -41,6 +41,8 @@ export type LiveAgent = {
   /** Only on a parked agent (status "parked"): when it continues after the usage limit (ms). */
   parkedUntil?: number;
   resetsAt?: number;
+  /** Parked for another reason than the usage limit: "login" until a person has signed in (then `parkedUntil` is 0). */
+  waitsFor?: string;
   /** A call is waiting for it: only then the "To the background" button shows. Missing = background. */
   foreground?: boolean;
   /** "CPU saver": a bash command waits for CPU before starting. Missing = not waiting. */
@@ -82,6 +84,8 @@ export type Agent<C = unknown> = {
   tools?: number;
   /** Parked at the usage limit: when it continues (ms) — missing while it works. */
   parkedUntil?: number;
+  /** Parked until a person has signed in for it: the card in the chat asks. */
+  waitsForLogin?: boolean;
   /** "CPU saver": a command waits for CPU before starting — only on the live agent. */
   waitingForCpu?: boolean;
   /** The subagent's child calls — the justification below the report. */
@@ -213,6 +217,7 @@ export function agentsList<C>(live: LiveAgent[], blocks: AgentBlock<C>[], runnin
       tokenKind: a.tokenKind,
       tools: typeof a.toolUses === "number" ? a.toolUses : undefined,
       parkedUntil: a.status === "parked" && typeof a.parkedUntil === "number" && a.parkedUntil > 0 ? a.parkedUntil : undefined,
+      ...(a.status === "parked" && a.waitsFor === "login" ? { waitsForLogin: true } : {}),
       ...(a.waitingForCpu === true ? { waitingForCpu: true } : {}),
       steps: bl?.children ?? [],
       report: finished ? text(rep?.report) || undefined : undefined,

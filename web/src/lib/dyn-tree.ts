@@ -343,13 +343,14 @@ const WAIT_TEXTS = {
   project: ["waiting · project", "waiting for the project", "The project's container is not ready yet — the agent starts as soon as it is."],
   storage: ["waiting · memory", "waiting for free memory",
     "Memory is tight (container above 80 % of its limit or host below 20 % free) — the agents start one after another as soon as there is room again."],
+  login: ["waiting · sign-in", "waiting for your sign-in", "The agent needs you to sign in to a website — the card in the chat asks for it."],
   without: ["waiting", "waiting", "waiting"],
   otherwise: ["waiting · {reason}", "waiting · {reason}", "waiting · {reason}"],
 } as const satisfies Record<string, readonly [string, string, string]>;
-/** The reasons the server writes into the journal (dynworkflows/run.js; “limit” also tree.js for a parked one) — each
+/** The reasons the server writes into the journal (dynworkflows/run.js; “limit” and “login” tree.js for a parked one) — each
  *  has its own version above. Bound to the server in web/test/dyn-tree.test.mjs: a new reason there that is missing here
  *  would otherwise stand verbatim (“waiting · credit-gate”) in the row. */
-export const WAIT_REASONS: readonly string[] = ["cap", "stagger", "limit", "credit-gate", "project", "storage"];
+export const WAIT_REASONS: readonly string[] = ["cap", "stagger", "limit", "credit-gate", "project", "storage", "login"];
 /** The kinds of cap that hold a waiting one (dynworkflows/cap.js: per run · per user) — each has its own
  *  version above with a number and on the run its number (`DynCap`). Bound to the server in web/test/dyn-tree.test.mjs; from both
  *  lists web/test/dyn-tree-binding.test.mjs generates the flow “wait reason visible”, which iOS must follow step by step
@@ -375,7 +376,7 @@ export function waitText(a: Pick<DynTreeAgent, "status" | "reason" | "cap">, cap
       const n = kind ? cap?.[kind] : undefined;
       return kind && wholeNumber(n) ? revision(kind, { n }) : revision("cap");
     }
-    case "stagger": case "limit": case "credit-gate": case "project": case "storage": return revision(reason);
+    case "stagger": case "limit": case "credit-gate": case "project": case "storage": case "login": return revision(reason);
     case "": return revision("without");
     default: return revision("otherwise", { reason });
   }
@@ -384,7 +385,7 @@ export function waitText(a: Pick<DynTreeAgent, "status" | "reason" | "cap">, cap
 /** Does the wait reason of a row stand in the place of model, tokens and time (`true`) — or do the columns stay, and the
  *  reason stands briefly next to the label (`false`)? The cell only while the waiting one has NOTHING of that: no `startedAt` and
  *  no tokens (an agent waiting for a slot, the prompt cache, the gate or the project). An agent that already ran
- *  and is parked at the usage limit (dynworkflows/tree.js agentState: parked ⇒ waiting, reason “limit” — with `startedAt` and
+ *  and is parked at the usage limit (dynworkflows/tree.js agentState: parked ⇒ waiting, reason “limit”, or “login” until a person has signed in — with `startedAt` and
  *  tokens) keeps model, tokens and time; otherwise what it already consumed would disappear behind the word. For one that does not wait, `false`.
  *  iOS always shows tokens and time and the reason in the secondary line — the same statement, without a cell. */
 export function waitCell(a: Pick<DynTreeAgent, "status" | "startedAt" | "tokens">): boolean {

@@ -30,6 +30,7 @@ import type { Point } from "@/lib/codemap-layout";
 import { addChip, autoChip, chipKey, chipOf, flowChip, questionContext, refParts } from "@/lib/codemap-questions";
 import type { MarkdownReferences } from "@/components/Markdown";
 import type { QuestionChip } from "@/lib/api";
+import { takeFocus } from "@/lib/modal-room";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
@@ -197,7 +198,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const shown = useCallback(() => !document.hidden && Boolean(root.current && root.current.getClientRects().length > 0), []);
   const data = useCodemapData(project ? target : null, visible, filters.tests, shown);
   // Coming to the front, the view takes the keyboard (⌘F, Escape) without scrolling anything.
-  useEffect(() => { if (visible) root.current?.focus({ preventScroll: true }); }, [visible]);
+  useEffect(() => { if (visible) takeFocus(root.current); }, [visible]);
   const { graph, layout } = data;
   const indexing = data.status?.state === "indexing";
 

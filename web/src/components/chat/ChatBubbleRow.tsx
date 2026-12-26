@@ -9,6 +9,7 @@ import { type AskAnswer, AskCard } from "@/components/AskCard";
 import { CaptureCard } from "@/components/CaptureCard";
 import { AgentMessageCard } from "@/components/chat/AgentMessageCard";
 import { ApprovalCard } from "@/components/ApprovalCard";
+import { LoginCard } from "@/components/LoginCard";
 import { WorkflowApprovalCard } from "@/components/chat/WorkflowApprovalCard";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { MessageActions } from "@/components/MessageActions";
@@ -313,6 +314,9 @@ const BubbleRow = memo(function BubbleRow({
             ) : b.role === "workflow_approval" ? (
               /* Approval card of a dynamic workflow: Accept starts it, Reject tells the agent. */
               b.wfApproval ? <WorkflowApprovalCard card={b.wfApproval} chatId={chatId} /> : null
+            ) : b.role === "login" ? (
+              /* A sign-in an agent waits for: one card, whose content follows every change. */
+              b.login ? <LoginCard card={b.login} /> : null
             ) : b.role === "capture" ? (
               /* Recording by an agent: screenshot/screen video, shown at the end of the turn. */
               b.capture && chatId ? <CaptureCard chatId={chatId} capture={b.capture} /> : null

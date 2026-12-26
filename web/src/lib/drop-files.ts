@@ -69,6 +69,14 @@ export async function droppedFiles(dt: DataTransfer): Promise<DroppedFile[]> {
 }
 
 /** Anything an upload target accepts: a drop (`DataTransfer`, folders walked) or a picked list. Synchronous up to the entries. */
+/** What a person has chosen in a file field, and the field is empty again, so that the same file can be chosen a second time. The copy comes
+ *  first: `files` is a live list, in Chromium emptying the field empties it, too. */
+export function takePicked(input: HTMLInputElement): File[] {
+  const picked = Array.from(input.files ?? []);
+  input.value = "";
+  return picked;
+}
+
 export type UploadSource = FileList | File[] | DataTransfer;
 
 /**

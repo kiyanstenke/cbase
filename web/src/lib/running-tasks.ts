@@ -35,6 +35,8 @@ export type TaskAgentInput = {
   foreground: boolean;
   startedAt: number | null;
   parkedUntil: number | null;
+  /** Parked until a person has signed in for it. */
+  waitsForLogin?: boolean;
 };
 export type TaskWorkflowInput = { runId: string; name: string; status: string; startedAt: number | null };
 /** A background command or monitor. Only a monitor carries `startedAt` (ms); missing = unknown. */
@@ -71,6 +73,8 @@ export type TaskItem = {
   anchor: string;
   reason: string;
   prompt: string;
+  /** Only on an agent that waits until a person has signed in for it. */
+  waitsForLogin?: true;
 };
 
 export type RunningTasks = { item: TaskItem[]; complete: boolean };
@@ -94,7 +98,7 @@ export function runningTasks(e: TasksInput): RunningTasks {
   e.agents.forEach((a, i) => {
     if (!a.live || a.foreground) return;
     const id = a.agentId || a.key || String(i);
-    alongside({ ...empty, kind: "agent", key: `agent:${id}`, name: a.name, since: time(a.startedAt), until: time(a.parkedUntil), reference: a.agentId, anchor: a.key || a.agentId });
+    alongside({ ...empty, kind: "agent", key: `agent:${id}`, name: a.name, since: time(a.startedAt), until: time(a.parkedUntil), reference: a.agentId, anchor: a.key || a.agentId, ...(a.waitsForLogin ? { waitsForLogin: true as const } : {}) });
   });
   for (const w of e.workflows) {
     if (w.status !== "running" || !w.runId) continue;

@@ -18,6 +18,12 @@ const PREFIX = "profile:";
 export const choiceForProfile = (profile: string) => `${PREFIX}${profile}`;
 export const profileOfTheChoice = (choice: string) => (choice.startsWith(PREFIX) ? choice.slice(PREFIX.length) : "");
 
+/** Window event `{ chatId, agentId }`: a card in the history asks the right bar to show the browser of that agent. */
+export const SHOW_BROWSER = "cbase-show-browser";
+/** The browser an agent of the chat works in: the main agent in the chat's own one, any other in that of its profile
+ *  (server/backend/electron/server/browser-profiles.js). */
+export const choiceForAgent = (chatId: string, agentId: string | null): string => (agentId ? choiceForProfile(`chat-${chatId}-agent-${agentId}`) : CHOICE_OWN);
+
 /** How long after the last activity an agent browser counts as “controls now”. */
 export const ACTIVE_MS = 30_000;
 

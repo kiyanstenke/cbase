@@ -8,6 +8,7 @@ import { useConfirm } from "@/components/Prompts";
 import { useT, dateLocale } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
 import { runNoteShown } from "@/lib/workflow-note";
+import { sheetTakesEscape } from "@/lib/escape-level";
 
 // "Runs": the history of all workflow runs of a workspace (or project) — each run with status,
 // duration, trigger and steps. A click opens the run's TIMELINE: per step the prompt the agent was
@@ -234,7 +235,7 @@ function RunDetail({ runId, onClose }: { runId: string; onClose: () => void }) {
     });
   }, [runId, load]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (sheetTakesEscape(e)) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);

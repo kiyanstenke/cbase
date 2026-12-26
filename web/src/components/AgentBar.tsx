@@ -377,7 +377,7 @@ function SubagentCard({ taskKey, agent, selected, tempo, stops, onSelect, onStop
   // usage limit, the time it continues instead: a parked agent does not work, and "running" without a suffix would look like a hang.
   // "CPU saver": if a command waits for CPU before its start, that shows in the same place: it is not working right now.
   const addition = agent.live
-    ? (agent.parkedUntil ? waitingUntilText(agent.parkedUntil, t) : agent.waitingForCpu ? t("waiting for CPU") : tempo !== null ? t("{n} tok/min", { n: fmtTokens(tempo) }) : "")
+    ? (agent.waitsForLogin ? t("waiting for your sign-in") : agent.parkedUntil ? waitingUntilText(agent.parkedUntil, t) : agent.waitingForCpu ? t("waiting for CPU") : tempo !== null ? t("{n} tok/min", { n: fmtTokens(tempo) }) : "")
     : "";
 
   return (
@@ -427,7 +427,7 @@ function SubagentCard({ taskKey, agent, selected, tempo, stops, onSelect, onStop
             <span className="min-w-0 flex-1 truncate">
               <span className="tabular-nums" data-agents-tokens title={typeof agent.tokens === "number" ? tokenText(agent.tokens, agent.tokenKind, t) : undefined}>{tok || "–"}</span>
               {` ${t("tokens")}`}
-              {addition && <span className={agent.parkedUntil || agent.waitingForCpu ? "text-warn" : undefined} data-agents-addition>{` · ${addition}`}</span>}
+              {addition && <span className={agent.waitsForLogin || agent.parkedUntil || agent.waitingForCpu ? "text-warn" : undefined} data-agents-addition>{` · ${addition}`}</span>}
             </span>
           </div>
           {/* "To background": only on a RUNNING foreground agent a call is waiting for. */}

@@ -14,7 +14,7 @@ import { ArtifactModal, ArtifactTree, FULL_MAX, type ChatArtifact, type ChatArti
 import { UnsavedArtifacts } from "@/components/UnsavedArtifacts";
 import { useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
-import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
+import { filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
 import { ghost, Unread } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 
@@ -277,7 +277,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
                 multiple
                 disabled={uploading}
                 className="absolute h-px w-px overflow-hidden opacity-0"
-                onChange={(e) => { const picked = e.target.files; e.target.value = ""; if (picked?.length) uploadContext(picked); }}
+                onChange={(e) => { const picked = takePicked(e.target); if (picked.length) uploadContext(picked); }}
               />
             </label>
           </div>

@@ -1,8 +1,8 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Attachment, type WorkflowMeta, type WorkflowRun } from "@/lib/api";
-import type { UploadSource } from "@/lib/drop-files";
+import { takePicked, type UploadSource } from "@/lib/drop-files";
 import { CbSendButton } from "@/components/CbSendButton";
 import { SlashPalette } from "@/components/SlashPalette";
 import { filterPalette, graphEntries, type PaletteEntry, placeSlash, slashMarkerLength, slashQuery, slashKey } from "@/lib/slash";
@@ -16,6 +16,7 @@ import { QuoteAnnotations } from "@/components/chat/ChatQuotes";
 import { ModelSearchList, type ModelGroup } from "@/components/ModelChoice";
 import { Toggle, Unread, menuRow, type UnreadRead } from "@/components/CbKit";
 import { useRead } from "@/lib/useRead";
+import { takeFocus } from "@/lib/modal-room";
 
 // The composer of the Coding chat: it SHOWS and EDITS: text field with glow overlay, slash palette, @ mentions, waiting
 // attachments and the button row with attachment (plus), permission/model/effort pickers and send. What it does NOT do: send,
@@ -127,6 +128,9 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   // the search is empty and the chat's provider is open (`startGroup`).
   const pickerContentRef = useRef<HTMLDivElement>(null); // measures the content height for the smooth size animation
   const [pickerAnimH, setPickerAnimH] = useState<number | null>(null);
+  // An empty chat is there to be typed into — but the field may appear at any moment (a chat deleted elsewhere), and the letters a person is
+  // typing somewhere else stay there.
+  useLayoutEffect(() => { const ta = taRef.current; if (hero) takeFocus(ta, { yields: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Width of the composer's control row → how much label the pickers carry. MEASURED, because the row grows and shrinks with the
   // window, chat list and right sidebar; a media query on the window width would simply be wrong with the sidebar open.
   // Why no container query (@container): it would bring `container-type: inline-size` and with it layout containment; the
@@ -431,7 +435,6 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       <textarea
         ref={taRef}
         value={input}
-        autoFocus={hero}
         style={{ caretColor: "var(--color-fg)" }}
         onScroll={(e) => { const el = highlightRef.current; if (el) { el.scrollTop = e.currentTarget.scrollTop; el.scrollLeft = e.currentTarget.scrollLeft; } }}
         onChange={(e) => {
@@ -528,8 +531,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             disabled={uploading}
             className="absolute h-px w-px overflow-hidden opacity-0"
             onChange={(e) => {
-              if (e.target.files?.length) addFiles(e.target.files);
-              e.target.value = "";
+              const picked = takePicked(e.target);
+              if (picked.length) addFiles(picked);
             }}
           />
         </label>

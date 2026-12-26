@@ -28,6 +28,7 @@ import { ROW_FULL_EVENT, deltaPath, loadWindow, loadRowFull } from "@/lib/api/lo
 import { type ChatArtifact } from "@/components/ArtifactBrowser";
 import { buildBubbles } from "@/components/chat/chatBubbles";
 import type { Bubble } from "@/components/chat/chatBubbles";
+import { loginsToOlder } from "@/lib/login-card";
 import { deltaAddsUp, olderBefore, reconcileNeeded, rowsAsHistory, rowsUpTo } from "@/lib/history-reconcile";
 import { applyToolResult } from "@/lib/tool-result";
 
@@ -283,7 +284,8 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
       putChatCache(id, { ...now, rows, older: f.older, bubbles: buildBubbles(rows) });
       if (activeIdRef.current !== id) return;
       const all = buildBubbles([...rows, ...(delta?.rows ?? []).filter((r) => r.id > now.lastId)]), page = buildBubbles(f.rows);
-      setBubbles((prev) => olderBefore(prev, all, page));
+      // A sign-in whose first row lies in the page moves there: `all` has it once, the window had it at the first row it knew.
+      setBubbles((prev) => { const l = loginsToOlder(all.slice(0, page.length), prev); return olderBefore(l.shown, [...l.page, ...all.slice(page.length)], page); });
     });
   }
   /** Put the full text into a result truncated in the window. */

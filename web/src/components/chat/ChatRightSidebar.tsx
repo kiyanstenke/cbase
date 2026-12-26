@@ -10,7 +10,7 @@ import { Chevron, field, Hint, Menu, MenuEntry, Unread } from "@/components/CbKi
 import { type Block } from "@/components/AssistantBlocks";
 import { AgentBar } from "@/components/AgentBar";
 import { type Agent, type BackgroundItem } from "@/lib/agents";
-import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
+import { filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
 import type { WorkflowChoice } from "@/lib/agent-jump";
 import type { DynTreeStatus } from "@/lib/dyn-tree";
 import type { GraphRequest, GraphRunsStatus } from "@/lib/graph-runs";
@@ -34,7 +34,7 @@ import {
   BAR_SECTIONS, BAR_ACTION_CLASS, BAR_WIDTH_KEY, BAR_WIDTH_MIN, BAR_WIDTH_DEFAULT, widthMax,
   BAR_HEADER_CLASS, BAR_RAIL, BAR_TITLE_CLASS, BAR_TITLE_FULL_CLASS, badgeText, isMac, clampWidth, shortcutSection, barTooltip,
 } from "@/lib/chat-bar";
-import { CHOICE_OWN, agentNames, agentControlsOwn, ownBrowserApiBase, windowUrl, resolveChoice, nextExpiry, openBrowserWindow, choiceEntries } from "@/lib/browser-choice";
+import { CHOICE_OWN, SHOW_BROWSER, choiceForAgent, agentNames, agentControlsOwn, ownBrowserApiBase, windowUrl, resolveChoice, nextExpiry, openBrowserWindow, choiceEntries } from "@/lib/browser-choice";
 import { nativeAvailable, scopeFromApiBase } from "@/lib/browser-native";
 import type { RightSidebarTab } from "@/lib/chat-bar";
 import type { TabView } from "@/components/chat/chatTabs";
@@ -473,6 +473,20 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const [browserChoiceStatus, setBrowserChoiceStatus] = useState<{ chat: string | null; id: string }>({ chat: null, id: CHOICE_OWN });
   const browserChoice = browserChoiceStatus.chat === activeId ? browserChoiceStatus.id : CHOICE_OWN;
   const setBrowserChoice = (id: string) => setBrowserChoiceStatus({ chat: activeId, id });
+  // The jump from a sign-in card: the browser of ITS agent, as a tab where the browser is one already, else in the bar.
+  const showBrowser = (e: Event) => {
+    const { chatId, agentId } = (e as CustomEvent<{ chatId: string; agentId: string | null }>).detail;
+    if (chatId !== activeId) return;
+    setBrowserChoice(choiceForAgent(chatId, agentId));
+    if (tabView.kind !== "browser") openRightSidebar("browser");
+  };
+  const showBrowserRef = useRef(showBrowser);
+  showBrowserRef.current = showBrowser;
+  useEffect(() => {
+    const on = (e: Event) => showBrowserRef.current(e);
+    window.addEventListener(SHOW_BROWSER, on);
+    return () => window.removeEventListener(SHOW_BROWSER, on);
+  }, []);
   // The scope's own browser: the SAME as in the page's browser tab. Its stream is active only when that tab is open, ours only
   // when the chat tab is visible: never two. It goes with the chat: in a copy chat it is the COPY's browser (see header).
   // Whether the chat has a copy in the entered project is told by the git tree of the same project (gitProjectId ===
@@ -855,7 +869,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
                     multiple
                     disabled={artifactUploading}
                     className="absolute h-px w-px overflow-hidden opacity-0"
-                    onChange={(e) => { const picked = e.target.files; e.target.value = ""; if (picked?.length) uploadArtifacts(picked); }}
+                    onChange={(e) => { const picked = takePicked(e.target); if (picked.length) uploadArtifacts(picked); }}
                   />
                 </label>
                 </>}

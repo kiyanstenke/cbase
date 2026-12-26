@@ -58,6 +58,7 @@ import { SCHEDULED_CHANGED } from "@/lib/scheduled";
 import { applyCopyEvent } from "@/lib/chat-location";
 import { NO_WORKFLOW_CHATS, WORKFLOW_EVENT, workflowChatsFromInit, workflowChatsApply, type WorkflowChats } from "@/lib/workflow-chats";
 import { withQuotes } from "@/lib/quotes";
+import { takeFocus } from "@/lib/modal-room";
 
 // Chat UI in the style of the Claude desktop app, scoped to a workspace: the chat list + creation on the left, the chat window on
 // the right. Lives in the "Chats" tab of the workspace detail. onChanged() reports creation/deletion to the detail (counter).
@@ -257,7 +258,7 @@ export function ChatPane({
   // reconcile functions read goes in as a GETTER (`loadArtifacts` is declared further down, an object would hit the TDZ).
   const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
-  const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
+  const { permReqs, openLogins, takeLoginCard, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
   const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ filesChat, place, ensureChat, addErrorTo });
   const timeWindow = windowOf(activeId); // the open chat's window (older rows before it? chat/chatOlder.ts, chatRowsJump.ts)
@@ -1178,16 +1179,14 @@ export function ChatPane({
     window.getSelection()?.removeAllRanges();
     requestAnimationFrame(() => {
       const ta = taRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
+      if (takeFocus(ta)) ta.setSelectionRange(ta.value.length, ta.value.length);
     });
   }
 
   // "Take into the chat" from the code map's questions (FK2): a draft after what is typed, never sent; the field takes the focus.
   function toComposer(text: string) {
     setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${text}` : text));
-    requestAnimationFrame(() => { const ta = taRef.current; if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } });
+    requestAnimationFrame(() => { const ta = taRef.current; if (takeFocus(ta)) ta.setSelectionRange(ta.value.length, ta.value.length); });
   }
 
   // Close the menu again: Escape, or a click that starts a new selection (a click INSIDE the bar is exempt; it prevents the
@@ -1476,7 +1475,7 @@ export function ChatPane({
   // Instance of the chat (chat/chatInstance.ts): choice in the empty chat next to the project choice, switch in the header via PATCH.
   const { instanceOptions, activeInstance, pickInstance, instanceForCreation, copyCreate, selectInstancePreselection } = useChatInstance({ workspace, projectId: activeChat ? activeChat.projectId : newChatProjectId(), activeChat, setChats, pushInfo });
   // Code tabs in the chat (chat/chatTabs.ts): tab bar, code area, shortcuts; the stage gets the state as ONE prop.
-  const chatTabs = useChatTabs({ activeId, activeChat, workspaceId: wsId, projectId: activeChat ? focusProjectId ?? activeChat.projectId : newChatProjectId(), activeInstance, busy, bubbles, permReqs, chats, taRef });
+  const chatTabs = useChatTabs({ activeId, activeChat, workspaceId: wsId, projectId: activeChat ? focusProjectId ?? activeChat.projectId : newChatProjectId(), activeInstance, busy, bubbles, openLogins, permReqs, chats, taRef });
   const { tabView } = chatTabs;
   // New chat = draft (chat/chatDraft.ts): the entries only set the preselection and show the empty view.
   const { newChat, draftFolder } = useNewChat({ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, mayLeave: () => leaveArtifact(question, t), taRef });
@@ -1668,7 +1667,7 @@ export function ChatPane({
         workspace={workspace}
         focusProject={focusProject}
         projectSel={projectSel}
-        setChats={setChats}
+        chats={chats} setChats={setChats}
         activeId={activeId}
         bubbles={bubbles}
         chatLoading={chatLoading}
@@ -1714,6 +1713,8 @@ export function ChatPane({
         wfNow={wfNow}
         wfTicking={wfTicking}
         permReqs={permReqs}
+        openLogins={openLogins}
+        takeLoginCard={takeLoginCard}
         providers={providers}
         runStartRef={runStartRef}
         msgsRef={msgsRef}

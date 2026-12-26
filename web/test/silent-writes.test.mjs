@@ -31,9 +31,12 @@ const WEB_ON_PURPOSE = {
 const IOS_ON_PURPOSE = {
   "Chat/SpeechService.swift:toggle": "changes nothing; without the server's voice the system's reads",
   "Code/GitPane.swift:showDiff": "only reads (the diff is asked for by POST)",
+  "Models/LoginStore.swift:send": "no answer: the card says that nobody knows whether it arrived, and the gateway is asked (ios-login-gateway.test.mjs (4))",
+  "Models/SessionStore.swift:holds": "only asks, after a password change without a clear answer; what cannot be found out is said (ios-vault-password.test.mjs (3))",
   "Models/SessionStore.swift:deleteAccount": "the deletion right after it takes the server's row of this device along",
   "Models/SessionStore.swift:registerPushToken": "nobody chose anything, every start registers again",
   "Models/SessionStore.swift:reportLanguage": "nobody chose anything, every start and every return to the app reports it again",
+  "Models/VaultStore.swift:keep": "the date a device was last used, for the list of devices; opening the vault does not hang on it",
   "Settings/ProviderSettings.swift:leave": "the sign-in is over or its page is leaving, there is nothing left to do about it",
 };
 

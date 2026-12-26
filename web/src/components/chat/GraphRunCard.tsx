@@ -45,7 +45,7 @@ import { elapsed } from "@/lib/agents";
 import { graphKey } from "@/lib/background-tasks";
 import type { GraphResponseError } from "@/components/chat/chatGraphRuns";
 import {
-  responseRequest, graphDurationMs, cardOf, childChatOf, MORE_MAX, MORE_DEFAULT,
+  responseRequest, graphDurationMs, cardOf, childChatOf, signInOf, MORE_MAX, MORE_DEFAULT,
   type GraphRequest, type GraphResponseForm, type GraphInput, type GraphRunView, type GraphTone,
 } from "@/lib/graph-runs";
 
@@ -83,6 +83,7 @@ export function GraphRunCard({ chatId, run, now, onStop, onResponse }: {
   if (!card) return null;
 
   const childChat = childChatOf(run, chatId);
+  const signIn = signInOf(run);
   const duration = graphDurationMs(run, now);
   const title = card.title || t("Graph workflow");
 
@@ -161,6 +162,13 @@ export function GraphRunCard({ chatId, run, now, onStop, onResponse }: {
       {/* Expanded: a section of the SAME surface, hairline on top, like a phase of the workflow card. */}
       {isOpen && (
         <div className="border-t border-edge px-3 pb-2.5 pt-2" data-graph-selection>
+          {signIn !== null && (
+            <div className="mb-2.5 flex flex-col gap-1.5" data-graph-login>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-warn">{t("Sign-in##graph")}</div>
+              {signIn && <Truncated text={signIn} data={{ "data-graph-question": "" }} />}
+              <p className="text-[11.5px] leading-snug text-dim">{childChat ? t("Open its chat: the card there asks for the login.") : t("The card in this chat asks for the login.")}</p>
+            </div>
+          )}
           {card.response && <GraphResponse run={run} form={card.response} onResponse={onResponse} />}
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-dim">{t("Input")}</div>
           {run.input ? (

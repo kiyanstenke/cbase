@@ -8,6 +8,7 @@
 // and diagrams afterwards. The surface keeps the contract of the code tab's preview (components/code/MarkdownPreview.tsx): top-level
 // blocks carry `data-line`, headings `data-md-heading` and their `id` — the scroll sync with the editor and `#anchor` links work on it.
 import { type ReactNode, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { useT } from "@/lib/i18n";
 import { renderMarkdown, type OutlineEntry } from "@/lib/viewer/markdown";
@@ -18,6 +19,7 @@ import { textPx } from "@/lib/appearance";
 import { enhance } from "@/components/viewer/enhance";
 import { FindBar } from "@/components/viewer/FindBar";
 import { useViewerPrefs } from "@/components/viewer/usePrefs";
+import { isTopRoom, takeFocus, useModalRoom } from "@/lib/modal-room";
 import { printDocument, copyDocument } from "@/components/viewer/output";
 import "katex/dist/katex.min.css";
 import "./viewer.css";
@@ -55,6 +57,27 @@ export type ReaderProps = {
 const icon = (d: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
+
+/** An image of the document over the page. */
+function ZoomedImage({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const t = useT();
+  const root = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(root, root);
+  // In the capture phase of the window, before the window the document stands in: that one stays open.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape" && isTopRoom(room)) { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [room, onClose]);
+  if (!shown) return null;
+  return createPortal(
+    <div ref={root} tabIndex={-1} onKeyDown={onKeyDown} className="cb-overlay fixed inset-0 z-[90] grid place-items-center bg-black/70 p-6 outline-none" onClick={(e) => { e.stopPropagation(); onClose(); }} role="dialog" aria-modal="true" aria-label={alt || t("Image")}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={alt} referrerPolicy="no-referrer" className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
+    </div>,
+    document.body,
+  );
+}
 
 export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, share, surfaceRef, surfaceData, onDrawn, focus, anchor, bare, font }: ReaderProps) {
   const t = useT();
@@ -134,7 +157,7 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, shar
     return () => { live = false; };
   }, [html, path, hasLink]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focus) takeFocus(surface.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const headingById = useCallback((id: string): HTMLElement | null => {
     const a = article.current;
@@ -204,7 +227,6 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, shar
       e.stopPropagation();
       setFindOpen(true);
     }
-    if (e.key === "Escape" && zoom) { e.preventDefault(); e.stopPropagation(); setZoom(null); }
   };
 
   const showToc = !bare && prefs.toc && outline.length > 1;
@@ -275,12 +297,7 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, shar
           />
         </div>
       </div>
-      {zoom && (
-        <div className="cb-overlay fixed inset-0 z-[90] grid place-items-center bg-black/70 p-6" onClick={() => setZoom(null)} role="dialog" aria-label={zoom.alt || t("Image")}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={zoom.src} alt={zoom.alt} referrerPolicy="no-referrer" className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
-        </div>
-      )}
+      {zoom && <ZoomedImage {...zoom} onClose={() => setZoom(null)} />}
     </div>
   );
 }

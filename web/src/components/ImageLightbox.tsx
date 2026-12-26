@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/lib/i18n";
+import { sheetTakesEscape } from "@/lib/escape-level";
+import { isTopRoom, useModalRoom } from "@/lib/modal-room";
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 8;
@@ -20,12 +22,14 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
   const t = useT();
   const [tf, setTf] = useState({ s: 1, x: 0, y: 0 });
   const drag = useRef<{ px: number; py: number; moved: boolean } | null>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(overlayRef, overlayRef);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (isTopRoom(room) && sheetTakesEscape(e)) { e.preventDefault(); onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, room]);
 
   const zoomAt = useCallback((cx: number, cy: number, factor: number) => {
     setTf(({ s, x, y }) => {
@@ -41,7 +45,6 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
 
   // Wheel NOT as a React prop: that would be a passive listener, and preventDefault (the page
   // would scroll behind the overlay) needs an active one.
-  const overlayRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = overlayRef.current;
     if (!el) return;
@@ -51,12 +54,15 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomAt]);
+  }, [zoomAt, shown]);
 
+  if (!shown) return null;
   return createPortal(
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 overflow-hidden bg-black/85"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="fixed inset-0 z-50 overflow-hidden bg-black/85 outline-none"
       onPointerDown={(e) => {
         drag.current = { px: e.clientX, py: e.clientY, moved: false };
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -81,6 +87,7 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
       }}
       role="dialog"
       aria-modal="true"
+      aria-label={alt || t("Image")}
     >
       <div
         className="pointer-events-none absolute inset-0 flex items-center justify-center p-8"
@@ -117,14 +124,20 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
 // controls, Escape/backdrop/close button dismiss.
 export function VideoLightbox({ src, poster, onClose }: { src: string; poster?: string; onClose: () => void }) {
   const t = useT();
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(overlayRef, overlayRef);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (isTopRoom(room) && sheetTakesEscape(e)) { e.preventDefault(); onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, room]);
+  if (!shown) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8"
+      ref={overlayRef}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8 outline-none"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       role="dialog"
       aria-modal="true"

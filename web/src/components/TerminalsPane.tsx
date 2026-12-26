@@ -14,6 +14,7 @@ import { getAccent, useAccent, xtermWithAccent } from "@/lib/accent";
 import { Placeholder, ghostSm, pillSm } from "@/components/CbKit";
 import { BAR_ACTION_CLASS, BAR_HEADER_CLASS, BAR_TITLE_CLASS } from "@/lib/chat-bar";
 import { writeTerminalChunk } from "@/lib/terminal-stream";
+import { takeFocus } from "@/lib/modal-room";
 import { endTerminalBehind, TerminalInputLost, useTerminalInput } from "@/components/terminal-input";
 
 // Several PTY terminals per scope (workspace OR project), with tabs + split (several panes side by side in one tab).
@@ -327,7 +328,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
   // once the terminal stands; the effect covers one that already stands.
   const focusRef = useRef(focus);
   focusRef.current = focus;
-  useEffect(() => { if (focus && termRef.current) termRef.current.focus(); }, [focus]);
+  useEffect(() => { const term = termRef.current; if (focus && term) takeFocus(term.textarea, { go: () => term.focus() }); }, [focus]);
 
   const accent = useAccent();
   useEffect(() => { if (termRef.current) termRef.current.options.theme = xtermOnBackground(xtermWithAccent(XTERM_THEMES[resolved], resolved, accent), tub.current); }, [resolved, accent]);
@@ -384,7 +385,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
       ro.observe(holder.current);
       doFit();
       offTextSize = listenTextSize(() => { if (term) { term.options.fontSize = textCount(12); doFit(); } });
-      if (focusRef.current === undefined || focusRef.current > 0) term.focus();
+      if (focusRef.current === undefined || focusRef.current > 0) { const stands = term; takeFocus(stands.textarea, { go: () => stands.focus() }); }
     })();
 
     return () => {

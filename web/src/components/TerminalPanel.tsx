@@ -11,6 +11,7 @@ import { getAccent, useAccent, xtermWithAccent } from "@/lib/accent";
 import { useT, tr } from "@/lib/i18n";
 import { listenTextSize, textCount } from "@/lib/appearance";
 import { writeTerminalChunk } from "@/lib/terminal-stream";
+import { takeFocus } from "@/lib/modal-room";
 import { endTerminalBehind, TerminalInputLost, useTerminalInput } from "@/components/terminal-input";
 
 // Integrated terminal (VS Code-like) on xterm.js. Starts a real PTY session in the project folder (backend node-pty),
@@ -135,7 +136,8 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
       ro.observe(holder.current);
       doFit();
       offTextSize = listenTextSize(() => { if (term) { term.options.fontSize = textCount(12); doFit(); } });
-      term.focus();
+      const stands = term;
+      takeFocus(stands.textarea, { go: () => stands.focus() });
     })();
 
     return () => {

@@ -15,14 +15,18 @@ const FAKES = `import Foundation
 import Combine
 final class Shelf: @unchecked Sendable { static let standard = Shelf(); var all: [String: Any] = ["cbase.mobile.server": "http://127.0.0.1:1"]
   func string(forKey k: String) -> String? { all[k] as? String }
+  func stringArray(forKey k: String) -> [String]? { all[k] as? [String] }
+  func dictionary(forKey k: String) -> [String: Any]? { all[k] as? [String: Any] }
   func set(_ v: Any?, forKey k: String) { all[k] = v } }
+enum VaultStore { enum lock { static func remove(_ name: String) {} } }
+struct AccountDeleteBody: Encodable { var proof: String?; var password: String? }
 enum AppLang: String { case en }
 enum Loc { static let lang = AppLang.en }
 @MainActor enum PushNotifications { static let installationID = "i", environment = "sandbox"; static var pendingPayload: [AnyHashable: Any]? }
 struct PushDeviceRegistration: Encodable { let installationId, token, environment, locale: String }
 struct PushDeviceRemoval: Encodable { let installationId: String }
 struct OKResponse: Codable { let ok: Bool? }
-struct APIError: LocalizedError { let status: Int; var message = ""; var errorDescription: String? { message }; var isUnauthorized: Bool { status == 401 } }
+struct APIError: LocalizedError { let status: Int; var message = ""; var code: String?; var body: [String: JSONValue]?; var errorDescription: String? { message }; var isUnauthorized: Bool { status == 401 } }
 enum HTTPMethod: String { case get = "GET", post = "POST", put = "PUT", delete = "DELETE" }
 
 /// Every request waits here until the case answers it.
@@ -39,7 +43,7 @@ enum HTTPMethod: String { case get = "GET", post = "POST", put = "PUT", delete =
 }
 final class APIClient: @unchecked Sendable {
   let baseURL: URL
-  var onSessionEnded: (@Sendable (Int) -> Void)?
+  var onSessionEnded: (@Sendable (Int, _ byGateway: Bool) -> Void)?
   private(set) var era = 0
   func nextEra() { era += 1 }
   init(baseURL: URL) { self.baseURL = baseURL }
@@ -50,8 +54,8 @@ final class APIClient: @unchecked Sendable {
   func post<T: Decodable, B: Encodable>(_ p: String, body: B) async throws -> T { try await ask(.post, p) }
   func post<T: Decodable>(_ p: String, timeout: TimeInterval? = nil) async throws -> T { try await ask(.post, p) }
   func put<T: Decodable, B: Encodable>(_ p: String, body: B) async throws -> T { try await ask(.put, p) }
-  func send<B: Encodable>(_ p: String, method: HTTPMethod, body: B, timeout: TimeInterval?) async throws -> Data { try await Server.ask("\\(method.rawValue) \\(p)") }
-  func deleteOwnAccount(password: String) async throws {}
+  func send<B: Encodable>(_ p: String, method: HTTPMethod, body: B, headers: [String: String] = [:], timeout: TimeInterval?) async throws -> Data { try await Server.ask("\\(method.rawValue) \\(p)") }
+  func deleteOwnAccount(_ body: AccountDeleteBody) async throws {}
 }
 `;
 const EXPECTED = {
@@ -59,9 +63,12 @@ const EXPECTED = {
   starting: "starting|ann|stands", back: "ready|ann|alone", sameClient: "true", endedLate: "ready|ann|alone", quiet: "",
   other: "starting|bob|alone", otherClient: "true", down: "failed|ann|stands", downClient: "true", there: "starting|ann|stands|true", elsewhere: "starting|ann|alone",
   waits: "false", registers: "true",
+  asks: "ready|ann|alone", claimed: "ready|ann|alone", unheard: "ready|ann|alone", confirmed: "login|ann|stands",
 };
 const run = (store) => runSwift({ "Shims.swift": SHIMS, "Fakes.swift": FAKES, "Contract.swift": read("Models", "ApiContract.swift"),
-  "Models.swift": `import Foundation\n${cut(MODELS, "struct GatewayUser", "struct Project: Codable")}`, "Store.swift": store }, `import Foundation
+  "Models.swift": `import Foundation\n${cut(MODELS, "struct GatewayUser", "struct Project: Codable")}`, "Store.swift": store,
+  // The sign-in itself is measured in ios-vault-gateway.test.mjs; here the server is one from before 0.16, which knows no `start`.
+  ...Object.fromEntries(["JSONValue.swift", "SignIn.swift", "SignInCrypto.swift", "VaultCrypto.swift", "PasswordRule.swift", "VaultMemory.swift", "VaultModels.swift"].map((f) => [f, read("Models", f).replaceAll("UserDefaults", "Shelf")])) }, `import Foundation
 var out: [String: String] = [:]
 let ANN = #"{"username":"ann","role":"user"}"#, BOB = #"{"username":"bob","role":"user"}"#
 @MainActor func show(_ s: SessionStore) -> String {
@@ -69,17 +76,19 @@ let ANN = #"{"username":"ann","role":"user"}"#, BOB = #"{"username":"bob","role"
   return "\\(phase)|\\(s.user?.username ?? "-")|\\(s.shellStands ? "stands" : "alone")"
 }
 func info(_ user: String?) -> String { #"{"gateway":true,"setup":false,"authenticated":\\#(user != nil),"user":\\#(user ?? "null")}"# }
-/// The app in use, signed in as ann.
+/// The app in use, signed in as ann, on a device that remembers nobody else.
 @MainActor func inUse() async -> SessionStore {
+  Shelf.standard.set(nil, forKey: "cbase.mobile.signedInAs")
   let s = SessionStore(); Task { await s.connect() }; await settle()
   await Server.answer("GET /gw/info", info(ANN)); await Server.answer("POST /gw/env/ensure")
   return s
 }
 @MainActor func signIn(_ s: SessionStore, _ user: String) async {
-  Task { try await s.login(username: "x", password: "x", setup: false) }; await settle()
+  Task { try await s.login(username: user == ANN ? "ann" : "bob", password: "x", setup: false) }; await settle()
+  await Server.refuse("POST /gw/login/start", 404)
   await Server.answer("POST /gw/login", #"{"user":\\#(user)}"#); await Server.answer("GET /gw/info", info(user))
 }
-@MainActor func refused(_ c: APIClient, era: Int) async { c.onSessionEnded?(era); await settle() }
+@MainActor func refused(_ c: APIClient, era: Int) async { c.onSessionEnded?(era, true); await settle() }
 
 @MainActor func go() async throws {
   // Signed out, somebody else signed in; then the refusal of a request the first one had sent.
@@ -102,6 +111,13 @@ func info(_ user: String?) -> String { #"{"gateway":true,"setup":false,"authenti
   await Server.answer("POST /gw/env/ensure"); out["back"] = show(s); out["sameClient"] = String(s.client === client)
   await refused(client, era: era); out["endedLate"] = show(s)
 
+  // Refused on a way through the user's container: only the gateway's own answer ends the session.
+  s = await inUse(); let through = s.client!
+  through.onSessionEnded?(through.era, false); await settle(); out["asks"] = show(s)
+  await Server.answer("GET /gw/info", info(ANN)); out["claimed"] = show(s)
+  through.onSessionEnded?(through.era, false); await settle(); await Server.refuse("GET /gw/info", 503); out["unheard"] = show(s)
+  through.onSessionEnded?(through.era, false); await settle(); await Server.answer("GET /gw/info", info(nil)); out["confirmed"] = show(s)
+
   // Another account.
   s = await inUse(); let anns = s.client!
   await refused(anns, era: anns.era); await signIn(s, BOB); out["other"] = show(s); out["otherClient"] = String(s.client !== anns)
@@ -122,6 +138,7 @@ print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
 test("a session is ended only by its own refusals, and its shell stands until somebody else comes", () => assert.deepEqual(run(STORE), EXPECTED));
 test("counter-tests: each guard taken away is caught", () => caught(STORE, EXPECTED, run, [
   ["client === ended, ", ""],
+  ["if !byGateway, (try? await fresh.get(\"/gw/info\") as GatewayInfo)?.authenticated != false { return }", ""],
   ["era == ended.era, ", ""],
   ["        await goodbyes?.value\n", ""],
   ["            guard mine == departure else { return }\n", ""],

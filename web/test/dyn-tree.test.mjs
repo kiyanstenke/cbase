@@ -233,11 +233,15 @@ test("wait reason: every reason and every cap kind the server writes has its own
   const run = server("run.js");
   const fromRun = [...run.matchAll(/journal\(\{ kind: "waiting",[^}]*?reason: "([^"]+)"/g)].map((m) => m[1]);
   assert.ok(fromRun.length >= 5, `anchor run.js: only ${fromRun.length} journal entries \"waiting\" with a reason found`);
-  const parked = server("tree.js").match(/rec\?\.status === "parked" \? "([^"]+)"/);
+  const parked = server("tree.js").match(/rec\?\.status === "parked" \? \(rec\.waitsFor \|\| "([^"]+)"\)/);
   assert.ok(parked, "anchor tree.js: the reason of a parked agent");
+  // Any other reason it parks for has a name in the runtime (`park(rec, { reason: LOGIN })`).
+  const named = ["agent-runtime.js", "agent-image.js"].map((d) => fs.readFileSync(path.join(webDir, "..", "server", "backend", "electron", "server", "providers", d), "utf8")).join("\n");
+  const others = [...new Set([...named.matchAll(/park\(rec, \{ reason: ([A-Z_]+)/g)].map((m) => m[1]))].map((name) => named.match(new RegExp(`const ${name} = "([^"]+)"`))?.[1]);
+  assert.ok(others.length && others.every(Boolean), "anchor agent-runtime.js: the other reasons a subagent parks for");
   const kinds = server("cap.js").match(/waiting2\?\.\(occupiedOf\(runId\) >= runCap\(\) \? "([^"]+)" : "([^"]+)"\)/);
   assert.ok(kinds, "anchor cap.js: the kind of the cap that holds");
-  const reasons = [...new Set([...fromRun, parked[1]])].sort();
+  const reasons = [...new Set([...fromRun, parked[1], ...others])].sort();
   t.diagnostic(`[wait reason] server: ${reasons.length} reasons (${reasons.join(", ")}), kinds ${kinds[1]}/${kinds[2]}`);
   assert.deepEqual(reasons, [...tree.WAIT_REASONS].sort(), "the server writes other reasons than the client knows");
   for (const reason of tree.WAIT_REASONS) {

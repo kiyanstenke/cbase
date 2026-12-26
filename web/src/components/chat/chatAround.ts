@@ -1,4 +1,4 @@
-// What stands AROUND the open chat's history as a hook: the open tool approvals, the workflow strip, the wait at the usage limit, with
+// What stands AROUND the open chat's history as a hook: the open tool approvals, the sign-ins an agent waits for, the workflow strip, the wait at the usage limit, with
 // their buttons. ONE place takes them from the stream (`aroundEvent`): the "connected" carries all of them (server chats/routes.js) and
 // REPLACES what stands here, because an event from the time the stream was down never comes; between two "connected" the single events
 // move them. A field an older server does not send is unknown, not empty: approvals stay, workflow and wait are asked from their routes.
@@ -9,8 +9,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type LimitWait, type WorkflowRun } from "@/lib/api";
 import { type ApprovalRuling } from "@/components/ApprovalCard";
 import { type PermReq } from "@/components/PermissionPrompt";
-import { markApprovalDecided } from "@/components/chat/chatBubbles";
+import { markApprovalDecided, takeLogin } from "@/components/chat/chatBubbles";
 import type { Bubble, ChatEvent } from "@/components/chat/chatBubbles";
+import { LOGIN_SUBTYPE, openAfter, readLoginCard, type LoginCardData } from "@/lib/login-card";
 
 export type AroundDeps = {
   activeId: string | null;
@@ -34,6 +35,23 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   const [openReqs, setOpenReqs] = useState<PermReq[]>([]);
   const [deciding, setDeciding] = useState<readonly string[]>([]);
   const permReqs = useMemo(() => openReqs.filter((r) => !deciding.includes(r.requestId)), [openReqs, deciding]);
+  // The open sign-ins of the chat, asked with every "connected": their rows may lie before the loaded window, then they stand above the
+  // field (ChatStage). An event that comes while the list is on its way is newer than it: asked again.
+  const [openLogins, setOpenLogins] = useState<LoginCardData[]>([]);
+  const loginEvents = useRef(0);
+  const askLogins = useCallback(async (id: string) => {
+    for (let before = -1; before !== loginEvents.current && activeIdRef.current === id;) {
+      before = loginEvents.current;
+      // An older server has no such list, and a failed answer says nothing: what stands here stays.
+      const r = await api<{ cards?: unknown }>(`/api/chats/${encodeURIComponent(id)}/logins`).catch(() => null);
+      if (!Array.isArray(r?.cards) || activeIdRef.current !== id) return;
+      const cards = r.cards.map(readLoginCard).filter((c): c is LoginCardData => !!c?.open);
+      if (before === loginEvents.current) setOpenLogins(cards);
+    }
+  }, [activeIdRef]);
+  /** A card an event or an answer brought: into the list and into the history. */
+  const takeCard = useCallback((card: LoginCardData) => { loginEvents.current++; setOpenLogins((prev) => openAfter(prev, card)); }, []);
+  const takeLoginCard = useCallback((card: LoginCardData) => { takeCard(card); setBubbles((prev) => takeLogin(prev, card)); }, [takeCard, setBubbles]);
   // Workflows: the running one. A graph workflow starts via `/workflow:<shortName>` in an ordinary message; the selectable list
   // is state of the slash picker in the composer.
   const [wfRun, setWfRun] = useState<WorkflowRun | null>(null);
@@ -68,6 +86,7 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   function leaveAround() {
     setOpenReqs([]);
     setDeciding([]);
+    setOpenLogins([]);
     setWfRun(null);
     setLimitWait(null);
     setWfBusy(false);
@@ -90,6 +109,7 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
         const open: PermReq[] = evt.approvals.map(requestOf);
         setOpenReqs((prev) => open.map((r) => (r.inputTruncated && prev.find((x) => x.requestId === r.requestId && !x.inputTruncated)) || r));
       }
+      if (activeIdRef.current) void askLogins(activeIdRef.current);
       if (evt.workflow !== undefined && evt.limitWait !== undefined) { setWfRun(evt.workflow); setLimitWait(evt.limitWait); }
       else if (activeIdRef.current) void askRoutes(activeIdRef.current);
     } else if (evt.subtype === "permission_request") {
@@ -97,6 +117,9 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
       setOpenReqs((prev) => [...prev.filter((r) => r.requestId !== evt.requestId), requestOf(evt)]);
     } else if (evt.subtype === "permission_resolved" || evt.subtype === "approval_ruling") {
       setOpenReqs((prev) => prev.filter((r) => r.requestId !== evt.requestId));
+    } else if (evt.subtype === LOGIN_SUBTYPE) {
+      const card = readLoginCard(evt.card);
+      if (card) takeCard(card);
     } else if (evt.subtype === "workflow_run") {
       setWfRun((evt.run as WorkflowRun) ?? null);
     } else if (evt.subtype === "limit_wait") {
@@ -190,7 +213,7 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   }
 
   return {
-    permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround,
+    permReqs, openLogins, takeLoginCard, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround,
     retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest,
   };
 }

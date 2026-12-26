@@ -97,8 +97,9 @@ const WINDOW = read("Chat", "ChatViewModel+Window.swift");
 const OLDER = WINDOW.slice(WINDOW.indexOf("extension TimelineItem {"));
 const olderRun = (rule) => runSwift({ "Rule.swift": `import Foundation
 struct Ask { var answerable = true }
+struct Login { let id: String } // its place is measured in ios-login-card.test.mjs
 struct TimelineItem { enum Role { case user, assistant, ask, clear }
-    let id: String; let role: Role; var blocks: [String] = []; var streaming = false; var liveFrom = 0; var summary = ""; var dimmed = false; var ask: Ask? }
+    let id: String; let role: Role; var blocks: [String] = []; var streaming = false; var liveFrom = 0; var summary = ""; var dimmed = false; var ask: Ask?; var login: Login? }
 ${rule}` }, `import Foundation
 let page = [TimelineItem(id: "1", role: .user), TimelineItem(id: "2", role: .ask, ask: Ask()), TimelineItem(id: "3", role: .assistant, blocks: ["a", "b"])]
 func show(_ t: [TimelineItem]) -> String { t.map { $0.id + ($0.dimmed ? "d" : "") + ($0.ask?.answerable == true ? "?" : "") + ($0.blocks.isEmpty ? "" : "[" + $0.blocks.joined() + "]") }.joined(separator: " ") }

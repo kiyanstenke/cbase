@@ -158,6 +158,7 @@ export function TasksPill({ tasks, chatId, onOpen }: {
     if (p.kind === "wakeup" && p.until !== null) {
       return `${t("at {time}", { time: clockTime(p.until) })} · ${t("in {time}", { time: durationShort(p.until - now) })}`;
     }
+    if (p.waitsForLogin) return t("waiting for your sign-in");
     if (p.kind === "agent" && p.until !== null) return waitingUntilText(p.until, t);
     if (p.since !== null) return t("for {duration}", { duration: elapsed(now - p.since) });
     return "";

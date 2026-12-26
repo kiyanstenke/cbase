@@ -12,6 +12,7 @@ import {
   creationBody, fromFileList, cloneSource, readDirectory, readZip, rememberMapping, directoryChoicePossible, selectDirectory,
 } from "@/lib/project-upload";
 import { ZipError } from "@/lib/zip-directory";
+import { takePicked } from "@/lib/drop-files";
 import { Hint, Menu, MenuEntry, Modal, ModalTitle, Overline, field, ghost, ghostSm, primary } from "@/components/CbKit";
 import { ProjectLayout, sizeText, noticeText } from "@/components/projects/ProjectLayout";
 import { CloneForm } from "@/components/projects/CloneForm";
@@ -73,11 +74,11 @@ export function useSourceChoice(rules: Rules | null) {
       (kind === "folder" ? folderInput : kind === "zip" ? zipInput : fileInput).current?.click();
     });
   };
-  const take = async (list: FileList | null, kind: "folder" | "files" | "zip") => {
+  const take = async (list: File[], kind: "folder" | "files" | "zip") => {
     const w = wait.current;
     wait.current = null;
     if (!w) return;
-    if (!list?.length) { w(null); return; }
+    if (!list.length) { w(null); return; }
     // An error (not a ZIP, rejected) goes to whoever waits — as a rejection, so the caller shows it.
     setRead(kind === "zip" ? 0 : list.length);
     try { w(kind === "zip" ? await readZip(list[0]) : await fromFileList(list, kind)); }
@@ -93,7 +94,7 @@ export function useSourceChoice(rules: Rules | null) {
         type="file"
         multiple
         className="pointer-events-none absolute h-px w-px opacity-0"
-        onChange={(e) => { void take(e.target.files, "folder"); e.target.value = ""; }}
+        onChange={(e) => { void take(takePicked(e.target), "folder"); }}
         {...({ webkitdirectory: "" } as Record<string, string>)}
       />
       <input
@@ -101,14 +102,14 @@ export function useSourceChoice(rules: Rules | null) {
         type="file"
         multiple
         className="pointer-events-none absolute h-px w-px opacity-0"
-        onChange={(e) => { void take(e.target.files, "files"); e.target.value = ""; }}
+        onChange={(e) => { void take(takePicked(e.target), "files"); }}
       />
       <input
         ref={zipInput}
         type="file"
         accept=".zip,application/zip,application/x-zip-compressed"
         className="pointer-events-none absolute h-px w-px opacity-0"
-        onChange={(e) => { void take(e.target.files, "zip"); e.target.value = ""; }}
+        onChange={(e) => { void take(takePicked(e.target), "zip"); }}
       />
     </>
   );

@@ -13,6 +13,7 @@ import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useT } from "@/lib/i18n";
 import { ghost, primary, quietDanger, useFlat } from "@/components/CbKit";
+import { RoomContext, isTopRoom, useModalRoom } from "@/lib/modal-room";
 import { fmtSize } from "@/lib/chat-format";
 import { Format, Live } from "@/components/viewer/lazy";
 import { extensionOf, hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
@@ -358,6 +359,8 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   const t = useT();
   const flat = useFlat();
   const win = useViewerWindow();
+  const veil = useRef<HTMLDivElement>(null), windowSheet = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(veil, windowSheet, { active: !inline });
   // In the chat's Artifacts tab the file lives in a box of its own that only moves in and out of the tab's place: the place exists
   // only while the tab is in front, and drawing straight into it threw editor, diagrams and draft away on every switch to another tab
   // — coming back looked like a reload. The box stays (React keeps its tree while it is out of the page); LivePane takes up the
@@ -621,7 +624,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
     const onKey = (e: KeyboardEvent) => {
       // A key a part inside already took (the viewer's find field, its image zoom) is theirs.
       if (e.defaultPrevented) return;
-      if (inlineRef.current && !slotRef.current) return;
+      if (inlineRef.current ? !slotRef.current : !isTopRoom(room)) return;
       if (e.key === "Escape") {
         if (inlineRef.current) { if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); } return; }
         if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); }
@@ -902,6 +905,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   const pressOnVeil = useRef(false);
   if (typeof document === "undefined") return null;
   if (inline) return host ? createPortal(sheetContent, host) : null;
+  if (!shown) return null;
 
   return createPortal(
     // Veil and sheet from the Kit vocabulary (`cb-overlay` + `cb-sheet`): the same shape as every other modal of the house.
@@ -912,6 +916,8 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
     // the bottom and be clipped by it (the scroll area ended before the last line), and in the folder view the conversation's
     // header (z-20, later in the DOM) lay over the modal.
     <div
+      ref={veil}
+      onKeyDown={onKeyDown}
       className={`cb-kit cb-overlay cb-overlay-in fixed inset-0 z-[70] flex items-center justify-center ${win.full ? "p-0" : "p-3 sm:p-6"}${flat}`}
       onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget && !win.dragging(); }}
       onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) requestClose(); }}
@@ -929,9 +935,11 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
         role="dialog"
         aria-modal="true"
         aria-label={artifact.path}
-        className={`cb-sheet cb-pop-in flex h-full w-full flex-col overflow-hidden text-fg ${win.full ? "rounded-none" : "rounded-3xl"}`}
+        ref={windowSheet}
+        tabIndex={-1}
+        className={`cb-sheet cb-pop-in flex h-full w-full flex-col overflow-hidden text-fg outline-none ${win.full ? "rounded-none" : "rounded-3xl"}`}
       >
-        {sheetContent}
+        <RoomContext.Provider value={room}>{sheetContent}</RoomContext.Provider>
       </div>
       </div>
     </div>,

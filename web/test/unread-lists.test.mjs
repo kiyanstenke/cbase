@@ -31,6 +31,7 @@ const ON_PURPOSE = {
   "components/chat/AgendaPanel.tsx:useProofs:byKey": "a mark on a row that is not there claims nothing",
   "components/chat/ChatComposer.tsx:ChatComposer:mentionItems": "suggestions while typing: without any the list stays closed",
   "components/chat/chatArchive.ts:useArchive:meta": "the bar over an archived chat; the chat's own reading says what is wrong",
+  "components/chat/chatAround.ts:useAround:openLogins": "asked again with every connection of the chat; without it no card stands above the field, and nothing says there is none",
   "components/chat/chatDynTree.ts:useDynTree:dynTree": OWN_STATE,
   "components/chat/chatGraphRuns.ts:useGraphRuns:graphRuns": OWN_STATE,
   "components/code/Breadcrumbs.tsx:CrumbsSheet:on": BESIDE,

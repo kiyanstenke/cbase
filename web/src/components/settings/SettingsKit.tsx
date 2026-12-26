@@ -187,13 +187,16 @@ export function Info({ text }: { text?: ReactNode }) {
  *
  * `wide` moves the control into a second line below — for text fields and inputs that need the full width. Otherwise a
  * field would stand on the right in a column as wide as its neighbor is tall.
+ *
+ * `folds`: beside the text where there is room for both, below it in a narrow window — for a row with several buttons.
  */
-export function Row({ title, hint, info, children, wide = false }: {
+export function Row({ title, hint, info, children, wide = false, folds = false }: {
   title: ReactNode;
   hint?: ReactNode;
   info?: ReactNode;
   children?: ReactNode;
   wide?: boolean;
+  folds?: boolean;
 }) {
   const textRef = useRef<HTMLParagraphElement | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -236,13 +239,13 @@ export function Row({ title, hint, info, children, wide = false }: {
           {children != null && children !== false && <div className="mt-2">{children}</div>}
         </>
       ) : (
-        <div className="flex items-center gap-3">
+        <div className={folds ? "flex flex-col gap-2 @xl/kit:flex-row @xl/kit:items-center @xl/kit:gap-3" : "flex items-center gap-3"}>
           <div className="min-w-0 flex-1">
             {header}
             {text}
           </div>
           {children != null && children !== false && (
-            <div className="flex shrink-0 items-center gap-2">{children}</div>
+            <div className={`flex items-center gap-2 ${folds ? "@xl/kit:shrink-0" : "shrink-0"}`}>{children}</div>
           )}
         </div>
       )}

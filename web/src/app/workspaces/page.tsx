@@ -49,6 +49,7 @@ import { NEW_CHAT_EVENT } from "@/lib/chat-draft";
 import { openCodingChat } from "@/lib/chat-jump";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { beginReading, reportWorkspaces } from "@/lib/buffer-coordinates";
+import { takePicked } from "@/lib/drop-files";
 import { DumpsterSendIcon, DumpsterSpinner } from "@/components/ContextKit";
 
 const NO_WORKSPACES: Workspace[] = [];
@@ -916,7 +917,7 @@ export default function WorkspacesPage() {
                     <label className={`${ghost} inline-flex cursor-pointer items-center gap-1.5`}>
                       <PaperclipMini />
                       <span>{t("Choose files")}</span>
-                      <input type="file" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) setDumpFiles((prev) => [...prev, ...fs]); e.target.value = ""; }} />
+                      <input type="file" multiple className="hidden" onChange={(e) => { const fs = takePicked(e.target); if (fs.length) setDumpFiles((prev) => [...prev, ...fs]); }} />
                     </label>
                   </div>
                   <div className="mt-auto flex flex-col gap-2 pt-2">

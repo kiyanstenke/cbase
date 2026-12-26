@@ -94,7 +94,7 @@ export function ServiceToasts() {
   if (!toasts.length) return null;
 
   return (
-    <div data-overlay className="pointer-events-none fixed right-4 top-24 z-[80] flex w-[min(340px,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-2">
+    <div data-overlay data-over-modal className="pointer-events-none fixed right-4 top-24 z-[80] flex w-[min(340px,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-2">
       {toasts.map((e) => {
         const down = e.kind === "down";
         return (

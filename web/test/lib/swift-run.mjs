@@ -9,8 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ios = path.resolve(here, "..", "..", "..", "mobile", "CbaseMobile");
-export const read = (...p) => fs.readFileSync(path.join(ios, ...p), "utf8");
+/** The app's sources. */
+export const APP = path.resolve(here, "..", "..", "..", "mobile", "CbaseMobile");
+export const read = (...p) => fs.readFileSync(path.join(APP, ...p), "utf8");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-swift-run-"));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -22,13 +23,33 @@ parentGone.setEventHandler { _exit(1) }
 parentGone.resume()
 if getppid() == 1 { _exit(1) }
 `;
-export function runSwift(sources, driver) {
-  const dir = path.join(tmp, String(++n));
-  fs.mkdirSync(dir);
-  const files = [...Object.entries(sources), ["main.swift", WITH_ITS_PARENT + driver]].map(([name, text]) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; });
-  try { execFileSync("xcrun", ["swiftc", "-Onone", ...files, "-o", path.join(dir, "run")], { stdio: "pipe" }); }
+const rooms = new Map();
+/**
+ * The path of the program. Programs of the same files are built in one folder, one after the other: only the file that differs from the one before is compiled again, and what the
+ * compiler finds to hang on it. So sabotages of one file belong next to each other.
+ */
+export function compileSwift(sources, driver) {
+  const texts = { ...sources, "main.swift": WITH_ITS_PARENT + driver }, names = Object.keys(texts).sort(), key = names.join("\n");
+  if (!rooms.has(key)) {
+    const dir = path.join(tmp, `room-${rooms.size}`), base = (name) => path.basename(name, ".swift");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "outputs.json"), JSON.stringify({ "": { "swift-dependencies": "run.priors" }, ...Object.fromEntries(names.map((name) => [name, { object: `${base(name)}.o`, "swift-dependencies": `${base(name)}.swiftdeps` }])) }));
+    rooms.set(key, { dir, written: {} });
+  }
+  const { dir, written } = rooms.get(key), changed = names.filter((name) => written[name] !== texts[name]);
+  for (const name of changed) { fs.writeFileSync(path.join(dir, name), texts[name]); written[name] = texts[name]; }
+  try { execFileSync("xcrun", ["swiftc", "-Onone", "-incremental", "-enable-batch-mode", "-module-name", "run", "-output-file-map", "outputs.json", ...names, "-o", "run"], { cwd: dir, stdio: "pipe" }); }
   catch (e) { throw new Error(`does not compile: ${String(e.stderr).split("\n").filter((l) => l.includes("error:")).slice(0, 5).join("\n")}`); }
-  return JSON.parse(execFileSync(path.join(dir, "run"), [], { timeout: 60_000, encoding: "utf8" }));
+  // A sabotage that is not in the program would be judged by the one before it.
+  const time = (name) => fs.statSync(path.join(dir, name), { bigint: true }).mtimeNs;
+  for (const name of changed) assert.ok(time(name.replace(/swift$/, "o")) > time(name), `${name} was not compiled again`);
+  const program = path.join(tmp, String(++n), "run");
+  fs.mkdirSync(path.dirname(program));
+  fs.copyFileSync(path.join(dir, "run"), program, fs.constants.COPYFILE_FICLONE);
+  return program;
+}
+export function runSwift(sources, driver) {
+  return JSON.parse(execFileSync(compileSwift(sources, driver), [], { timeout: 60_000, encoding: "utf8" }));
 }
 export function cut(text, from, to) {
   const a = text.indexOf(from), b = text.indexOf(to, a + 1);

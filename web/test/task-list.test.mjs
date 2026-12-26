@@ -75,18 +75,24 @@ test("hidden: the history skips the call, the bar reads it", () => {
   assert.match(blocks, /!isTaskCall\(bl\) &&/, "task calls never join a summary row");
   const stage = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatStage.tsx"), "utf8");
   assert.match(stage, /nativeTaskList\(/, "the stage feeds the bar");
+  assert.match(stage, /<NativeTaskBar tasks=\{nativeTasks\} running=\{busy && !waiting\} \/>/, "and says whether a turn is at work");
+  const swift = (f) => fs.readFileSync(path.join(webDir, "..", "mobile", "CbaseMobile", "Chat", f), "utf8");
+  assert.match(swift("ChatComposer.swift"), /NativeTaskBar\(tasks: model\.nativeTasks, running: model\.busy && !model\.waiting\)/, "iOS too");
+  assert.match(swift("ChatToolRows.swift"), /TimelineView\(\.animation\(paused: reduceMotion \|\| !running\)\)/, "and its ring stands still then");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_list", [])), true);
 });
 
 // 4. The item in work turns a ring (as iOS `TaskActiveSpinner`), not a pulsing dot in a box: a transform the compositor runs,
-// still under reduced motion, labelled for screen readers. Counter-test: the old `animate-pulse` dot back => red.
+// still under reduced motion, labelled for screen readers. It turns only while a turn runs: an agent that waits for a timer leaves its
+// item open, and the endless animation kept the window drawing for as long. Counter-tests: the old `animate-pulse` dot back => red; the
+// ring turning without asking `running`, or the stage passing `busy` alone => red.
 test("item in work: a turning ring, not a pulsing dot", () => {
   const src = fs.readFileSync(path.join(webDir, "src", "components", "AssistantBlocks.tsx"), "utf8");
   const bar = src.slice(src.indexOf("export function NativeTaskBar"), src.indexOf("// ── Thinking block"));
   assert.ok(bar.length > 100, "NativeTaskBar found");
   const mark = bar.slice(bar.indexOf("{active ? ("), bar.indexOf(") : (", bar.indexOf("{active ? (")));
   assert.match(mark, /<svg[^>]*data-task-active/, "the active mark is its own svg");
-  assert.match(mark, /motion-safe:animate-spin/, "it turns, and stands still under reduced motion");
+  assert.match(mark, /\$\{running \? "motion-safe:animate-spin" : ""\}/, "it turns only while a turn runs, and stands still under reduced motion");
   assert.match(mark, /<circle[^>]*strokeOpacity/, "a faint ring");
   assert.match(mark, /<path[^>]*strokeLinecap="round"/, "with a short arc on it");
   assert.match(mark, /aria-label=\{t\("In progress"\)\}/, "named for screen readers");

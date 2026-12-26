@@ -12,6 +12,7 @@ import { LOCK_AREAS, WFE_CATEGORIES, WFE_TAB_KEY, isWfeTab, checkRoundsChoice, t
 import { effortEntries, effortPicker, effortStandardLabel } from "@/lib/effort";
 import { ModelChoice } from "@/components/ModelChoice";
 import { useT } from "@/lib/i18n";
+import { sheetTakesEscape } from "@/lib/escape-level";
 
 // The "Workflow settings" modal — the CONTENT; the editor renders the sheet around it
 // (`<Sheet height={560}><WorkflowSettings …/></Sheet>`), as with the node dialog.
@@ -127,7 +128,7 @@ export function WorkflowSettings({
 
   // Escape closes — also from within a field (the editor's listener returns early there).
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (sheetTakesEscape(e)) onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);

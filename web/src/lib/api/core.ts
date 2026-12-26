@@ -2,16 +2,26 @@
 // UI and API come from the same server (Electron, 127.0.0.1:7718) — relative paths suffice.
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
+/** How this client names itself to the gateway (`X-Cbase-Client`), like the iOS app: a session opened by a page from before 0.16 is no
+ *  longer listed as an app that sends the readable password once a client of today speaks through it. `api`: the level this client speaks. */
+export const CLIENT_NAME = `web/${process.env.NEXT_PUBLIC_CBASE_VERSION || "0"}; api=3`;
+
 async function answerOf(path: string, opts?: RequestInit): Promise<{ r: Response; data: unknown }> {
-  const r = await fetch(`${API_BASE}${path}`, {
-    ...opts,
-    headers: {
-      ...(opts?.body ? { "Content-Type": "application/json" } : {}),
-      ...(opts?.headers ?? {}),
-    },
-  });
-  const ct = r.headers.get("content-type") ?? "";
-  return { r, data: ct.includes("json") ? await r.json() : await r.text() };
+  try {
+    const r = await fetch(`${API_BASE}${path}`, {
+      ...opts,
+      headers: {
+        ...(opts?.body ? { "Content-Type": "application/json" } : {}),
+        ...(path.startsWith("/gw/") ? { "X-Cbase-Client": CLIENT_NAME } : {}),
+        ...(opts?.headers ?? {}),
+      },
+    });
+    const ct = r.headers.get("content-type") ?? "";
+    return { r, data: ct.includes("json") ? await r.json() : await r.text() };
+  } catch (e) {
+    // Marked where it happens: that no answer came cannot be told afterwards from the error, every browser throws its own.
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { noAnswer: true });
+  }
 }
 /** The id of a git action the server is still working on (409 `GIT_RUNNING`, server devtools/git-long-action.js), otherwise null. */
 const gitRunning = (r: Response, data: unknown): string | null => {
@@ -39,6 +49,8 @@ export async function api<T = unknown>(path: string, opts?: RequestInit): Promis
     // The status code for callers that tell it apart (524 means "the tunnel gave up, the gateway keeps
     // working" — lib/administration-procedure.ts `runningStill`). AFTER the body: a field of the same name there does not overwrite it.
     Object.assign(err, { httpStatus: r.status });
+    // Who was asked: a 401 of the container is something else than one of the gateway (lib/vault/fault.ts).
+    Object.assign(err, { askedAt: path });
     throw err;
   }
   return data as T;

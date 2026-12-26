@@ -31,6 +31,7 @@ export function useRunningTasks(q: {
       foreground: a.foreground === true,
       startedAt: a.startedAt ?? null,
       parkedUntil: a.parkedUntil ?? null,
+      waitsForLogin: a.waitsForLogin,
     })),
     workflows: dynTree.runs.map((l) => ({ runId: l.runId, name: l.name, status: l.status, startedAt: l.startedAt })),
     workflowsLoaded: dynTree.loaded,

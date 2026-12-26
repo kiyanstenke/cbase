@@ -97,6 +97,9 @@ ingredients (`ChatCatalog`, `ChatIcons`).
   `lib/workflow-marker.ts` → `SeparatorRow`), the approval card without opt-in (`workflow_approval`), the progress tree as a card
   in the "Background Tasks" list of the right bar (`chatDynTree.ts` → `ChatRightSidebar` → `AgentBar` → `DynWorkflowCard`,
   computation in `lib/dyn-tree.ts`), and the report as completion notice. Start by `/name` does not exist in the web client.
+- A sign-in an agent waits for (role `login`) is the one card whose content changes in place: `chatBubbles.ts` keeps it by `card.id`, also when an older page brings its first row
+  (`loginsToOlder`). A card of `openLogins` that no bubble has stands above the field. "Finish it in the browser" sends the window event `SHOW_BROWSER`
+  (`lib/browser-choice.ts`), the right bar shows the browser of that agent.
 - An archived chat is opened through `chatArchive.ts:openTarget`; it stands in no list, `archiveChat` carries its metadata, and
   `ChatPane` renders `<ArchiveBar>` instead of `<ChatComposer>` as child of the stage.
 

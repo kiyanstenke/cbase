@@ -191,7 +191,7 @@ test("(f) bindings: the bar calls the computation, the sentences are gone, \"no 
   // (lib/browser-display.ts) — the window shows the tab the browser has active.
 
   // The profile scheme the computation presupposes: "chat-<chatId>" and "chat-<chatId>-agent-<agentId>".
-  assert.ok(read("server/backend/electron/server/runs/agents.js").includes("const profileKeyValue = (chatId, agentId) => `${chatId}-agent-${agentId}`;"), "runs/agents.js names subagent profiles differently");
+  assert.ok(read("server/backend/electron/server/runs/agent-traces.js").includes("const profileKeyValue = (chatId, agentId) => `${chatId}-agent-${agentId}`;"), "runs/agent-traces.js names subagent profiles differently");
   assert.ok(read("server/backend/electron/server/browser-profiles.js").includes('const AGENT_SEPARATOR = "-agent-";'), "browser-profiles.js separates differently");
   assert.ok(/profile: s\.profile \|\| "", chatId: s\.chatId \|\| "", agentId: s\.agentId \|\| "", activeAt: s\.activeAt \|\| 0, agentTab: s\.agentTab \|\| ""/.test(read("server/backend/electron/server/browsers.js")), "browsers.js (summarize) does not deliver the fields lib/api/devtools.ts expects");
 });

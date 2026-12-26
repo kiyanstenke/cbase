@@ -210,7 +210,7 @@ test("The chain from the event: one `background` with foreground and background 
   assert.equal(t.item[0].anchor, "tu-bg", "Open hits the entry of the bar (id = tool call)");
   const hook = read("components/chat/chatTasks.ts");
   for (const row of ["key: a.id,", "agentId: a.agentId,", "name: a.job,", "live: a.live,", "foreground: a.foreground === true,",
-    "startedAt: a.startedAt ?? null,", "parkedUntil: a.parkedUntil ?? null,", "workflowsLoaded: dynTree.loaded,",
+    "startedAt: a.startedAt ?? null,", "parkedUntil: a.parkedUntil ?? null,", "waitsForLogin: a.waitsForLogin,", "workflowsLoaded: dynTree.loaded,",
     "wakeup: { at: wakeupAt, reason: wakeup.reason, prompt: wakeup.prompt },"]) {
     assert.ok(hook.includes(row), `useRunningTasks no longer maps: ${row}`);
   }

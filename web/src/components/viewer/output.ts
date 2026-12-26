@@ -15,6 +15,7 @@ function cleanCopy(article: HTMLElement): HTMLElement {
 export function printDocument(article: HTMLElement, title: string): void {
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
+  frame.setAttribute("data-over-modal", ""); // printed from a window over the page, too (lib/modal-room.ts)
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   document.body.appendChild(frame);
   const doc = frame.contentDocument;

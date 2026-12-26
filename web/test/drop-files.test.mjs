@@ -18,6 +18,10 @@
 // `await` before `filesOf(` in addFiles turns "before the first await" red; deleting `readableFile(` from uploadContext turns
 // "readableFile before api" red.
 //
+//   3. PICKED IN A FIELD: a field is emptied after every choice, and in Chromium its `files` is a live list that empties with it. The folder
+//      view and the chat's artifacts, on the real components with a field that behaves like that; no other place empties a field itself.
+//      Red with the list copied only after emptying, and with a hand-written `value = ""`.
+//
 // Run:  node --test web/test/drop-files.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -26,6 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { run } from "./fixtures/artifact-bench.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
@@ -172,4 +177,43 @@ test("project-upload.ts takes the walker from drop-files.ts, no second copy", ()
   const src = stripComments(read("src/lib/project-upload.ts"));
   assert.match(src, /from "@\/lib\/drop-files"/, "project-upload imports drop-files");
   assert.doesNotMatch(src, /createReader\(|webkitGetAsEntry/, "no own walker in project-upload.ts");
+});
+
+// ── 3 ──
+/** A file field as Chromium has it: `files` is ONE list, and emptying the field empties it. */
+function choose(b, input, names) {
+  const list = names.map((n) => new File(["x"], n));
+  Object.defineProperty(input, "files", { configurable: true, get: () => list });
+  Object.defineProperty(input, "value", { configurable: true, get: () => list[0]?.name ?? "", set: () => { list.length = 0; } });
+  input.dispatchEvent(new b.w.Event("change", { bubbles: true }));
+  return () => list.length;
+}
+const inFolder = run(async (s, b) => {
+  s.folder();
+  const input = await b.until(() => b.doc.querySelector('input[type="file"]:not([disabled])'), "the field of the folder");
+  const left = choose(b, input, ["a.txt", "b.txt"]);
+  const sent = () => b.calls.filter((c) => c.method === "POST" && /\/context\/upload/.test(c.path)).map((c) => new URLSearchParams(c.path.split("?")[1]).get("path"));
+  b.on("POST", /\/context\/upload/, () => ({ path: "x" }));
+  await b.until(() => sent().length === 2, "both files on their way");
+  assert.deepEqual([sent(), left()], [["a.txt", "b.txt"], 0], "the same file could not be chosen again");
+});
+const inChat = run(async (s, b) => {
+  b.on("POST", /\/artifacts\/upload/, () => ({ path: "x" }));
+  await s.mount();
+  const input = await b.until(() => b.doc.querySelector('label[aria-label="Upload files as artifacts"] input[type="file"]'), "the field of the artifacts");
+  choose(b, input, ["a.txt"]);
+  await b.until(() => b.calls.some((c) => c.method === "POST" && /\/artifacts\/upload\?path=a\.txt/.test(c.path)), "the file on its way");
+});
+test("files chosen in a field are sent, although the field is emptied at once", async () => { await inFolder(); await inChat(); });
+test("counter-test: copied only after the field was emptied", async () => {
+  const late = { "lib/drop-files.ts": [["  const picked = Array.from(input.files ?? []);\n  input.value = \"\";", "  input.value = \"\";\n  const picked = Array.from(input.files ?? []);"]] };
+  await assert.rejects(() => inChat(late), /never happened: the file on its way/);
+});
+test("no place empties a file field by hand", () => {
+  const src = path.join(here, "..", "src"), wrong = [];
+  for (const f of fs.readdirSync(src, { recursive: true }).filter((x) => /\.tsx?$/.test(x) && !x.endsWith("drop-files.ts"))) {
+    const text = fs.readFileSync(path.join(src, f), "utf8");
+    if (/type="file"/.test(text) && /\be\.(?:current)?[tT]arget\.value = ""/.test(text)) wrong.push(f);
+  }
+  assert.deepEqual(wrong, [], "use takePicked (lib/drop-files.ts): the list is empty as soon as the field is");
 });

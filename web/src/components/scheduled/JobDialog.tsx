@@ -14,7 +14,7 @@
 // Prefilled like a new chat: permission mode full access (`bypassPermissions` — a nightly run that stops at an approval card would
 // never finish), provider and model "Default" (the server sets the global provider and its default model), effort "Default". A name
 // is optional: without one the first line of the instructions becomes the chat's title.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type Chat, type ScheduledJob, type Project, type Workspace,
   SCHEDULED_INSTRUCTIONS_MAX, changeScheduledJob, api, setUpScheduledJob, deleteScheduledJob,
@@ -27,6 +27,7 @@ import { instanceTitle } from "@/components/projects/InstanceDialogs";
 import { chatInstanceOptions, MAIN, type InstanceOption } from "@/lib/instances-tree";
 import { effortDefaultLevel, effortChoiceBody } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
+import type { Room } from "@/lib/modal-room";
 import { useRead } from "@/lib/useRead";
 import {
   DAYS_OF_MONTH, CADENCE_CHOICE, type CadenceForm, type CadenceValue, WEEKDAYS, jobChange, ownTimeZone, formFromJob, foreignZone, levelToSave,
@@ -61,7 +62,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   onDeleted: () => void;
 }) {
   const t = useT();
-  const question = useConfirm();
+  const own = useRef<Room | null>(null), question = useConfirm(own);
   const fresh = job === null;
   const [instructions, setInstructions] = useState(job?.instructions ?? "");
   const [form, setForm] = useState<CadenceForm>(() => (job ? formFromJob(job) : emptyCadenceForm()));
@@ -169,7 +170,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   const zone = fresh ? null : foreignZone(job.timeZone);
   const provider = values.provider || active;
   return (
-    <Modal onClose={onClose} width={600} label={fresh ? t("New task") : t("Edit task")}>
+    <Modal own={own} onClose={onClose} width={600} label={fresh ? t("New task") : t("Edit task")}>
       <div className="flex min-h-0 flex-col gap-4" data-scheduled-dialog={fresh ? "fresh" : job.id}>
         <ModalTitle hint={t("At every run the task's chat gets a short message and carries out these instructions. Nobody watches live; you answer questions later in the chat.")}>
           {fresh ? t("New task") : t("Edit task")}

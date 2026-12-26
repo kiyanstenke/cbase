@@ -15,6 +15,7 @@ import { rememberRow } from "../../lib/bubbles-key.js";
 import { rememberTime, passOnTimes } from "../../lib/day-separator.js";
 import { appendRow } from "../../lib/history-reconcile.js";
 import { MARKER_ROLE, markerSeparator, type WorkflowMarker } from "../../lib/workflow-marker.js";
+import { LOGIN_ROLE, LOGIN_SUBTYPE, laterCard, readLoginCard, type LoginCardData } from "../../lib/login-card.js";
 import { RULING_ROLE, APPROVAL_ROLE, readWorkflowRuling, readWorkflowApproval, type WorkflowDecision, type WorkflowApproval } from "../../lib/workflow-approval.js";
 
 interface RunSummary {
@@ -70,13 +71,14 @@ interface AskBubble {
   answerable: boolean;          // still clickable (unanswered AND no later message)
 }
 interface Bubble {
-  role: "user" | "assistant" | "divider" | "clear" | "info" | "goal" | "monitor" | "workflow" | "limit" | "ask" | "capture" | "message_out" | "approval" | "workflow_approval" | "message";
+  role: "user" | "assistant" | "divider" | "clear" | "info" | "goal" | "monitor" | "workflow" | "limit" | "ask" | "capture" | "message_out" | "approval" | "workflow_approval" | "message" | "login";
   blocks: Block[];
   ask?: AskBubble; // only role "ask"
   message?: InboundAgentMessage; // only role "message": a message from an agent (lib/agents-message.ts)
   outgoing?: OutgoingAgentMessage; // only role "message_out": this chat's agent wrote to another chat (lib/agents-message.ts)
   approval?: ApprovalCardData; // only role "approval": tool approval with ruling, persisted
   wfApproval?: WorkflowApproval; // only role "workflow_approval": approval card of a dynamic workflow
+  login?: LoginCardData; // only role "login": a sign-in an agent waits for (lib/login-card.ts)
   capture?: CaptureMessage; // only role "capture": capture by an agent, shown at turn end (server/chats/captures-show.js)
   wf?: WorkflowLine; // only role "workflow"
   limit?: LimitLine; // only role "limit"
@@ -139,6 +141,8 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
   // Approval cards of a dynamic workflow: card and ruling under their OWN roles, open until the ruling; no message closes it
   // (lib/workflow-approval.ts).
   const wfApprovalByRequest = new Map<string, WorkflowApproval>();
+  // Sign-ins an agent waits for: every change is a row with the whole card. The first sets the place, a later one replaces the content.
+  const loginById = new Map<string, Bubble>();
   let runOpen = false;
   // Every bubble reports the log row it came from (lib/bubbles-key.ts: the key of the height memory by content instead of
   // position). Reported at the head of the NEXT row (and after the loop), so every `push` of this row counts, also behind a
@@ -235,6 +239,10 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
       const d = readWorkflowRuling(e.text);
       const k = d ? wfApprovalByRequest.get(d.requestId) : undefined;
       if (d && k && !k.decision) k.decision = d.decision; // the FIRST ruling counts (as on the server)
+    } else if (e.role === LOGIN_ROLE) {
+      const card = readLoginCard(e.text), there = card && loginById.get(card.id);
+      if (there) there.login = laterCard(there.login!, card);
+      else if (card) { const b: Bubble = { role: "login", blocks: [], login: card }; loginById.set(card.id, b); bs.push(b); }
     } else if (e.role === MARKER_ROLE) {
       // Start and end marker of a dynamic workflow: own role, as a separator with its own kind; hangs on no parent block,
       // closes no question, begins no reply. Live: `pushMarker` below.
@@ -546,6 +554,17 @@ const markWorkflowApproval = (bubbles: Bubble[], requestId: string, decision: Wo
   bubbles.map((b) => (b.role === "workflow_approval" && b.wfApproval?.requestId === requestId && !b.wfApproval.decision
     ? { ...b, wfApproval: { ...b.wfApproval, decision } } : b));
 
+// A sign-in an agent waits for, live: a new card closes the running bubble like the other cards, a change of one that stands replaces its
+// content in place and leaves the running reply alone.
+function putLogin(bubbles: Bubble[], st: StreamState, card: LoginCardData): Bubble[] {
+  if (bubbles.some((b) => b.login?.id === card.id)) return takeLogin(bubbles, card);
+  return [...closeOpen(bubbles, st), { role: "login", blocks: [], login: card }];
+}
+/** The same card in a later picture, wherever it came from; one that does not stand here changes nothing. */
+function takeLogin(bubbles: Bubble[], card: LoginCardData): Bubble[] {
+  return bubbles.map((b) => (b.login?.id === card.id ? { ...b, login: laterCard(b.login, card) } : b));
+}
+
 // The sender's card is pushed like a capture card: a still open, empty reply bubble is dropped (one with content is closed), and
 // the same card (SSE + reload) appears only once — the same target, time and text.
 const outgoingKey = (m: OutgoingAgentMessage) => `${m.to.chatId}\u0000${m.at}\u0000${m.text}`;
@@ -648,6 +667,9 @@ function setToolResult(bubbles: Bubble[], id: string, result: string, isError: b
 // bubble, and in the history the row also stands before what is stored afterwards.
 function attachRow(bubbles: Bubble[], row: LogEntry | null | undefined, lastId: number): Bubble[] {
   if (!row || !appendRow(row, lastId, (id) => bubbles.some((b) => b.rowId === id))) return bubbles;
+  // A later row of a sign-in whose card stands here already: the card changes, no second one.
+  const login = row.role === LOGIN_ROLE ? readLoginCard(row.text) : null;
+  if (login && bubbles.some((b) => b.login?.id === login.id)) return takeLogin(bubbles, login);
   const fresh = buildBubbles([row]).map((b) => { const k = { ...b, rowId: row.id }; rememberTime(k, row.ts); return k; });
   if (!fresh.length) return bubbles;
   const last = bubbles[bubbles.length - 1];
@@ -803,6 +825,9 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
     } else if (evt.subtype === "workflow_approval") {
       // Approval card of a dynamic workflow: the same card as from the history.
       bubbles = pushWorkflowApproval(bubbles, st, evt.card);
+    } else if (evt.subtype === LOGIN_SUBTYPE) {
+      const card = readLoginCard(evt.card);
+      if (card) bubbles = putLogin(bubbles, st, card);
     } else if (evt.subtype === "workflow_approval_decided") {
       const d = readWorkflowRuling(evt.ruling);
       if (d) bubbles = markWorkflowApproval(bubbles, d.requestId, d.decision);
@@ -866,8 +891,9 @@ const applyClearZ = withTime(applyClear);
 const markAskAnsweredZ = withTime(markAskAnswered);
 const markApprovalDecidedZ = withTime(markApprovalDecided);
 const markWorkflowApprovalZ = withTime(markWorkflowApproval);
+const takeLoginZ = withTime(takeLogin);
 export {
   addErrorZ as addError, applyClearZ as applyClear, buildBubbles, markAskAnsweredZ as markAskAnswered,
-  markApprovalDecidedZ as markApprovalDecided, markWorkflowApprovalZ as markWorkflowApproval, reduceChatEvent, streamAfterEvent, apply,
+  markApprovalDecidedZ as markApprovalDecided, markWorkflowApprovalZ as markWorkflowApproval, takeLoginZ as takeLogin, reduceChatEvent, streamAfterEvent, apply,
 };
 export type { AskBubble, Bubble, ChatEvent, QueuedMessage, ReducerCtx, RunSummary, StreamState, WorkflowLine };

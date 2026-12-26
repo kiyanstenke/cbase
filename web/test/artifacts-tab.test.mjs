@@ -56,7 +56,7 @@ function check(f) {
   assert.match(f.pane, /mayLeave: \(\) => leaveArtifact\(question, t\)/, "a new chat asks first");
   assert.match(f.draft, /if \(d\.current\.mayLeave && !\(await d\.current\.mayLeave\(\)\)\) return;/, "and the new chat waits for the answer");
   // (6) a hidden tab takes no keys (⌘S would save a draft nobody sees)
-  assert.match(f.modal, /if \(e\.defaultPrevented\) return;\n\s*if \(inlineRef\.current && !slotRef\.current\) return;/, "keys of a hidden tab");
+  assert.match(f.modal, /if \(e\.defaultPrevented\) return;\n\s*if \(inlineRef\.current \? !slotRef\.current : !isTopRoom\(room\)\) return;/, "keys of a hidden tab, or of a window under another sheet");
   // (7) the share panel reads per file, starts empty
   assert.match(f.share, /\}, \[open, publicHalf, sourceKey\]\);/, "the share panel reads per file, not per render");
   assert.match(f.share, /setLink\(undefined\);/, "a panel of another file starts empty");
@@ -86,7 +86,7 @@ test("counter-tests: each sabotage is caught", () => {
     "another file drops the draft": ["pane", "if (!reload && !(await leaveArtifact(question, t, artifact))) return;", ""],
     "another chat drops the draft": ["pane", "if (id !== activeIdRef.current && !(await leaveArtifact(question, t))) return;", ""],
     "a new chat drops the draft": ["draft", "if (d.current.mayLeave && !(await d.current.mayLeave())) return;", ""],
-    "a hidden tab saves": ["modal", "if (inlineRef.current && !slotRef.current) return;", ""],
+    "a hidden tab saves": ["modal", "if (inlineRef.current ? !slotRef.current : !isTopRoom(room)) return;", ""],
     "asks per render": ["share", "}, [open, publicHalf, sourceKey]);", "}, [open, publicHalf, source]);"],
     "a chat link opens the window": ["outputs", "if (target.kind === \"file\") showOutputFile(chatId, target.path);", "if (target.kind === \"file\") openOutputFile(chatId, target.path);"],
     "every output in the window": ["outputs", "  openViewTab(chatId, { type: \"output\", chatId, path });\n", "  openOutputFile(chatId, path);\n"],

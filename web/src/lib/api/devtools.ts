@@ -64,8 +64,8 @@ export interface FileFindResponse {
 // ── Browser registry ─────────────────────────────────────────────────────────
 /**
  * A running browser (`GET /api/browsers`, events "browsers" and "init" of the global stream): `kind`
- * "user" is a scope's own browser, "agent" the Playwright of a chat run. For the agent browser
- * `scopeKey` is `agent:<profile folder>:<port>`, the profile folder `chat-<chatId>` or
+ * "user" is a scope's own browser, "agent" the own one of an agent (subagent, workflow agent). For the agent browser
+ * `scopeKey` is `agent:<profile folder>`, the profile folder `chat-<chatId>` or
  * `chat-<chatId>-agent-<n>` (see `browserBelongsToChat` in lib/chat-bar).
  *
  * An agent browser carries its identity beyond the process (browsers.js, `summarize`): `profile` is the

@@ -299,6 +299,7 @@ function CopyButton({ hash }: { hash: string }) {
       const field = document.createElement("textarea");
       field.value = hash;
       field.setAttribute("readonly", "");
+      field.setAttribute("data-over-modal", ""); // copied from a sheet, too (lib/modal-room.ts)
       field.style.position = "fixed";
       field.style.opacity = "0";
       document.body.appendChild(field);

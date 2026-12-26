@@ -25,13 +25,18 @@ import {
   Chevron, Hint, Loading, Modal, ModalTitle, Toggle, Segments, field, ghost, ghostSm, primary, quietDangerSm,
 } from "@/components/CbKit";
 import { ProgressBar, Group, Row } from "@/components/settings/SettingsKit";
+import { Fields } from "@/components/vault/parts";
+import { SecretField } from "@/components/vault/SecretField";
 import { useT, dateLocale } from "@/lib/i18n";
+import { createUser, resetPassword } from "@/lib/vault/accounts";
+import { SIGN_IN_PASSWORD_MIN } from "@/lib/vault/contract";
+import { faultText } from "@/lib/vault/texts";
 import {
   RELOAD_MS, arrived, displayedStatus, draftAfterInput, draftGone, sameValues, runningStill, gracePeriodMs,
 } from "@/lib/administration-procedure";
 import {
   CPU_PRIO, CPU_PRIO_WEIGHT, RAM_MIN_GIB, RAM_BUFFER_BYTES, ROLES,
-  containerAction, loadAdministration, setUpUser, deleteUser, setLocked, setPassword as setUserPassword, setResources, setRole as setUserRole,
+  containerAction, loadAdministration, deleteUser, setLocked, setResources, setRole as setUserRole,
   type ContainerAction, type ContainerState, type CpuPrio, type Resources, type ResourcesActual, type Role, type Administration,
   type AdministrationUser,
 } from "@/lib/api";
@@ -574,10 +579,10 @@ function CreateSheet({ onClose, onFinished }: { onClose: () => void; onFinished:
   const [error, setError] = useState("");
   async function run(e: React.FormEvent) {
     e.preventDefault();
-    if (running || !username.trim() || !password) return;
+    if (running || !username.trim() || password.length < SIGN_IN_PASSWORD_MIN) return;
     setRunning(true); setError("");
-    try { await setUpUser({ username: username.trim(), password, role }); onFinished(); }
-    catch (err) { setError(String((err as Error).message || err)); setRunning(false); }
+    try { await createUser({ username: username.trim(), password, role }); onFinished(); }
+    catch (err) { setError(faultText(err, t)); setRunning(false); }
   }
   return (
     <Modal onClose={onClose} width={440} label={t("Create user")} z="z-[70]">
@@ -585,22 +590,25 @@ function CreateSheet({ onClose, onFinished }: { onClose: () => void; onFinished:
         <ModalTitle hint={t("Limits can be changed afterwards.")}>
           {t("Create user")}
         </ModalTitle>
+        <Fields sending={running}>
         <label className="block text-[12.5px] text-dim">
           {t("Username")}
           <input className={`${field} mt-1 w-full`} value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="off" />
         </label>
         <label className="block text-[12.5px] text-dim">
           {t("Password")}
-          <input className={`${field} mt-1 w-full`} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          <SecretField className={`${field} mt-1 w-full`} text={password} onText={setPassword} autoComplete="new-password" />
+          {password !== "" && password.length < SIGN_IN_PASSWORD_MIN && <span className="mt-1 block text-[11.5px]">{t("At least {n} characters.", { n: SIGN_IN_PASSWORD_MIN })}</span>}
         </label>
         <div className="flex items-center justify-between gap-3 text-[12.5px] text-dim">
           {t("Role")}
           <Segments label={t("Role")} items={ROLES.map((r) => ({ key: r, label: t(ROLE_WORD[r]) }))} value={role} onChange={(k) => setRole(k as Role)} />
         </div>
+        </Fields>
         {error && <Hint tone="danger">{error}</Hint>}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" className={`${primary} disabled:opacity-40`} disabled={running || !username.trim() || !password}>
+          <button type="submit" className={`${primary} disabled:opacity-40`} disabled={running || !username.trim() || password.length < SIGN_IN_PASSWORD_MIN}>
             {running ? t("Creating…") : t("Create")}
           </button>
         </div>
@@ -616,29 +624,23 @@ function PasswordSheet({ n, onClose }: { n: AdministrationUser; onClose: () => v
   const [error, setError] = useState("");
   async function run(e: React.FormEvent) {
     e.preventDefault();
-    if (running || !password) return;
+    if (running || password.length < SIGN_IN_PASSWORD_MIN) return;
     setRunning(true); setError("");
-    try { await setUserPassword(n.id, password); onClose(); }
-    catch (err) { setError(String((err as Error).message || err)); setRunning(false); }
+    try { await resetPassword(n, password); onClose(); }
+    catch (err) { setError(faultText(err, t)); setRunning(false); }
   }
   return (
     <Modal onClose={onClose} width={420} label={t("Set password")} z="z-[70]">
       <form onSubmit={run} className="space-y-3">
         <ModalTitle>{t("Set password for “{name}”", { name: n.username })}</ModalTitle>
-        <input
-          className={`${field} w-full`}
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoFocus
-          autoComplete="new-password"
-          aria-label={t("New password")}
-          placeholder={t("New password")}
-        />
+        <Fields sending={running}>
+        <SecretField text={password} onText={setPassword} autoFocus autoComplete="new-password" label={t("New password")} placeholder={t("New password")} />
+        {password !== "" && password.length < SIGN_IN_PASSWORD_MIN && <p className="text-[11.5px] text-dim">{t("At least {n} characters.", { n: SIGN_IN_PASSWORD_MIN })}</p>}
+        </Fields>
         {error && <Hint tone="danger">{error}</Hint>}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" className={`${primary} disabled:opacity-40`} disabled={running || !password}>
+          <button type="submit" className={`${primary} disabled:opacity-40`} disabled={running || password.length < SIGN_IN_PASSWORD_MIN}>
             {running ? t("Saving…") : t("Save")}
           </button>
         </div>

@@ -17,13 +17,13 @@
 //       as `null`; PATCH carries EXACTLY one of PATCH_FIELDS per call and both together all of them. The jump from
 //       ADMINISTRATION_JUMP yields the PAGE, and SettingsModal leads to it. In the types the lists are bound to the
 //       types via `ADMINISTRATION_TYPES_BOUND` (tsc).
-//   (b) iOS, read as TEXT: `Models/AdministrationModels.swift`: the `CodingKeys` of each type equal the contract's
+//   (b) iOS, read as TEXT (the bodies with a password: executed in ios-vault-binding.test.mjs): `Models/AdministrationModels.swift`: the `CodingKeys` of each type equal the contract's
 //       list, every key read in the decoder or encoded in the body, an optional one with `encodeNil` (a synthesized
 //       Encodable would drop `nil` and the server answers 400); `AdministrationContract` equals the constants; the
 //       word functions have a `case` per state, role and level; the literals compared in the views are a subset of
 //       the contract, and every container action has a button.
 //   (c) The fixture gateway of the iOS tests (mobile/test-fixtures/chat-gateway/routes-settings.mjs): its key list for
-//       POST /gw/account/delete equals ACCOUNT_DELETE_FIELDS, it answers ACCOUNT_DELETE_PATH and every ACCOUNT_DELETE_CODES.
+//       POST /gw/account/delete equals DELETE_PROOF_FIELDS (vault-contract.js), it answers ACCOUNT_DELETE_PATH and every ACCOUNT_DELETE_CODES.
 //   The refusal codes of that route: web `accountDeleteErrorText` and iOS `accountDeleteErrorText` have a sentence of their own per
 //   code (the server's English `error` only for an unknown one), and both delete sheets show it.
 //   Per binding a built-in sabotage on an in-memory copy; each yields a deviation.
@@ -45,6 +45,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as V from "../../server/gateway/administration-contract.js";
+import { DELETE_PROOF_FIELDS, NEW_PROOF_FIELDS } from "../../server/gateway/vault-contract.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
@@ -80,24 +81,25 @@ async function loadWeb() {
   assert.ok(fs.existsSync(tsc), "web/node_modules missing (tsc); the binding cannot be checked without the compiler");
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-administration-binding-"));
   execFileSync(process.execPath, [
-    tsc, src("lib", "settings-jump.ts"), src("lib", "api", "administration.ts"),
+    tsc, src("lib", "settings-jump.ts"), src("lib", "api", "administration.ts"), src("lib", "vault", "accounts.ts"),
     "--outDir", tmp, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler",
     "--skipLibCheck", "--lib", "es2022,dom",
   ], { cwd: webDir, stdio: "pipe" });
   web = {
     ...(await import(pathToFileURL(path.join(tmp, "settings-jump.js")).href)),
     ...(await import(pathToFileURL(path.join(tmp, "api", "administration.js")).href)),
+    ...(await import(pathToFileURL(path.join(tmp, "vault", "accounts.js")).href)),
   };
   return web;
 }
 
-/** A version of lib/api/administration.ts with changed source, compiled next to the real one (same `./core.js` imports). */
-async function loadWebSabotaged(change) {
+/** A version of lib/api/administration.ts (or of another file, `from`) with changed source, compiled next to the real one (same relative imports). */
+async function loadWebSabotaged(change, from = ["api", "administration"]) {
   const real = await loadWeb();
   const ts = createRequire(path.join(webDir, "package.json"))("typescript");
-  const source = change(read(src("lib", "api", "administration.ts")));
+  const source = change(read(src("lib", from[0], `${from[1]}.ts`)));
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const file = path.join(tmp, "api", `administration-sabotage-${Math.random().toString(36).slice(2)}.js`);
+  const file = path.join(tmp, from[0], `${from[1]}-sabotage-${Math.random().toString(36).slice(2)}.js`);
   fs.writeFileSync(file, js);
   return { ...real, ...(await import(pathToFileURL(file).href)) };
 }
@@ -184,10 +186,15 @@ async function webDeviations(m, contract = V) {
     await m.setRole("u-7", contract.ROLES[0]);
     await m.setLocked("u-7", false);
     await m.setUpUser({ username: "fresh", password: "pw", role: contract.ROLES[0] });
-    await m.setPassword("u-7", "pw");
+    await m.setPassword("u-7", { password: "pw" });
     for (const action of contract.CONTAINER_ACTIONS) await m.containerAction("u-7", action);
     await m.deleteUser("u-7", true);
-    await m.deleteOwnAccount("pw");
+    await m.deleteOwnAccount({ password: "pw" });
+    // The same three since 0.16: the proof in place of the password, never beside it.
+    const proof = { proof: "P", salt: "S", iterations: 600_000 };
+    await m.setUpUser({ username: "fresh", role: contract.ROLES[0], ...proof, password: "pw" });
+    await m.setPassword("u-7", { ...proof, password: "pw" });
+    await m.deleteOwnAccount({ proof: "P", password: "pw" });
   } catch (e) {
     deviations.push(`a path threw: ${e?.message || e}`);
   } finally { globalThis.fetch = old; }
@@ -203,14 +210,19 @@ async function webDeviations(m, contract = V) {
   equal(Object.keys(create?.body ?? {}), [...contract.CREATE_FIELDS], "body POST /gw/admin/users");
   equal(Object.keys(password?.body ?? {}), [...contract.PASSWORD_FIELDS], "body POST …/password");
   equal(sent.slice(5, 5 + contract.CONTAINER_ACTIONS.length).map((z) => `${z.method} ${z.url}`), contract.CONTAINER_ACTIONS.map((a) => `POST /gw/admin/users/u-7/${a}`), "paths of the container actions");
+  const withProof = sent.splice(-3);
+  const lists = [[...contract.CREATE_FIELDS.filter((f) => f !== "password"), ...NEW_PROOF_FIELDS], [...NEW_PROOF_FIELDS], [...DELETE_PROOF_FIELDS]];
+  withProof.forEach((z, i) => equal(Object.keys(z.body).sort(), lists[i].sort(), `body with a proof ${z.method} ${z.url}`));
+  equal([raw(m.NEW_PROOF_FIELDS), raw(m.DELETE_PROOF_FIELDS)], [[...NEW_PROOF_FIELDS], [...DELETE_PROOF_FIELDS]], "the fields of a proof");
   equal(sent.at(-2) && `${sent.at(-2).method} ${sent.at(-2).url}`, "DELETE /gw/admin/users/u-7?purge=1", "path DELETE (with data)");
   const ownDelete = sent.at(-1);
   equal(ownDelete && `${ownDelete.method} ${ownDelete.url}`, `POST ${contract.ACCOUNT_DELETE_PATH}`, "path POST (own account)");
   equal(Object.keys(ownDelete?.body ?? {}), [...contract.ACCOUNT_DELETE_FIELDS], "body POST (own account)");
-  // Its refusals in the reader's words: a sentence of its own per code (never the gateway's English `error`), the server's for any other.
-  const said = (code) => m.accountDeleteErrorText(Object.assign(new Error("SERVER SENTENCE"), { code }), (s) => `t:${s}`);
-  for (const code of contract.ACCOUNT_DELETE_CODES) if (!said(code).startsWith("t:")) deviations.push(`accountDeleteErrorText has no sentence of its own for the code "${code}" (shows "${said(code)}")`);
-  equal(said("SOMETHING_NEW"), "SERVER SENTENCE", "accountDeleteErrorText for an unknown code");
+  // Its refusals in the reader's words: a sentence of ours per code (never the gateway's English `error`), the server's only without a code.
+  const said = (code) => m.accountDeleteErrorText(Object.assign(new Error("SERVER SENTENCE"), { code, httpStatus: 409 }), (s) => `t:${s}`);
+  for (const code of contract.ACCOUNT_DELETE_CODES) if (!said(code).startsWith("t:") || said(code) === said("SOMETHING_NEW")) deviations.push(`accountDeleteErrorText has no sentence of its own for the code "${code}" (shows "${said(code)}")`);
+  equal(said("SOMETHING_NEW"), "t:The server refused this (error {status}).", "accountDeleteErrorText for an unknown code");
+  equal(said(undefined), "SERVER SENTENCE", "accountDeleteErrorText for a refusal without a code");
 
   // The jump: the address from ADMINISTRATION_JUMP opens the PAGE and loses the parameter.
   const jump = m.settingsFromAddress(`https://cbase.example${contract.ADMINISTRATION_JUMP}`);
@@ -263,7 +275,7 @@ test("web, counter-test: a renamed field, a body without cpuMax and a contract w
   const d = await webDeviations(await loadWebSabotaged((q) => {
     assert.ok(q.includes(sentence), "the LAST_ADMIN line is no longer in accountDeleteErrorText; adjust");
     return q.replace(sentence, '  if (code === "LAST_ADMIN_X") return t(');
-  }));
+  }, ["vault", "accounts"]));
   assert.ok(d.some((z) => z.includes("no sentence of its own for the code \"LAST_ADMIN\"")), d.join("\n"));
 });
 
@@ -316,13 +328,11 @@ function iosDeviations(texts, contract = V) {
   const deviations = [];
   const equal = (actual, desired, what) => { try { assert.deepStrictEqual(actual, desired); } catch { deviations.push(`${what}: iOS ${JSON.stringify(actual)}, contract ${JSON.stringify(desired)}`); } };
 
-  // Bodies: keys, each encoded, each optional with encodeNil. PATCH: two bodies with ONE key each, together PATCH_FIELDS.
+  // Bodies: keys, each encoded, each optional with encodeNil. Those with a password (a new user, a reset, the own account) have two key sets, with the
+  // proof and without: executed in ios-vault-binding.test.mjs (1). PATCH: two bodies with ONE key each, together PATCH_FIELDS.
   const patch = [];
   for (const [header, fields, what] of [
     ["struct AdministrationResources:", contract.RESOURCES_FIELDS, "PUT …/resources"],
-    ["struct AdministrationCreateBody:", contract.CREATE_FIELDS, "POST /gw/admin/users"],
-    ["struct AdministrationPasswordBody:", contract.PASSWORD_FIELDS, "POST …/password"],
-    ["struct AccountDeleteBody:", contract.ACCOUNT_DELETE_FIELDS, "POST (own account)"],
     ["struct AdministrationRoleBody:", null, "PATCH"],
     ["struct AdministrationLockBody:", null, "PATCH"],
   ]) {
@@ -371,7 +381,7 @@ function iosDeviations(texts, contract = V) {
   equal(swiftList(constant(k, "accountDeletePath"))?.[0], contract.ACCOUNT_DELETE_PATH, "AdministrationContract.accountDeletePath");
   equal(swiftList(constant(k, "accountDeleteCodes")), [...contract.ACCOUNT_DELETE_CODES], "AdministrationContract.accountDeleteCodes");
   if (!texts.views.some((v) => v.includes("self.error = accountDeleteErrorText(error)"))) deviations.push("DeleteAccountSheet does not word its error with accountDeleteErrorText");
-  if (!/send\(AdministrationContract\.accountDeletePath, body: AccountDeleteBody\(/.test(texts.models)) deviations.push("deleteOwnAccount does not send AccountDeleteBody to AdministrationContract.accountDeletePath");
+  if (!/func deleteOwnAccount\(_ body: AccountDeleteBody\)[^{]*\{\s*try await send\(AdministrationContract\.accountDeletePath, body: body\)/.test(texts.models)) deviations.push("deleteOwnAccount does not send AccountDeleteBody to AdministrationContract.accountDeletePath");
 
   // The words: per state, role and level of the contract a `case` in the word function.
   const word = (fn) => /func \w+\([^)]*\)[^{]*\{[\s\S]*?\n\}/.exec(texts.models.slice(texts.models.indexOf(`func ${fn}(`)))?.[0] ?? "";
@@ -434,22 +444,22 @@ test("iOS, counter-test: a removed encodeNil, a renamed decoder key, a foreign l
 
 const FIXTURE = path.join(repo, "mobile", "test-fixtures", "chat-gateway", "routes-settings.mjs");
 /** The fixture's own key list for POST /gw/account/delete and the route it answers (empty = bound). */
-function fixtureDeviations(text, contract = V) {
+function fixtureDeviations(text, contract = { ...V, DELETE_PROOF_FIELDS }) {
   const deviations = [];
   const keys = /const ACCOUNT_DELETE_KEYS = \[([^\]]*)\]/.exec(text);
   if (!keys) deviations.push("ACCOUNT_DELETE_KEYS missing from routes-settings.mjs");
   else {
     const list = [...keys[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    if (JSON.stringify(list) !== JSON.stringify([...contract.ACCOUNT_DELETE_FIELDS])) deviations.push(`fixture ACCOUNT_DELETE_KEYS ${JSON.stringify(list)}, contract ${JSON.stringify(contract.ACCOUNT_DELETE_FIELDS)}`);
+    if (JSON.stringify(list) !== JSON.stringify([...contract.DELETE_PROOF_FIELDS])) deviations.push(`fixture ACCOUNT_DELETE_KEYS ${JSON.stringify(list)}, contract ${JSON.stringify(contract.DELETE_PROOF_FIELDS)}`);
   }
   if (!text.includes(`path === "${contract.ACCOUNT_DELETE_PATH}" && method === "POST"`)) deviations.push(`the fixture does not answer POST ${contract.ACCOUNT_DELETE_PATH}`);
   for (const code of contract.ACCOUNT_DELETE_CODES) if (!text.includes(`code: "${code}"`)) deviations.push(`the fixture never answers the refusal code "${code}"`);
   return deviations;
 }
 
-test("fixture: the iOS tests' gateway checks the account-deletion body against ACCOUNT_DELETE_FIELDS and answers ACCOUNT_DELETE_PATH; a drifted list is noticed", () => {
+test("fixture: the iOS tests' gateway checks the account-deletion body against DELETE_PROOF_FIELDS and answers ACCOUNT_DELETE_PATH; a drifted list is noticed", () => {
   const text = read(FIXTURE);
   assert.deepEqual(fixtureDeviations(text), [], fixtureDeviations(text).join("\n"));
-  const drifted = fixtureDeviations(text, { ...V, ACCOUNT_DELETE_FIELDS: ["password", "confirm"] });
+  const drifted = fixtureDeviations(text, { ...V, DELETE_PROOF_FIELDS: ["proof", "confirm"] });
   assert.ok(drifted.some((z) => z.startsWith("fixture ACCOUNT_DELETE_KEYS")), drifted.join("\n"));
 });

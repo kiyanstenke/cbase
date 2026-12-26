@@ -6,6 +6,7 @@ import { ProviderSettings } from "@/components/settings/ProviderSettings";
 import { AgentModelSettings } from "@/components/settings/AgentModelSettings";
 import { AgentHooksSettings } from "@/components/settings/AgentHooksSettings";
 import { UsageSettings } from "@/components/settings/UsageSettings";
+import { VaultSettings } from "@/components/settings/VaultSettings";
 import { WorkflowsSettings } from "@/components/settings/WorkflowsSettings";
 import { LanguageSettings } from "@/components/settings/LanguageSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
@@ -21,6 +22,7 @@ import { Overline } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
 import { useGateway } from "@/lib/gateway";
 import { sheetTakesEscape } from "@/lib/escape-level";
+import { RoomContext, isTopRoom, useModalRoom } from "@/lib/modal-room";
 
 function ProviderIcon() {
   return (
@@ -114,6 +116,14 @@ function IntegrationsIcon() {
   );
 }
 
+function LoginsIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="8" cy="15" r="4.5" />
+      <path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.2 9.8l2 2" />
+    </svg>
+  );
+}
 function ServerIcon() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -154,6 +164,8 @@ const SECTIONS: Section[] = [
   { key: "usage", label: "Usage", icon: <UsageIcon />, render: (under) => <UsageSettings start={under} /> },
   // Integrations: its own list of services (GitLab, ngrok) with their logos, the chosen one on the right.
   { key: "integrations", label: "Integrations", icon: <IntegrationsIcon />, render: (under) => <IntegrationsSettings start={under} /> },
+  // Gateway mode only: the password vault.
+  { key: "logins", label: "Logins", icon: <LoginsIcon />, render: () => <VaultSettings /> },
   // Gateway mode only (client/server): the own server environment (memory, status).
   { key: "environment", label: "Environment", icon: <ServerIcon />, render: () => <EnvironmentSettings /> },
   { key: "models", label: "Models", icon: <ModelsIcon />, render: () => <AgentModelSettings /> },
@@ -184,12 +196,14 @@ const HINTS: Section = { key: "hints", label: "Third-Party Notices", icon: <Hint
  * The same set, the same sequence stand on mobile in `Settings/SettingsView.swift`.
  */
 export const SETTINGS_GROUPS: { title: string; keys: string[] }[] = [
-  { title: "Account & connections", keys: ["provider", "usage", "integrations", "environment"] },
+  { title: "Account & connections", keys: ["provider", "usage", "integrations", "logins", "environment"] },
   { title: "Behavior", keys: ["models", "hooks", "browser", "chats", "workflows"] },
   { title: "Appearance & device", keys: ["appearance", "notify", "language"] },
   // A group of its own at the end: it belongs to the server, not to the own account or device — and exists only for admins.
   { title: "Admin", keys: ["administration"] },
 ];
+
+const GATEWAY_ONLY = new Set(["logins", "environment"]);
 
 // `start`: the page the modal opens with (jump from outside through `openSettings`, lib/settings-jump.ts) — `page` or
 // `page:under` (e.g. `integrations:ngrok`).
@@ -197,7 +211,7 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
   const t = useT();
   const gw = useGateway();
 
-  // "Environment" is in the list only in gateway mode, "Admin" only for a gateway admin; a group without entries drops
+  // "Logins" and "Environment" are in the list only in gateway mode, "Admin" only for a gateway admin; a group without entries drops
   // out entirely. Both conditions are the named exceptions in web/test/settings-form.test.mjs.
   const groups = useMemo(
     () =>
@@ -205,7 +219,7 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
         title: g.title,
         entries: g.keys
           .map((k) => SECTIONS.find((s) => s.key === k))
-          .filter((s): s is Section => !!s && (!!gw || s.key !== "environment") && (gw?.user.role === "admin" || s.key !== "administration")),
+          .filter((s): s is Section => !!s && (!!gw || !GATEWAY_ONLY.has(s.key)) && (gw?.user.role === "admin" || s.key !== "administration")),
       })).filter((g) => g.entries.length > 0),
     [gw],
   );
@@ -222,11 +236,13 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
 
   // Escape closes — unless a sheet on top has already taken it (kit `Modal` on `document`, `preventDefault`): otherwise
   // Escape in the admin's password sheet would close the WHOLE settings including the input (lib/escape-level.ts).
+  const root = useRef<HTMLDivElement>(null), panel = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(root, panel);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (sheetTakesEscape(e)) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (isTopRoom(room) && sheetTakesEscape(e)) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, room]);
 
   // A click outside closes — but only if the POINTER PRESS was outside too. A text selection that begins in a field of
   // the modal and ends over the veil is a click on the veil for the browser; without this check the sheet would close
@@ -265,9 +281,12 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
   // On the body it is `none` and subtracted nothing from the header: where the sheet reached into it (window height
   // under ~860 px), a click on "Close" dragged the window. `.cb-overlay` itself therefore carries `no-drag`
   // (globals.css) — for the duration of the modal the header is no grip.
-  if (typeof document === "undefined") return null;
+  if (!shown) return null;
   return createPortal(
+    <RoomContext.Provider value={room}>
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       className="cb-overlay cb-overlay-in fixed inset-0 z-[60] grid place-items-center p-3 sm:p-6"
       onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) onClose(); }}
@@ -277,7 +296,9 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
           scrolls horizontally (cb-strip). `cb-kit` on the shell: the cool color roles must apply in the modal — the two
           glass surfaces in it (Notifications, Hooks) are not built for the warm house palette. */}
       <div
-        className="cb-kit cb-sheet cb-pop-in flex h-[720px] max-h-[92vh] w-[min(1040px,calc(100vw-1.5rem))] max-w-[94vw] flex-col overflow-hidden rounded-3xl md:flex-row"
+        ref={panel}
+        tabIndex={-1}
+        className="cb-kit cb-sheet cb-pop-in flex h-[720px] max-h-[92vh] w-[min(1040px,calc(100vw-1.5rem))] max-w-[94vw] flex-col overflow-hidden rounded-3xl outline-none md:flex-row"
         role="dialog"
         aria-modal="true"
         aria-label={t("Settings")}
@@ -329,7 +350,8 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
           </div>
         </div>
       </div>
-    </div>,
+    </div>
+    </RoomContext.Provider>,
     document.body,
   );
 }

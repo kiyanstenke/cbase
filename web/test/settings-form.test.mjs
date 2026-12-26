@@ -465,7 +465,7 @@ test("Settings: groups and pages stand the same in web and iOS — set, order, c
   // If one of the two halves falls away, that is a decision and belongs here.
   assert.match(
     read(SOURCE_MODAL),
-    /!!gw \|\| s\.key !== "environment"/,
+    /const GATEWAY_ONLY = new Set\(\["logins", "environment"\]\);[\s\S]*!!gw \|\| !GATEWAY_ONLY\.has\(s\.key\)/,
     short(SOURCE_MODAL) +
       ": \"Environment\" no longer hangs on gateway mode. In local mode (without gateway) there is no " +
       "server environment — the page would stand empty in the list.",

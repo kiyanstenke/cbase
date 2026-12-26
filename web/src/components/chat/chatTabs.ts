@@ -44,6 +44,7 @@
 //   - Cleanup: keys of chats the server no longer knows (404), once per session. The loaded list only says whom to ask: archived and
 //     empty chats appear in no list and keep their tabs; deletion happens only after the 404.
 
+import { loginWaits, type LoginCardData } from "@/lib/login-card";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat } from "@/lib/api";
 import { useConfirm } from "@/components/Prompts";
@@ -69,6 +70,7 @@ import { shortcutText, menuShortcut, closeSet, reorder as reorderList, type Clos
 import type { Buffer } from "@/lib/buffer";
 import { saveLocation } from "@/components/code/view-locations";
 import { findInView, coordinatesOf } from "@/lib/buffer-coordinates";
+import { takeFocus } from "@/lib/modal-room";
 import { mapInWindow, useFileFollowUp } from "@/components/code/comparison-connection";
 import { registerCodemapCommand } from "@/components/code/codemap-command";
 
@@ -238,12 +240,13 @@ export function useChatTabs(e: {
   busy: boolean;
   bubbles: Bubble[];
   permReqs: PermReq[];
+  openLogins: LoginCardData[];
   chats: Chat[];
   taRef: React.RefObject<HTMLTextAreaElement | null>;
 }): ChatTabsState {
   const t = useT();
   const question = useConfirm();
-  const { activeId, activeChat, workspaceId, busy, bubbles, permReqs } = e;
+  const { activeId, activeChat, workspaceId, busy, bubbles, permReqs, openLogins } = e;
   const chatKey = activeId ?? draftChat(workspaceId);
 
   // ── State per chat ──
@@ -497,7 +500,7 @@ export function useChatTabs(e: {
   // A chat switch: the run state applies from NOW, the new chat's `busy`, not false (sent from the draft, the first turn was already
   // running and its end was lost: no nudge, no "new").
   useEffect(() => { setNew(false); busyPrior.current = busy; }, [chatKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = permReqs.length > 0 || waitingForHuman(bubbles);
+  const waiting = permReqs.length > 0 || openLogins.some(loginWaits) || waitingForHuman(bubbles);
   const character = chatSign({ waiting, running: busy, fresh });
 
   const bump = useCallback((target: TabTarget, path: string) => setNudge((a) => ({ seq: a.seq + 1, paths: [path], target })), []);
@@ -583,7 +586,7 @@ export function useChatTabs(e: {
       if (k === "chat") {
         ev.preventDefault();
         r.setStatus((x) => activate(x, CHAT));
-        requestAnimationFrame(() => r.taRef.current?.focus());
+        requestAnimationFrame(() => takeFocus(r.taRef.current));
         return;
       }
       if (k === "close") {

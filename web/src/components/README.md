@@ -10,6 +10,7 @@ neighbour. The chat family lives in `chat/`; the shared chat set (below) stays a
 | `chat/` | the Coding chat: `ChatPane` (root), `ChatListPane` (chat list), `ChatStage` (drop target, header with banners, hero or history, approval cards, selection menu, footer), `ChatComposer` (input field), `ChatRightSidebar` (right rail), the streaming reducer `chatBubbles.ts`, hooks (`chatStream`, `chatCache`, `chatAround`, `chatAttachments`, `chatPlaces`, `chatArchive`, `chatBackground`, `chatBackgroundTasks`, `chatModelChoice`, `chatDynTree`, `chatGraphRuns`, `chatAgenda`, `chatFamily`), `RunDisplay`, `StatusLine` | there |
 | `scheduled/` | the Coding tab "Scheduled": jobs (`ScheduledTab`, `ScheduledList`, `ScheduledDetail` with the job's chat as `chat/ChatPane` in `onlyChat` mode, `JobDialog`) | there |
 | `settings/` | `SettingsModal` and its pages | there |
+| `vault/` | sign-in, change of the password, the sheets of the password vault; logic in `lib/vault/` (README there) | there |
 | `pills/` | the header pills (active runs, services, agent browsers, VS Code); only `TopNav.tsx` renders them, on every page | there |
 | `preview/` | preview links (ngrok): the `usePreviewLinks` state and "Share link" for the service rows of the services pill | there |
 | `workflow/` | workflow editor, pane, tab, runs, triggers; `DynWorkflowsPane.tsx` is the per-workspace library (kind "Dynamic" in the "Workflows" tab, `WorkflowsTab.tsx`). Tab keys and kinds live ONCE in `lib/coding-tabs.ts` | there |
@@ -37,6 +38,12 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
   `EmptyRow`, `symbol`, the Coding symbols `SYM`, the same icons as the rail). Used by Projects, Instances, Services,
   Agents (subagents, outer loop), Workflows (graph list and Dynamic, not editor and runs), MCP, Context and Credentials:
   rounded rows without hairlines, tile in the colour of the state, facts with 12 px icons, summary above the list.
+  Open sheets are ONE stack (`lib/modal-room.ts`: `Modal`, settings, workflow sheet, questions, artifact window, lightboxes), and the top one
+  has the page: everything else on the body is `inert`, also what arrives later; its own menus and hosts marked `data-over-modal` stay
+  usable; the focus goes in, stays in and comes back. A sheet opened by a press in the top one, or drawn in it (`RoomContext`), stands at
+  once; one that opens by itself waits, undrawn, until the open ones are closed. A component that draws a `Modal` itself and asks about it gives it `own` and asks with `useConfirm(own)`.
+  An overlay of your own takes `useModalRoom`; a field that
+  takes the focus unasked takes `takeFocus`, never a bare `.focus()`. Guard `web/test/modal-room.test.mjs`.
 - `CbaseLens.tsx`: the cbase mark inside the app (header, boot splash, gateway login): two images from
   `tools/icon/build-icons.mjs` (`cbase-lens-ink.png` for a light ground, `cbase-lens.png` for a dark one), CSS shows the one that
   fits `data-theme`. Never an `<img src="/cbase-lens.png">` of its own (guard `web/test/lens-theme.test.mjs`).
@@ -206,6 +213,9 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
   role): `readWorkflowMarker`, `markerSeparator`; twin `Chat/WorkflowMarker.swift`. `workflow-approval.ts`: the approval card of a
   dynamic workflow without opt-in: roles `workflow_approval` (card) and `workflow_approval_ruling` (decision); a card is open until a
   decision exists for its `requestId`; twin `Chat/WorkflowApproval.swift`.
+- `login-card.ts`: the sign-in an agent waits for as ONE reader (role `login`, event `login`; sheet `server/…/vault/wire.js`): every change is a whole card, the first with an
+  `id` sets the place, later ones replace the content. Drawn by `LoginCard.tsx` in the history and, when its rows lie before the loaded window (`GET …/logins`,
+  `chat/chatAround.ts`), above the field. `LoginCards` around the whole stage holds the one sheet outside the rows: a chat may be deleted elsewhere while somebody types. Guard `web/test/login-card.test.mjs`.
 - `dyn-tree.ts`: the progress tree as a pure computation: load state `DynTreeStatus` (`treeAfterEvent` with a buffer for events during the
   request), `carriesWorkflow` (`null` = not loaded), `runningWorkflowAgents`, `treeModel` (bands per phase, n/m computed ONLY here),
   `agentHandles` (skip while "running" and "parked", restart only while "running"), `interventionPath`; event `dynwf_tree`; guards

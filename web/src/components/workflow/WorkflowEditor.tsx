@@ -15,6 +15,8 @@ import { afterSaving, savedElsewhere, stepsChanged } from "@/lib/workflow-save";
 import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
+import { RoomContext, useModalRoom } from "@/lib/modal-room";
+import { sheetTakesEscape } from "@/lib/escape-level";
 
 // Visual flow builder: nodes as DOM, edges as SVG, pan/zoom/drag by hand — no graph library is
 // needed and the look matches the rest of the app.
@@ -420,8 +422,8 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
-      if (e.key === "Escape") { setEditing(null); setMetaOpen(false); setSelected(null); return; }
-      if (editing || metaOpen) return;
+      if (e.key === "Escape") { if (sheetTakesEscape(e)) { setEditing(null); setMetaOpen(false); setSelected(null); } return; }
+      if (editing || metaOpen || document.querySelector('[aria-modal="true"]')) return;
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); removeNode(selected); }
     };
     window.addEventListener("keydown", onKey);
@@ -1177,9 +1179,13 @@ export function Sheet({ onClose, width, height, label, children, z = "z-[60]" }:
   children: React.ReactNode;
   z?: string;
 }) {
-  if (typeof document === "undefined") return null;
+  const root = useRef<HTMLDivElement>(null), panel = useRef<HTMLDivElement>(null);
+  const { shown, room, onKeyDown } = useModalRoom(root, panel);
+  if (!shown) return null;
   return createPortal(
     <div
+      ref={root}
+      onKeyDown={onKeyDown}
       role="dialog"
       aria-modal="true"
       aria-label={label}
@@ -1187,11 +1193,13 @@ export function Sheet({ onClose, width, height, label, children, z = "z-[60]" }:
       onMouseDown={onClose}
     >
       <div
-        className="cb-sheet cb-pop-in flex max-h-[86vh] max-w-[94vw] flex-col overflow-hidden rounded-3xl text-fg"
+        ref={panel}
+        tabIndex={-1}
+        className="cb-sheet cb-pop-in flex max-h-[86vh] max-w-[94vw] flex-col overflow-hidden rounded-3xl text-fg outline-none"
         style={{ width: `min(${width}px, calc(100vw - 2rem))`, ...(height ? { height: `min(${height}px, 86vh)` } : {}) }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        {children}
+        <RoomContext.Provider value={room}>{children}</RoomContext.Provider>
       </div>
     </div>,
     document.body,
