@@ -1104,10 +1104,11 @@ export function findChatBrowser(chatId) {
   return [...sessions.values()].find((s) => s.kind === "user" && s.scopeKey === key && !s.closed) || null;
 }
 
-// Pick a tab: empty → active tab; number → 1-based index; otherwise a URL/title substring.
+// Pick a tab: empty → the one the agent works in, else the active one (in the chat's browser that is the person's, see rememberActivity);
+// number → 1-based index; otherwise a URL/title substring.
 export function resolveTab(s, tabRef) {
   const ref = String(tabRef ?? "").trim();
-  if (!ref) return s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || null;
+  if (!ref) return s.tabs.get(s.agentTab) || s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || null;
   const list = tabList(s);
   if (/^\d+$/.test(ref)) { const hit = list[Number(ref) - 1]; return hit ? s.tabs.get(hit.id) : null; }
   const low = ref.toLowerCase();
@@ -1141,6 +1142,7 @@ export async function captureTabScreenshot(s, t) {
 export async function acquireFrameSink(s, t, { onGone } = {}) {
   if (s.lock) throw lockedNow();
   const token = { onGone };
+  if (!t.casting) t.lastFrame = null; // the last picture of an earlier recording; one that is running keeps it current
   t.recorders.add(token);
   clearTimeout(s.idleTimer);
   try {

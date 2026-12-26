@@ -16,7 +16,7 @@ const captureTools = [
     name: "cbase_screenshot",
     description: "Shows the user a screenshot of your chat browser, or with `path` an existing image file, in the chat. With `path`: PNG, JPEG, GIF or WebP (e.g. a chart or render you made). Use it only if the user should see the result. The capture appears by itself as a card in the chat, at the end of your turn after your last message (in capture order; collapsed from the seventh per turn). To check your own work use browser_take_screenshot, which never reaches the chat. You also get the image back yourself; the capture runs over a second CDP connection and does not disturb Playwright. Prerequisite for a screenshot: an open page (e.g. via browser_navigate); not for `path`.",
     inputSchema: obj({
-      tab: str("Which tab: 1-based index or URL/title substring (empty = active tab)"),
+      tab: str("Which tab: 1-based index or URL/title substring (empty = the tab you work in)"),
       path: str("Instead of a screenshot: an existing image file to show (absolute, or relative to your working folder). In a project that runs in its own container only files of the project or of this chat's folders are readable"),
       caption: str("Optional caption under the card: what the user sees"),
       show: { type: "boolean", description: "false = do NOT show in the chat (failed, only for you); stays in the folder. Default true" },
@@ -36,7 +36,7 @@ const captureTools = [
     name: "cbase_recording_start",
     description: "Starts a screen video (MP4) of your own chat browser that the user should see in the chat, for flows a screenshot does not show. Use it only if the user should see the result: the video appears by itself as a card in the chat, at the end of your turn after your last message; to check your own work use browser_take_screenshot. Afterwards you perform the steps to be shown (e.g. with the playwright tools) and finish with cbase_recording_stop; if the recording is still running at the end of the turn, it ends there. At most ONE recording at a time; after maxSeconds it stops by itself. Prerequisite: an open page and ffmpeg on the server.",
     inputSchema: obj({
-      tab: str("Which tab: 1-based index or URL/title substring (empty = active tab)"),
+      tab: str("Which tab: 1-based index or URL/title substring (empty = the tab you work in)"),
       fps: int("Frames per second, 1-8 (default 4)"),
       maxSeconds: int("Auto-stop after this many seconds, max 300 (default 120)"),
     }),

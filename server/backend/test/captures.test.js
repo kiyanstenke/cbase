@@ -4,8 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { acquireFrameSink, resolveTab, tabList } from "../electron/server/browsers.js";
 import { ffmpegDeadline, initCaptures, listCaptures, markSent, resolveFfmpeg, startRecording, stopRecording, takeScreenshot, captureFilePath, toShow } from "../electron/server/captures.js";
 
+// Sabotages, each seen red: resolveTab without `agentTab`, the answer of the start without its address ⇒ "without `tab`"; the old frame kept, or dropped while another
+// recording runs ⇒ "a second recording".
+//
 // Unit tests of the capture machinery WITHOUT Chromium: browser access is injectable, ffmpeg is replaced by a stub script
 // (CBASE_FFMPEG) that only writes the output file.
 
@@ -87,6 +91,44 @@ test("the chat's browser: without an agent browser the main agent takes the chat
   assert.equal(capture.kind, "screenshot");
   await assert.rejects(takeScreenshot({ chatId: "c2", profileKey: "c2-agent-1", tab: "" }), (e) => e.status === 409);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// The chat's browser belongs to a person too: the active tab is theirs, the agent works in one of its own.
+test("without `tab` a capture shows the tab the agent works in, not the person's", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-cap-"));
+  const prevFf = process.env.CBASE_FFMPEG;
+  process.env.CBASE_FFMPEG = stubFfmpeg(root);
+  try {
+    const tab = (targetId, url, title) => [targetId, { targetId, url, title, recorders: new Set() }];
+    const s = { kind: "user", tabs: new Map([tab("person", "https://mail.example.com/inbox", "Inbox"), tab("agent", "http://localhost:3000/", "My app")]), tabOrder: ["person", "agent"], activeTargetId: "person", agentTab: "agent" };
+    const b = { ...fakeBrowser(), findAgentBrowser: () => null, findChatBrowser: () => s, resolveTab, tabList, captureTabScreenshot: async (_s, t) => ({ data: fakeJpeg(640, 480).toString("base64"), w: 640, h: 480, url: t.url, title: t.title }) };
+    initCaptures({ attachmentsDir: root, browser: b });
+    const shot = async (tab = "") => (await takeScreenshot({ chatId: "c1", profileKey: "c1", tab })).capture.url;
+    assert.equal(await shot(), "http://localhost:3000/");
+    const rec = await startRecording({ chatId: "c1", profileKey: "c1", tab: "" });
+    assert.deepEqual([rec.url, rec.title], ["http://localhost:3000/", "My app"], "the agent hears which tab it is");
+    await stopRecording({ profileKey: "c1" }).catch(() => {}); // the fake has no frame
+    assert.equal(await shot("inbox"), "https://mail.example.com/inbox", "asked for by name");
+    s.agentTab = null;
+    assert.equal(await shot(), "https://mail.example.com/inbox", "it works in none: the active one");
+  } finally {
+    if (prevFf === undefined) delete process.env.CBASE_FFMPEG; else process.env.CBASE_FFMPEG = prevFf;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a second recording of a tab does not begin with the last picture of the first one", async () => {
+  let page = "first";
+  const t = { targetId: "t1", sessionId: "s1", setUp: true, url: "", title: "", recorders: new Set(), casting: false };
+  const s = { kind: "agent", tabs: new Map([["t1", t]]), activeTargetId: "t1", viewers: new Set(), agentChats: new Set(), cdp: { send: async (method) => (method === "Page.captureScreenshot" ? { data: page } : {}) } };
+  const one = await acquireFrameSink(s, t), other = await acquireFrameSink(s, t);
+  assert.equal(one.getFrame().data, "first");
+  t.lastFrame = { data: "the end of the first", w: 1, h: 1 }; // the screencast brought it
+  const third = await acquireFrameSink(s, t);
+  assert.equal(third.getFrame().data, "the end of the first", "while one records the frame is current");
+  for (const sink of [one, other, third]) sink.release();
+  page = "second"; // the page changed, and nothing repaints afterwards
+  assert.equal((await acquireFrameSink(s, t)).getFrame().data, "second");
 });
 
 test("recording: the ticker writes frames, stop produces video + check frames", async () => {

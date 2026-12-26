@@ -28,7 +28,7 @@ import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 
-import { _idleExpired, act, closeBrowser, getBrowser, listBrowsers, resolveChromium } from "../electron/server/browsers.js";
+import { _idleExpired, act, closeBrowser, getBrowser, listBrowsers, resolveChromium, resolveTab } from "../electron/server/browsers.js";
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { PLAYWRIGHT_CAPABILITIES, loginStockRoot } from "../electron/server/toolchain/playwright.js";
 import { CHAT_BROWSER_SENTENCE, userBrowserApplies } from "../electron/server/devtools/user-browser.js";
@@ -164,6 +164,7 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       const agentTab = [...s.tabs.values()].find((x) => x.url === page).targetId;
       assert.equal(s.activeTargetId, activePrior, "a new tab of the agent does not change the active tab (the human's selection)");
       await waitFor(async () => s.agentTab === agentTab, "the new tab is marked as the agent's");
+      assert.equal(resolveTab(s, "").targetId, agentTab, "a capture without a tab shows the agent's, not the human's");
       const prior = s.tabOrder.length;
 
       // (6a) Measurement: a click of the agent in the shared browser.

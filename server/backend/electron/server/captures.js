@@ -339,7 +339,7 @@ export async function startRecording({ chatId, profileKey, tab, fps, maxSeconds 
   rec.timer = setInterval(tick, Math.round(1000 / fps));
   rec.timer.unref?.();
   active.set(profileKey, rec);
-  return { captureId: id, startedAt: rec.startedAt, fps, maxSeconds };
+  return { captureId: id, startedAt: rec.startedAt, fps, maxSeconds, url: rec.url, title: rec.title }; // which tab: without `tab` it was chosen here
 }
 
 async function runFfmpeg(rec, videoPath) {
