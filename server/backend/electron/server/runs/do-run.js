@@ -201,7 +201,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // The limit struck in the middle of the row's turn: the model learns that the input is not a new one.
   const goesOn = resumption && begunBefore(chat.id);
   if (goesOn && !noResume) earmarkLimited(chat.id);
-  const inputWasSent = resumption && sentBefore(chat.id);
+  const sentEarlier = resumption && sentBefore(chat.id);
   // Scheduled run: the result that goes into the run row at the end. `parked` means usage limit — then the run has
   // not ended but waits, and is concluded later.
   let scheduleError = "";
@@ -637,7 +637,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const all = [...limitedTurns.values()];
       const files = all.flatMap((t) => t.attachments);
       return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements), { inputFrom: all[0]?.inputFrom, begun: [...limitedTurns.keys()].some((t) => turnsBegun.has(t)),
-        sent: inputWasSent || Boolean(liveSession && store.getChat(chat.id)?.claudeSessionId === liveSession) }) };
+        sent: sentEarlier || Boolean(liveSession && store.getChat(chat.id)?.claudeSessionId === liveSession) }) };
     };
     // Model/credit switches of this run already reported. The CLI likes to repeat its message (the result event
     // carries the same sentence once more) — without this set the row would be in the history twice. Checked is the

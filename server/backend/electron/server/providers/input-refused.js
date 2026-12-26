@@ -2,6 +2,7 @@
 // that does not exist). Read in ONE place (leaf): both CLI connectors report it as `inputRefused` (contract.js RunResult), and the chat
 // decides on it what becomes of a session that holds nothing but that input (../runs/do-run.js): resumed, it would fail for good.
 // So wording nobody knows counts as refused. Usage limits are not told apart here (../limits.js): the caller asks that first.
+import { isCreditCase } from "../limits.js";
 import { isPromptTooLong } from "./too-long.js";
 
 // Sound input, wrong model or account — some providers answer that with a 400 too.
@@ -15,7 +16,7 @@ export function isInputRefused(said) {
   const t = String(said ?? "").trim();
   if (!t) return false;
   if (isPromptTooLong(t)) return true;
-  if (MODEL.test(t)) return false;
+  if (MODEL.test(t) || isCreditCase(t)) return false;
   const status = STATUS.exec(t)?.[1];
   if (status) return REFUSED.has(status);
   if (/invalid_request|invalid_prompt/i.test(t)) return true;

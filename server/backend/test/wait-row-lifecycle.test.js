@@ -166,7 +166,8 @@ if (!argv.includes("--input-format")) {                 // Oneshot: title, verdi
     let msg; try { msg = JSON.parse(l); } catch { return; }
     if (msg.type !== "user") return;
     const c = msg.message && msg.message.content;
-    const text = typeof c === "string" ? c : (Array.isArray(c) ? c.map((b) => b.text || "").join("") : "");
+    // Without what cbase puts in front (hints, the conversation as text).
+    const text = (typeof c === "string" ? c : (Array.isArray(c) ? c.map((b) => b.text || "").join("") : "")).split("\\n\\n---\\n\\n").pop();
     log("TURN " + text);
     const turn = counter(${JSON.stringify(`${stateFile}.turns`)}) + 1;
     set(${JSON.stringify(`${stateFile}.turns`)}, turn);

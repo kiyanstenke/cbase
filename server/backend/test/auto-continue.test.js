@@ -107,7 +107,7 @@ if (!argv.includes("--input-format")) {           // oneshot: title/verdicts/com
     if (msg.type !== "user") return;
     const c = msg.message && msg.message.content;
     const text = typeof c === "string" ? c : (Array.isArray(c) ? c.map((b) => b.text || "").join("") : "");
-    try { fs.appendFileSync(${JSON.stringify(promptLog)}, text.replace(/\\s+/g, " ").slice(0, 200) + "\\n"); } catch {}
+    try { fs.appendFileSync(${JSON.stringify(promptLog)}, text.replace(/\\s+/g, " ").slice(-200) + "\\n"); } catch {} // the end: hints and history stand in front
     let runs = 0;
     try { runs = Number(fs.readFileSync(state, "utf8")) || 0; } catch {}
     if (runs < ${limitRuns} && ${JSON.stringify(subagentLimit ? (subagentLimit === true ? "cbase" : String(subagentLimit)) : "")} !== "") {

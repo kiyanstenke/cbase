@@ -198,7 +198,7 @@ test("(6) which wordings refuse the input", () => {
   for (const t of ["", OVERLOAD, 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', "API Error: Connection error.", "Invalid API key · Please run /login",
     "stream disconnected before completion: error sending request", "exceeded retry limit, last status: 429 Too Many Requests", "unexpected status 503 Service Unavailable", "Failed to authenticate. API Error: 401",
     'unexpected status 400 Bad Request: {"detail":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}', "We're currently experiencing high demand", "Reconnecting... 2/5",
-    "API Error: 400 This organization has been disabled.", "503 upstream gone", "API Error: Request was aborted.", "The 'gpt-x' model requires a newer version of Codex."]) assert.equal(isInputRefused(t), false, t);
+    "API Error: 400 This organization has been disabled.", "503 upstream gone", 'API Error: 400 {"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API."}}', "Quota exceeded. Check your plan and billing details.", "API Error: Request was aborted.", "The 'gpt-x' model requires a newer version of Codex."]) assert.equal(isInputRefused(t), false, t);
 });
 
 const LOST = 'source="turn-lost"';

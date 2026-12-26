@@ -17,7 +17,7 @@ import { compactChatContext, goalGateAfterRun, targetResumptionDropped } from ".
 import { CAUSES, abortedRuns, compacting, followUpStarts, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
 import { startRun } from "./do-run.js";
 import { fireHooks, turnout } from "./hooks.js";
-import { LIMITED_TURN_SOURCE, withdrawHints } from "./hints.js";
+import { LIMITED_TURN_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, withdrawHints } from "./hints.js";
 import { inputLost } from "./input-lost.js";
 import { emitPendingInputs, controlActive, takeNextRunInput } from "./queue.js";
 import { onlyReadable, onlyReadableText } from "./only-readable.js";
@@ -255,6 +255,11 @@ function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "", b
   // goal gate's continuation (`goalDepth`): that is no message of a person.
   if ((row.kind || "run") === "run" && !inputSent(row) && !(Number(row.goalDepth) > 0)) {
     try { inputLost(chatId, { provider: row.provider }); } catch (e) { console.error("[limit] discarded message not noted:", chatId, e?.message || e); }
+  }
+  // Discarded by the person, or for the message sent now: like a stopped turn (do-run.js endAborted) — the agent does not take it up again.
+  if ((row.kind || "run") === "run" && STOPPED_TURN[by]) {
+    withdrawHints(chatId, [STOPPED_TURN_SOURCE]);
+    depositHint(chatId, STOPPED_TURN[by], { source: STOPPED_TURN_SOURCE });
   }
   // Hook "afterLimitCancel", subscribers in this order: the scheduled end (scheduled/run.js — only a run of a job)
   // and the workflow end (workflows/driver.js — only if the row carried a workflow and it is still running); both

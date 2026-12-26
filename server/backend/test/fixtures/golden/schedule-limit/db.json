@@ -21,6 +21,15 @@
       "value": "Europe/Berlin"
     }
   ],
+  "chat_hints": [
+    {
+      "id": 1,
+      "chat_id": "<chat-1>",
+      "source": "turn-stopped",
+      "text": "The human stopped your last turn before it was finished. Its work may be incomplete: a command or a file change can have been cut off halfway. Do not take the stopped work up again by yourself — only if the human asks for it.",
+      "created_at": "<t>"
+    }
+  ],
   "chats": [
     {
       "id": "<chat-1>",
@@ -44,7 +53,7 @@
       "effort": "",
       "goal": "",
       "context_summary": "",
-      "fork_pending": 0,
+      "fork_pending": 1,
       "titled": 1,
       "provider": "claude",
       "browser_mode": "",

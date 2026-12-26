@@ -209,7 +209,7 @@ const OFFERING_PATTERNS = [/purchase (?:more )?credits/i, /upgrade to (?:plus|pr
 const TIME_WINDOW_TEMPLATE = /you['’]?ve hit your usage limit/i;
 // A Claude cap (CLAUDE_CAP) is a credit case as long as its wording names NO reset; if it names one (`resetAt` read), the plan's window or
 // the extra-usage pot recovers there, and the run waits for it.
-const isCreditCase = (text, resetAt = null) => {
+export const isCreditCase = (text, resetAt = null) => {
   if (CREDIT_PATTERNS.some((re) => re.test(text))) return true;
   if (CLAUDE_CAP.test(text)) return !resetAt;
   return OFFERING_PATTERNS.some((re) => re.test(text)) && !TIME_WINDOW_TEMPLATE.test(text);

@@ -1094,7 +1094,7 @@ export async function autoContinueChatRoutes(ctx) {
           return send(res, 200, { ok: r.ok === true, wait: autoContinueView(store.getPendingResume(id)) });
         }
         if (sub === "/auto-continue" && m === "DELETE") {
-          const gone = cancelAutoContinue(id, { note: T("Waiting for the limit reset was cancelled.") });
+          const gone = cancelAutoContinue(id, { by: "human", note: T("Waiting for the limit reset was cancelled.") });
           return send(res, 200, { ok: gone, wait: null });
         }
   return NEXT;
