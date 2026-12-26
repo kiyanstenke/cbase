@@ -200,12 +200,18 @@ async function attempt(device, notification, config, payload) {
 
 export async function dispatchPush(userId, event) {
   const notification = notificationForEvent(event);
-  if (!notification) return;
+  return notification ? sendToAll(userId, () => notification) : undefined;
+}
+
+/** A notification of the gateway itself (vault-notice.js), for every device in its language: `make(locale)`. */
+export const pushOwnNotice = (userId, make) => sendToAll(userId, (device) => make(device.locale));
+
+async function sendToAll(userId, notificationFor) {
   const devices = users.listPushDevices(userId);
   if (!devices.length) return;
   const results = await Promise.all(devices.map(async (device) => {
     try {
-      return { device, result: await sendOne(device, notification) };
+      return { device, result: await sendOne(device, notificationFor(device)) };
     } catch (error) {
       // Even a broken/rotated key must damage neither the event stream nor the gateway process with an unhandled promise rejection.
       return { device, result: { status: 0, reason: error?.message || String(error) } };
@@ -331,7 +337,14 @@ async function fetchNotices(userId, port, { violation = () => {} } = {}) {
 
 // The delivery runs on the side — its rejection is reported, not left to the process.
 const reportDelivery = (userId) => (e) => console.error(`[push] Delivery for ${userId}:`, e?.message || e);
+// Who else listens to the containers' events (index.js: the password vault): `event(userId, event)` for each one, `connected(userId)`
+// when a stream stands. An error there does not touch the delivery here.
+let listener = null;
+export function setBackendListener(fn) { listener = fn; }
+const tell = (what, ...args) => { Promise.resolve().then(() => listener?.[what]?.(...args)).catch((e) => console.error(`[gateway] Event of ${args[0]}:`, e?.message || e)); };
+
 function consumeEvent(userId, event) {
+  tell("event", userId, event);
   if (event?.type === "notice" && event.notice?.id) {
     const id = Number(event.notice.id) || 0;
     const cursor = users.getPushCursor(userId);
@@ -484,6 +497,7 @@ export function watchBackend(userId, port) {
       if (!splitter.shift(chunk)) dismiss("event-too-large");
     });
     res.on("error", () => {});
+    tell("connected", userId);
     // SSE first; then catch up missed persistent notices without a race.
     fetchNotices(userId, port, { violation: violationAtCatchUp }).catch((e) => console.error(`[push] Catch-up for ${userId}:`, e?.message || e));
   });
@@ -512,6 +526,7 @@ export function unwatchBackend(userId) {
   const watcher = watchers.get(userId);
   watchers.delete(userId);
   situation.delete(userId);
+  tell("disconnected", userId);
   if (watcher?.retry) clearTimeout(watcher.retry);
   try { watcher?.request?.destroy(); } catch {}
 }

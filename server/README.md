@@ -29,7 +29,10 @@ server/backend/build.sh
 
 ### `gateway/` — control plane (no external dependencies)
 - `index.js` — HTTP server: `/gw/*` (auth, admin, environment), static web UI, `/api/*` proxy.
-- `users.js` — users and sessions (node:sqlite, scrypt, token hashes).
+- `users.js`, `sign-in.js` — users and sessions (node:sqlite, scrypt, token hashes); signing in with a proof derived from the password,
+  and with the password itself for apps before 0.16.
+- `vault-*.js` — the password vault: ciphertexts of the users' logins, and the one sealed value a sign-in in a container gets. Contract,
+  routes, codes, limits and what it does not protect from: [gateway/README.md](gateway/README.md), "Password vault".
 - `containers.js` — Docker CLI: create/start/stop one container per user (`cbase-u-<id>`, volume `cbase-u-<id>-home`, dynamic
   host port on 127.0.0.1), health wait, single flight. The wait follows the container's name: when a deploy swaps the container
   meanwhile, the request goes to the successor. A container that runs without answering is never removed for that at once — the
@@ -65,16 +68,16 @@ Routes (all behind the admin check, otherwise 403; fields and required keys in `
 | Route | Effect |
 |---|---|
 | `GET /gw/admin/administration` | `{ server, user }`: threads, RAM, reserve, sum of RAM limits; per user role, lock, resources, `actual` (from `docker inspect` and `cpu.weight`), `consumption` (cgroups), container state. Docker silent ⇒ 502 (never "missing"). |
-| `POST /gw/admin/users` | create (`username`, `password`, `role` — all required); resources = the unit's template |
+| `POST /gw/admin/users` | create (`username`, `password`, `role` — all required; `proof`, `salt`, `iterations` in place of `password` from a client that sends none; from a readable one the gateway derives them itself, the vault then asks for an own password first); resources = the unit's template |
 | `PATCH /gw/admin/users/:id` | EXACTLY one of `role` / `locked`; demoting or locking the last active admin, or locking yourself ⇒ 400; unlocking an account its owner deleted ⇒ 409 |
-| `POST /gw/admin/users/:id/password` | set the password |
+| `POST /gw/admin/users/:id/password` | set the password (`password`, or `proof`, `salt`, `iterations`). It ends every session, is provisional until the user chooses an own one, takes back every standing permission of the user's vault and does not open the vault |
 | `PUT /gw/admin/users/:id/resources` | `ramGiB`, `cpuPrio`, `cpuMax` (all required, `null` = no hard limit): stored first, then applied with `docker update <id>` (swap = 2 × RAM; "no limit" = `--cpus <threads>`). RAM below consumption + 512 MiB of a running container ⇒ 409 with `consumptionBytes`; 409 during teardown; stored but not applied ⇒ 502. |
 | `POST /gw/admin/users/:id/start` · `restart` · `stop` | container actions; locked or being torn down ⇒ 409 |
 | `DELETE /gw/admin/users/:id[?purge=1]` | lock, tear down, then delete; your own account ⇒ 400 (that is the route below) |
 
 Every signed-in user can delete their OWN account (Settings → Environment in the web, Profile → Account in iOS; App Store guideline
-5.1.1(v)): `POST /gw/account/delete` with exactly `{ password }` (the current password, through the same brake as the login; wrong ⇒ 403,
-nothing locked, `code: "PASSWORD"`). The last active admin while other users exist ⇒ 409 (`code: "LAST_ADMIN"`); the clients show
+5.1.1(v)): `POST /gw/account/delete` with exactly `{ password }` or `{ proof }` (the current password, through the same brake as the login; wrong ⇒ 403,
+nothing locked, `code: "PASSWORD"`; for a readable password a sentence without a code, which the apps before 0.16 show as it is). The last active admin while other users exist ⇒ 409 (`code: "LAST_ADMIN"`); the clients show
 their own translated sentence per code (`ACCOUNT_DELETE_CODES`), the server's English `error` only for a code they do not know.
 Otherwise the row is marked (`erase_requested_at`) and locked, the session ends, the answer is 202 — and the teardown (container and
 both volumes, the same path as the admin's delete) runs in the background. A marked row cannot be unlocked; if its teardown fails,
@@ -92,7 +95,8 @@ template applies. At every start and every change the gateway atomically writes 
 |---|---|---|
 | `GW_PORT` | `7719` | gateway port |
 | `GW_HOST` | `127.0.0.1` | bind address; keep `127.0.0.1` when the TLS proxy runs on the same host, `0.0.0.0` only for a proxy elsewhere (list it in `GW_TRUSTED_PROXYS`) |
-| `GW_DATA` | `gateway/data` | gateway DB (users/sessions) |
+| `GW_DATA` | `gateway/data` | gateway DB (users, sessions, password vaults) |
+| `GW_VAULT_KEY_FILE` | `<GW_DATA>/../secrets/vault-key` | the key that seals what the server itself can hand out of a password vault; created with the first vault, refused inside `GW_DATA`. Back it up separately from `GW_DATA` ([DEPLOY.md](../DEPLOY.md), "The vault key") |
 | `GW_WEB_DIR` | `../../web/out` | built web UI |
 | `GW_BUILD_FILE` | `../current/build.json` (next to the gateway folder) | the build stamp `/gw/info` reports (written by the deploy into every release); missing ⇒ build `unknown` |
 | `GW_IMAGE` | `cbase-backend` | backend image |

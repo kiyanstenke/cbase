@@ -19,6 +19,8 @@ import {
   ACCOUNT_DELETE_FIELDS, CREATE_FIELDS, CPU_PRIO, CPU_PRIO_SHARES, HOST_RESERVE_GIB, PASSWORD_FIELDS, PATCH_FIELDS, RAM_MIN_GIB, RAM_BUFFER_BYTES,
   RESOURCES_FIELDS, ROLES,
 } from "./administration-contract.js";
+import { DELETE_PROOF_FIELDS, NEW_PROOF_FIELDS } from "./vault-contract.js";
+import { validKdf, validProof } from "./vault-crypto.js";
 
 export const GIB = 1024 ** 3;
 /** The file the operator's status check compares every container against (the deploy tool's limits.mjs) — in the gateway data folder. */
@@ -152,18 +154,19 @@ export function ramUnderConsumption(values, consumptionBytes) {
 // ── Bodies against the contract ──────────────────────────────────────────────────────────────────────────────────────────────
 // A missing key is not a statement: it is a 400, never "unchanged" or "default". A foreign key likewise — a FOREIGN field once
 // silently switched another setting. `null` is a statement (cpuMax: "no limit"). Result `{ values }` or `{ error }`.
-function exactlyTheKey(body, fields) {
+// `optional` may be there or not (the vault's bodies, vault-contract.js); nothing else may.
+export function exactKeys(body, fields, optional = []) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "Body must be a JSON object";
   const missing = fields.filter((f) => !Object.hasOwn(body, f));
   if (missing.length) return `Required field missing: ${missing.join(", ")}`;
-  const unknown = Object.keys(body).filter((k) => !fields.includes(k));
+  const unknown = Object.keys(body).filter((k) => !fields.includes(k) && !optional.includes(k));
   if (unknown.length) return `unknown field: ${unknown.join(", ")}`;
   return null;
 }
 
 /** PUT …/resources — all RESOURCES_FIELDS; ranges from the host (`threads`, `ramTotalBytes`). */
 export function checkResources(body, { threads, ramTotalBytes }) {
-  const f = exactlyTheKey(body, RESOURCES_FIELDS);
+  const f = exactKeys(body, RESOURCES_FIELDS);
   if (f) return { error: f };
   const { ramGiB, cpuPrio, cpuMax } = body;
   const max = ramMaxGiB(ramTotalBytes);
@@ -189,27 +192,38 @@ export function checkPatch(body) {
   return { values: { [keys[0]]: body[keys[0]] } };
 }
 
+// Where a password is set, a body carries it readable (`password`, apps before 0.16) or as `proof`, `salt`, `iterations`: one set or
+// the other, exactly. Which one it means to be, `password` decides — so a mix names the keys that do not belong.
+const bodyFields = (body, fields) => (body && typeof body === "object" && !Object.hasOwn(body, "password") && NEW_PROOF_FIELDS.some((f) => Object.hasOwn(body, f))
+  ? [...fields.filter((f) => f !== "password"), ...NEW_PROOF_FIELDS] : fields);
+function secretOf(body) {
+  if (Object.hasOwn(body, "password")) return typeof body.password === "string" ? { values: { password: body.password } } : { error: "password: text" };
+  if (!validProof(body.proof) || !validKdf(body)) return { error: `${NEW_PROOF_FIELDS.join(", ")}: not in the agreed form` };
+  return { values: { proof: body.proof, salt: body.salt, iterations: body.iterations } };
+}
+
 /** POST /gw/admin/users — name, password, role (the role is required: "user" as a silent default would be a statement nobody made). */
 export function checkCreate(body) {
-  const f = exactlyTheKey(body, CREATE_FIELDS);
+  const f = exactKeys(body, bodyFields(body, CREATE_FIELDS));
   if (f) return { error: f };
-  if (typeof body.username !== "string" || typeof body.password !== "string") return { error: "username and password: text" };
+  const secret = secretOf(body);
+  if (typeof body.username !== "string" || secret.error) return { error: typeof body.username === "string" ? secret.error : "username and password: text" };
   if (!ROLES.includes(body.role)) return { error: `role: one of ${ROLES.join(", ")}` };
-  return { values: { username: body.username, password: body.password, role: body.role } };
+  return { values: { username: body.username, ...secret.values, role: body.role } };
 }
 
-/** POST /gw/admin/users/:id/password */
+/** POST /gw/admin/users/:id/password — and the password of the first admin (POST /gw/setup, there next to other fields). */
 export function checkPassword(body) {
-  const f = exactlyTheKey(body, PASSWORD_FIELDS);
-  if (f) return { error: f };
-  if (typeof body.password !== "string") return { error: "password: text" };
-  return { values: { password: body.password } };
+  const f = exactKeys(body, bodyFields(body, PASSWORD_FIELDS));
+  return f ? { error: f } : secretOf(body);
 }
 
-/** POST /gw/account/delete — exactly the current password. */
+/** POST /gw/account/delete — exactly the current password, readable or as its proof. */
 export function checkAccountDelete(body) {
-  const f = exactlyTheKey(body, ACCOUNT_DELETE_FIELDS);
+  const byProof = body && typeof body === "object" && !Object.hasOwn(body, "password") && Object.hasOwn(body, "proof");
+  const f = exactKeys(body, byProof ? DELETE_PROOF_FIELDS : ACCOUNT_DELETE_FIELDS);
   if (f) return { error: f };
+  if (byProof) return validProof(body.proof) ? { values: { proof: body.proof } } : { error: "proof: not in the agreed form" };
   if (typeof body.password !== "string" || !body.password) return { error: "password: text" };
   return { values: { password: body.password } };
 }

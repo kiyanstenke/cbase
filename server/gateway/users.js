@@ -1,10 +1,14 @@
 // Users & sessions of the gateway — its own small SQLite DB (node:sqlite, like the backend).
-// Passwords: scrypt (salt per user); sessions: random token, only the SHA-256 hash is stored in the DB.
+// Passwords: scrypt (salt per user) — over the readable password (scheme 1) or, since a client sends only a proof of it, over that
+// proof (scheme 2, vault-contract.js KDF); sessions: random token, only the SHA-256 hash is stored in the DB.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ROLES } from "./administration-contract.js";
+import { KDF } from "./vault-contract.js";
+import { proofOf, proofOfAtOnce, sameSecret } from "./vault-crypto.js";
+import { deleteVault, dropStanding, hasVault, initVaultStore, logRow, markPasswordFormer, rewrapPassword, transaction, vaultsRestored } from "./vault-store.js";
 
 let db;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days since last activity
@@ -139,7 +143,66 @@ export function initUsers(dataDir) {
       changed_of TEXT
     );
   `);
+  // How the password is stored. `kdf_scheme` 1: `pass_hash` is over the readable password (every row from before). 2: over the proof a
+  // client derives with `kdf_salt` and `kdf_iterations`, and `kdf_hash` is that same `pass_hash`: a gateway from before 0.16 writes a new
+  // `pass_hash` and knows nothing of the rest (passwordsFromBefore). `raw_seen_at`: the server had this password in readable form (NULL = never;
+  // under scheme 1 it has it at every sign-in). `provisional`: an admin set it, the user has not chosen an own one yet.
+  for (const column of [
+    `ALTER TABLE users ADD COLUMN kdf_scheme INTEGER NOT NULL DEFAULT ${KDF.legacy}`,
+    "ALTER TABLE users ADD COLUMN kdf_salt TEXT",
+    "ALTER TABLE users ADD COLUMN kdf_iterations INTEGER",
+    "ALTER TABLE users ADD COLUMN kdf_hash TEXT",
+    "ALTER TABLE users ADD COLUMN raw_seen_at INTEGER",
+    "ALTER TABLE users ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0",
+    // Which client a session belongs to (its `X-Cbase-Client`) and which device: a device taken out of the vault loses its sessions.
+    "ALTER TABLE sessions ADD COLUMN client TEXT",
+    "ALTER TABLE sessions ADD COLUMN device_id TEXT",
+    // 1: opened with the readable password by an app that offered no proof, 0: not, NULL: from before, or by another version of the app.
+    "ALTER TABLE sessions ADD COLUMN readable INTEGER",
+    // The session that registered this phone last (its token_hash): a session that is ended takes its notifications along.
+    "ALTER TABLE push_devices ADD COLUMN session TEXT",
+  ]) {
+    try { db.exec(column); } catch { /* column already exists */ }
+  }
+  // Values of the gateway itself. `start_secret`: what the made-up salts of unknown names are computed from (signInStart) — kept, so
+  // that a restart does not tell them from real ones.
+  db.exec("CREATE TABLE IF NOT EXISTS gateway_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  db.prepare("INSERT OR IGNORE INTO gateway_meta (key, value) VALUES ('start_secret', ?)").run(crypto.randomBytes(32).toString("hex"));
+  initVaultStore(db);
+  passwordsFromBefore();
 }
+
+/** After a way back to a gateway from before 0.16 and forward again: where it set a password, the row says scheme 2, but the hash is over the
+ *  readable password — neither that nor a proof would open the account. Such a row is what the old gateway meant: scheme 1, known to the
+ *  server, and the vault treats it as the reset it was. */
+function passwordsFromBefore() {
+  transaction(db, () => {
+    for (const { id } of db.prepare("SELECT id FROM users WHERE kdf_scheme <> ? AND kdf_hash IS NOT pass_hash").all(KDF.legacy)) {
+      db.prepare("UPDATE users SET kdf_scheme = ?, kdf_salt = NULL, kdf_iterations = NULL, kdf_hash = NULL, raw_seen_at = ? WHERE id = ?").run(KDF.legacy, Date.now(), id);
+      vaultAfterReset(id);
+    }
+  });
+}
+/** Someone else set the password: no working sign-ins with it, and the vault stays with the password from before or a device. */
+function vaultAfterReset(userId) {
+  dropStanding(userId);
+  markPasswordFormer(userId);
+  if (hasVault(userId)) logRow(userId, "password-reset");
+}
+
+/** An older gateway.db was put back (vault-recovery.js). What was taken from someone since is in it again: every session and the
+ *  notifications of every phone end, and every standing permission of the vaults. */
+export function afterRestore() {
+  transaction(db, () => {
+    db.exec("DELETE FROM sessions; DELETE FROM push_devices");
+    vaultsRestored();
+  });
+}
+
+const PASSWORD_COLUMNS = "pass_hash = ?, salt = ?, kdf_scheme = ?, kdf_salt = ?, kdf_iterations = ?, kdf_hash = ?, raw_seen_at = ?, provisional = ?";
+// Every password written from here on is scheme 2; scheme 1 are the rows from before that have not moved yet.
+const passwordRow = (p, provisional) => [p.hash, p.salt, KDF.scheme, p.kdfSalt, p.kdfIterations, p.hash, p.rawSeenAt, provisional ? 1 : 0];
+const loginName = (username) => String(username || "").trim().toLowerCase();
 
 const PROVEN_PER_NAME = 64;
 export const loginProbation = Object.freeze({
@@ -194,36 +257,139 @@ export function countUsers() {
   return db.prepare("SELECT COUNT(*) AS n FROM users").get().n;
 }
 
-export function createUser({ username, password, role = "user" }) {
-  const name = String(username || "").trim().toLowerCase();
+// `credential`: what newCredential has computed off the event loop. Without it the values themselves (`password`, or `proof`, `salt`,
+// `iterations`) and everything in one step. `provisional`: an admin chose the password.
+export function createUser({ username, credential = null, password, proof, salt: kdfSalt, iterations, role = "user", provisional = false }) {
+  const name = loginName(username);
   if (!/^[a-z0-9._-]{2,40}$/.test(name)) throw new Error("Username: 2-40 characters (a-z, 0-9, . _ -)");
-  if (String(password || "").length < PASSWORD_MIN) throw new Error(`Password: at least ${PASSWORD_MIN} characters`);
   if (!ROLES.includes(role)) throw new Error(`Role must be one of ${ROLES.join(", ")}`);
-  const salt = crypto.randomBytes(16).toString("hex");
   const u = { id: crypto.randomUUID(), username: name, role, createdAt: Date.now() };
-  db.prepare("INSERT INTO users (id, username, pass_hash, salt, role, created_at) VALUES (?,?,?,?,?,?)")
-    .run(u.id, u.username, hashPw(password, salt), salt, u.role, u.createdAt);
+  let p = credential;
+  if (!p) {
+    const from = derivation({ password, proof, salt: kdfSalt, iterations });
+    const salt = crypto.randomBytes(16).toString("hex");
+    p = { ...from, hash: hashPw(proof ?? proofOfAtOnce(password, from.kdfSalt, from.kdfIterations), salt), salt };
+  }
+  db.prepare(`INSERT INTO users (id, username, role, created_at, pass_hash, salt, kdf_scheme, kdf_salt, kdf_iterations, kdf_hash, raw_seen_at, provisional)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(u.id, u.username, u.role, u.createdAt, ...passwordRow(p, provisional));
   return u;
 }
 
-export async function verifyLogin(username, password) {
-  const name = String(username || "").trim().toLowerCase();
-  const row = db.prepare("SELECT * FROM users WHERE username = ?").get(name);
-  if (!row) { await hashPwAsync(password || "x", "timing-dummy"); return null; } // same cost, no user enumeration
-  if (!(await passwordMatches(password, row.pass_hash, row.salt))) return null;
-  // While scrypt ran, the admin may have locked or deleted the user or set the password — the state AFTER the check counts.
-  const now = db.prepare("SELECT * FROM users WHERE id = ?").get(row.id);
-  if (!now || now.pass_hash !== row.pass_hash) return null;
-  if (now.locked_at) return null; // checked after the password — same cost as a wrong password
-  return { id: now.id, username: now.username, role: now.role };
+/** What a client needs before it can derive the proof: `{ scheme, salt, iterations }`. A name nobody has gets a made-up answer — always
+ *  the same one, computed on every call so both ways cost the same. An account that has not signed in with a new client yet says
+ *  scheme 1; that it exists can be seen until then (a made-up "1" would make a client send the readable password to a typo). */
+export function signInStart(username) {
+  const name = loginName(username);
+  const row = db.prepare("SELECT kdf_scheme, kdf_salt, kdf_iterations FROM users WHERE username = ?").get(name);
+  const secret = db.prepare("SELECT value FROM gateway_meta WHERE key = 'start_secret'").get().value;
+  const madeUp = crypto.createHmac("sha256", Buffer.from(secret, "hex")).update(name).digest().subarray(0, KDF.saltBytes).toString("base64url");
+  if (!row) return { scheme: KDF.scheme, salt: madeUp, iterations: KDF.iterations };
+  if (row.kdf_scheme === KDF.legacy) return { scheme: KDF.legacy, salt: null, iterations: null };
+  return { scheme: row.kdf_scheme, salt: row.kdf_salt, iterations: row.kdf_iterations };
 }
 
-export function setPassword(userId, password) {
+// What of a credential goes into scrypt for this row — `null` when it cannot be the right one.
+async function secretFor(row, { password, proof }) {
+  if (proof !== undefined) return row?.kdf_scheme === KDF.scheme ? String(proof) : null;
+  if (row?.kdf_scheme === KDF.legacy) return String(password ?? "");
+  // The readable password for an account that has a proof (an app from before), or for a name nobody has: the server derives it. Both
+  // cost the same, otherwise the time would tell the names apart that signInStart does not.
+  const derived = await proofOf(password ?? "", row?.kdf_salt ?? Buffer.alloc(KDF.saltBytes).toString("base64url"), row?.kdf_iterations ?? KDF.iterations);
+  return row ? derived : null;
+}
+
+/** Checks a sign-in: `{ proof }`, or `{ password }` from an app that knows no proofs. The user, or null. `checked` names the state the
+ *  answer belongs to (upgradeSignIn, changePassword compare it). The readable password never opens an account at scheme 2 with a vault:
+ *  the server has seen it then, notes that, and refuses like any wrong one. */
+export async function verifyLogin(username, credential) {
+  const name = loginName(username);
+  const read = () => db.prepare("SELECT * FROM users WHERE username = ?").get(name);
+  let row = read();
+  for (let again = true; ; again = false) {
+    const secret = await secretFor(row, credential);
+    if (secret === null) { await hashPwAsync("x", "timing-dummy"); return null; } // same cost, no user enumeration
+    const right = await passwordMatches(secret, row.pass_hash, row.salt);
+    // While scrypt ran, the admin may have locked or deleted the user or set the password — the state AFTER the check counts. Stored
+    // anew meanwhile (another device just moved this account to the proof): checked once more against what stands there now.
+    const now = db.prepare("SELECT * FROM users WHERE id = ?").get(row.id);
+    if (!now) return null;
+    if (now.pass_hash !== row.pass_hash) {
+      if (!again) return null;
+      row = now;
+      continue;
+    }
+    if (!right || now.locked_at) return null; // the lock is checked after the password — same cost as a wrong password
+    if (credential.proof === undefined && now.kdf_scheme !== KDF.legacy) {
+      db.prepare("UPDATE users SET raw_seen_at = ? WHERE id = ? AND pass_hash = ?").run(Date.now(), now.id, now.pass_hash);
+      if (hasVault(now.id)) return null;
+    }
+    return { id: now.id, username: now.username, role: now.role, scheme: now.kdf_scheme, provisional: !!now.provisional, checked: now.pass_hash };
+  }
+}
+
+/** How the proof of a new password is derived: as the client says that sent one, or anew for a readable password — which the server has seen
+ *  then. A readable one never becomes scheme 1 again: devices that know the account at scheme 2 would refuse to sign in. */
+function derivation({ password, proof, salt, iterations }) {
+  if (proof !== undefined) return { kdfSalt: salt, kdfIterations: iterations, rawSeenAt: null };
   if (String(password || "").length < PASSWORD_MIN) throw new Error(`Password: at least ${PASSWORD_MIN} characters`);
+  return { kdfSalt: crypto.randomBytes(KDF.saltBytes).toString("base64url"), kdfIterations: KDF.iterations, rawSeenAt: Date.now() };
+}
+/** The stored form of a password, computed off the event loop: `password`, or `proof`, `salt`, `iterations` in the form resources.js has
+ *  checked. Throws for a password that is too short. */
+export async function newCredential({ password, proof, salt: kdfSalt, iterations }) {
+  const from = derivation({ password, proof, salt: kdfSalt, iterations });
   const salt = crypto.randomBytes(16).toString("hex");
-  db.prepare("UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?").run(hashPw(password, salt), salt, userId);
-  // A password change invalidates the user's existing sessions.
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  const secret = proof ?? await proofOf(password, from.kdfSalt, from.kdfIterations);
+  return { ...from, hash: (await hashPwAsync(secret, salt)).toString("hex"), salt };
+}
+
+/** The account's first proof, at the sign-in that still brought the readable password. The server derives it itself and compares: a
+ *  client that computes wrongly must not lock anyone out. true = stored. Two at once: the second changes nothing. */
+export async function upgradeSignIn(user, password, { salt: kdfSalt, iterations, proof }) {
+  if (user.scheme !== KDF.legacy || !sameSecret(await proofOf(password, kdfSalt, iterations), String(proof))) return false;
+  const p = { ...(await newCredential({ proof, salt: kdfSalt, iterations })), rawSeenAt: Date.now() };
+  return db.prepare(`UPDATE users SET ${PASSWORD_COLUMNS} WHERE id = ? AND pass_hash = ?`).run(...passwordRow(p, user.provisional), user.id, user.checked).changes > 0;
+}
+
+/** An admin sets a password (`credential`: newCredential), `provisional` unless it is their own. It ends every session with its
+ *  notifications, takes the standing copies away — otherwise the reset would hand out working sign-ins — and leaves the vault to the
+ *  password from before or a device. */
+export function resetPassword(userId, credential, { provisional = true } = {}) {
+  transaction(db, () => {
+    db.prepare(`UPDATE users SET ${PASSWORD_COLUMNS} WHERE id = ?`).run(...passwordRow(credential, provisional), userId);
+    // A password change invalidates the user's existing sessions.
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
+    vaultAfterReset(userId);
+  });
+}
+
+/** The user's own change, in one step: the password, the wrap that belongs to it (`wrap`, vault-store.js rewrapPassword; without one an
+ *  existing wrap stays with the former password), all sessions with their notifications, and a new one for the caller (`session`: its
+ *  token so far). Returns the new token, null when the checked password is no longer the current one. */
+export function changePassword(user, credential, { wrap = null, client = null, deviceId = null, session = "" } = {}) {
+  return transaction(db, () => {
+    const changed = db.prepare(`UPDATE users SET ${PASSWORD_COLUMNS} WHERE id = ? AND pass_hash = ?`).run(...passwordRow(credential, false), user.id, user.checked).changes;
+    if (!changed) return null;
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
+    if (wrap) rewrapPassword(user.id, { ...wrap, ...wrapProof(credential) });
+    else markPasswordFormer(user.id);
+    const token = createSession(user.id, { client, deviceId });
+    db.prepare("DELETE FROM push_devices WHERE user_id = ? AND session IS NOT ?").run(user.id, hashToken(session));
+    db.prepare("UPDATE push_devices SET session = ? WHERE user_id = ?").run(hashToken(token), user.id);
+    return token;
+  });
+}
+const wrapProof = (c) => ({ hash: c.hash, salt: c.salt, kdfSalt: c.kdfSalt, kdfIterations: c.kdfIterations });
+
+/** What the vault has to know about the sign-in password: `needsNew` — the server had it in readable form, or an admin chose it. */
+export function passwordState(userId) {
+  const r = db.prepare("SELECT kdf_scheme, raw_seen_at, provisional, pass_hash, salt, kdf_salt, kdf_iterations FROM users WHERE id = ?").get(userId);
+  if (!r) return null;
+  return {
+    needsNew: r.kdf_scheme === KDF.legacy || r.raw_seen_at !== null || !!r.provisional, provisional: !!r.provisional, checked: r.pass_hash,
+    wrapProof: wrapProof({ hash: r.pass_hash, salt: r.salt, kdfSalt: r.kdf_salt, kdfIterations: r.kdf_iterations }),
+  };
 }
 
 export function listUsers() {
@@ -331,24 +497,27 @@ export function deleteUser(userId) {
   db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM public_links WHERE user_id = ?").run(userId);
+  deleteVault(userId);
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
 }
 
-export function upsertPushDevice(userId, { installationId, token, environment, locale = "en" }) {
+/** `session`: the token of the session that registers this phone. */
+export function upsertPushDevice(userId, { installationId, token, environment, locale = "en", session = null }) {
   const now = Date.now();
   // Logging in to another account transfers this app installation atomically to the new owner, so a failed logout can never
   // cause notifications of the old account.
   db.prepare("DELETE FROM push_devices WHERE token = ? AND environment = ? AND (user_id <> ? OR installation_id <> ?)")
     .run(token, environment, userId, installationId);
   db.prepare(`
-    INSERT INTO push_devices (installation_id, user_id, token, environment, locale, created_at, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO push_devices (installation_id, user_id, token, environment, locale, created_at, last_seen, session)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, installation_id) DO UPDATE SET
       token = excluded.token,
       environment = excluded.environment,
       locale = excluded.locale,
-      last_seen = excluded.last_seen
-  `).run(installationId, userId, token, environment, locale, now, now);
+      last_seen = excluded.last_seen,
+      session = excluded.session
+  `).run(installationId, userId, token, environment, locale, now, now, session && hashToken(session));
   return { installationId, environment };
 }
 
@@ -401,31 +570,67 @@ export function resetPushCursor(userId, noticeId) {
   `).run(userId, Number(noticeId) || 0);
 }
 
-export function createSession(userId) {
+/** `readable`: opened with the readable password by a client that offered no proof. */
+export function createSession(userId, { client = null, deviceId = null, readable = false } = {}) {
   const token = crypto.randomBytes(32).toString("hex");
   const now = Date.now();
-  db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, last_seen) VALUES (?,?,?,?)")
-    .run(hashToken(token), userId, now, now);
+  db.prepare("INSERT INTO sessions (token_hash, user_id, created_at, last_seen, client, device_id, readable) VALUES (?,?,?,?,?,?,?)")
+    .run(hashToken(token), userId, now, now, client, deviceId, readable ? 1 : 0);
   return token;
 }
 
-export function getSession(token) {
+/** `client`: what the request says about its app (`X-Cbase-Client`) — kept with the session when it is another one than before; how the app
+ *  from before signed in says nothing about it. */
+export function getSession(token, client = null) {
   if (!token) return null;
   const row = db.prepare("SELECT * FROM sessions WHERE token_hash = ?").get(hashToken(token));
   if (!row) return null;
   const now = Date.now();
   if (now - row.last_seen > SESSION_TTL_MS) {
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(row.token_hash);
+    endSession(row.token_hash);
     return null;
   }
   // Write last_seen throttled (at most once a minute) — SSE/polling must not flood the DB.
-  if (now - row.last_seen > 60_000) db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ?").run(now, row.token_hash);
+  if (now - row.last_seen > 60_000 || (client && client !== row.client)) {
+    const other = client && client !== row.client;
+    db.prepare("UPDATE sessions SET last_seen = ?, client = ?, readable = ? WHERE token_hash = ?").run(now, other ? client : row.client, other ? null : row.readable, row.token_hash);
+  }
   const user = getUser(row.user_id);
-  return user && !user.locked ? { user } : null;
+  return user && !user.locked ? { user, deviceId: row.device_id ?? null } : null;
+}
+
+/** This session belongs to that device from now on. */
+export function bindSession(token, deviceId) {
+  db.prepare("UPDATE sessions SET device_id = ? WHERE token_hash = ?").run(deviceId, hashToken(token));
+}
+/** The sessions of a device that was taken out, and its notifications — not the caller's own (`except`). A phone whose session is long over
+ *  is found by its installation, or by having no session at all. */
+export function deleteDeviceSessions(userId, deviceId, except = "") {
+  return transaction(db, () => {
+    const own = hashToken(except);
+    const { changes } = db.prepare("DELETE FROM sessions WHERE user_id = ? AND device_id = ? AND token_hash <> ?").run(userId, deviceId, own);
+    db.prepare(`DELETE FROM push_devices WHERE user_id = ? AND session IS NOT ?
+                AND (installation_id = ? OR (session IS NOT NULL AND session NOT IN (SELECT token_hash FROM sessions)))`).run(userId, own, deviceId);
+    return Number(changes);
+  });
+}
+/** The apps on this account's sessions: `[{ client, readable, lastSeen }]`. `client` null: it does not name itself. */
+export function sessionClients(userId) {
+  return db.prepare("SELECT client, MAX(COALESCE(readable, 0)) AS readable, MAX(last_seen) AS lastSeen FROM sessions WHERE user_id = ? AND last_seen > ? GROUP BY client ORDER BY lastSeen DESC")
+    .all(userId, Date.now() - SESSION_TTL_MS);
 }
 
 export function deleteSession(token) {
-  if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+  if (token) endSession(hashToken(token));
+}
+/** A session ends and takes the notifications of the phone along that registered with it. */
+const endSession = (hash) => transaction(db, () => {
+  db.prepare("DELETE FROM push_devices WHERE session = ?").run(hash);
+  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash);
+});
+/** The sessions that ran out without being used again: a phone that was put away goes on showing notifications otherwise. */
+export function sweepSessions(now = Date.now()) {
+  for (const { token_hash: hash } of db.prepare("SELECT token_hash FROM sessions WHERE last_seen < ?").all(now - SESSION_TTL_MS)) endSession(hash);
 }
 
 // ── Public file links (public-links.js) ──

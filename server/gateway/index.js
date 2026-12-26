@@ -15,13 +15,21 @@ import { scheduleWakeup } from "./schedule-wakeup.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
 import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, closeStreams, destroyWhenLeft, bridgeUpgrade, isDevtoolsPath, refuseUpgrade, upgradeRequest } from "./proxy.js";
-import { pushConfiguration, sendTestPush, unwatchBackend, watchBackend } from "./push.js";
+import { pushConfiguration, pushObserver, pushOwnNotice, sendTestPush, setBackendListener, unwatchBackend, watchBackend } from "./push.js";
 import {
   deviating, lastAdmin, userView, checkAccountDelete, checkCreate, checkPassword, checkPatch, checkResources, ramUnderConsumption, resourcesFields,
   writeDesiredFile, lowersRam, serverView, templateFromEnvironment, valuesFromInspect,
 } from "./resources.js";
 import { publicLinks } from "./public-links.js";
 import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./administration-contract.js";
+import { LEGACY_REFUSAL, clientOf, signIn } from "./sign-in.js";
+import { SIGN_IN_ROUTES } from "./vault-contract.js";
+import { serverKey, vaultKeyFile } from "./vault-key.js";
+import { isLoginGate, vaultGrants } from "./vault-grants.js";
+import { standingUsed } from "./vault-notice.js";
+import { vaultRoutes } from "./vault-routes.js";
+import { sealedKeyIds, sweepVaults } from "./vault-store.js";
+import { passwordWraps as passwordWrapsOf } from "./vault-wraps.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
   forwardedProto, HSTS, httpsAddress, sameOriginRequest, sessionConnections, tunnelTickets,
@@ -39,6 +47,7 @@ const DATA_DIR = process.env.GW_DATA || path.join(__dirname, "data");
 const WEB_DIR = process.env.GW_WEB_DIR || path.resolve(__dirname, "..", "..", "web", "out");
 const IDLE_STOP_MIN = Number(process.env.GW_IDLE_STOP_MIN || 0); // 0 = never put to sleep
 const SECURE = process.env.GW_SECURE === "1";
+const VAULT_KEY_FILE = vaultKeyFile(DATA_DIR);
 const COOKIE = "cbase_gw";
 // The product version (one for the whole tree, tools/version.mjs): read from the package.json shipped next to this file.
 const VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8")).version;
@@ -65,7 +74,7 @@ function readBody(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     req.on("data", (c) => { size += c.length; if (size > limit) { reject(new Error("body too large")); req.destroy(); } else chunks.push(c); });
-    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch { reject(new Error("invalid JSON")); } });
+    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch { reject(Object.assign(new Error("invalid JSON"), { status: 400 })); } });
     req.on("error", reject);
   });
 }
@@ -89,7 +98,7 @@ const clearSessionCookie = (res) =>
   res.setHeader("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${SECURE ? "; Secure" : ""}`);
 
 const sessionTokenOf = (req) => parseCookies(req)[COOKIE];
-const sessionOf = (req) => users.getSession(sessionTokenOf(req));
+const sessionOf = (req) => users.getSession(sessionTokenOf(req), clientOf(req));
 // What each session has open — signing out closes it (outerShell.js sessionConnections).
 const connections = sessionConnections();
 
@@ -113,6 +122,9 @@ function fromElsewhere(req) {
 const brake = loginBrake({ storage: users.loginProbation });
 const checks = checkSlots(2);
 setInterval(() => brake.sweep(), 5 * 60_000).unref();
+const vaultKey = serverKey({ file: VAULT_KEY_FILE, dataDir: DATA_DIR, sealedKeyIds });
+const passwordWraps = passwordWrapsOf({ key: vaultKey });
+const account = signIn({ users, passwordWraps, brake, checks, send, readBody, clientAddress, sessionOf, sessionTokenOf, setSessionCookie, closeStreams });
 
 // Activity per user (for the idle reaper).
 const lastActivity = new Map();
@@ -126,6 +138,29 @@ async function ensureBackend(userId) {
   if (users.isActive(userId)) watchBackend(userId, ready.port);
   return ready;
 }
+
+// The password vault: its routes (vault-routes.js) and what a sign-in in a container gets out of it (vault-grants.js).
+const grants = vaultGrants({
+  key: vaultKey, backend: ensureBackend, isActive: users.isActive,
+  // The container whose event stream stands — an announcement of its own must not start one that was stopped.
+  running: (userId) => { const o = pushObserver(userId); return o?.connected ? o.port : null; },
+  notice: (userId, use) => { pushOwnNotice(userId, (locale) => standingUsed(use, locale)).catch((e) => console.error(`[push] Vault notice for ${userId}:`, e?.message || e)); },
+});
+const vault = vaultRoutes({ users, key: vaultKey, wraps: passwordWraps, prove: account.prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants });
+setBackendListener(grants);
+function sweepVault() {
+  grants.sweep();
+  try { sweepVaults(); users.sweepSessions(); } catch (e) { console.error("[gateway] Vault sweep:", e?.message || e); }
+}
+function reportKey() {
+  try { for (const line of vaultKey.warnings()) console.warn(line); } catch (e) { console.error("[gateway] Vault key:", e?.message || e); }
+}
+sweepVault(); // at the start as well: a gateway that is restarted every day would otherwise hardly ever get to it
+setInterval(() => { sweepVault(); reportKey(); }, 3600_000).unref();
+// Whoever moved the key file hears of it while this process can still open everything: in the minute tick below at the latest (`state` says
+// it once), and when the gateway is told to stop.
+const guarded = (what) => { try { what(); } catch (e) { console.error("[gateway] Vault key:", e?.message || e); } };
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => { guarded(() => vaultKey.farewell()); process.kill(process.pid, signal); });
 
 // The setup token, printed like at startup — at start and when the last user is gone (self-deletion of the sole user).
 function announceSetupToken() {
@@ -416,7 +451,8 @@ async function handle(req, res) {
         setup: users.countUsers() === 0,
         setupToken: users.countUsers() === 0, // the setup form asks for the token (setup-token.js)
         authenticated: !!sess,
-        user: sess ? { username: sess.user.username, role: sess.user.role } : null,
+        // `provisional`: an admin chose this password — the clients ask for an own one.
+        user: sess ? { username: sess.user.username, role: sess.user.role, provisional: !!users.passwordState(sess.user.id)?.provisional } : null,
       });
     }
 
@@ -429,30 +465,22 @@ async function handle(req, res) {
       if (!setupTokenMatches(setupToken.token, b.setupToken)) {
         return send(res, 403, { error: "setup token missing or wrong — it is in the gateway log and in <data>/setup-token", code: "SETUP_TOKEN" });
       }
-      const u = users.createUser({ username: b.username, password: b.password, role: "admin" });
+      const { username, setupToken: _checked, ...secret } = b;
+      const pr = checkPassword(secret);
+      if (pr.error) return send(res, 400, { error: pr.error });
+      const credential = await users.newCredential(pr.values);
+      if (users.countUsers() > 0) return send(res, 403, { error: "already set up" }); // a second setup was faster
+      const u = users.createUser({ username, credential, role: "admin" });
       removeSetupToken(DATA_DIR);
       setupToken = null;
       users.setResources(u.id, template(), null); // every user has a row — the first one from the template
       writeDesired();
-      setSessionCookie(res, users.createSession(u.id));
+      setSessionCookie(res, users.createSession(u.id, { client: clientOf(req), readable: pr.values.proof === undefined }));
       return send(res, 201, { user: { username: u.username, role: u.role } });
     }
 
-    if (p === "/gw/login" && m === "POST") {
-      const address = clientAddress(req);
-      const b = await readBody(req);
-      if (brake.locked(address, b.username)) return send(res, 429, { error: "too many attempts — wait a moment" });
-      if (!checks.proofs()) return send(res, 429, { error: "too many logins at once right now — wait a moment" });
-      let u;
-      try { u = await users.verifyLogin(b.username, b.password); } finally { checks.gib(); }
-      if (!u) {
-        brake.failure(address, b.username);
-        return send(res, 401, { error: "Login failed" });
-      }
-      brake.success(address, b.username);
-      setSessionCookie(res, users.createSession(u.id));
-      return send(res, 200, { user: { username: u.username, role: u.role } });
-    }
+    // Signing in: /gw/login/start and /gw/login (sign-in.js).
+    if (await account.handlePublic(req, res, p, m)) return;
 
     if (p === "/gw/logout" && m === "POST") {
       const token = sessionTokenOf(req);
@@ -484,20 +512,18 @@ async function handle(req, res) {
       // admin (409); the sole user may — the gateway is then back in setup state. The answer comes once the row is marked and locked;
       // the teardown (always with both volumes) runs in the background.
       if (p === ACCOUNT_DELETE_PATH && m === "POST") {
-        const address = clientAddress(req);
         const body = await readBody(req);
         const pr = checkAccountDelete(body);
         if (pr.error) return send(res, 400, { error: pr.error });
         const name = sess.user.username;
-        if (brake.locked(address, name)) return send(res, 429, { error: "too many attempts — wait a moment" });
-        if (!checks.proofs()) return send(res, 429, { error: "too many checks at once right now — wait a moment" });
-        let u;
-        try { u = await users.verifyLogin(name, pr.values.password); } finally { checks.gib(); }
-        if (!u || u.id !== uid) {
-          brake.failure(address, name);
-          return send(res, 403, { error: "Wrong password", code: "PASSWORD" });
-        }
-        brake.success(address, name); // a correct password proves this address for the name, as a login does
+        const u = await account.prove(req, res, name, async () => {
+          const found = await users.verifyLogin(name, pr.values);
+          return found?.id === uid ? found : null;
+        }, { status: 403, ...(pr.values.proof === undefined
+          // Without a code the apps from before show this sentence instead of one of their own. The same for every reason: a wrong
+          // password, or a right one the vault no longer takes.
+          ? { error: LEGACY_REFUSAL.replace("Login failed", "Wrong password") } : { error: "Wrong password", code: "PASSWORD" }) });
+        if (!u) return;
         // After the await: the session must still be this user's (locked, deleted or a new password meanwhile ⇒ 401). No await from
         // here until the row is marked — two admins deleting themselves at once cannot both get through the check below.
         if (sessionOf(req)?.user.id !== uid) return send(res, 401, { error: "not signed in (the session ended during the request)", gateway: true });
@@ -509,6 +535,11 @@ async function handle(req, res) {
         clearSessionCookie(res);
         return send(res, 202, { ok: true });
       }
+
+      // The password vault (vault-routes.js).
+      if (await vault(req, res, url, sess)) return;
+
+      if (p === SIGN_IN_ROUTES.password.path && m === SIGN_IN_ROUTES.password.method) return await account.changePassword(req, res, sess);
 
       if (p === "/gw/push" && m === "GET") {
         const list = users.listPushDevices(uid);
@@ -550,7 +581,7 @@ async function handle(req, res) {
         // today's usual length.
         if (!/^[a-f0-9]{32,512}$/.test(token)) return send(res, 400, { error: "invalid APNs device token" });
         if (!['sandbox', 'production'].includes(environment)) return send(res, 400, { error: "invalid APNs environment" });
-        return send(res, 200, { ok: true, device: users.upsertPushDevice(uid, { installationId, token, environment, locale }) });
+        return send(res, 200, { ok: true, device: users.upsertPushDevice(uid, { installationId, token, environment, locale, session: sessionTokenOf(req) }) });
       }
 
       // One-time ticket for the port tunnel: WebSocket clients (Node/undici) send no cookies — the client fetches a short-lived
@@ -606,7 +637,12 @@ async function handle(req, res) {
           const pr = checkCreate(body);
           if (pr.error) return send(res, 400, { error: pr.error });
           let u;
-          try { u = users.createUser(pr.values); }
+          try {
+            const { username, role, ...secret } = pr.values;
+            const credential = await users.newCredential(secret);
+            if (!stillAllowed(req, res)) return; // that waited
+            u = users.createUser({ username, role, credential, provisional: true });
+          }
           catch (e) { return send(res, 400, { error: String(e.message || e) }); }
           users.setResources(u.id, template(), null);
           writeDesired();
@@ -658,9 +694,13 @@ async function handle(req, res) {
             if (!stillAllowed(req, res, target)) return; // re-check
             const pr = checkPassword(body);
             if (pr.error) return send(res, 400, { error: pr.error });
-            try { users.setPassword(target, pr.values.password); }
+            // Computing what is stored takes a moment, off the event loop — then once more: is the caller still an admin, the target there?
+            let credential;
+            try { credential = await users.newCredential(pr.values); }
             catch (e) { return send(res, 400, { error: String(e.message || e) }); }
-            closeStreams(target); // setPassword ends the sessions — and with them whatever was open through them
+            if (!stillAllowed(req, res, target)) return;
+            users.resetPassword(target, credential, { provisional: target !== sess.user.id });
+            closeStreams(target); // the reset ends the sessions — and with them whatever was open through them
             return send(res, 200, { ok: true });
           }
           if (sub === "resources" && m === "PUT") {
@@ -724,6 +764,8 @@ async function handle(req, res) {
       // Liveness of the gateway itself — without login (and without waking a container).
       if (p === "/api/health" && m === "GET") return send(res, 200, { ok: true, gateway: true });
       if (isDevtoolsPath(p)) return send(res, 404, { error: "unknown gateway endpoint" });
+      // A sign-in's value goes from the gateway to the container and nowhere else: this path is not passed on (vault-grants.js).
+      if (isLoginGate(req.url)) return send(res, 404, { error: "unknown endpoint", gateway: true });
       // /api/ingest/* is a path like any other: there is no delivery token any more, 401 without a session — and no B is woken.
       const sess = sessionOf(req);
       if (!sess) return send(res, 401, { error: "not signed in", gateway: true });
@@ -742,8 +784,8 @@ async function handle(req, res) {
   } catch (e) {
     // An error with a status is written for the client (containers.js ensureRunning): 503 "busy" — B is running but not answering
     // right now, the client retries, nothing was replaced; 502 — the container could not be brought up, the reason is in the log.
-    // Any other throw stays 500.
-    if (e?.status) return errorResponse(res, e.status, { error: String(e.message), ...(e.busy ? { busy: true } : {}), gateway: true });
+    // 400 — a body that is no JSON (readBody). Any other throw stays 500.
+    if (e?.status) return errorResponse(res, e.status, { error: String(e.message), ...(e.busy ? { busy: true } : {}), ...(e.status === 400 ? { code: "BODY" } : {}), gateway: true });
     return errorResponse(res, 500, { error: String(e?.message || e) });
   }
 }
@@ -827,6 +869,7 @@ const TICK_MS = (() => {
   return Number.isInteger(n) && n > 0 && n <= 2 ** 31 - 1 ? n : 60_000;
 })();
 setInterval(async () => {
+  guarded(() => vaultKey.state());
   retryErasures(); // self-deletions whose teardown failed (each runs on its own; one at a time per user)
   if (wakeupRunning) return;
   wakeupRunning = true;
@@ -871,6 +914,7 @@ if (IDLE_STOP_MIN > 0) {
 server.listen(PORT, HOST, () => {
   console.log(`[gateway] cbase gateway v${VERSION} on http://${HOST}:${PORT}`);
   for (const line of startupWarnings(process.env)) console.warn(line);
+  reportKey();
   console.log(`[gateway] Web UI: ${WEB_DIR}${fs.existsSync(path.join(WEB_DIR, "index.html")) ? "" : "  (WARNING: no index.html — build web/ first!)"}`);
   announceSetupToken();
   retryErasures({ atStart: true }); // self-deletions a restart interrupted or whose teardown failed

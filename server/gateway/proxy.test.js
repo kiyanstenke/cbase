@@ -5,8 +5,7 @@
 // carries a cookie, whatever its path, spelling or method — formerly only those below /api/browsers/<id>/devtools/ did without. The
 // login at the gateway happens BEFORE proxyRequest (index.js sessionOf), the backend reads no cookie. The upgrades: index.test.js.
 //
-// Sabotage: requestHeaders without `k !== "cookie"` => the first test red ("the session cookie reached the container"); without
-// `k !== "authorization"` => red there too; `path: req.url` instead of backendPath => "the path the gateway has read" red.
+// Sabotage: GATEWAY_ONLY without "cookie", "authorization" or VAULT_HEADER => the first test red ("the session cookie reached the container"); `path: req.url` instead of backendPath => "the path the gateway has read" red.
 //
 // No clock: waits on the response; every connection is closed in the finally (closeAllConnections before close).
 import assert from "node:assert/strict";
@@ -36,7 +35,7 @@ function retrieval(port, path, header, method = "GET") {
   });
 }
 
-test("no /api/* request carries a cookie or an Authorization into the container — whatever the path, its spelling, the header's spelling or the method; the other headers pass on", async () => {
+test("no /api/* request carries a cookie, an Authorization or the proof of an open vault into the container — whatever the path, its spelling, the header's spelling or the method; the other headers pass on", async () => {
   const seen = [];
   const backend = http.createServer((req, res) => {
     seen.push({ raw: req.rawHeaders.join("\n"), accept: req.headers.accept ?? null, url: req.url });
@@ -53,10 +52,10 @@ test("no /api/* request carries a cookie or an Authorization into the container 
       "/api/%70rojects", "/api//projects", "//x/api/projects",
     ]) {
       for (const [name, method] of [["Cookie", "GET"], ["cookie", "POST"], ["COOKIE", "HEAD"]]) {
-        const r = await retrieval(gPort, path, { [name]: ["cbase_gw=SECRET", "other=1"], Authorization: "Basic SECRET", Accept: "text/html" }, method);
+        const r = await retrieval(gPort, path, { [name]: ["cbase_gw=SECRET", "other=1"], Authorization: "Basic SECRET", "X-Cbase-Vault": "SECRET", Accept: "text/html" }, method);
         assert.equal(r.status, 200, path);
         const g = seen.at(-1);
-        assert.doesNotMatch(g.raw, /cookie|authorization|SECRET|other=1/i, `${method} ${path}: the session cookie reached the container`);
+        assert.doesNotMatch(g.raw, /cookie|authorization|x-cbase-vault|SECRET|other=1/i, `${method} ${path}: the session cookie reached the container`);
         assert.equal(g.accept, "text/html", `${path}: the rest of the header passes on`);
       }
     }

@@ -143,7 +143,7 @@ test("the administration stops or locks a user whose request still waits: the re
 });
 
 // An agent can take the backend's port: with the cookie it would be the user at /gw/*, and a cookie it sets is the user's next session.
-// Sabotage: proxy.js requestHeaders without `k !== "cookie"` => red; bridgeUpgrade writing the container's head as it is => red
+// Sabotage: proxy.js GATEWAY_ONLY without "cookie" => red; bridgeUpgrade writing the container's head as it is => red
 // ("FROM-CONTAINER"). Hostile heads: hostile-container.test.js.
 test("the session cookie stays at the gateway and the container sets none — on requests and on both upgrades", async () => {
   const gw = await prepareSetup();
@@ -540,14 +540,14 @@ test("verifyLogin does not compute scrypt on the event loop — a previously sch
     for (const [name, pw, expected] of [["maintainer", "correct-123", "maintainer"], ["maintainer", "wrong-123", null], ["unknown", "x", null]]) {
       let inBetween = false;
       setImmediate(() => { inBetween = true; });
-      const u = await users.verifyLogin(name, pw);
+      const u = await users.verifyLogin(name, { password: pw });
       assert.equal(inBetween, true, `${name}/${pw}: scrypt ran synchronously — the event loop stood still`);
       assert.equal(u?.username ?? null, expected);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("checkSlots — at most two password checks at once, beyond that an immediate no; index.js takes the slot before verifyLogin and returns it in the finally", () => {
+test("checkSlots — at most two password checks at once, beyond that an immediate no; sign-in.js takes the slot before every check of a password and returns it in the finally", () => {
   const p = outerShell.checkSlots?.(2);
   assert.ok(p, "no checkSlots in outerShell.js");
   assert.equal(p.proofs(), true);
@@ -555,11 +555,15 @@ test("checkSlots — at most two password checks at once, beyond that an immedia
   assert.equal(p.proofs(), false, "the third gets no slot");
   p.gib();
   assert.equal(p.proofs(), true);
-  const index = fs.readFileSync(path.join(HERE, "index.js"), "utf8");
-  const login = index.slice(index.indexOf('p === "/gw/login"'), index.indexOf('p === "/gw/logout"'));
-  const slot = login.indexOf("checks.proofs()");
-  assert.ok(slot > 0 && slot < login.indexOf("await users.verifyLogin("), "no slot before the check");
-  assert.match(login, /try \{ u = await users\.verifyLogin\([^)]*\); \} finally \{ checks\.gib\(\); \}/);
+  // `prove` is the only way to a check: the sign-in, the password change, the account deletion and the vault go through it.
+  const [index, source] = ["index.js", "sign-in.js"].map((f) => fs.readFileSync(path.join(HERE, f), "utf8"));
+  const prove = source.slice(source.indexOf("async function prove("), source.indexOf("async function start("));
+  const slot = prove.indexOf("checks.proofs()");
+  assert.ok(slot > 0 && slot < prove.indexOf("await check()"), "no slot before the check");
+  assert.match(prove, /try \{ found = await check\(\); \} finally \{ checks\.gib\(\); \}/);
+  for (const text of [index, source]) {
+    for (const m of text.matchAll(/users\.verifyLogin\(/g)) assert.match(text.slice(0, m.index), /prove\(req, res, [^;]*$/, "a check of a password outside prove()");
+  }
 });
 
 // ── no delivery path any more ──

@@ -248,6 +248,26 @@ async function withUser(fn) {
 }
 const until = async (condition) => { while (!condition()) await new Promise((r) => setImmediate(r)); };
 
+test("the listener hears that a container is connected, each event, and that nobody listens to it any more", async () => {
+  const b = eventBackend((v, res) => { res.write('data: {"type":"login-request","id":"a"}\n\n'); });
+  const port = await b.listen(), heard = [];
+  push.setBackendListener({ connected: (uid) => heard.push(["connected", uid]), event: (uid, e) => heard.push([e.type, uid]), disconnected: (uid) => heard.push(["disconnected", uid]) });
+  try {
+    await withUser(async (u) => {
+      push.watchBackend(u.id, port);
+      const v = await b.connection(1);
+      // The end of the connection is the brake: without the news this ends red after RIPCORD_MS, not never.
+      let over = false;
+      v.whenClosed.then(() => { over = true; });
+      await until(() => heard.length >= 2 || over);
+      push.unwatchBackend(u.id);
+      await v.whenClosed;
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(heard, [["connected", u.id], ["login-request", u.id], ["disconnected", u.id]]);
+    });
+  } finally { push.setBackendListener(null); await b.shutdown(); }
+});
+
 test("an event without a blank line is discarded after PUSH_EVENT_CAP, the gap grows — the reconnection reads again, also across chunk boundaries", async () => {
   const EIGHT_MIB = 8 * 1024 * 1024;
   const b = eventBackend((v, res) => {

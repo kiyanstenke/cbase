@@ -35,12 +35,15 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import * as users from "./users.js";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 export const INDEX = path.join(HERE, "index.js");
 const TICKS = Math.ceil(RIPCORD_MS / 50);
+/** A test process that is killed runs no `end()`: the gateway goes when the pipe to it closes. Loaded before index.js, and it holds nothing open. */
+const WITH_ITS_PARENT = `data:text/javascript,${encodeURIComponent('process.stdin.on("error", () => process.exit(1)).on("close", () => process.exit(1)).resume().unref();')}`;
 
 export const freePort = () => new Promise((res) => {
   const s = net.createServer();
@@ -54,13 +57,15 @@ export const FROM_CONTAINER = "cbase_gw=FROM-CONTAINER; Path=/";
 export async function startEchoBackend() {
   const seen = [];
   const waiters = [];
+  const streams = new Set(); // open /api/events
   const srv = http.createServer((req, res) => {
     const e = { m: req.method, url: req.url, auth: req.headers.authorization ?? null, cookie: req.headers.cookie ?? null };
     seen.push(e);
     for (const w of [...waiters]) if (w.check(e)) { waiters.splice(waiters.indexOf(w), 1); w.resolve(e); }
+    if (echo.answer?.(req, res)) return;
     req.resume();
     if (req.url === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end("{}"); }
-    if (req.url.startsWith("/api/events")) { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": hallo\n\n"); return; }
+    if (req.url.startsWith("/api/events")) { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": hallo\n\n"); streams.add(res); res.on("close", () => streams.delete(res)); return; }
     if (req.url.startsWith("/api/services/events")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ events: [], seq: 0 })); }
     res.writeHead(200, { "content-type": "application/json", "set-cookie": FROM_CONTAINER });
     res.end(JSON.stringify({ echo: { m: req.method, url: req.url } }));
@@ -80,8 +85,12 @@ export async function startEchoBackend() {
     plinth.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSet-Cookie: ${FROM_CONTAINER}\r\nConnection: Upgrade\r\n\r\n`);
   });
   const port = await new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
-  return {
+  const echo = {
     port, seen,
+    /** Set by a test that plays more of the backend: `(req, res) => true` = answered here (the body is still unread). */
+    answer: null,
+    /** Writes an event on every open /api/events. */
+    event: (value) => { for (const s of streams) s.write(`data: ${JSON.stringify(value)}\n\n`); },
     // Waits for a request that satisfies `check` (also one already seen).
     waitForTruthy(check) {
       const already = seen.find(check);
@@ -91,6 +100,7 @@ export async function startEchoBackend() {
     resetUpgrades: () => { for (const s of upgrades) s.resetAndDestroy(); }, // the backend dies in the middle of a tunnel
     close: () => new Promise((r) => { for (const s of upgrades) s.destroy(); srv.closeAllConnections?.(); srv.close(() => r()); }),
   };
+  return echo;
 }
 
 function dockerScript(state) {
@@ -173,7 +183,18 @@ esac
 `;
 }
 
-export async function prepareSetup({ env = {} } = {}) {
+/** What `asReleased` leaves behind: "root" and "ada", both with this password, and ada's session, which this token opens. */
+export const RELEASED = { password: "placeholder-from-admin", token: "session-placeholder" };
+/** The day of the update, as `before` of prepareSetup: the database of a gateway of v0.15.1, with ada's session and her phone in use. */
+export function asReleased(data) {
+  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  db.exec(fs.readFileSync(new URL("./gateway-0.15.1.sql", import.meta.url), "utf8"));
+  db.prepare("UPDATE sessions SET last_seen = ?").run(Date.now()); // a session ends thirty days after its last use
+  db.close();
+}
+
+/** `before(data)`: runs before the gateway's own store opens the folder, for a database that an earlier version has written. */
+export async function prepareSetup({ env = {}, before = null } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-index-"));
   const data = path.join(tmp, "data");
   const web = path.join(tmp, "web");
@@ -185,6 +206,7 @@ export async function prepareSetup({ env = {} } = {}) {
   fs.writeFileSync(path.join(bin, "docker"), dockerScript(state), { mode: 0o755 });
   const echo = await startEchoBackend();
   fs.writeFileSync(path.join(state, "port"), String(echo.port));
+  before?.(data);
   users.initUsers(data);
 
   let subprocess = null;
@@ -201,6 +223,7 @@ export async function prepareSetup({ env = {} } = {}) {
     tmp, data, state, echo, users,
     port: 0, base: "",
     log: () => log,
+    pid: () => subprocess?.pid,
     alive: () => !!subprocess && subprocess.exitCode === null && subprocess.signalCode === null,
     ended: () => ended,
     marker: (name) => fs.writeFileSync(path.join(state, name), ""),
@@ -238,7 +261,7 @@ export async function prepareSetup({ env = {} } = {}) {
       try {
         gw.port = await freePort();
         gw.base = `http://127.0.0.1:${gw.port}`;
-        subprocess = spawn(process.execPath, [INDEX], {
+        subprocess = spawn(process.execPath, ["--import", WITH_ITS_PARENT, INDEX], {
           env: {
             ...process.env, GW_PORT: String(gw.port), GW_HOST: "127.0.0.1", GW_DATA: data, GW_WEB_DIR: web,
             PATH: `${bin}:${process.env.PATH}`, GW_HEALTH_GRACE_MS: "500",
@@ -246,8 +269,9 @@ export async function prepareSetup({ env = {} } = {}) {
             GW_CONTAINER_MEM: "", GW_CONTAINER_CPUS: "", GW_CONTAINER_CPU_SHARES: "",
             GW_CGROUP_ROOT: path.join(tmp, "cgroup"), ...env,
           },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "pipe"],
         });
+        subprocess.stdin.on("error", () => {});
       } finally { beforeTheSpawn = null; spawned(); }
       ended = new Promise((r) => subprocess.on("exit", (code, signal) => r({ code, signal })));
       closed = new Promise((r) => subprocess.on("close", (code, signal) => r({ code, signal })));
@@ -364,10 +388,10 @@ export async function prepareSetup({ env = {} } = {}) {
     // line on STDOUT, and a line the gateway wrote to STDERR just before it can still be undelivered at that moment: under load the
     // gate saw startup-warnings (3) read the log without the warning block that was long since printed. A test that reads the whole
     // log — above all one that asserts a line is ABSENT — takes this instead of reading right after `start()`.
-    async drain() {
+    async drain(signal = "SIGKILL") {
       if (beforeTheSpawn) await beforeTheSpawn;
       if (!closed) return;
-      try { if (gw.alive()) subprocess.kill("SIGKILL"); } catch { /* already gone */ }
+      try { if (gw.alive()) subprocess.kill(signal); } catch { /* already gone */ }
       await closed;
     },
     async end() {

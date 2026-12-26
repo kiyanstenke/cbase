@@ -1,0 +1,839 @@
+{
+ "hint": "Fixed inputs and their bytes, written by `node server/gateway/vault-device.mjs`. Every implementation reproduces them; none is edited by hand. Made-up values only.",
+ "vaultKey": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+ "entryKey": "C2VGpVpkFYmeSEtcCEFm-OJ9W8QMSZhay-0tynItTBU",
+ "vaultAuth": "jDdwHVvyZGjyhUkWS9MzV4idsSUQIo9ERFb3dz8tCiY",
+ "known": "jX8n6TYGgN8-aHLl_xPZdihmwlQAtNUcCCpRVWQS1DM",
+ "derivation": [
+  {
+   "password": "correct horse battery staple",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "p_4-uPiYOTMFowloGb8J76VHmERbJ_JX0Ljq6Dl9Ykg",
+   "proof": "S_86WG8sQ9bZ_zG6kPB8o0Gppocf0pWdrhXqcK63U2c",
+   "kek": "cH8TRFxv0KmdPuPg-xmnIlF_NDuvmG7FzsDczTBuZzc"
+  },
+  {
+   "password": "Café Ångstrøm",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "hFLYlqf0hzK2YAiEIGyNLoUUOkfU5vZJbPUV_rTrbHA",
+   "proof": "rZgfD7bRO3LNhRwy83Cds1D7mqBI9Cbt5s3Uw2UHx04",
+   "kek": "fagAJs6Ia5KODqO0OCuj1vOFEseu2AyAsRWoH-yASjQ"
+  },
+  {
+   "password": "Café Ångstrøm",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "hFLYlqf0hzK2YAiEIGyNLoUUOkfU5vZJbPUV_rTrbHA",
+   "proof": "rZgfD7bRO3LNhRwy83Cds1D7mqBI9Cbt5s3Uw2UHx04",
+   "kek": "fagAJs6Ia5KODqO0OCuj1vOFEseu2AyAsRWoH-yASjQ"
+  },
+  {
+   "password": "ﬁle ① ＡＢＣ",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "JhBD4EtGwQ206n8KVDtNrzFbv18KNgw_WW5fOpzMuO4",
+   "proof": "BKkFhIV1ciwAmVq0qaGbpRk0rb63j-t5b5eLtk8Wfqg",
+   "kek": "Uj3xxVJJtuYZS0zCMq_cF4hr8jgJkwCKnosI-QK6_gQ"
+  },
+  {
+   "password": " leading and trailing ",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "7NWmXQ79j399yBPHSNHaHhqiRa3iueuIir91oLoFsF0",
+   "proof": "zGpksEgsC1-qcC6sUiiou4gosHPX6bNmZ_E8c20oaLo",
+   "kek": "zUqxKGDubuXhUZYBIeaTadc7Yo9HvhO3LXxtMTEavkM"
+  },
+  {
+   "password": "密码🔑 placeholder",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600001,
+   "master": "_7OwBquW0Zc522JUhLRBKXGp4sZykMqbACTGptlEi5k",
+   "proof": "Ipx-jbeps0cm38LjirzoFy7oTPS9ckYHSMLtC_K7D-0",
+   "kek": "l2brrnxgH4W9tQaS3NO_OhCp7ymtynCFPkaLLFP9V3I"
+  },
+  {
+   "password": "anchor velvet cactus orbit tulip anchor velvet cactus orbit tulip placeholder",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "jTEcxTyhWH60aH_JqgjQxG7UgH_sRoinwUn-ugvcMZ8",
+   "proof": "WcC1tjxdJVY_BY7bocAJzqZjiRC4-v9HvXwJTXd6TiU",
+   "kek": "9kSeY3OzX-0v9WOlomBkenN_C7A71Ori-ANIbHevw5s"
+  },
+  {
+   "password": "密码字母花朵海洋山脉河流星空森林雪山草原湖泊",
+   "salt": "EBESExQVFhcYGRobHB0eHw",
+   "iterations": 600000,
+   "master": "uD0qoZfE98BvieqbqSpc-Ib8cZmEvfS4aZFhRk6nWkk",
+   "proof": "usFfMoe3y1IWGXcxySB5tX83W8f03AHNyKkq2SOlRYI",
+   "kek": "_3w87tRqRa2z13DmBv5mvdMBB2xJeSfoofJ4Atgmv6Y"
+  }
+ ],
+ "wraps": [
+  {
+   "kind": "password",
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "wrapId": "00000000-0000-4000-8000-0000000000a1",
+   "keyGen": 1,
+   "input": "derivation[0].kek",
+   "wayKey": "cH8TRFxv0KmdPuPg-xmnIlF_NDuvmG7FzsDczTBuZzc",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nwrap-password\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000a1\n1",
+   "cipher": "v1.oKGio6SlpqeoqaqrWUfh5NXaafqc4yI6rgUfflgda-Vb-0xhfGO7ehwNpflgKgR_wCswddI-PJCdcEgz"
+  },
+  {
+   "kind": "device",
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "wrapId": "00000000-0000-4000-8000-0000000000a1",
+   "keyGen": 1,
+   "input": "cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo8",
+   "wayKey": "mIWcklWQHJqB85J2a_wzZfhsKqt6kLqwAwYAMNcBEQQ",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nwrap-device\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000a1\n1",
+   "cipher": "v1.oKGio6SlpqeoqaqrSPq_3q9mhoxCqnlCXoNhH2qTo2DWzjYXgbXnb-uLFmZxgPorx2iRJpALgOhPVw2s"
+  },
+  {
+   "kind": "passkey",
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "wrapId": "00000000-0000-4000-8000-0000000000a1",
+   "keyGen": 1,
+   "input": "cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo8",
+   "wayKey": "t7_Heyih6F7lS_vfdWevG2rR0LHVqOq_qxkgod8ukOU",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nwrap-passkey\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000a1\n1",
+   "cipher": "v1.oKGio6Slpqeoqaqr-VVGHIOkcTwSEMZSoS2hQei0snQD9bEvQBOwqVYvLK1VvjrVd5ICAmQPDnRCyYWZ"
+  }
+ ],
+ "entries": [
+  {
+   "secret": {
+    "password": "placeholder-secret",
+    "note": "",
+    "totp": null
+   },
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "entryId": "00000000-0000-4000-8000-0000000000e1",
+   "keyGen": 1,
+   "rev": 1,
+   "sites": [
+    "https://shop.example.com"
+   ],
+   "username": "ada",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nentry\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000e1\n1\n1\nhttps://shop.example.com\nada",
+   "plaintext": "eyJwYXNzd29yZCI6InBsYWNlaG9sZGVyLXNlY3JldCIsIm5vdGUiOiIiLCJ0b3RwIjpudWxsfSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA",
+   "cipher": "v1.oKGio6SlpqeoqaqrQGW1rR18CP1ALeie3bvtuwRAHlE89Bx04dknT2HFHT8b32Kh4H8UN0OAw2aQYWV70nafRitVb-l_jMa929zpfSZDmWsA8CkpPE3VWT_LMnIM9it98hk5hE4meMhBOXcCaE9eXj6J_nMh5ERGW__4hN96H427qThr1K6X5uAtCscKA_aea7FGp5VfjLVYHej0WSxpiy1XO_VqpIGQTalrNiXPVzVUUrMr2Sq3tpTuxep11_JRxlc_FGN1ds8_ZreWO6bxgofrmLHYMC2FSwqJxW0mR0e7FAgGlMIAPlGASv8g5zrHsBWd56mUC7sh0Jj8L-a3-NRsEtahfWpc0OFWJJIvUMTCFSyhBiVaVcLBCVA"
+  },
+  {
+   "secret": {
+    "password": "plåceholder \"quoted\"",
+    "note": "two\nlines",
+    "totp": {
+     "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+     "algorithm": "SHA1",
+     "digits": 6,
+     "period": 30
+    }
+   },
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "entryId": "00000000-0000-4000-8000-0000000000e1",
+   "keyGen": 1,
+   "rev": 7,
+   "sites": [
+    "https://www.example.com",
+    "https://example.com:8443",
+    "https://xn--bcher-kva.example"
+   ],
+   "username": "ada@example.com",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nentry\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000e1\n1\n7\nhttps://example.com:8443 https://www.example.com https://xn--bcher-kva.example\nada@example.com",
+   "plaintext": "eyJwYXNzd29yZCI6InBsw6VjZWhvbGRlciBcInF1b3RlZFwiIiwibm90ZSI6InR3b1xubGluZXMiLCJ0b3RwIjp7InNlY3JldCI6IkdFWkRHTkJWR1kzVFFPSlFHRVpER05CVkdZM1RRT0pRIiwiYWxnb3JpdGhtIjoiU0hBMSIsImRpZ2l0cyI6NiwicGVyaW9kIjozMH19ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA",
+   "cipher": "v1.oKGio6SlpqeoqaqrQGW1rR18CP1ALeie3bvtGcJGE1Y__B1jvooeDmLVBmlSmVDstjYUYw7WimbeLGV8nxCfXy5Xd7p9gMTplIi5fzwYmzhFs3tsaE_PW1iuSBZrmEkLlWAq8D9JErkmXA1mDyE8KFnw7QdQiy43WfP6xZM9UN_y_XAm1rSVlYhMG8UGAbLXLPgS9JdFmrlaTa2mEGMtiTdEK6g3pIGQTalrNiXPVzVUUrMr2Sq3tpTuxep11_JRxlc_FGN1ds8_ZreWO6bxgofrmLHYMC2FSwqJxW0mR0e7FAgGlMIAPlGASv8g5zrHsBWd56mUC7sh0Jj8L-a3-NRsEtahfWpc0OFWJAbXoLCnfugCoK_b5F_sk8I"
+  },
+  {
+   "secret": {
+    "password": "placeholder",
+    "note": "密码 🔑\tone\r\ntwo",
+    "totp": null
+   },
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "entryId": "00000000-0000-4000-8000-0000000000e1",
+   "keyGen": 1,
+   "rev": 2,
+   "sites": [
+    "https://example.com"
+   ],
+   "username": "josé 🔑",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "bound": "cbase/vault/v1\nentry\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000e1\n1\n2\nhttps://example.com\njosé 🔑",
+   "plaintext": "eyJwYXNzd29yZCI6InBsYWNlaG9sZGVyIiwibm90ZSI6IuWvhueggSDwn5SRXHRvbmVcclxudHdvIiwidG90cCI6bnVsbH0gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA",
+   "cipher": "v1.oKGio6SlpqeoqaqrQGW1rR18CP1ALeie3bvtuwRAHlE89Bx07oZgQnzUDD8N3-lhEv2WjEFScNB1UmVknimtQRtXZr4wjsq_j5O9LSRZ1z5MvHQpPE3VWT_LMnIM9it98hk5hE4meMhBOXcCaE9eXj6J_nMh5ERGW__4hN96H427qThr1K6X5uAtCscKA_aea7FGp5VfjLVYHej0WSxpiy1XO_VqpIGQTalrNiXPVzVUUrMr2Sq3tpTuxep11_JRxlc_FGN1ds8_ZreWO6bxgofrmLHYMC2FSwqJxW0mR0e7FAgGlMIAPlGASv8g5zrHsBWd56mUC7sh0Jj8L-a3-NRsEtahfWpc0OFWJFQg4ef7d6pqfIhsL829A3I"
+  }
+ ],
+ "fill": {
+  "recipientScalar": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "publicKey": "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q",
+  "ephemeralScalar": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+  "values": [
+   {
+    "value": {
+     "username": "ada",
+     "password": "placeholder-secret"
+    },
+    "grantId": "00000000-0000-4000-8000-0000000000f1",
+    "nonce": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+    "origin": "https://shop.example.com",
+    "entryId": "00000000-0000-4000-8000-0000000000e1",
+    "bound": "cbase/vault/v1\nfill\n00000000-0000-4000-8000-0000000000f1\nwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8\nhttps://shop.example.com\n00000000-0000-4000-8000-0000000000e1",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvbOx9-m1MkK3D_KSkyv_l4OviQpEPg9IrT04CQFhqc_B4cfdU8ILme8MAQD3BuRpSv24biW4nstFpNbGmVU1A9aLAIBTd50E4Ft98YXq-d7NQQRI5yU-TogAaU3FAvxqGwWJoj4JA4og6MApCRR2QxBxrk7sk9wYMTOEHQCq_GnkhoqI9NlHBkmuQd79QOy_VsYcN3fok7VkFOEt71ZM0HwCUunnvaj3TKtHooMQmWUtez0d8OEepCQkqaS-EbMDUc1hehk45NZUkvPisAnnw6kS0zR2BlWxafmdqYAAXehbMoSOTXnh-9AwEp9mpWw5bJx4ss7MR3wsDBMjVQd-4dqIaqG9HpCO07bKYNIT-HZA"
+   },
+   {
+    "value": {
+     "code": "287082"
+    },
+    "grantId": "00000000-0000-4000-8000-0000000000f1",
+    "nonce": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+    "origin": "https://shop.example.com",
+    "entryId": "00000000-0000-4000-8000-0000000000e1",
+    "bound": "cbase/vault/v1\nfill\n00000000-0000-4000-8000-0000000000f1\nwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8\nhttps://shop.example.com\n00000000-0000-4000-8000-0000000000e1",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvbOwlimkRocD-oMyQg5q87ZfSS9AKzp92cgcSSDBjMsF9fOJ1zbP3bos1DSjM8A8CthobiW4nstFpNbGmVU1A9aLAIBTd50E4Ft98YXq-d7NQQRI5yU-TogAaU3FAvxqGwWJoj4JA4og6MApCRR2QxBxrk7sk9wYMTOEHQCq_GnkhoqI9NlHBkmuQd79QOy_VsYcN3fok7VkFOEt71ZM0HwCUunnvaj3TKtHooMQmWUtez0d8OEepCQkqaS-EbMDUc1hehk45NZUkvPisAnnw6kS0zR2BlWxafmdqYAAXehbMoSOTXnh-9AwEp9mpWw5bJx4ss7MR3wsDBMjVQd-4dXmjfzigt_pQZwub_5GWocw"
+   },
+   {
+    "value": {
+     "username": "new",
+     "password": "placeholder-typed"
+    },
+    "grantId": "00000000-0000-4000-8000-0000000000f1",
+    "nonce": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+    "origin": "https://shop.example.com",
+    "entryId": "-",
+    "bound": "cbase/vault/v1\nfill\n00000000-0000-4000-8000-0000000000f1\nwMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8\nhttps://shop.example.com\n-",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvbOx9-m1MkK3D_KSkysPhuOviQpEPg9IrT04CQFhqc_B4cfdU8ILme8MAXE2N5R8LwhobiW4nstFpNbGmVU1A9aLAIBTd50E4Ft98YXq-d7NQQRI5yU-TogAaU3FAvxqGwWJoj4JA4og6MApCRR2QxBxrk7sk9wYMTOEHQCq_GnkhoqI9NlHBkmuQd79QOy_VsYcN3fok7VkFOEt71ZM0HwCUunnvaj3TKtHooMQmWUtez0d8OEepCQkqaS-EbMDUc1hehk45NZUkvPisAnnw6kS0zR2BlWxafmdqYAAXehbMoSOTXnh-9AwEp9mpWw5bJx4ss7MR3wsDBMjVQd-4dOQ2Va3Ea4ejwEP_LKGcqbA"
+   }
+  ]
+ },
+ "fillValues": [
+  {
+   "fields": [
+    "username",
+    "password"
+   ],
+   "login": {
+    "username": "ada",
+    "password": "placeholder-secret"
+   },
+   "value": {
+    "username": "ada",
+    "password": "placeholder-secret"
+   }
+  },
+  {
+   "fields": [
+    "password"
+   ],
+   "login": {
+    "username": "ada",
+    "password": "placeholder-secret"
+   },
+   "value": {
+    "password": "placeholder-secret"
+   }
+  },
+  {
+   "fields": [
+    "username"
+   ],
+   "login": {
+    "username": "ada",
+    "password": "placeholder-secret"
+   },
+   "value": {
+    "username": "ada"
+   }
+  },
+  {
+   "fields": [
+    "username",
+    "password"
+   ],
+   "login": {
+    "username": "",
+    "password": "placeholder-secret"
+   },
+   "value": {
+    "password": "placeholder-secret"
+   }
+  },
+  {
+   "fields": [
+    "username"
+   ],
+   "login": {
+    "username": "",
+    "password": "placeholder-secret"
+   },
+   "value": {}
+  },
+  {
+   "fields": [
+    "code"
+   ],
+   "login": {
+    "code": "287082"
+   },
+   "value": {
+    "code": "287082"
+   }
+  },
+  {
+   "fields": [
+    "code"
+   ],
+   "login": {
+    "code": "287 082"
+   },
+   "value": {
+    "code": "287082"
+   }
+  },
+  {
+   "fields": [
+    "code"
+   ],
+   "login": {
+    "code": " 28 70\t82\n"
+   },
+   "value": {
+    "code": "287082"
+   }
+  },
+  {
+   "fields": [
+    "password"
+   ],
+   "login": {
+    "username": "",
+    "password": " two  words "
+   },
+   "value": {
+    "password": " two  words "
+   }
+  }
+ ],
+ "standing_sites": {
+  "https://shop.example.com": true,
+  "https://example.com:8443": true,
+  "https://[2001:db8::1]": true,
+  "http://wiki.example.com": false,
+  "http://192.168.0.7": false,
+  "http://localhost": true,
+  "http://localhost:3000": true,
+  "http://app.localhost:3000": true,
+  "http://127.0.0.1:8080": true,
+  "http://127.1.2.3": true,
+  "http://[::1]:3000": true,
+  "http://shop.cbase": true,
+  "http://cbase": false,
+  "http://mycbase": false,
+  "http://localhost.example.com": false,
+  "http://127.0.0.1.example.com": false,
+  "http://shop.cbase.example.com": false,
+  "http://0.0.0.0:3000": false
+ },
+ "codes": [
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 8,
+   "period": 30,
+   "at": 59,
+   "code": "94287082"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 8,
+   "period": 30,
+   "at": 1111111109,
+   "code": "07081804"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 8,
+   "period": 30,
+   "at": 20000000000,
+   "code": "65353130"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+   "algorithm": "SHA256",
+   "digits": 8,
+   "period": 30,
+   "at": 59,
+   "code": "46119246"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+   "algorithm": "SHA256",
+   "digits": 8,
+   "period": 30,
+   "at": 1111111109,
+   "code": "68084774"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+   "algorithm": "SHA256",
+   "digits": 8,
+   "period": 30,
+   "at": 20000000000,
+   "code": "77737706"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+   "algorithm": "SHA512",
+   "digits": 8,
+   "period": 30,
+   "at": 59,
+   "code": "90693936"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+   "algorithm": "SHA512",
+   "digits": 8,
+   "period": 30,
+   "at": 1111111109,
+   "code": "25091201"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+   "algorithm": "SHA512",
+   "digits": 8,
+   "period": 30,
+   "at": 20000000000,
+   "code": "47863826"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 6,
+   "period": 30,
+   "at": 59,
+   "code": "287082"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 6,
+   "period": 60,
+   "at": 59,
+   "code": "755224"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 6,
+   "period": 60,
+   "at": 1111111109,
+   "code": "360094"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA1",
+   "digits": 7,
+   "period": 30,
+   "at": 1111111109,
+   "code": "7081804"
+  },
+  {
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+   "algorithm": "SHA256",
+   "digits": 8,
+   "period": 15,
+   "at": 20000000000,
+   "code": "10782100"
+  }
+ ],
+ "totpSecrets": [
+  {
+   "pasted": "gezd gnbv-GY3T QOJQ gezdgnbvgy3tqojq====",
+   "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+  },
+  {
+   "pasted": " GEZD\tGNBV GY3TQOJQ\n",
+   "secret": "GEZDGNBVGY3TQOJQ"
+  },
+  {
+   "pasted": "GEZDGNBVGY3TQOJQ",
+   "secret": "GEZDGNBVGY3TQOJQ"
+  },
+  {
+   "pasted": "gezdgnbvgy3tqojq",
+   "secret": "GEZDGNBVGY3TQOJQ"
+  },
+  {
+   "pasted": "1089",
+   "secret": null
+  },
+  {
+   "pasted": "not base32!",
+   "secret": null
+  },
+  {
+   "pasted": "",
+   "secret": null
+  },
+  {
+   "pasted": "====",
+   "secret": null
+  }
+ ],
+ "signInNames": [
+  {
+   "typed": "ada",
+   "name": "ada"
+  },
+  {
+   "typed": "Ada",
+   "name": "ada"
+  },
+  {
+   "typed": " ada ",
+   "name": "ada"
+  },
+  {
+   "typed": "ADA\n",
+   "name": "ada"
+  },
+  {
+   "typed": " Ada.B_c-1\t",
+   "name": "ada.b_c-1"
+  }
+ ],
+ "refused": {
+  "kdf": [
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "iterations": 1
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "iterations": 599999
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "iterations": 5000001
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "iterations": 600000.5
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0e",
+    "iterations": 600000
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHyA",
+    "iterations": 600000
+   },
+   {
+    "salt": "EBESExQVFhcYGRobHB0eHw==",
+    "iterations": 600000
+   },
+   {
+    "salt": "",
+    "iterations": 600000
+   }
+  ],
+  "publicKeys": [
+   "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1U",
+   "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fkw",
+   "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1QA",
+   "AlFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANf",
+   "BVFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1U",
+   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   ""
+  ]
+ },
+ "passwordRule": {
+  "names": [
+   "maintainer",
+   "cbase",
+   "example",
+   "com"
+  ],
+  "cases": [
+   {
+    "password": "short one 123",
+    "collapsed": "*** one #",
+    "fault": "short"
+   },
+   {
+    "password": "anchor velvet cactus orbit tulip",
+    "collapsed": "*** *** *** orbit ***",
+    "fault": null
+   },
+   {
+    "password": "correct horse battery staple",
+    "collapsed": "corect *** *** staple",
+    "fault": null
+   },
+   {
+    "password": "Maintainer likes tulips",
+    "collapsed": "maintainer likes ***",
+    "fault": "name"
+   },
+   {
+    "password": "my cbase vault orbit",
+    "collapsed": "my #se vault orbit",
+    "fault": "name"
+   },
+   {
+    "password": "aaaaaaaaaaaaaaaaaaaaaa",
+    "collapsed": "***",
+    "fault": "weak"
+   },
+   {
+    "password": "abcabcabcabcabcabc",
+    "collapsed": "***",
+    "fault": "weak"
+   },
+   {
+    "password": "qwertyuiopasdfghjkl",
+    "collapsed": "#",
+    "fault": "weak"
+   },
+   {
+    "password": "1234567890987654321",
+    "collapsed": "#",
+    "fault": "weak"
+   },
+   {
+    "password": "summer2024winter2025",
+    "collapsed": "***#***#",
+    "fault": "weak"
+   },
+   {
+    "password": "xK7#mQ2$vL9@pR4",
+    "collapsed": "xk7#mq2$vl9@pr4",
+    "fault": null
+   },
+   {
+    "password": "tulip-tulip-tulip-tulip",
+    "collapsed": "***-***",
+    "fault": "weak"
+   },
+   {
+    "password": "Football-dragon-12",
+    "collapsed": "***-***-12",
+    "fault": "weak"
+   },
+   {
+    "password": "password123456!!",
+    "collapsed": "***#!",
+    "fault": "weak"
+   },
+   {
+    "password": "football dragon monkey master",
+    "collapsed": "*** *** *** ***",
+    "fault": null
+   },
+   {
+    "password": "FootballDragonMonkeyMaster",
+    "collapsed": "************",
+    "fault": null
+   },
+   {
+    "password": "football dragon monkey",
+    "collapsed": "*** *** ***",
+    "fault": "weak"
+   },
+   {
+    "password": "This is my password",
+    "collapsed": "*** is my ***",
+    "fault": null
+   },
+   {
+    "password": "xfootballx superman9",
+    "collapsed": "x***x ***9",
+    "fault": "weak"
+   },
+   {
+    "password": "foot.ball drag.on 7",
+    "collapsed": "***.*** drag.on 7",
+    "fault": null
+   },
+   {
+    "password": "ace.ace?bob.sam!",
+    "collapsed": "ace.ace?bob.sam!",
+    "fault": null
+   },
+   {
+    "password": "123456 tulipwolf 9",
+    "collapsed": "# ****** 9",
+    "fault": "weak"
+   },
+   {
+    "password": "qwerty12 tulipwolf",
+    "collapsed": "*** ******",
+    "fault": "weak"
+   },
+   {
+    "password": "2000 tulip-wolf 1987",
+    "collapsed": "# ***-*** #",
+    "fault": "weak"
+   },
+   {
+    "password": "123456789 tulip-wolf",
+    "collapsed": "# ***-***",
+    "fault": "weak"
+   },
+   {
+    "password": "monkey monkey monkey monkey",
+    "collapsed": "*** ***",
+    "fault": "weak"
+   },
+   {
+    "password": "dragonmonkeydragonmonkey",
+    "collapsed": "******",
+    "fault": "weak"
+   },
+   {
+    "password": "ttjjttjjttjjttjj",
+    "collapsed": "tj",
+    "fault": "weak"
+   },
+   {
+    "password": "33!33!33!33!33!33!33!",
+    "collapsed": "3!",
+    "fault": "weak"
+   },
+   {
+    "password": "senatorsenatorsenator",
+    "collapsed": "***",
+    "fault": "weak"
+   },
+   {
+    "password": "master!!master!!dragon",
+    "collapsed": "***!***",
+    "fault": "weak"
+   },
+   {
+    "password": "p-a-s-s-w-o-r-d",
+    "collapsed": "p-a-s-w-o-r-d",
+    "fault": "common"
+   },
+   {
+    "password": "l i v e r p o o l",
+    "collapsed": "l i v e r p o l",
+    "fault": "common"
+   },
+   {
+    "password": "ｐａｓｓｗｏｒｄ and wolf 9",
+    "collapsed": "*** and *** 9",
+    "fault": null
+   },
+   {
+    "password": "tulip 󰀀󰀁 wolf 9q",
+    "collapsed": "*** # *** 9q",
+    "fault": null
+   },
+   {
+    "password": "football-tulp-q9",
+    "collapsed": "***-tulp-q9",
+    "fault": "weak"
+   },
+   {
+    "password": "football-tulp-q9z",
+    "collapsed": "***-tulp-q9z",
+    "fault": null
+   },
+   {
+    "password": "密码字母花朵海洋山脉河流星空",
+    "collapsed": "密码字母花朵海洋山脉河流星空",
+    "fault": null
+   },
+   {
+    "password": "common wool harbor nine",
+    "collapsed": "*** wol *** ***",
+    "fault": null
+   },
+   {
+    "password": "zorvik umel9🔑",
+    "collapsed": "zorvik umel9🔑",
+    "fault": "short"
+   },
+   {
+    "password": "zorvik umel9q̃",
+    "collapsed": "zorvik umel9q̃",
+    "fault": null
+   },
+   {
+    "password": "zorvik umel👩‍🚀",
+    "collapsed": "zorvik umel👩‍🚀",
+    "fault": null
+   }
+  ],
+  "hosts": [
+   {
+    "host": "cbase.example.com",
+    "parts": [
+     "cbase",
+     "example",
+     "com"
+    ]
+   },
+   {
+    "host": "my-server.example.com:8443",
+    "parts": [
+     "my",
+     "server",
+     "example",
+     "com"
+    ]
+   },
+   {
+    "host": "192.168.0.7",
+    "parts": [
+     "192",
+     "168",
+     "0",
+     "7"
+    ]
+   },
+   {
+    "host": "[2001:db8::1]",
+    "parts": [
+     "2001",
+     "db8",
+     "1"
+    ]
+   },
+   {
+    "host": "xn--bcher-kva.example",
+    "parts": [
+     "xn",
+     "bcher",
+     "kva",
+     "example"
+    ]
+   }
+  ],
+  "lists": {
+   "words": {
+    "file": "vault-words.txt",
+    "sha256": "b5e3d0ad7d95e45e01f3fccd04783e5a61b038d701ccad47fcab1c5f880ddf54",
+    "count": 7776
+   },
+   "common": {
+    "file": "vault-common-passwords.txt",
+    "sha256": "1396fb45cb951f7ae8197e84b766d5d1f78567398fbda860aa5f61e94c24c2f9",
+    "count": 9986
+   }
+  }
+ }
+}

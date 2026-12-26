@@ -2,6 +2,7 @@
 // uploads and large responses work without buffering. Terminals/chats of the app run over SSE+POST (no WebSocket).
 import http from "node:http";
 import { requestUrl } from "./outerShell.js";
+import { VAULT_HEADER } from "./vault-contract.js";
 
 // Active connections per user (for the idle reaper: open SSE streams = active).
 const active = new Map();
@@ -54,7 +55,8 @@ export function trackStream(userId, plinth = null) {
 // WHAT THE CONTAINER GETS AND WHAT ITS ANSWER MAY DO. An agent runs as the same user as the backend and can take its port, so the
 // container is not trusted with the user's session, neither way:
 //   - no request and no upgrade carries a cookie or an Authorization into it (requestHeaders): with the session cookie it would be the
-//     user at /gw/*, and what a proxy in front asks for (Basic) is none of its business. The backend reads neither.
+//     user at /gw/*, and what a proxy in front asks for (Basic) is none of its business. The backend reads neither. Nor the proof that
+//     the password vault is open (VAULT_HEADER): with a session it changes the vault.
 //   - its answers arrive on the gateway's origin, next to /gw/*. So the gateway, not the backend, says what they may do there
 //     (answerStatus, answerHeaders): they carry the headers the clients need and no other, redirect nowhere, are not sniffed, and none
 //     is a document with a script on this origin.
@@ -268,12 +270,14 @@ function endAsBackend(ur, res) {
 // reset that took the answer along, and the client read "backend unreachable" instead of "too large". A `trailer` made Node throw, and
 // nobody catches that. (`transfer-encoding` stays: it says that the request has a body, and Node frames it anew.)
 const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate", "te", "trailer", "upgrade"]);
+// What is between the client and the gateway alone.
+const GATEWAY_ONLY = new Set(["cookie", "authorization", VAULT_HEADER]);
 
 /** The headers of a request as the container gets them. The session is the gateway's (already checked, sessionOf in index.js) — see
  *  "WHAT THE CONTAINER GETS". */
 function requestHeaders(req, port) {
   const h = {};
-  for (const [k, v] of Object.entries(req.headers)) if (!PER_CONNECTION.has(k) && k !== "cookie" && k !== "authorization") h[k] = v;
+  for (const [k, v] of Object.entries(req.headers)) if (!PER_CONNECTION.has(k) && !GATEWAY_ONLY.has(k)) h[k] = v;
   h.host = `127.0.0.1:${port}`;
   return h;
 }

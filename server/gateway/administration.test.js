@@ -50,6 +50,7 @@ import test from "node:test";
 
 import { prepareSetup } from "./gateway-harness.mjs";
 import { addressKey } from "./outerShell.js";
+import { passwordKeys } from "./vault-device.mjs";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { hostSpecs } from "./containers.js";
 import * as V from "./administration-contract.js";
@@ -487,7 +488,10 @@ test("account deletion: exactly {password}, re-authenticated (wrong => 403, noth
     assert.match((await erase(u, {})).json.error, /Required field missing: password/);
     assert.match((await erase(u, { password: "correct-123", reason: "x" })).json.error, /unknown field/);
     const wrong = await erase(u, { password: "wrong-password" });
-    assert.equal(wrong.status, 403, wrong.text);
+    // The readable password is what an app from before sends: it words a refusal by the code, and has none that fits. So it gets a sentence.
+    assert.deepEqual([wrong.status, wrong.json], [403, { error: "Wrong password. If your app is older than 0.16, update it first." }]);
+    const wrongProof = await erase(u, { proof: (await passwordKeys("wrong-password")).proof });
+    assert.equal(wrongProof.status, 403, wrongProof.text);
     assert.equal((await u("GET", "/gw/me")).status, 200, "a wrong password locks nothing");
     assert.deepEqual([gw.users.getUser(U.id).locked, gw.users.eraseRequested(U.id)], [false, false]);
 
@@ -495,7 +499,7 @@ test("account deletion: exactly {password}, re-authenticated (wrong => 403, noth
     assert.equal(last.status, 409, last.text);
     assert.match(last.json.error, /last active admin/);
     // The clients word a refusal by its code (ACCOUNT_DELETE_CODES), never by the English `error`.
-    assert.deepEqual([wrong.json.code, last.json.code], [...V.ACCOUNT_DELETE_CODES]);
+    assert.deepEqual([wrongProof.json.code, last.json.code], [...V.ACCOUNT_DELETE_CODES]);
     assert.ok(gw.users.loginProbation.read("anna", addressKey("127.0.0.1")) > 0, "a correct password proves the address like a login (brake.success)");
     assert.equal((await a("GET", "/gw/me")).status, 200);
     assert.match((await a("DELETE", `/gw/admin/users/${A.id}`)).json.error, /own account/, "the admin route still refuses the own account");

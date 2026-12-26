@@ -5,7 +5,8 @@
 // Sabotage: proxy.js PER_CONNECTION without `trailer` and requestHeaders/answer without their try => "a signed-in user" red (the
 // gateway ends with ERR_HTTP_TRAILER_INVALID); answerHeaders over all headers and writeHead without its try => "a container" red the
 // same way; answerStatus letting everything through => red ("099"); up.on("close") struck => red (the 101 to a normal request is never
-// answered); index.js with `socket.pipe(up)` before the 101 => "the next request" red; isDevtoolsPath struck in index.js => the 404
+// answered); a `reason` of any type in vault-grants.js openedRequest, `return account.changePassword` without await, a body that is no JSON without
+// its status in readBody => "the password vault" resp. "a signed-in user" red; index.js with `socket.pipe(up)` before the 101 => "the next request" red; isDevtoolsPath struck in index.js => the 404
 // test red.
 //
 // No clock: waits on answers and on the end of connections; the gateway's own end ends every wait (that is the red case).
@@ -15,6 +16,7 @@ import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { prepareSetup } from "./gateway-harness.mjs";
+import { fillReceiver } from "./vault-device.mjs";
 
 const HEALTHY = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
 
@@ -29,7 +31,7 @@ async function hostile(gw) {
     s.on("data", (d) => {
       const text = d.toString("latin1");
       box.got += text;
-      if (/^\S+ \/api\/(hostile|tunnel|browsers)/.test(text)) s.write(Buffer.from(box.head, "latin1"));
+      if (/^\S+ \/api\/(hostile|tunnel|browsers|login-gate)/.test(text)) s.write(Buffer.from(box.head, "latin1"));
       else if (/^[A-Z]+ \//.test(text)) s.end(HEALTHY);
     });
   });
@@ -79,6 +81,31 @@ test("no head a container answers with ends the gateway, and none leaves the cli
   } finally { await end(); }
 });
 
+test("no answer to a question of the password vault ends the gateway, and each gets the person an answer", async () => {
+  const { gw, cookie, box, alive, end } = await setup();
+  const json = (body) => `HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body, "latin1")}\r\n\r\n${body}`;
+  const id = "request-000000000001";
+  try {
+    for (const [name, head] of [
+      ["a 101 nobody asked for", "HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"], ["a 101 without a word", "HTTP/1.1 101 x\r\n\r\n"], ["no HTTP", "SSH-2.0-x\r\n\r\n"], ["099", "HTTP/1.1 099 x\r\nContent-Length: 0\r\n\r\n"],
+      ["a redirect", "HTTP/1.1 307 x\r\nLocation: /gw/logout\r\nContent-Length: 0\r\n\r\n"], ["a trailer", "HTTP/1.1 200 OK\r\nTrailer: X-A\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX-A: 1\r\n\r\n"], ["a bare LF", "HTTP/1.1 200 OK\r\nX-A: 1\nX-B: 2\r\n\r\n"],
+      ["too much", json("x".repeat(200_000))], ["no JSON", json("{")], ["null", json("null")], ["a number", json("1")], ["a list", json("[null]")], ["bytes above ASCII", json("\xff\xfe")], ["deep", json("[".repeat(50_000))],
+      ["__proto__", json(`{"__proto__":{"requestId":"${id}"},"constructor":1}`)], ["objects for texts", json(`{"requestId":"${id}","purpose":{},"origin":{"toString":1},"topOrigin":[],"fields":[{}],"reason":{"toString":1},"publicKey":{}}`)],
+      ["a reason that is no text", json(JSON.stringify({ requestId: id, purpose: "login", origin: "https://a.example.com", topOrigin: "https://a.example.com", fields: ["password"], publicKey: fillReceiver().publicKey, reason: { toString: 1 } }))],
+      ["odd outcomes", json('{"outcomes":[null,1,"x",{"grantId":{},"status":"rejected","domains":[{}]}],"requestIds":[{}]}')],
+    ]) {
+      box.head = head;
+      for (const route of ["open", "decline"]) {
+        const r = await fetch(`${gw.base}/gw/vault/requests/${id}/${route}`, { method: "POST", body: "{}", headers: { cookie, "content-type": "application/json" } });
+        const { code } = await r.json();
+        // A decline asks for nothing but the status.
+        if (r.status !== 200) assert.deepEqual([r.status, code], [502, "BACKEND"], `${name}, ${route}`); else assert.equal(route, "decline", name);
+      }
+      await alive(name);
+    }
+  } finally { await end(); }
+});
+
 test("no head a signed-in user sends ends the gateway; what only says how one connection is run does not reach the container", async () => {
   const { gw, cookie, box, alive, end } = await setup();
   try {
@@ -93,22 +120,32 @@ test("no head a signed-in user sends ends the gateway; what only says how one co
     ]) {
       box.got = "";
       const v = await gw.connect();
-      v.write(Buffer.from(`${method} /api/hostile HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\nAuthorization: Basic SECRET\r\n${lines}`, "latin1"));
+      v.write(Buffer.from(`${method} /api/hostile HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\nAuthorization: Basic SECRET\r\nX-Cbase-Vault: SECRET\r\n${lines}`, "latin1"));
       await Promise.race([v.waitForTruthy(/^HTTP\/1\.1 \d{3}[\s\S]*\r\n\r\n/), v.whenClosed]);
       await alive(name);
       v.end();
-      assert.doesNotMatch(box.got, /^(trailer|te|upgrade|proxy-[a-z]+|cookie|authorization):/im, name);
+      assert.doesNotMatch(box.got, /^(trailer|te|upgrade|proxy-[a-z]+|cookie|authorization|x-cbase-vault):/im, name);
     }
+    // The header of the vault, whatever stands in it, and what else a route of the vault reads.
+    for (const value of ["", "\xe4\xff", "a".repeat(12_000), "a\r\nX-Cbase-Vault: b"]) for (const [method, route] of [["PUT", "/gw/vault/entries/__proto__"], ["DELETE", "/gw/vault"], ["GET", "/gw/vault?since=-1e999&epoch=%00%ff"], ["GET", "/gw/vault/log?before=NaN&limit=-1"], ["GET", "/gw/vault/grants/%"], ["POST", "/gw/vault/requests/%00/open"], ["POST", "/gw/login/start"], ["POST", "/gw/account/password"]]) {
+      for (const body of ["{}", "null", "[]", '{"__proto__":1}', "{"]) {
+        const v = await gw.connect();
+        v.write(Buffer.from(`${method} ${route} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: ${cookie}\r\nX-Cbase-Vault: ${value}\r\nX-Cbase-Client: ${value}\r\nContent-Length: ${body.length}\r\n\r\n${body}`, "latin1"));
+        await v.whenClosed;
+        assert.match(v.text(), /^HTTP\/1\.1 (200|4\d\d) /, `${method} ${route} ${body}`);
+      }
+    }
+    await alive("the routes of the vault");
     // The same through the upgrade.
     for (const lines of ["Trailer: X-A\r\nTE: x\r\nProxy-Authorization: Basic x\r\n", "Content-Length: 5\r\n", "Transfer-Encoding: chunked\r\n", "X-Name: \xe4\r\n"]) {
       box.got = "";
       const v = await gw.connect();
-      v.write(Buffer.from(`GET /api/tunnel?port=1 HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\nAuthorization: Basic SECRET\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${lines}\r\n`, "latin1"));
+      v.write(Buffer.from(`GET /api/tunnel?port=1 HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\nAuthorization: Basic SECRET\r\nX-Cbase-Vault: SECRET\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${lines}\r\n`, "latin1"));
       await v.whenClosed;
       await alive(`upgrade, ${lines}`);
       assert.match(v.text(), /^HTTP\/1\.1 502 /);
       assert.match(box.got, /^GET \/api\/tunnel\?port=1 HTTP\/1\.1\r\n/m);
-      assert.doesNotMatch(box.got, /^(trailer|te|proxy-[a-z]+|cookie|authorization):/im);
+      assert.doesNotMatch(box.got, /^(trailer|te|proxy-[a-z]+|cookie|authorization|x-cbase-vault):/im);
     }
   } finally { await end(); }
 });

@@ -10,7 +10,7 @@
 //      Sabotage: in deviating `sharesEffective(...)` -> `Number(hostConfig.CpuShares) || 0` => "deviating" red; in priorityFromShares
 //      drop the line `if (s <= 0) return "normal"` => "reverse mapping" and "template" red (0 would be closest to "low").
 //  - A body carries EXACTLY its required fields; `cpuMax: null` is a statement, a missing cpuMax an error.
-//      Sabotage: exactlyTheKey always returns null => "bodies" red (a foreign field went through, a missing cpuMax read
+//      Sabotage: exactKeys always returns null => "bodies" red (a foreign field went through, a missing cpuMax read
 //      "cpuMax: null or ..." instead of "required field missing").
 //  - The last ACTIVE admin: a locked one does not count.
 //      Sabotage: in lastAdmin drop `&& !u.locked` => "last admin" red.
