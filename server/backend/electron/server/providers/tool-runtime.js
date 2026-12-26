@@ -32,9 +32,9 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 import { pdfImages, pdfPageCount } from "../doctext.js";
+import { MAX_IMAGE_BYTES } from "./vision-blocks.js";
 
 const MAX_READ_BYTES = 400_000;
-const MAX_IMAGE_BYTES = 3_500_000;   // above that the providers reject the image anyway
 const MAX_PDF_BYTES = 8_000_000;     // a PDF costs text AND image per page
 const MAX_PDF_PAGES = 30;           // a manual as a whole bursts every context window
 const MAX_NOTEBOOK_OUTPUT = 2_000;   // cell output per cell

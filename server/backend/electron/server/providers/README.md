@@ -119,6 +119,8 @@ contract (`contract.js`), not a byte proof.
   the tool list of a Codex subagent: without built-ins ⇒ `codexWithoutFileAccess` and read-only; only reading ones ⇒
   read-only sandbox (the shell stays); with a writing one ⇒ the mode of the caller.
 - `retired.js` — retired models and their successor: ONE table for the migration and for the runtime (leaf).
+- `vision-blocks.js` — which attached images go to the model with a message of the loop engine, and in which form: four formats, by the
+  bytes; a photo over the limit is made smaller (ffmpeg); of the rest the model is told why it does not see it.
 - `too-long.js` — "does not fit into the context window", the wordings of all providers in ONE place (leaf): for the
   compaction and for `tooLong` in the `RunResult` of every connector.
 - `input-refused.js` — did the provider refuse the INPUT itself, or did the request fail for another reason (leaf)? `inputRefused` in the

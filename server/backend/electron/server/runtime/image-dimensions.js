@@ -64,7 +64,7 @@ function exifRotation(b, start, end) {
   return 0;
 }
 
-function jpeg(b) {
+function jpegHeader(b) {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
   let o = 2;
   let rotation = 0;
@@ -81,12 +81,22 @@ function jpeg(b) {
       if (o + 9 > b.length) return null;
       const h = b.readUInt16BE(o + 5);
       const w = b.readUInt16BE(o + 7);
-      return rotation >= 5 ? gut(h, w) : gut(w, h); // 5–8: displayed rotated by 90°
+      return { w, h, rotation };
     }
     if (marker === 0xda || marker === 0xd9) return null; // image data or end before any SOF
     o += 2 + length;
   }
   return null;
+}
+
+function jpeg(b) {
+  const j = jpegHeader(b);
+  return j && (j.rotation >= 5 ? gut(j.h, j.w) : gut(j.w, j.h)); // 5–8: displayed rotated by 90°
+}
+
+/** How a photo has to be turned to stand as it was taken (EXIF, 1–8), or 0: nothing says so. */
+export function imageRotation(buf) {
+  try { return jpegHeader(buf)?.rotation || 0; } catch { return 0; }
 }
 
 /** A file name whose header `imageDimensions` reads (png, jpg/jpeg, gif, webp). */
@@ -119,3 +129,13 @@ export function imageDimensionsFromFile(path) {
 
 /** The attachment meta extended by `w`/`h` if they can be read — otherwise unchanged (no field, no placeholder). */
 export const withImageDimensions = (meta, dimensions) => (dimensions ? { ...meta, w: dimensions.w, h: dimensions.h } : meta);
+
+/** The raster format the bytes themselves say (PNG, JPEG, GIF, WebP), as a type, or `null`. */
+export function imageType(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return null;
+  if (buf[0] === 0x89 && buf.toString("latin1", 1, 4) === "PNG") return "image/png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.toString("latin1", 0, 4) === "GIF8") return "image/gif";
+  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}

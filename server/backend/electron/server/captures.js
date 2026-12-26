@@ -61,6 +61,7 @@ const FILE_WHITELIST = new Set(["poster.jpg", "video.mp4"]);
 
 // ── Find ffmpeg ───────────────────────────────────────────────────────────────
 // The lookup lives in ffmpeg-path.js; re-exported here for the callers of old.
+import { imageType } from "./runtime/image-dimensions.js";
 export { resolveFfmpeg } from "./ffmpeg-path.js";
 import { resolveFfmpeg } from "./ffmpeg-path.js";
 export const FFMPEG_MISSING_MSG = "ffmpeg not found. Set CBASE_FFMPEG to the binary path or install it (macOS: `brew install ffmpeg`; the container image ships it). Screenshots also work without ffmpeg.";
@@ -220,14 +221,7 @@ export async function takeScreenshot({ chatId, profileKey, tab, caption, show })
 // whatever its format — every client (web, iOS builds in the store) loads exactly that name; the type for the HTTP answer stands in
 // the manifest (`posterType`). Only raster formats whose bytes say so: PNG, JPEG, GIF, WebP — never SVG (script in an image).
 export const IMAGE_FILE_MAX = 20 * 1024 * 1024;
-export function imageType(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
-  if (buf[0] === 0x89 && buf.toString("latin1", 1, 4) === "PNG") return "image/png";
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf.toString("latin1", 0, 4) === "GIF8") return "image/gif";
-  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
-  return null;
-}
+export { imageType };
 // Pixel size from the header (0 × 0 if it cannot be read: the card then takes the image's own size).
 function imageSize(buf, type) {
   try {

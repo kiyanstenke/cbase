@@ -71,6 +71,7 @@
     "agent-browser.test.js",
     "browser-lock.test.js",
     "browser-lock-leave.test.js",
+    "vision-blocks.test.js",
     "vault-site.test.js",
     "vault-outcome.test.js",
     "browser-warnings.test.js",

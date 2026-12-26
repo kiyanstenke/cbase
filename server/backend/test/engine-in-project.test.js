@@ -136,12 +136,13 @@ test("loop engine in the project: Bash in the container with -w project folder, 
       R.outputs = path.join(lz, "outputs", chat.id);
       fs.mkdirSync(path.dirname(R.outputs), { recursive: true });
       fs.symlinkSync(depot.path, R.outputs);
-      fs.writeFileSync(path.join(depot.path, "image.png"), "NEIGHBOR_IMAGE");
+      const NEIGHBOR_IMAGE = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("NEIGHBOR_IMAGE")]); // only what begins like an image goes as one
+      fs.writeFileSync(path.join(depot.path, "image.png"), NEIGHBOR_IMAGE);
       fs.writeFileSync(path.join(depot.path, "script.js"), "NEIGHBOR - SCRIPT");
       const attachments = path.join(lz, "attachments", chat.id);
       fs.mkdirSync(attachments, { recursive: true });
       fs.symlinkSync(path.join(depot.path, "image.png"), path.join(attachments, "image.png"));
-      const IMAGE64 = Buffer.from("NEIGHBOR_IMAGE").toString("base64");
+      const IMAGE64 = NEIGHBOR_IMAGE.toString("base64");
       const fetchAttachment = () => fetch(`${base}/api/chats/${chat.id}/attachments/image.png`, { headers: { Connection: "close" } });
       const dynScript = () => JSON.stringify(startDynWorkflow(store.getChat(chat.id), { scriptPath: path.join(R.outputs, "script.js") }));
       // An absolute path OUTSIDE every runtime folder (here directly in the neighbor project) used to read any file in B with an
@@ -214,7 +215,7 @@ test("loop engine in the project: Bash in the container with -w project folder, 
       assert.ok(JSON.stringify(b.messages).includes(IMAGE64), "today the image attachment goes to the provider");
       const attachmentToday = await fetchAttachment();
       assert.equal(attachmentToday.status, 200);
-      assert.equal(await attachmentToday.text(), "NEIGHBOR_IMAGE");
+      assert.deepEqual(Buffer.from(await attachmentToday.arrayBuffer()), NEIGHBOR_IMAGE);
       assert.ok(!dynScript().includes("EOUTSIDE"), "today the script is readable");
       assert.ok(!dynScriptOutside().includes("EOUTSIDE"), "without an instance scriptPath reads as today");
       assert.match(tool(b, "b_web_ip"), /DECOY/, "without an instance B's service, as today");

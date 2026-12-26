@@ -32,7 +32,7 @@ folder); instances come in as objects from the caller, never from the store.
 | `response-header.js` | The response headers a container must never set at the user. Nothing in the backend passes such answers on any more; it is the counterpart the gateway's filter is compared with (`server/gateway/proxy.test.js`). |
 | `file-kinds.js` | The ONE table of the kinds of files: extension → kind and type, and the rule that the CONTENT decides between text and bytes. Copies that cannot import it (web `lib/viewer/kind.ts`, the gateway, iOS) are bound by `web/test/file-kinds.test.mjs`. |
 | `serving.js` | How a foreign or agent-written file is served under the cbase origin: `nosniff` always, a CSP sandbox for every non-passive type. |
-| `image-dimensions.js` | Width and height of an image attachment from its file header. |
+| `image-dimensions.js` | Width and height of an image attachment from its file header; its raster format and how a photo has to be turned. |
 | `upload-stamp.js` | The upload stamp: open chunk requests per project and operation; feeds `busy` of `/api/runs/active`. |
 
 **`inProject.js` — the ONE start function:** `inProject(inst, cmd, args, opts)` is, without an instance, EXACTLY

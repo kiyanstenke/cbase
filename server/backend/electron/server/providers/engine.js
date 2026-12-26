@@ -15,6 +15,7 @@ import { connectMcpServers, mcpResourceBlocks, mcpResultBlocks } from "./mcp-cli
 import { builtinToolDefs, isBuiltinTool, newRegexDeadline, runBuiltinTool, killBackgroundShells } from "./tool-runtime.js";
 import { enforce } from "./permission-gate.js";
 import { isRequestTooLong } from "./too-long.js";
+import { visionBlocks } from "./vision-blocks.js";
 // The run's hooks (process, deadline, stdin, instance, LFS environment) — ONE path with the core's "SubagentStop".
 import { fireAgentHook, executeHook, matchingHooks } from "./hook-run.js";
 // The reported costs of a round (OpenRouter `usage.cost`, see connectors/consumption.js) — all or nothing per run.
@@ -568,16 +569,11 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
         ...(Array.isArray(e.generationsPrior) ? { generationsPrior: e.generationsPrior } : {}) }, kind);
     }
   };
-  // Vision: image attachments as image blocks — only if the connector can do vision (otherwise dormant).
-  const visionBlocks = [];
-  if (connector.caps?.vision && Array.isArray(spec.attachments)) {
-    for (const att of spec.attachments) {
-      if (!att || !/^image\//.test(att.mime || "")) continue;
-      // If the image lies in the runtime folder of a relocated project, the backend reads it through the checked
-      // descriptor: an attachment the project container has replaced by a link to the outside is none.
-      try { visionBlocks.push({ type: "image", source: { type: "base64", media_type: att.mime, data: readInRuntimeFolder(att.path, { instance: spec.instance || undefined }).toString("base64") } }); } catch { /* not readable → skip */ }
-    }
-  }
+  // Vision: image attachments as image blocks — only if the connector can do vision (otherwise dormant). If the image lies in the runtime
+  // folder of a relocated project, the backend reads it through the checked descriptor: an attachment the project container has replaced by
+  // a link to the outside is none.
+  const imageBlocks = connector.caps?.vision && Array.isArray(spec.attachments)
+    ? await visionBlocks(spec.attachments, (file) => readInRuntimeFolder(file, { instance: spec.instance || undefined })) : [];
 
   let stderr = "";
   // Diagnostics that must survive even a CLEANLY ending run: `stderr` reaches runs/do-run.js only on an error
@@ -1059,7 +1055,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       if (today !== seenDate) { seenDate = today; userInput = `${dateLine(today)}\n\n${userInput}`; }
     }
     // Vision: attach the image blocks to the first (top-level) prompt.
-    const userContent = (!priorMessages && depth === 0 && visionBlocks.length) ? [{ type: "text", text: userInput }, ...visionBlocks] : userInput;
+    const userContent = (!priorMessages && depth === 0 && imageBlocks.length) ? [{ type: "text", text: userInput }, ...imageBlocks] : userInput;
     messages.push({ role: "user", content: userContent });
     const asked = [userContent]; // what this turn was asked, in the course of the turn too — a compaction keeps it
     // What EXACTLY goes out as the user message — including prefixes (agenda, hints, ultracode, summary), hook context
