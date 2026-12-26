@@ -54,7 +54,7 @@ const failedUpload = run(async (s, b) => {
   await b.settle();
   assert.doesNotMatch(s.column(), /Upload failed/, "A's error stands in B");
   await s.go("A");
-  await b.until(() => /Upload failed: container is starting/.test(s.column()), "the error in A");
+  await b.until(() => /Upload failed: a\.txt \(container is starting\)/.test(s.column()), "the error in A");
 });
 
 const failedSend = run(async (s, b) => {
