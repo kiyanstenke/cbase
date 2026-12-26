@@ -308,6 +308,11 @@ function defersTrap(shell) {
   return defersTrapSeen.get(shell);
 }
 
+// macOS's bash 3.2 (also its /bin/sh, which runs the fakes) now and then loses a trapped signal that arrives as it enters `wait`: in
+// 9,600 runs one crashed and two ended with 0 instead of the trap's code, /bin/dash in 1,200 never. One such loss, at the script or at the
+// fake dockerd, left dockerd waiting for its ripcord in a full gate. Only there a signal is repeated; on Linux it is sent once.
+const LOSES_SIGNALS = Number(execFileSync("/bin/sh", ["-c", 'printf %s "${BASH_VERSINFO:-9}"'], { encoding: "utf8" })) < 4;
+
 // A crash of the INTERPRETER, not of the script: a shell script cannot make its own shell fault. macOS's shells do, now and then,
 // when a trapped signal arrives — measured with the pattern of this file (script rests, TERM as it enters `wait`): /bin/bash 3.2
 // died of SIGSEGV in 4 of 2,000 runs, /bin/dash once in a full gate; bash 5.2 and dash in the Linux image of the real container:
@@ -424,8 +429,17 @@ async function run(w, { shell = "/bin/bash", script = ENTRY, env = {}, signal = 
       // deferred trap of bash 3.2, see FAKES.sleep.
       fs.writeFileSync(path.join(w.base, "signalled"), "");
     }
-    // The end of the script OR a ripcord of the stub — never a wait without exit.
-    await waitForTruthy(() => past(), subprocess, w);
+    // The end of the script OR a ripcord of the stub — never a wait without exit. Where the shell loses signals (LOSES_SIGNALS) it is
+    // sent again, every 100 ticks for as long as a running dockerd has not heard of it.
+    let ticks = 0;
+    await waitForTruthy(() => {
+      if (past()) return true;
+      if (LOSES_SIGNALS && signal && b.wasAliveAtSignal && ++ticks % 100 === 0) {
+        const p = rows(w);
+        if (p.some((z) => z.startsWith("dockerd start")) && !p.includes("dockerd TERM")) { try { process.kill(subprocess.pid, signal); } catch { /* just ended */ } }
+      }
+      return false;
+    }, subprocess, w);
     const e = ended(subprocess) ? await end : { code: null, sig: null };
     if (CRASH_SIGNALS.has(e.sig)) throw new InterpreterCrash(shell, e.sig, err);
     return { ...b, ...e, err, log: rows(w), status: read(w.status), ripcord: ripcords(w) };
@@ -720,6 +734,16 @@ entryTest("counter-test: if TERM does not reach dockerd, the run turns red inste
     assert.equal(r.wasAliveAtSignal, true, "no signal was sent — the ripcord says nothing about passing it on");
     assert.ok(r.ripcord.includes("ripcord: dockerd got no TERM"), JSON.stringify(r.ripcord));
     assert.throws(() => assertEnd(r, "SIGTERM"), assert.AssertionError);
+  } finally { way(w); }
+});
+
+entryTest("a TERM that is lost once is sent again only where the shell loses them; elsewhere the run turns red", async () => {
+  const w = build();
+  try {
+    const lost = path.join(w.base, "lost");
+    const copy = sabotage(w, "loses-one.sh", ['    kill -TERM "$DOCKERD_PID" 2>/dev/null || :\n', `    if [ -e '${lost}' ]; then kill -TERM "$DOCKERD_PID" 2>/dev/null || :; else : > '${lost}'; fi\n`]);
+    const r = await run(w, { shell: "/bin/dash", script: copy, env: LOSES_SIGNALS ? {} : { FAKE_RIPCORD_S: "1", FAKE_RIPCORD_FROM_SIGNAL: "1" } });
+    if (LOSES_SIGNALS) { assert.deepEqual(r.ripcord, []); assertEnd(r, "SIGTERM"); } else assert.ok(r.ripcord.includes("ripcord: dockerd got no TERM"), JSON.stringify(r.ripcord));
   } finally { way(w); }
 });
 
