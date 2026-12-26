@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, API_BASE } from "@/lib/api";
+import { openCodingChat } from "@/lib/chat-jump";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
 import { Unread } from "@/components/CbKit";
@@ -130,7 +131,9 @@ export function NotificationBell() {
                   const clickable = !!e.chatId;
                   const openChat = () => {
                     setOpen(false);
-                    if (e.chatId) window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
+                    // As the notice that slides in (ServiceToasts): another page, or another workspace, loads the chat's own.
+                    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);
+                    else if (e.chatId) window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
                   };
                   return (
                     <div

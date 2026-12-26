@@ -890,7 +890,8 @@
     "timeAxis.test.mjs",
     "dumpster.test.mjs",
     "files-drafts.test.mjs",
-    "explorer-upload.test.mjs"
+    "explorer-upload.test.mjs",
+    "bell-jump.test.mjs"
   ],
   "Client": [
     "browser-rules.test.mjs",

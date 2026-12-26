@@ -2,8 +2,8 @@
 // (ChatPane `openTarget`; the page switches to the “Chats” tab, the same way as bell and agent message card); otherwise the address
 // `/workspaces/?ws=…&chat=…` leads there (ChatPane reads `?chat=`). “The same workspace” means the one THIS tab shows (live scope),
 // not the remembered start value.
-// Callers: the dumpster (sorting files), “start service with agent” (project services and apps page), the waiting rows of usage
-// (settings).
+// Callers: the bell and its notices (NotificationBell.tsx, ServiceToasts.tsx), the dumpster (sorting files), “start service with agent”
+// (project services and apps page), the waiting rows of usage (settings).
 
 import { readActiveScope, rememberWorkspace } from "@/lib/active-scope";
 
