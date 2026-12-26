@@ -13,7 +13,7 @@ import { appsProjectHref, handOverAppsJump, useActiveScope } from "@/lib/active-
 import {
   clearable, clearAwayResult, clearAwayPath, activeRows as activeRowsOf, activeBySituation, otherBesideTheList, triggerContent, progressBarParts, needsBringAlong,
   serviceInstance, servicesSum, serviceStatus, fmtBytes, measured, groupsTitle, cbasePart, cbaseValueText, instanceDesignation, instanceGroups, instancePerProject, instanceMeasurement,
-  instancePorts, instanceTitle, copyNotReady, loadShare, runningInScope, runningPerInstance, measureRow, notReadySet, performanceTone, diskShare, projectOfTheIdentifier,
+  instancePorts, instanceTitle, copyNotReady, busyShare, cpuText, cpuUnitRow, cpuRows, loadShare, runningInScope, runningPerInstance, measureRow, notReadySet, performanceTone, diskShare, projectOfTheIdentifier,
   ramShare, ramCapacity, machineLevel, resourcesSection, stageFrom, swapShare, tooltipRows, choiceServices, choiceServicesVisible, choiceRows, assignForwardings,
   forwardingKey, getsClearedAway, forwardingsToLift,
   type ServiceInScope, type ServiceStatus, type ServiceRow, type CbaseKind, type CbasePart, type InstanceResource, type InstanceStatus, type ProjectWithInstance, type MachineStatus,
@@ -195,6 +195,8 @@ export function ServicesPill() {
   // Why the resources and the projects were never read (the menus say it; the next tick or "Try again" asks anew).
   const [unread, setUnread] = useState({ resources: "", projects: "" });
   const [host, setHost] = useState<MachineStatus | null>(null);
+  // The number of cores from the answer that carries the services' CPU — their scale until (or without) an answer of the machine.
+  const [ownCores, setOwnCores] = useState<number | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   // ONE state for both menus — so they can never both be open.
   const [open, setOpen] = useState<"ports" | "performance" | null>(null);
@@ -293,6 +295,7 @@ export function ServicesPill() {
           if (!alive) return;
           setResources(Array.isArray(r) ? r : (r.resources || []));
           setUnread((u) => ({ ...u, resources: "" }));
+          if (!Array.isArray(r)) setOwnCores(r.host?.cpu?.count ?? null);
           // Without a gateway the backend is the machine itself. With a gateway it sees only its container quota — then what the gateway
           // reports from the host counts (below).
           if (!gateway && !Array.isArray(r)) setHost(r.host ?? null);
@@ -525,7 +528,9 @@ export function ServicesPill() {
   const measurement = measureRow(sample, resources !== null);
   const stage: MachineLevel | null = machineLevel(host);
   const tone = performanceTone(stage);
-  const { count, counts, muted } = triggerContent(n, sum);
+  // Every CPU figure of this pill is a share of the whole machine (`cpuText` in the sheet).
+  const cores = host?.cpu?.count || ownCores;
+  const { count, counts, muted } = triggerContent(n, sum, cores);
 
   const wsObj = workspaces.find((w) => w.id === ws);
   const projObj = pid ? wsObj?.projects?.find((p) => p.id === pid) : undefined;
@@ -544,8 +549,8 @@ export function ServicesPill() {
   // this section an active forwarding would vanish from the menu as soon as one switches workspace, and could no longer be stopped.
   const foreignForwards = assigned.filter((z) => !serviceKey.has(forwardingKey(space(z.instance), z.f.port))).map((z) => z.f);
 
-  // Tooltips: ports — number and scope, then the forwardings; performance — "Performance · scope", then the reason for the color.
-  const { row1, performanceRow, ports, performance } = tooltipRows({ count: n, scopeName, stage, forwarded: forwards.length }, t);
+  // Tooltips: ports — number and scope, then the forwardings; performance — "Performance · scope", the reason for the color, the unit.
+  const { row1, performanceRow, ports, performance } = tooltipRows({ count: n, scopeName, stage, forwarded: forwards.length, unit: counts ? cpuUnitRow(cores, t) : "" }, t);
   // Muted without any number and without a warning color: the entry then claims nothing.
   const perfMuted = !counts && tone === "neutral";
 
@@ -915,7 +920,7 @@ export function ServicesPill() {
                         return (
                           <div key={i.identifier} className="mt-1 flex items-center gap-2" data-instance={i.identifier}>
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${run > 0 ? "bg-ok" : "bg-edge"}`} />
-                            <span className="min-w-0 flex-1 truncate text-[12px]" title={instanceMeasurement(i) || i.dnsName || undefined}>
+                            <span className="min-w-0 flex-1 truncate text-[12px]" title={instanceMeasurement(i, cores) || i.dnsName || undefined}>
                               {instanceDesignation(i, t)}
                               {run > 0 && <span className="text-dim"> · {t("{n} running", { n: run })}</span>}
                             </span>
@@ -1022,16 +1027,17 @@ export function ServicesPill() {
               // `machineLevel` computes the icon's color. This file reads no raw machine value from which a share could be computed
               // (statusBar.test.mjs). An input without a denominator is `null` and shows as "—", not as 0.
               const ram = ramShare(host);
-              // Load per core: can exceed 1 (more work than cores). The bar caps, the number does not — "143 %" is the statement, not a
-              // display error.
+              // The CPU use of all cores, never above 100 %. Only an older server without it still shows its load per core (which can exceed
+              // 100 %) — then under the name "Load". What waits for the disk, and the load as what it is, stand in the tooltip.
               const load = loadShare(host);
+              const cpu = busyShare(host) ?? load;
               const disk = diskShare(host);
               const swap = swapShare(host);
               const bytes = (share: number | null, total: number | undefined) => (share == null || total == null ? null : Math.round(share * total));
               // The part of cbase per bar — `null` without a gateway measurement (local, old gateway, field not measured): the bar is then
               // one piece and there is no cbase row.
               const cbaseParts: Record<CbaseKind, CbasePart | null> = {
-                ram: cbasePart(host, "ram"), load: cbasePart(host, "load"), swap: cbasePart(host, "swap"), disk: cbasePart(host, "disk"),
+                ram: cbasePart(host, "ram"), cpu: cbasePart(host, "cpu"), swap: cbasePart(host, "swap"), disk: cbasePart(host, "disk"),
               };
               const withCbase = Object.values(cbaseParts).some((x) => x != null);
               const cbaseRow = (kind: CbaseKind) => {
@@ -1039,7 +1045,7 @@ export function ServicesPill() {
                 if (!part) return null;
                 return (
                   <div className="mt-1 whitespace-nowrap font-mono text-[10px] text-dim" data-cbase-value={kind}
-                    title={kind === "load" ? t("{n} cores", { n: part.value }) : undefined}>
+                    title={kind === "cpu" ? t("{n} cores", { n: part.value }) : undefined}>
                     {t("cbase {value}", { value: cbaseValueText(host, kind, part) })}
                   </div>
                 );
@@ -1057,13 +1063,13 @@ export function ServicesPill() {
                       {ram != null && <ProgressBar share={ram} cbase={cbaseParts.ram?.share} />}
                       {cbaseRow("ram")}
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-[9px] font-semibold uppercase tracking-wide text-dim">CPU</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-fg" title={t("Load of the last minute per core")}>
-                        {load == null ? "—" : `${Math.round(load * 100)}%`}<span className="text-dim"> · {t("{n} cores", { n: host.cpu.count })}</span>
+                    <div className="min-w-0" title={cpuRows(host, t) || undefined} data-machine-cpu={load == null ? "busy" : "load"}>
+                      <div className="text-[9px] font-semibold uppercase tracking-wide text-dim">{load == null ? "CPU" : t("Load")}</div>
+                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-fg">
+                        {cpu == null ? "—" : `${Math.round(cpu * 100)} %`}<span className="text-dim"> · {t("{n} cores", { n: host.cpu.count })}</span>
                       </div>
-                      {load != null && <ProgressBar share={load} cbase={cbaseParts.load?.share} />}
-                      {cbaseRow("load")}
+                      {cpu != null && <ProgressBar share={cpu} cbase={cbaseParts.cpu?.share} />}
+                      {cbaseRow("cpu")}
                     </div>
                     {swap != null && host.swap && (
                       <div className="min-w-0">
@@ -1121,9 +1127,9 @@ export function ServicesPill() {
                         <span className="shrink-0 text-[10px] text-dim">{r.containers === 1 ? t("1 container") : t("{n} containers", { n: r.containers })}</span>
                       </div>
                       <div className="mt-2 grid grid-cols-[0.65fr_1.45fr_1fr] gap-2 tabular-nums">
-                        <div className="min-w-0">
+                        <div className="min-w-0" title={cpuUnitRow(cores, t)}>
                           <div className="text-[9px] font-semibold uppercase tracking-wide text-dim">CPU</div>
-                          <div className="mt-0.5 font-mono text-[11px] text-fg">{r.cpu}%</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-fg">{cpuText(r.cpu, cores)}</div>
                         </div>
                         <div className="min-w-0">
                           <div className="text-[9px] font-semibold uppercase tracking-wide text-dim">RAM</div>

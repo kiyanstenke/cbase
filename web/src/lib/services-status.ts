@@ -4,7 +4,7 @@
 //
 // The header carries two statements, and they come from two different sources:
 //  · the NUMBERS are the services — sum of CPU/RAM of the scope's measured containers;
-//  · the COLOR is the machine — the highest value of RAM, load per core and disk.
+//  · the COLOR is the machine — the highest value of RAM, CPU and disk.
 // Throwing both together would mean: a full server without services of its own stays green, and a single hungry container colors the
 // pill red although the machine has room.
 //
@@ -50,7 +50,10 @@ export type ResourcesRow = {
 // — the machine reports the FREE amount. Used is what is missing; hence subtraction everywhere.
 export type MachineStatus = {
   at: number;
-  cpu: { count: number; load1: number; load5: number; load15: number };
+  /** `busy`: the busy share of all cores (0…1), measured between two readings; null = not measured, MISSING = an older server. The load is
+   *  no CPU use: it counts running AND waiting threads, smoothed over minutes (a machine busy to 13 % had 1.1 per core).
+   *  `iowait`: the share that was idle but waited for the disk; null or missing = not told (macOS, an older server). */
+  cpu: { count: number; load1: number; load5: number; load15: number; busy?: number | null; iowait?: number | null };
   mem: { totalBytes: number; availableBytes: number };
   swap: { totalBytes: number; freeBytes: number } | null;
   disk: { path?: string; totalBytes: number; freeBytes: number } | null;
@@ -72,13 +75,14 @@ export type CbaseState = {
 };
 
 export type Stage = "ok" | "warn" | "danger";
-export type StagesKind = "ram" | "load" | "disk";
+export type StagesKind = "ram" | "cpu" | "load" | "disk";
 export type MachineLevel = { stage: Stage; kind: StagesKind; share: number; occupied?: number; total?: number };
 
-// The three inputs of the stage, in the order in which they win on a tie. Swap does NOT count: a Linux machine pushes cold pages into swap
-// even with free RAM, and a full swap next to free RAM is no reason for yellow. Whoever adds a fourth input changes the rule of both
+// The inputs of the stage, in the order in which they win on a tie: RAM, CPU, disk — and the load in the CPU's place where an older server
+// does not report the CPU use (`loadShare` is null otherwise, so never both). Swap does NOT count: a Linux machine pushes cold pages into
+// swap even with free RAM, and a full swap next to free RAM is no reason for yellow. Whoever adds an input changes the rule of both
 // clients — the guard holds this list against the iOS revision.
-export const STAGES_INLETS: readonly StagesKind[] = ["ram", "load", "disk"] as const;
+export const STAGES_INLETS: readonly StagesKind[] = ["ram", "cpu", "load", "disk"] as const;
 
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -87,7 +91,7 @@ export function stageFrom(share: number): Stage {
   return share > MACHINE_DANGER ? "danger" : share > MACHINE_WARN ? "warn" : "ok";
 }
 
-// The three shares the stage arises from — exported INDIVIDUALLY because two places need them: `machineLevel` (the dot's color) and the
+// The shares the stage arises from — exported INDIVIDUALLY because two places need them: `machineLevel` (the dot's color) and the
 // machine block in the pill's menu (number and bar per input). Computing them a second time in the block let its load lack the clamp at 0
 // — dot and bar next to it could say different things. The iOS revision has the same three functions (`ServicesRules.ramShare` …), and the
 // guard (statusBar.test.mjs (b)) recomputes both sides against each other.
@@ -100,10 +104,20 @@ export function ramShare(host: MachineStatus): number | null {
   return Math.max(0, mem.totalBytes - mem.availableBytes) / mem.totalBytes;
 }
 
-/** Load per core: the last minute's load divided by the cores. Can exceed 1 (more work than cores) — that is the message. */
+/** CPU use: the busy share of all cores, 0…1. Not measured, or an older server ⇒ null. */
+export function busyShare(host: MachineStatus): number | null {
+  const cpu = host.cpu;
+  if (!cpu || !finite(cpu.busy)) return null;
+  return Math.min(1, Math.max(0, cpu.busy));
+}
+
+/**
+ * Load per core: the last minute's load divided by the cores — ONLY for an older server that does not report the CPU use (the field is
+ * missing; `null` is "not measured", and then nothing stands in for it). Can exceed 1, and is named "load", never "CPU".
+ */
 export function loadShare(host: MachineStatus): number | null {
   const cpu = host.cpu;
-  if (!cpu || !finite(cpu.count) || cpu.count <= 0 || !finite(cpu.load1)) return null;
+  if (!cpu || cpu.busy !== undefined || !finite(cpu.count) || cpu.count <= 0 || !finite(cpu.load1)) return null;
   return Math.max(0, cpu.load1) / cpu.count;
 }
 
@@ -125,14 +139,16 @@ export function swapShare(host: MachineStatus): number | null {
 }
 
 /**
- * The machine's color (at the Performance entry): the highest value of RAM used, load per core and disk used. No machine value ⇒ `null` —
- * no claim, neutral. An input without a denominator is dropped instead of counting as 0 (see the three shares above).
+ * The machine's color (at the Performance entry): the highest value of RAM used, CPU use (older server: load per core) and disk used. No
+ * machine value ⇒ `null` — no claim, neutral. An input without a denominator is dropped instead of counting as 0 (see the shares above).
  */
 export function machineLevel(host: MachineStatus | null | undefined): MachineLevel | null {
   if (!host) return null;
   const candidates: { kind: StagesKind; share: number; occupied?: number; total?: number }[] = [];
   const ram = ramShare(host);
   if (ram != null) candidates.push({ kind: "ram", share: ram, occupied: ram * host.mem.totalBytes, total: host.mem.totalBytes });
+  const busy = busyShare(host);
+  if (busy != null) candidates.push({ kind: "cpu", share: busy });
   const load = loadShare(host);
   if (load != null) candidates.push({ kind: "load", share: load });
   const disk = diskShare(host);
@@ -160,8 +176,41 @@ export function runningInScope<T extends ServiceInScope>(services: readonly T[] 
 export const counts = (r: ResourcesRow): boolean => finite(r.containers) && r.containers > 0;
 
 /**
- * The numbers at the trigger: sum of CPU and RAM over the counting rows (CPU to one decimal place). `projects` are the counting rows
- * themselves (the menu breaks them down). No counting row ⇒ `null`, and the pill shows NO numbers — never "0 % · 0 B", that would mean
+ * The CPU of services, projects and instances as the interface shows it: "3.1 %" of the WHOLE machine, like the CPU of the machine and
+ * cbase's part beside it. The servers report docker's percent, where 100 is ONE core. Without the number of cores that figure stays as it
+ * is — `cpuUnitRow` says which of the two it is.
+ */
+export function cpuOfMachine(cpu: number, cores: number | null | undefined): number {
+  const share = finite(cores) && cores > 0 ? Math.min(100, cpu / cores) : cpu;
+  return Math.round(share * 10) / 10;
+}
+export const cpuText = (cpu: number, cores: number | null | undefined): string => `${cpuOfMachine(cpu, cores)} %`;
+
+/** The unit of `cpuText`, once per place and in a tooltip only. */
+export function cpuUnitRow(cores: number | null | undefined, t: Translator): string {
+  return finite(cores) && cores > 0 ? t("CPU: 100% is the whole machine ({n} cores)", { n: cores }) : t("CPU: 100% is one core");
+}
+
+/** The load as what it is, for the tooltip of the machine's CPU; "" without numbers. */
+export function loadRow(host: MachineStatus, t: Translator): string {
+  const cpu = host.cpu;
+  if (!cpu || ![cpu.load1, cpu.load5, cpu.load15].every(finite)) return "";
+  return t("Load (running and waiting work) of the last 1, 5 and 15 minutes: {one} · {five} · {fifteen}",
+    { one: cpu.load1.toFixed(2), five: cpu.load5.toFixed(2), fifteen: cpu.load15.toFixed(2) });
+}
+
+/** The share that waits for the disk; "" where it is not told. A machine stuck on its disk has little CPU use — this says what it is doing. */
+export function diskWaitRow(host: MachineStatus, t: Translator): string {
+  const share = host.cpu?.iowait;
+  return finite(share) ? t("Waiting for the disk: {pct}%", { pct: Math.round(share * 100) }) : "";
+}
+
+/** The tooltip of the machine's CPU: what waits for the disk, then the load. Neither is an input of the stage. */
+export const cpuRows = (host: MachineStatus, t: Translator): string => [diskWaitRow(host, t), loadRow(host, t)].filter(Boolean).join("\n");
+
+/**
+ * The numbers at the trigger: sum of CPU and RAM over the counting rows (CPU in docker's percent, to one decimal place). `projects` are
+ * the counting rows themselves (the menu breaks them down). No counting row ⇒ `null`, and the pill shows NO numbers — never "0 % · 0 B", that would mean
  * "measured and empty".
  */
 export function servicesSum(resources: readonly ResourcesRow[] | null | undefined):
@@ -233,9 +282,9 @@ export const fmtBytes = (n: number | null) => {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
 };
 
-/** The numbers text at the trigger: "12.5 % · 1.4 GB". Without a sum there is no text. */
-export function sumText(sum: { cpu: number; memBytes: number } | null): string | null {
-  return sum ? `${sum.cpu} % · ${fmtBytes(sum.memBytes)}` : null;
+/** The numbers text at the trigger: "3.1 % · 1.4 GB" (`cpuText`). Without a sum there is no text. */
+export function sumText(sum: { cpu: number; memBytes: number } | null, cores?: number | null): string | null {
+  return sum ? `${cpuText(sum.cpu, cores)} · ${fmtBytes(sum.memBytes)}` : null;
 }
 
 /**
@@ -246,10 +295,10 @@ export function sumText(sum: { cpu: number; memBytes: number } | null): string |
  * two entries: `count` and `muted` at the Ports entry, `counts` at the Performance entry — both from the SAME count, so that next to "No
  * services" at one there is no service load at the other.
  */
-export function triggerContent(count: number, sum: { cpu: number; memBytes: number } | null):
+export function triggerContent(count: number, sum: { cpu: number; memBytes: number } | null, cores?: number | null):
   { count: number | null; counts: string | null; muted: boolean } {
   const running = finite(count) && count > 0;
-  return { count: running ? count : null, counts: running ? sumText(sum) : null, muted: !running };
+  return { count: running ? count : null, counts: running ? sumText(sum, cores) : null, muted: !running };
 }
 
 // The pill passes the translation in (`useT`) — the leaf module imports nothing.
@@ -266,6 +315,7 @@ export function machineRow(stage: MachineLevel | null, t: Translator): string {
   const occupied = fmtBytes(stage.occupied ?? null);
   const total = fmtBytes(stage.total ?? null);
   if (stage.kind === "ram") return t("Machine: RAM {pct}% in use ({occupied} / {total})", { pct, occupied: occupied, total: total });
+  if (stage.kind === "cpu") return t("Machine: CPU {pct}% in use", { pct });
   if (stage.kind === "load") return t("Machine: load {pct}% per core", { pct });
   return t("Machine: disk {pct}% in use ({occupied} / {total})", { pct, occupied: occupied, total: total });
 }
@@ -274,9 +324,10 @@ export function machineRow(stage: MachineLevel | null, t: Translator): string {
  * The tooltips of the two entries. Each entry carries only what its menu shows:
  * · Ports (`ports`): count and scope (`row1`, also the `aria-label`), then the forwardings (desktop client only, `row3`);
  * · Performance (`performance`): "Performance · scope" (`performanceRow`, also the `aria-label`), then the reason for the color
- *   (`row2`) — for warn/danger the ONLY place that says WHY the symbol is yellow or red.
+ *   (`row2`) — for warn/danger the ONLY place that says WHY the symbol is yellow or red — and, with numbers at the entry (`unit`,
+ *   from `cpuUnitRow`), what 100% of their CPU is.
  */
-export function tooltipRows(p: { count: number; scopeName: string; stage: MachineLevel | null; forwarded: number },
+export function tooltipRows(p: { count: number; scopeName: string; stage: MachineLevel | null; forwarded: number; unit?: string },
   t: Translator): { row1: string; row2: string; row3: string; performanceRow: string; ports: string; performance: string } {
   const n = p.count;
   const scope = p.scopeName ? ` · ${p.scopeName}` : "";
@@ -287,7 +338,7 @@ export function tooltipRows(p: { count: number; scopeName: string; stage: Machin
   return {
     row1, row2, row3, performanceRow,
     ports: [row1, row3].filter(Boolean).join("\n"),
-    performance: [performanceRow, row2].filter(Boolean).join("\n"),
+    performance: [performanceRow, row2, p.unit].filter(Boolean).join("\n"),
   };
 }
 
@@ -297,14 +348,14 @@ export function tooltipRows(p: { count: number; scopeName: string; stage: Machin
 // one part: from the left cbase, behind it the rest of what is used. The computation lives HERE and only here (the pill computes nothing,
 // iOS is bound — web/test/cbase-share-binding.test.mjs runs both):
 // · the part is a share OF THE WHOLE (like the bar): value / total — RAM/swap/disk in bytes, the CPU as cbase's cores divided by the
-//   machine's cores (the same scale as the load per core above);
+//   machine's cores (the same scale as the CPU use above, measured in the same window);
 // · CLAMPED to what the bar has used: cbase cannot occupy more than is used. The measurements differ (working set against MemAvailable,
-//   CPU window against load average) — without the clamp cbase's part would stand beyond the end of the bar. The number next to it
+//   an older server's load against cores) — without the clamp cbase's part would stand beyond the end of the bar. The number next to it
 //   (`value`) stays the measured one;
 // · no part (`null`) without a machine share (no denominator), without a cbase state (local, old gateway) or with a field `null` (not
 //   measured) — then the bar is one-part as before and no cbase text stands. 0 is a part.
-export type CbaseKind = "ram" | "load" | "swap" | "disk";
-export const CBASE_KINDS: readonly CbaseKind[] = ["ram", "load", "swap", "disk"] as const;
+export type CbaseKind = "ram" | "cpu" | "swap" | "disk";
+export const CBASE_KINDS: readonly CbaseKind[] = ["ram", "cpu", "swap", "disk"] as const;
 export type CbasePart = { share: number; value: number };
 
 export function cbasePart(host: MachineStatus | null | undefined, kind: CbaseKind): CbasePart | null {
@@ -312,7 +363,7 @@ export function cbasePart(host: MachineStatus | null | undefined, kind: CbaseKin
   if (!host || !h) return null;
   const [occupied, value, total] =
     kind === "ram" ? [ramShare(host), h.memBytes, host.mem?.totalBytes]
-      : kind === "load" ? [loadShare(host), h.cpuCores, host.cpu?.count]
+      : kind === "cpu" ? [busyShare(host) ?? loadShare(host), h.cpuCores, host.cpu?.count]
         : kind === "swap" ? [swapShare(host), h.swapBytes, host.swap?.totalBytes]
           : [diskShare(host), h.diskBytes, host.disk?.totalBytes];
   if (occupied == null || !finite(value) || value < 0 || !finite(total) || total <= 0) return null;
@@ -320,9 +371,9 @@ export function cbasePart(host: MachineStatus | null | undefined, kind: CbaseKin
 }
 
 /**
- * The geometry of a bar: `width` = what is used in % of the track (capped at 100 — the load can exceed it, the number says so), inside it
- * `cbase` = cbase's part in % OF WHAT IS USED (so the ratio stays right even above 100 % load). Without a cbase part `null` — the bar
- * stays one-part.
+ * The geometry of a bar: `width` = what is used in % of the track (capped at 100 — an older server's load can exceed it, the number says
+ * so), inside it `cbase` = cbase's part in % OF WHAT IS USED (so the ratio stays right even above 100 % load). Without a cbase part
+ * `null` — the bar stays one-part.
  */
 export function progressBarParts(share: number, cbase: number | null | undefined): { width: number; cbase: number | null } {
   const a = finite(share) ? Math.max(0, share) : 0;
@@ -331,9 +382,9 @@ export function progressBarParts(share: number, cbase: number | null | undefined
   return { width, cbase: a > 0 ? Math.min(100, (Math.max(0, cbase) / a) * 100) : 0 };
 }
 
-/** The value behind "cbase …": bytes for RAM/swap/disk, for the CPU percent of the cores (like the load above, "15%"). */
+/** The value behind "cbase …": bytes for RAM/swap/disk, for the CPU percent of the whole machine (like the CPU use above, "15 %"). */
 export function cbaseValueText(host: MachineStatus, kind: CbaseKind, part: CbasePart): string {
-  if (kind === "load") return `${Math.round((part.value / host.cpu.count) * 100)}%`;
+  if (kind === "cpu") return `${Math.min(100, Math.round((part.value / host.cpu.count) * 100))} %`;
   return fmtBytes(part.value);
 }
 
@@ -601,10 +652,10 @@ export function clearAwayResult(status: number, body: unknown, i: InstanceResour
   return { ok: false, text: reason ? t("Removal of {copy} refused: {reason}", { copy: designation, reason: reason }) : t("Removal of {copy} failed ({status}).", { copy: designation, status }) };
 }
 
-/** An instance's numbers as tooltip text: "3,2 % · 120 MB"; empty without numbers. */
-export function instanceMeasurement(i: InstanceResource): string {
+/** An instance's numbers as tooltip text: "3.2 % · 120 MB" (`cpuText`); empty without numbers. */
+export function instanceMeasurement(i: InstanceResource, cores?: number | null): string {
   if (!finite(i.cpu) && !finite(i.memBytes)) return "";
-  return `${finite(i.cpu) ? `${i.cpu} %` : "—"} · ${fmtBytes(finite(i.memBytes) ? i.memBytes : null)}`;
+  return `${finite(i.cpu) ? cpuText(i.cpu, cores) : "—"} · ${fmtBytes(finite(i.memBytes) ? i.memBytes : null)}`;
 }
 
 // ── Exclusive selection: which instance forwards the ports ────────────────────────────────────────────────────────────────────

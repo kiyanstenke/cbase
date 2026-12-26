@@ -280,3 +280,15 @@ test("(f) the UI: no call of the code view bypasses the choice, the page mounts 
   assert.match(area, /<GitSidebar[^>]*instance=\{choice\.param\}/s);
   assert.match(read("src/app/workspaces/page.tsx"), /<CodeArea/);
 });
+
+// The Apps page cut the name itself and one letter too short: the copy "k1" stood there as "1", and "Remove" asked for a copy "1" that does
+// not exist. Counter-test: `identifier.slice(identifier.lastIndexOf("/copy-") + 7)` back in the page => red.
+test("(j) the Apps page names a copy by its whole name, the one it is removed under", async () => {
+  const { copyNameOf } = await load();
+  const page = fs.readFileSync(path.join(webDir, "src", "app", "apps", "page.tsx"), "utf8");
+  const own = [...page.matchAll(/^const copyName = \(identifier: string\) => (.+);$/gm)];
+  assert.equal(own.length, 1, "copyName is not one expression any more: update the anchor");
+  const copyName = new Function("copyNameOf", `"use strict"; return (identifier) => ${own[0][1]};`)(copyNameOf);
+  for (const name of ["k1", "checkout", "a-copy-b", "1"]) assert.equal(copyName(`${P}/copy-${name}`), name);
+  assert.equal([...page.matchAll(/\bname: copyName\(k\.identifier\)/g)].length, 2, "shown and removed under the same name");
+});

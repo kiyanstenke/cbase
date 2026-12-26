@@ -176,6 +176,8 @@ enum InstancesTree {
     struct Tree: Equatable, Hashable, Sendable {
         let ops: Bool
         let asOf: Double
+        /// The machine's cores, for the scale of `cpu` (`ServicesRules.cpuOfMachine`); `nil` with an older server.
+        var cores: Double? = nil
         let instances: [Instance]
     }
 
@@ -418,7 +420,7 @@ enum InstancesTree {
             unique.append(i)
         }
         let sorted = unique.filter { $0.name == main } + unique.filter { $0.name != main }
-        return Tree(ops: !wrong(r["ops"]), asOf: countOrNull(r["asOf"]) ?? 0, instances: sorted)
+        return Tree(ops: !wrong(r["ops"]), asOf: countOrNull(r["asOf"]) ?? 0, cores: countOrNull(r["cores"]), instances: sorted)
     }
 
     /// The value for `?open=` — only names the tree knows, sorted; nil without (no parameter).

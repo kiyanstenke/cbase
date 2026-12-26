@@ -95,7 +95,7 @@ execFileSync(process.execPath, [
 ], { stdio: "pipe" });
 const {
   MACHINE_WARN, MACHINE_DANGER, STAGES_INLETS, stageFrom, machineLevel, servicesSum, measured,
-  performanceTone, fmtBytes, sumText, ramCapacity, counts, ramShare, loadShare, diskShare, swapShare, measureRow,
+  performanceTone, fmtBytes, sumText, busyShare, cpuText, cpuUnitRow, cpuRows, loadRow, ramCapacity, counts, ramShare, loadShare, diskShare, swapShare, measureRow,
   runningInScope, triggerContent, machineRow, tooltipRows, resourcesSection,
   forwardingKey, instancePerProject, projectOfTheInstance, serviceInstance, portRows,
   nullForwardingTarget, assignForwardings, forwardingsToLift,
@@ -109,10 +109,11 @@ try { fs.rmSync(out, { recursive: true, force: true }); }
 catch (e) { console.warn("[test] temp directory left behind:", String(e?.message || e).slice(0, 120)); }
 
 const GB = 2 ** 30;
-// A machine whose three inputs can be set one by one: RAM/disk as share OCCUPIED, load per core.
-const calculator = ({ ram = 0.1, load = 0.1, disk = 0.1, swap = 0.0, cores = 4, withDisk = true, withSwap = true } = {}) => ({
+// A machine whose inputs can be set one by one: RAM/disk as share OCCUPIED, `cpu` as the busy share — or, with `load`, an OLDER server
+// that knows only the load per core (the field `busy` is missing).
+const calculator = ({ ram = 0.1, load, cpu = load === undefined ? 0.1 : undefined, disk = 0.1, swap = 0.0, cores = 4, withDisk = true, withSwap = true } = {}) => ({
   at: 1,
-  cpu: { count: cores, load1: load * cores, load5: 0, load15: 0 },
+  cpu: { count: cores, load1: (load ?? 1.2) * cores, load5: 0, load15: 0, ...(cpu === undefined ? {} : { busy: cpu }) },
   mem: { totalBytes: 16 * GB, availableBytes: 16 * GB * (1 - ram) },
   swap: withSwap ? { totalBytes: 4 * GB, freeBytes: 4 * GB * (1 - swap) } : null,
   disk: withDisk ? { path: "/", totalBytes: 500 * GB, freeBytes: 500 * GB * (1 - disk) } : null,
@@ -131,9 +132,9 @@ test("Edges: strictly greater — 0.7 ok, 0.7001 warn, 0.9 warn, 0.9001 danger",
   const cases = [[0, "ok"], [0.7, "ok"], [0.7001, "warn"], [0.9, "warn"], [0.9001, "danger"], [1.43, "danger"]];
   for (const [share, expected] of cases) assert.equal(stageFrom(share), expected, `stageFrom(${share})`);
   // The same edges through each of the three inputs — the edge must not be right at only one.
-  for (const kind of ["ram", "load", "disk"]) {
+  for (const kind of ["ram", "cpu", "load", "disk"]) {
     for (const [share, expected] of cases) {
-      const r = machineLevel(calculator({ ram: 0, load: 0, disk: 0, [kind]: share }));
+      const r = machineLevel(calculator({ ram: 0, cpu: kind === "load" ? undefined : 0, disk: 0, [kind]: share }));
       assert.equal(r.stage, expected, `${kind} = ${share}`);
     }
   }
@@ -155,11 +156,11 @@ test("Stage: the HIGHEST of the three inputs decides — and the stage names it 
   assert.equal(disk.stage, "warn");
   assert.equal(disk.total, 500 * GB);
   // Tie: the earlier input in STAGES_INLETS wins.
-  assert.equal(machineLevel(calculator({ ram: 0.5, load: 0.5, disk: 0.5 })).kind, "ram");
+  assert.equal(machineLevel(calculator({ ram: 0.5, cpu: 0.5, disk: 0.5 })).kind, "ram");
 });
 
-test("Swap does not count — the three inputs are RAM, load, disk", () => {
-  assert.deepEqual([...STAGES_INLETS], ["ram", "load", "disk"]);
+test("Swap does not count — the inputs are RAM, CPU (an older server: load), disk", () => {
+  assert.deepEqual([...STAGES_INLETS], ["ram", "cpu", "load", "disk"]);
   const r = machineLevel(calculator({ ram: 0.1, load: 0.1, disk: 0.1, swap: 0.99 }));
   assert.equal(r.stage, "ok", "a full swap next to free RAM does not colour");
   assert.notEqual(r.kind, "swap");
@@ -200,11 +201,72 @@ test("Shares: ONE function per input (machineLevel and the machine block call it
   assert.equal(swapShare({ ...h, swap: null }), null);
   assert.equal(ramShare({ ...h, mem: { totalBytes: NaN, availableBytes: 1 } }), null);
   // The stage computes with the same numbers.
-  for (const kind of ["ram", "load", "disk"]) {
-    const hh = calculator({ ram: 0, load: 0, disk: 0, [kind]: 0.93 });
-    const fn = { ram: ramShare, load: loadShare, disk: diskShare }[kind];
+  for (const kind of ["ram", "cpu", "load", "disk"]) {
+    const hh = calculator({ ram: 0, cpu: kind === "load" ? undefined : 0, disk: 0, [kind]: 0.93 });
+    const fn = { ram: ramShare, cpu: busyShare, load: loadShare, disk: diskShare }[kind];
     assert.equal(machineLevel(hh).share, fn(hh), kind);
   }
+});
+
+// Asked for by the maintainer: is the CPU in the header right? It was not — "CPU" was the load average divided by the cores: 94-111 %
+// and red while the machine was busy to 12-13 %. Counter-tests: `machineLevel` with the load again (loadShare without the check for
+// `busy`) => "CPU use" red; `busyShare` unclamped => likewise; `null` treated like a missing field => "not measured" red; `cpuText`
+// without the division, or dividing without a known number of cores => "One scale" red.
+const KEY = (k, w = {}) => k.replace(/\{(\w+)\}/g, (_, n) => (n in w ? String(w[n]) : `{${n}}`));
+
+test("CPU use: a busy machine is named by its busy share, never by its load — 13 % busy with a load of 1.11 per core stays calm", () => {
+  const measured = { ...calculator({ ram: 0.1, disk: 0.1 }), cpu: { count: 4, load1: 4.44, load5: 4.1, load15: 3.9, busy: 0.13 } };
+  assert.equal(busyShare(measured), 0.13);
+  assert.equal(loadShare(measured), null, "the load does not stand in beside a measurement");
+  assert.deepEqual(machineLevel(measured), { stage: "ok", kind: "cpu", share: 0.13 });
+  assert.equal(machineRow(machineLevel(measured), KEY), "Machine: CPU 13% in use");
+  assert.equal(machineLevel(calculator({ cpu: 0.95 })).stage, "danger", "a CPU that is really busy colours");
+  for (const [busy, share] of [[1.2, 1], [-0.1, 0]]) assert.equal(busyShare({ ...measured, cpu: { ...measured.cpu, busy } }), share, "never above 100 %, never below 0");
+  // The load stays readable as what it is.
+  assert.equal(loadRow(measured, KEY), "Load (running and waiting work) of the last 1, 5 and 15 minutes: 4.44 · 4.10 · 3.90");
+  assert.equal(loadRow({ ...measured, cpu: { count: 4 } }, KEY), "");
+});
+
+// A machine stuck on its disk: 11 % busy, 79 % waiting, a load of 2.7 per core. Counter-test: the row dropped from `cpuRows` => red.
+test("Waiting for the disk is named beside the CPU use, without a color; not reported or not measured says nothing", () => {
+  const stuck = { ...calculator({ ram: 0.1, disk: 0.1 }), cpu: { count: 4, load1: 10.71, load5: 9, load15: 8, busy: 0.113, iowait: 0.789 } };
+  const load = "Load (running and waiting work) of the last 1, 5 and 15 minutes: 10.71 · 9.00 · 8.00";
+  assert.equal(cpuRows(stuck, KEY), `Waiting for the disk: 79%\n${load}`);
+  assert.deepEqual(machineLevel(stuck), { stage: "ok", kind: "cpu", share: 0.113 }, "it is no input of the stage");
+  assert.equal(cpuRows({ ...stuck, cpu: { ...stuck.cpu, iowait: 0 } }, KEY), `Waiting for the disk: 0%\n${load}`, "0 is measured");
+  for (const iowait of [null, undefined, NaN]) assert.equal(cpuRows({ ...stuck, cpu: { ...stuck.cpu, iowait } }, KEY), load);
+  assert.equal(cpuRows({ ...stuck, cpu: { count: 4 } }, KEY), "");
+});
+
+test("CPU not measured (null) claims nothing; an older server (field missing) keeps its load, under that name", () => {
+  const cpu = { count: 4, load1: 5.72, load5: 1, load15: 1 };
+  const unknown = { ...calculator({ ram: 0.1, disk: 0.2 }), cpu: { ...cpu, busy: null } };
+  assert.deepEqual([busyShare(unknown), loadShare(unknown), machineLevel(unknown).kind], [null, null, "disk"]);
+  const older = { ...unknown, cpu };
+  assert.deepEqual([busyShare(older), loadShare(older), machineLevel(older).kind], [null, 1.43, "load"]);
+  assert.equal(machineRow(machineLevel(older), KEY), "Machine: load 143% per core");
+});
+
+test("One scale: the CPU of services, projects and instances counts in shares of the whole machine; without the number of cores docker's percent with its own unit", () => {
+  const resources = [row("a", 2, 50, GB), row("c", 1, 10, GB)];
+  const sum = servicesSum(resources);
+  assert.equal(sumText(sum, 4), "15 % · 2.0 GB", "60 % of ONE core are 15 % of four");
+  assert.equal(triggerContent(2, sum, 4).counts, "15 % · 2.0 GB");
+  assert.equal(cpuText(50, 4), "12.5 %");
+  assert.equal(instanceMeasurement({ identifier: "p/copy-k1", name: "k1", cpu: 10, memBytes: GB }, 4), "2.5 % · 1.0 GB");
+  // The same 0.6 cores, once as cbase's part and once as a service.
+  const h = withCbase(calculator({ cpu: 0.5, cores: 4 }), { memBytes: null, cpuCores: 0.6, swapBytes: null, diskBytes: null });
+  assert.equal(cbaseValueText(h, "cpu", cbasePart(h, "cpu")), cpuText(60, 4));
+  assert.equal(cpuText(405, 4), "100 %", "a measurement that overshoots is not more than the machine");
+  for (const unknown of [null, undefined, 0, NaN]) {
+    assert.equal(cpuText(60, unknown), "60 %");
+    assert.equal(cpuUnitRow(unknown, KEY), "CPU: 100% is one core");
+  }
+  assert.equal(cpuUnitRow(4, KEY), "CPU: 100% is the whole machine (4 cores)");
+  // Said once, last in the tooltip of the performance entry — and nowhere without numbers.
+  const p = { count: 1, scopeName: "", stage: machineLevel(calculator({ cpu: 0.13 })), forwarded: 0 };
+  assert.equal(tooltipRows({ ...p, unit: cpuUnitRow(4, KEY) }, KEY).performance, "Performance\nMachine: CPU 13% in use\nCPU: 100% is the whole machine (4 cores)");
+  assert.equal(tooltipRows({ ...p, unit: "" }, KEY).performance, "Performance\nMachine: CPU 13% in use");
 });
 
 test("Sum: only rows with containers — and null without containers, never \"0 % · 0 B\"", () => {
@@ -334,10 +396,10 @@ test("Tooltips (ports and performance separated): ports — number and scope, th
   assert.equal(three.performanceRow, "Performance · Examplecorp › Portal");
   assert.equal(three.performance, three.performanceRow, "without machine value the performance tooltip names no reason");
   // Every stage through every input: the second row names the input and its percentage.
-  const word = { ram: "RAM", load: "load", disk: "disk" };
-  for (const kind of ["ram", "load", "disk"]) {
+  const word = { ram: "RAM", cpu: "CPU", load: "load", disk: "disk" };
+  for (const kind of ["ram", "cpu", "load", "disk"]) {
     for (const [share, expected] of [[0.5, "ok"], [0.75, "warn"], [0.93, "danger"]]) {
-      const stage = machineLevel(calculator({ ram: 0.05, load: 0.05, disk: 0.05, [kind]: share }));
+      const stage = machineLevel(calculator({ ram: 0.05, cpu: kind === "load" ? undefined : 0.05, disk: 0.05, [kind]: share }));
       assert.equal(stage.stage, expected);
       assert.equal(stage.kind, kind);
       const z = tooltipRows({ count: 3, scopeName: "Examplecorp", stage, forwarded: 0 }, t);
@@ -381,20 +443,21 @@ test("fmtBytes with null branch and ramCapacity backward compatible — as in th
 const withCbase = (h, cbase) => ({ ...h, cbase: { at: 1, diskAt: 1, ...cbase } });
 
 test("cbase part: value / total, clamped to the occupied — per kind; without state, without denominator or with null field no part, 0 is one", () => {
-  assert.deepEqual([...CBASE_KINDS], ["ram", "load", "swap", "disk"]);
+  assert.deepEqual([...CBASE_KINDS], ["ram", "cpu", "swap", "disk"]);
   const h = withCbase(calculator({ ram: 0.5, load: 0.5, disk: 0.4, swap: 0.25, cores: 4 }),
     { memBytes: 4 * GB, cpuCores: 1, swapBytes: 0.5 * GB, diskBytes: 50 * GB });
   const near = (x, y, what) => assert.ok(Math.abs(x - y) < 1e-9, `${what}: ${x} instead of ${y}`);
   near(cbasePart(h, "ram").share, 4 / 16, "RAM 4 of 16 GB");
   assert.equal(cbasePart(h, "ram").value, 4 * GB);
-  near(cbasePart(h, "load").share, 1 / 4, "CPU 1 of 4 cores");
+  near(cbasePart(h, "cpu").share, 1 / 4, "CPU 1 of 4 cores");
   near(cbasePart(h, "swap").share, 0.5 / 4, "swap 0.5 of 4 GB");
   near(cbasePart(h, "disk").share, 50 / 500, "disk 50 of 500 GB");
   // Clamp: cbase measures more than occupied (working set against MemAvailable) => the part ends at the occupied, the number stays.
   const much = withCbase(calculator({ ram: 0.2, load: 0.1, cores: 4 }), { memBytes: 8 * GB, cpuCores: 2, swapBytes: null, diskBytes: null });
   near(cbasePart(much, "ram").share, 0.2, "RAM clamped");
   assert.equal(cbasePart(much, "ram").value, 8 * GB, "the number is the measured one");
-  near(cbasePart(much, "load").share, 0.1, "CPU clamped to the load");
+  near(cbasePart(much, "cpu").share, 0.1, "CPU clamped to an older server's load");
+  near(cbasePart(withCbase(calculator({ cpu: 0.13, cores: 4 }), { memBytes: null, cpuCores: 0.6, swapBytes: null, diskBytes: null }), "cpu").share, 0.13, "CPU clamped to the CPU use, not to the load of 1.2 per core");
   // null field (not measured) => no part — never a part 0. Per kind (the first answer of the gateway has no CPU, the disk
   // comes only after the first background measurement).
   assert.equal(cbasePart(much, "swap"), null);
@@ -414,7 +477,7 @@ test("cbase part: value / total, clamped to the occupied — per kind; without s
   for (const kind of CBASE_KINDS) assert.equal(cbasePart(withoutDenominator, kind), null, `${kind} without denominator`);
   // Broken numbers are no measurement.
   assert.equal(cbasePart(withCbase(calculator(), { memBytes: NaN, cpuCores: -1, swapBytes: null, diskBytes: null }), "ram"), null);
-  assert.equal(cbasePart(withCbase(calculator(), { memBytes: NaN, cpuCores: -1, swapBytes: null, diskBytes: null }), "load"), null);
+  assert.equal(cbasePart(withCbase(calculator(), { memBytes: NaN, cpuCores: -1, swapBytes: null, diskBytes: null }), "cpu"), null);
 });
 
 test("Bar: the occupied in % of the track (capped), in it cbase in % of the occupied — one-part without cbase", () => {
@@ -436,7 +499,7 @@ test("Bar: the occupied in % of the track (capped), in it cbase in % of the occu
 test("Text behind \"cbase\": bytes for RAM, swap, disk — for the CPU percent of the cores like the load above it", () => {
   const h = withCbase(calculator({ ram: 0.5, load: 0.9, cores: 4 }), { memBytes: 3.6 * GB, cpuCores: 0.61, swapBytes: 0, diskBytes: 53.8 * GB });
   assert.equal(cbaseValueText(h, "ram", cbasePart(h, "ram")), "3.6 GB");
-  assert.equal(cbaseValueText(h, "load", cbasePart(h, "load")), "15%", "0.61 of 4 cores");
+  assert.equal(cbaseValueText(h, "cpu", cbasePart(h, "cpu")), "15 %", "0.61 of 4 cores");
   assert.equal(cbaseValueText(h, "swap", cbasePart(h, "swap")), "0 B");
   assert.equal(cbaseValueText(h, "disk", cbasePart(h, "disk")), "54 GB");
 });

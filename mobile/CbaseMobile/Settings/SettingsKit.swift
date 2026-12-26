@@ -88,6 +88,11 @@ private struct CbHintText: View {
 /// and a footnote on the title would become a page change.
 struct CbInfoButton: View {
     let text: String
+    /// How far the hit area reaches beyond the 26 points on every side, without taking room in the layout: 9 where nothing else around it
+    /// can be tapped (44 points in all). In a settings row it stays 0, the control beside it needs its own.
+    var reach: CGFloat = 0
+    /// The size of the glyph: smaller beside a small title.
+    var glyph: CGFloat = 13.5
     @State private var open = false
 
     var body: some View {
@@ -95,14 +100,14 @@ struct CbInfoButton: View {
             open = true
         } label: {
             Image(systemName: "info.circle")
-                .font(.symbol(13.5, weight: .semibold))
+                .font(.symbol(glyph, weight: .semibold))
                 // Palette instead of `.secondary`: in a group header `.secondary` would be the secondary level of the already secondary header
                 // (see `CbHintText`); in a row it is the same brightness.
                 .foregroundStyle(CbColor.textMuted)
                 // 26 points of hit area on a 13-point glyph: the HIG target size is 44; this is as close as a footnote on the title gets
-                // without stretching the row.
+                // without stretching the row (`reach` where there is room around it).
                 .frame(width: 26, height: 26)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -reach))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L("Explanation"))

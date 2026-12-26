@@ -124,7 +124,7 @@ struct ServicesButton: View {
         // The same count as on the ports button (like `triggerContent` on the web): without running services
         // no service load — otherwise "3 %" would sit next to a muted ports button when the resources
         // report a freshly started container before the services.
-        let cpu: String? = n > 0 ? model.sum.map { servicesCpuText($0.cpu) } : nil
+        let cpu: String? = n > 0 ? model.sum.map { servicesCpuText($0.cpu, cores: model.cores) } : nil
         let muted = cpu == nil && color == nil
         let symbol = Image(systemName: "waveform.path.ecg")
             .font(.symbol(11.5, weight: .semibold))
@@ -159,7 +159,7 @@ struct ServicesButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("status-performance")
-        .accessibilityLabel(performanceLabel(verdict: verdict))
+        .accessibilityLabel(performanceLabel(verdict: verdict, numbers: cpu != nil))
         .accessibilityValue(Text(verbatim: cpu ?? ""))
         .popover(isPresented: bound(.performance)) {
             PerformanceMenu(model: model)
@@ -189,12 +189,14 @@ struct ServicesButton: View {
         [servicesCountText(n), servicesScopeText(state)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// The counterpart of the performance entry's `title`: "Performance", scope, the reason for the color.
-    private func performanceLabel(verdict: ServicesRules.MachineVerdict?) -> String {
+    /// The counterpart of the performance entry's `title`: "Performance", scope, the reason for the color and, with a number at
+    /// the button, its unit.
+    private func performanceLabel(verdict: ServicesRules.MachineVerdict?, numbers: Bool) -> String {
         var parts = [L("Performance"), servicesScopeText(state)]
         if let verdict {
             parts.append(servicesMachineSet(verdict))
         }
+        if numbers { parts.append(servicesCpuUnitText(cores: model.cores)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -554,7 +556,7 @@ private struct PerformanceMenu: View {
                 Text(verbatim: servicesInstanceTitle(instance))
                     .cbFont(12)
                     .lineLimit(1)
-                Text(verbatim: servicesInstanceLast(instance))
+                Text(verbatim: servicesInstanceLast(instance, cores: model.cores))
                     .cbFont(10.5)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -598,11 +600,15 @@ private struct PerformanceMenu: View {
             CbOverline(L("Resources"))
             Spacer(minLength: 6)
             if let sum {
-                Text(verbatim: "\(servicesCpuText(sum.cpu)) · \(formatBytes(sum.memBytes))")
+                Text(verbatim: "\(servicesCpuText(sum.cpu, cores: model.cores)) · \(formatBytes(sum.memBytes))")
                     .cbFont(11, weight: .medium)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("status-services-sum")
+                // The unit stands behind the ⓘ of the machine's CPU; without a machine here.
+                if model.calculator == nil {
+                    CbInfoButton(text: servicesCpuUnitText(cores: model.cores), reach: 9).padding(.vertical, -6)
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -633,7 +639,7 @@ private struct PerformanceMenu: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top, spacing: 10) {
-                    value(Text(verbatim: "CPU"), servicesCpuText(row.cpu))
+                    value(Text(verbatim: "CPU"), servicesCpuText(row.cpu, cores: model.cores))
                     value(Text(verbatim: "RAM"), capacity > 0
                          ? "\(formatBytes(row.memBytes)) / \(formatBytes(capacity))"
                          : formatBytes(row.memBytes))
@@ -669,7 +675,7 @@ private struct PerformanceMenu: View {
         // cbase's part per bar (`CbaseRules.part`, bound to the web) — `nil` without a gateway measurement: then
         // single-part bars and no cbase row.
         let cbaseRam = CbaseRules.part(calculator, .ram)
-        let cbaseLoad = CbaseRules.part(calculator, .load)
+        let cbaseCpu = CbaseRules.part(calculator, .cpu)
         let cbaseSwap = CbaseRules.part(calculator, .swap)
         let cbaseDisk = CbaseRules.part(calculator, .disk)
         LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)],
@@ -680,13 +686,18 @@ private struct PerformanceMenu: View {
                            share: ServicesRules.ramShare(calculator) ?? 0,
                            cbase: cbaseRam.map { ($0, servicesCbaseText(calculator, .ram, $0)) })
             }
-            if let load = ServicesRules.loadShare(calculator) {
-                // The load can exceed 100 % (more work than cores): the number says so, the
-                // bar caps.
-                progressBarValue(Text(verbatim: "CPU"),
-                           "\(Int((load * 100).rounded())) % · \(L("{n} cores", ["n": calculator.cpu.count]))",
-                           share: load,
-                           cbase: cbaseLoad.map { ($0, servicesCbaseText(calculator, .load, $0)) })
+            if calculator.cpu.count > 0 {
+                // The CPU use of all cores, never above 100 %. Only an older server without it still shows its load per core
+                // (which can exceed 100 %; the bar caps) — then under the name "Load". What waits for the disk, and the load
+                // as what it is, stand behind the ⓘ, the web's tooltip.
+                let load = ServicesRules.loadShare(calculator)
+                let share = ServicesRules.busyShare(calculator) ?? load
+                progressBarValue(load == nil ? Text(verbatim: "CPU") : Text(L("Load")),
+                           "\(share.map { "\(Int(($0 * 100).rounded())) %" } ?? "—") · \(L("{n} cores", ["n": calculator.cpu.count]))",
+                           share: share,
+                           cbase: cbaseCpu.map { ($0, servicesCbaseText(calculator, .cpu, $0)) },
+                           info: [servicesCpuUnitText(cores: model.cores), servicesDiskWaitText(calculator), servicesLoadText(calculator)]
+                               .compactMap { $0 }.joined(separator: "\n\n"))
             }
             if let swap = calculator.swap, swap.totalBytes > 0 {
                 let occupied = max(0, swap.totalBytes - swap.freeBytes)
@@ -704,10 +715,10 @@ private struct PerformanceMenu: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
-        .padding(.bottom, cbaseRam == nil && cbaseLoad == nil && cbaseSwap == nil && cbaseDisk == nil ? 8 : 4)
+        .padding(.bottom, cbaseRam == nil && cbaseCpu == nil && cbaseSwap == nil && cbaseDisk == nil ? 8 : 4)
         // The legend ONCE in the block, in the colors of stage "ok" — in yellow and red the same split applies (solid = cbase,
         // lightened = the rest of the occupied part).
-        if cbaseRam != nil || cbaseLoad != nil || cbaseSwap != nil || cbaseDisk != nil {
+        if cbaseRam != nil || cbaseCpu != nil || cbaseSwap != nil || cbaseDisk != nil {
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: 8, height: 8)
@@ -727,12 +738,16 @@ private struct PerformanceMenu: View {
         }
     }
 
-    private func value(_ title: Text, _ count: String) -> some View {
+    /// `info` waits behind an ⓘ close to the title: it belongs to the title, as in the settings, and takes no height of its own.
+    private func value(_ title: Text, _ count: String, info: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            title
-                .cbFont(9, weight: .semibold)
-                .textCase(.uppercase)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 0) {
+                title
+                    .cbFont(9, weight: .semibold)
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+                if let info { CbInfoButton(text: info, reach: 9, glyph: 11).padding(.vertical, -9) }
+            }
             Text(verbatim: count)
                 .cbFont(11, design: .monospaced)
                 .lineLimit(1)
@@ -742,10 +757,11 @@ private struct PerformanceMenu: View {
     }
 
     /// Value, bar and — with a gateway measurement — the "cbase …" line below (part and finished text).
-    private func progressBarValue(_ title: Text, _ count: String, share: Double, cbase: (CbaseRules.Part, String)? = nil) -> some View {
+    private func progressBarValue(_ title: Text, _ count: String, share: Double?, cbase: (CbaseRules.Part, String)? = nil,
+                                  info: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            value(title, count)
-            ServicesProgressBar(share: share, cbase: cbase?.0.share)
+            value(title, count, info: info)
+            if let share { ServicesProgressBar(share: share, cbase: cbase?.0.share) }
             if let text = cbase?.1 {
                 Text(L("cbase {value}", ["value": text]))
                     .cbFont(10, design: .monospaced)
@@ -757,11 +773,11 @@ private struct PerformanceMenu: View {
     }
 }
 
-/// The value behind "cbase": bytes for RAM, swap, disk; for the CPU percent of the cores — like the load above ("15 %").
+/// The value behind "cbase": bytes for RAM, swap, disk; for the CPU percent of the whole machine — like the CPU use above ("15 %").
 func servicesCbaseText(_ calculator: MachineStatus, _ kind: CbaseRules.Kind, _ part: CbaseRules.Part) -> String {
     switch kind {
-    case .load:
-        return "\(Int((part.value / Double(max(1, calculator.cpu.count)) * 100).rounded())) %"
+    case .cpu:
+        return "\(min(100, Int((part.value / Double(max(1, calculator.cpu.count)) * 100).rounded()))) %"
     case .ram, .swap, .disk:
         // `formatBytes` shows the smallest as "1 kB" — a measured 0 means 0 here.
         return part.value == 0 ? "0 B" : formatBytes(part.value)
@@ -845,8 +861,8 @@ func servicesInstanceTitle(_ instance: ProjectInstance) -> String {
 }
 
 /// State and load of an instance, e.g. "ready · 3 % · 210 MB"; without a state only the load.
-func servicesInstanceLast(_ instance: ProjectInstance) -> String {
-    let last = "\(servicesCpuText(instance.cpu)) · \(formatBytes(instance.memBytes))"
+func servicesInstanceLast(_ instance: ProjectInstance, cores: Int?) -> String {
+    let last = "\(servicesCpuText(instance.cpu, cores: cores)) · \(formatBytes(instance.memBytes))"
     return instance.state.isEmpty ? last : "\(instance.state) · \(last)"
 }
 
@@ -858,11 +874,30 @@ func servicesRunLocationText(_ service: ProjectServiceRow) -> String? {
     return L("in {instances}", ["instances": names.joined(separator: ", ")])
 }
 
-/// CPU in percent with at most one decimal: "12 %", "12.3 %".
-func servicesCpuText(_ cpu: Double) -> String {
-    let rounded = (cpu * 10).rounded() / 10
+/// CPU in percent of the whole machine (`ServicesRules.cpuOfMachine`) with at most one decimal: "12 %", "12.3 %".
+func servicesCpuText(_ cpu: Double, cores: Int?) -> String {
+    let rounded = ServicesRules.cpuOfMachine(cpu, cores: cores)
     if rounded == rounded.rounded() { return "\(Int(rounded)) %" }
     return String(format: "%.1f %%", rounded)
+}
+
+/// The unit of `servicesCpuText` — the words of `cpuUnitRow` on the web.
+func servicesCpuUnitText(cores: Int?) -> String {
+    if let cores, cores > 0 { return L("CPU: 100% is the whole machine ({n} cores)", ["n": cores]) }
+    return L("CPU: 100% is one core")
+}
+
+/// The share that waits for the disk — the words of `diskWaitRow` on the web; `nil` where it is not told.
+func servicesDiskWaitText(_ calculator: MachineStatus) -> String? {
+    guard let share = calculator.cpu.iowait, share.isFinite else { return nil }
+    return L("Waiting for the disk: {pct}%", ["pct": Int((share * 100).rounded())])
+}
+
+/// The load as what it is — the words of `loadRow` on the web.
+func servicesLoadText(_ calculator: MachineStatus) -> String {
+    let count = { (value: Double) in String(format: "%.2f", value) }
+    return L("Load (running and waiting work) of the last 1, 5 and 15 minutes: {one} · {five} · {fifteen}",
+             ["one": count(calculator.cpu.load1), "five": count(calculator.cpu.load5), "fifteen": count(calculator.cpu.load15)])
 }
 
 /// "Server" — the app knows only gateway operation (`SessionStore.connect` requires `/gw/info`
@@ -873,16 +908,17 @@ func servicesMachineName() -> String {
     L("Server")
 }
 
-/// The reason for the color, e.g. "Server: RAM 92 % used (14.7 GB / 16 GB)".
+/// The reason for the color, e.g. "Server: RAM 92 % in use (14.7 GB / 16 GB)".
 func servicesMachineSet(_ verdict: ServicesRules.MachineVerdict) -> String {
     let pct = Int((verdict.share * 100).rounded())
     let occupied = formatBytes(verdict.occupied)
     let total = formatBytes(verdict.total)
     let set: String
     switch verdict.kind {
-    case .ram: set = L("RAM {pct} % used ({occupied} / {total})", ["pct": pct, "occupied": occupied, "total": total])
-    case .load: set = L("CPU load {pct} % per core", ["pct": pct])
-    case .disk: set = L("Disk {pct} % used ({occupied} / {total})", ["pct": pct, "occupied": occupied, "total": total])
+    case .ram: set = L("RAM {pct} % in use ({occupied} / {total})", ["pct": pct, "occupied": occupied, "total": total])
+    case .cpu: set = L("CPU {pct} % in use", ["pct": pct])
+    case .load: set = L("Load {pct} % per core", ["pct": pct])
+    case .disk: set = L("Disk {pct} % in use ({occupied} / {total})", ["pct": pct, "occupied": occupied, "total": total])
     }
     return "\(servicesMachineName()): \(set)"
 }

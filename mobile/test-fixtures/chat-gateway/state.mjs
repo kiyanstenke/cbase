@@ -430,16 +430,16 @@ const serviceResources = () => S.servicesMeasurement === "no"
     { projectId: servicesProject2, name: "Second project", dockerUp: true, containers: 0, cpu: 0, memBytes: 0, memLimitBytes: 0, memLimitShared: true, diskBytes: 10 * 1024 * 1024 },
   ];
 // The host behind the gateway: RAM 92 % used ⇒ `danger` — the reason the button and its accessibility text must name. Swap stands
-// deliberately HIGHER (95 %): it does not count, and if the stage hung on it the reason would be "swap". Load 30 % per core, disk 60 %.
+// deliberately HIGHER (95 %): it does not count, and if the stage hung on it the reason would be "swap". CPU 21 %, disk 60 %.
 const SERVICES_HOST_GATEWAY = {
-  at: 0, cpu: { count: 8, load1: 2.4, load5: 2.1, load15: 1.9 },
+  at: 0, cpu: { count: 8, load1: 2.4, load5: 2.1, load15: 1.9, busy: 0.21, iowait: 0.04 },
   mem: { totalBytes: 16 * GiB, availableBytes: 1.28 * GiB },
   swap: { totalBytes: 4 * GiB, freeBytes: 0.2 * GiB },
   disk: { path: "/var/lib/docker", totalBytes: 500 * GiB, freeBytes: 200 * GiB },
 };
 // What the backend in the user container measures itself (its quota): all calm, the highest value the disk at 40 %.
 const SERVICES_HOST_BACKEND = {
-  at: 0, cpu: { count: 4, load1: 0.8, load5: 0.7, load15: 0.6 },
+  at: 0, cpu: { count: 4, load1: 0.8, load5: 0.7, load15: 0.6, busy: 0.12 },
   mem: { totalBytes: 4 * GiB, availableBytes: 3 * GiB },
   swap: null,
   disk: { path: "/", totalBytes: 100 * GiB, freeBytes: 60 * GiB },

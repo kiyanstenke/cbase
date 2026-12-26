@@ -6,6 +6,21 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- The CPU of services, projects and instances counts in shares of the whole machine (web and iOS), like the machine's own CPU and cbase's part
+  beside it. Before, 100 % was one core there, as Docker reports it. The tooltip says the unit (iOS: the ⓘ in the performance display and on an
+  instance's page; in the rows of the Apps tab VoiceOver reads it).
+
+### Fixed
+
+- The CPU in the performance display is the CPU use now: the share of all cores that was busy since the last measurement. It was the load average
+  divided by the cores, which counts waiting work and lags by minutes, so a machine that was 13 % busy could stand red at 100 %. The load of the last 1,
+  5 and 15 minutes is in the tooltip (iOS: behind the ⓘ), and beside it the share of the cores that waits for the disk, so a machine that is stuck on
+  its disk does not look idle. A server from before this version still shows its load, under that name.
+- The Apps page (web) names a copy by its whole name again. It cut off the first letter: "k1" stood there as "1", and "Remove" asked for a copy
+  of that name, which does not exist.
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

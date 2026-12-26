@@ -274,12 +274,22 @@ struct ProjectInstance: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct ProjectResourcesResponse: Codable, Sendable {
+struct ProjectResourcesResponse: Decodable, Sendable {
     var resources: [ProjectResourceRow]
+    /// The machine's number of cores (`host.cpu.count`), the scale of the rows' `cpu`; `nil` = unknown.
+    var cores: Int?
+
+    private struct Host: Decodable {
+        struct Cpu: Decodable { var count: Int? }
+        var cpu: Cpu?
+    }
+    private enum CodingKeys: String, CodingKey { case resources, host }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         resources = c.list(.resources, ProjectResourceRow.self)
+        let host = (try? c.decodeIfPresent(Host.self, forKey: .host)) ?? nil
+        cores = host?.cpu?.count
     }
 }
 

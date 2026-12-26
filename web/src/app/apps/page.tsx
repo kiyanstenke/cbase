@@ -17,8 +17,8 @@ import { APPS_PROJECT_EVENT } from "@/lib/active-scope";
 import { withResponse, transitionStep, type ServiceTransition } from "@/lib/service-transition";
 import { openCodingChat } from "@/lib/chat-jump";
 import {
-  clearAwayResult, clearAwayPath, serviceInInstance, fmtBytes, runningPerInstance, stopNotice,
-  type InstanceResource, type InstanceStatus, type ResourcesRow,
+  clearAwayResult, clearAwayPath, cpuText, cpuUnitRow, serviceInInstance, fmtBytes, runningPerInstance, stopNotice,
+  type InstanceResource, type InstanceStatus, type MachineStatus, type ResourcesRow,
 } from "@/lib/services-status";
 import {
   instancePath, copyNameOf, afterError, selectInstance, type InstanceField, type InstanceHint, type InstanceChoice, type ListSituation,
@@ -135,11 +135,8 @@ const KIND_LABELS: Record<string, string> = {
   queue: "Queue", worker: "Worker", infra: "Infra", other: "Other",
 };
 
-/** The copy names from the identifier `<project>/copy-<name>`. */
-const copyName = (identifier: string) => {
-  const i = identifier.lastIndexOf("/copy-");
-  return i >= 0 ? identifier.slice(i + 7) : identifier.slice(identifier.lastIndexOf("/") + 1);
-};
+/** "k1" from `<project>/copy-k1`: the copy's name, under which the page shows it and removes it. */
+const copyName = (identifier: string) => copyNameOf(identifier) ?? identifier.slice(identifier.lastIndexOf("/") + 1);
 
 /**
  * The stacks of a project, main one first, then the copies in creation order. The copies are in `/api/projects` (every instance
@@ -213,8 +210,8 @@ function Point({ tone }: { tone: Tone }) {
 /** "Main" or "k1": the name under which the page lists a stack (without project: "Local"). */
 const stackName = (s: Stack, t: Translator) => (s.main ? (s.identifier ? t("Main") : t("Local")) : s.name);
 
-/** "2.1 % · 812 MB": only with a measurement of a running container. */
-const lastText = (s: Stack) => (s.running && s.cpu != null && s.memBytes != null ? `${s.cpu} % · ${fmtBytes(s.memBytes)}` : "");
+/** "2.1 % · 812 MB": only with a measurement of a running container; the CPU on the scale of the header (`cpuText`). */
+const lastText = (s: Stack, cores: number | null) => (s.running && s.cpu != null && s.memBytes != null ? `${cpuText(s.cpu, cores)} · ${fmtBytes(s.memBytes)}` : "");
 
 function PlayIcon() {
   return (
@@ -396,6 +393,7 @@ export default function AppsPage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   // The load per project and instance (`GET /api/project-resources?disk=0`); null = no measurement yet.
   const [resources, setResources] = useState<ResourcesRow[] | null>(null);
+  const [cores, setCores] = useState<number | null>(null);
   // The transitions "starting"/"stopping" per service AND instance. When one ends is told by `transitionStep` (lib/service-transition.ts):
   // at the target, for a simple start also when the start command did not continue, and after a deadline at the latest; otherwise
   // "starting" would end only at `running` and hang forever on a held run (`holdsStart`) or a dead process.
@@ -534,9 +532,10 @@ export default function AppsPage() {
 
   // The load asks `docker stats` per container: less often than the service state, and without folder size (`disk=0`).
   const refreshResources = useCallback(async () => {
-    const r = await api<ResourcesRow[] | { resources?: ResourcesRow[] }>("/api/project-resources?disk=0");
+    const r = await api<ResourcesRow[] | { resources?: ResourcesRow[]; host?: MachineStatus | null }>("/api/project-resources?disk=0");
     const rows = Array.isArray(r) ? r : r?.resources;
     if (Array.isArray(rows)) setResources(rows);
+    if (!Array.isArray(r)) setCores(r?.host?.cpu?.count ?? null);
   }, []);
 
   const load = useCallback(async () => {
@@ -1005,7 +1004,7 @@ export default function AppsPage() {
     const stackKind = stackBusy[s.main ? p.id : s.identifier ?? ""];
     const stackWorking = Boolean(stackKind);
     const beside = s.main ? s.dns : s.chatTitle ? t("Chat “{title}”", { title: s.chatTitle }) : s.dns;
-    const last = lastText(s);
+    const last = lastText(s, cores);
     // A button in the row acts on ITS instance and selects it too; it does not trigger the row's selection a second time.
     const withChoice = (fn: () => void) => (e: React.MouseEvent) => {
       e.stopPropagation();
@@ -1048,7 +1047,7 @@ export default function AppsPage() {
         )}
         <span className="ml-auto flex shrink-0 items-center gap-3 text-[11.5px] tabular-nums text-dim">
           {running !== null && <span>{t("{running} of {total} services", { running: running, total: serviceList.length })}</span>}
-          {last && <span className="text-fg/80">{last}</span>}
+          {last && <span className="text-fg/80" title={cpuUnitRow(cores, t)}>{last}</span>}
         </span>
         {controllable && (stoppableCount > 0 || startable > 0) && (
           <span className="flex shrink-0 items-center gap-1.5">
@@ -1228,13 +1227,13 @@ export default function AppsPage() {
                               <span className="flex w-full min-w-0 flex-col gap-0.5">
                                 {visible.map((s) => {
                                   const state = stackState(s, t);
-                                  const last = lastText(s);
+                                  const last = lastText(s, cores);
                                   return (
                                     <span key={s.identifier ?? "local"} data-stack-identifier={s.identifier ?? undefined} className="flex min-w-0 items-center gap-2 text-[11.5px] text-dim">
                                       <Point tone={state.tone} />
                                       <span className={`shrink-0 font-medium ${state.tone === "ok" ? "text-fg" : ""}`}>{stackName(s, t)}</span>
                                       {!s.main && s.chatTitle && <span className="min-w-0 truncate">{s.chatTitle}</span>}
-                                      <span className="ml-auto shrink-0 tabular-nums">
+                                      <span className="ml-auto shrink-0 tabular-nums" title={state.tone === "ok" && last ? cpuUnitRow(cores, t) : undefined}>
                                         {state.tone === "ok" ? last || state.word : state.word}
                                       </span>
                                     </span>

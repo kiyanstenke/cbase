@@ -29,6 +29,13 @@ struct MachineStatus: Equatable, Sendable {
         var load1: Double
         var load5: Double
         var load15: Double
+        /// CPU use: the busy share of all cores (0…1); `nil` = not measured. The load is no CPU use: it counts running AND
+        /// waiting threads, smoothed over minutes.
+        var busy: Double? = nil
+        /// Does the server know the field at all? An older one does not — only then the load stands in (`loadShare`).
+        var busyReported = false
+        /// The share that was idle but waited for the disk (0…1); `nil` = not told. Named behind the ⓘ, no input of the stage.
+        var iowait: Double? = nil
     }
     struct Storage: Equatable, Sendable {
         var totalBytes: Double
@@ -61,12 +68,13 @@ struct MachineStatus: Equatable, Sendable {
 /// in `web/test/cbase-share-binding.test.mjs`, which RUNS both sides on the same calculations (`xcrun swift`). A type of
 /// its own beside `ServicesRules`, because it reads the swap: `ServicesRules` is the stage rule, and there the swap does not
 /// count (statusBar.test.mjs holds that).
-///  · the part is a share OF THE WHOLE: value / total (RAM, swap, disk in bytes; CPU: cbase's cores over the cores),
+///  · the part is a share OF THE WHOLE: value / total (RAM, swap, disk in bytes; CPU: cbase's cores over the cores, in the
+///    window of the machine's CPU use),
 ///    CLAMPED to the occupied part of the bar; the number beside it stays the measured one;
 ///  · no part (`nil`) without a cbase reading, without a denominator, without an occupied part or with a field `nil` — 0 is a part.
 enum CbaseRules {
     enum Kind: String, CaseIterable, Sendable {
-        case ram, load, swap, disk
+        case ram, cpu, swap, disk
     }
 
     struct Part: Equatable, Sendable {
@@ -81,7 +89,7 @@ enum CbaseRules {
         let total: Double?
         switch kind {
         case .ram: (occupied, value, total) = (ServicesRules.ramShare(host), h.memBytes, host.mem.totalBytes)
-        case .load: (occupied, value, total) = (ServicesRules.loadShare(host), h.cpuCores, Double(host.cpu.count))
+        case .cpu: (occupied, value, total) = (ServicesRules.busyShare(host) ?? ServicesRules.loadShare(host), h.cpuCores, Double(host.cpu.count))
         case .swap: (occupied, value, total) = (swapShare(host), h.swapBytes, host.swap?.totalBytes)
         case .disk: (occupied, value, total) = (ServicesRules.diskShare(host), h.diskBytes, host.disk?.totalBytes)
         }
@@ -108,9 +116,9 @@ enum CbaseRules {
 /// The rules of the services status, the same semantics as on the web.
 ///
 /// **Numbers = the services** (`sum`), **color = the machine** (`machineLevel`). The stage is the HIGHEST of three
-/// shares — RAM occupied, load per core, disk occupied. Swap does not count: on a server with a page cache it is happily
+/// shares — RAM occupied, CPU use (an older server: load per core), disk occupied. Swap does not count: on a server with a page cache it is happily
 /// half full without anything being tight, and an indicator that is always yellow says nothing. On a tie the input named
-/// first wins (RAM before load before disk). No computable input ⇒ `nil`: neutral, no claim.
+/// first wins (RAM before CPU before disk). No computable input ⇒ `nil`: neutral, no claim.
 enum ServicesRules {
     /// Over 70 % yellow, over 90 % red — STRICTLY greater: exactly 0.7 is still `ok`, exactly 0.9 still `warn`.
     static let warn = 0.7
@@ -122,21 +130,21 @@ enum ServicesRules {
 
     /// Which input determined the stage — the reason the header and accessibility name.
     enum Kind: String, Sendable {
-        case ram, load, disk
+        case ram, cpu, load, disk
     }
 
     struct MachineVerdict: Equatable, Sendable {
         let stage: Stage
         let kind: Kind
-        /// Share 0…1 (the load can be above: more work than cores).
+        /// Share 0…1 (an older server's load can be above: more work than cores).
         let share: Double
-        /// Occupied and total in bytes — only for RAM and disk; the load has no bytes.
+        /// Occupied and total in bytes — only for RAM and disk; CPU and load have no bytes.
         let occupied: Double?
         let total: Double?
     }
 
     struct Sum: Equatable, Sendable {
-        /// CPU in percent, rounded to one decimal.
+        /// CPU in docker's percent (100 = one core), rounded to one decimal; shown through `cpuOfMachine`.
         let cpu: Double
         let memBytes: Double
         /// The rows that were counted — the same set `cpu` and `memBytes` run over, like `projects` on the web
@@ -164,9 +172,16 @@ enum ServicesRules {
         return max(0, total - host.mem.availableBytes) / total
     }
 
-    /// Load per core: load of the last minute over the number of cores. Without cores no share.
+    /// CPU use: the busy share of all cores, 0…1. Not measured, or an older server: no share.
+    static func busyShare(_ host: MachineStatus) -> Double? {
+        guard let busy = host.cpu.busy, busy.isFinite else { return nil }
+        return min(1, max(0, busy))
+    }
+
+    /// Load per core: load of the last minute over the number of cores — ONLY for an older server that does not report the CPU
+    /// use (not measured is not "older": then nothing stands in). Named "load", never "CPU". Without cores no share.
     static func loadShare(_ host: MachineStatus) -> Double? {
-        guard host.cpu.count > 0, host.cpu.load1.isFinite else { return nil }
+        guard !host.cpu.busyReported, host.cpu.count > 0, host.cpu.load1.isFinite else { return nil }
         return max(0, host.cpu.load1) / Double(host.cpu.count)
     }
 
@@ -176,13 +191,22 @@ enum ServicesRules {
         return max(0, disk.totalBytes - disk.freeBytes) / disk.totalBytes
     }
 
-    /// The machine's stage: the highest of the three inputs (RAM, load, disk), see above.
+    /// The CPU of services, projects and instances as the interface shows it: percent of the WHOLE machine, to one decimal. The
+    /// servers report docker's percent, where 100 is ONE core; without the number of cores that figure stays as it is.
+    /// Twin of `cpuOfMachine` on the web.
+    static func cpuOfMachine(_ cpu: Double, cores: Int?) -> Double {
+        let share = cores.map { $0 > 0 ? min(100, cpu / Double($0)) : cpu } ?? cpu
+        return (share * 10).rounded() / 10
+    }
+
+    /// The machine's stage: the highest of the inputs (RAM, CPU or an older server's load, disk), see above.
     static func machineLevel(_ host: MachineStatus?) -> MachineVerdict? {
         guard let host else { return nil }
         let ramOccupied = max(0, host.mem.totalBytes - host.mem.availableBytes)
         let diskOccupied = host.disk.map { max(0, $0.totalBytes - $0.freeBytes) }
         let inlets: [(Kind, Double?, Double?, Double?)] = [
             (.ram, ramShare(host), ramOccupied, host.mem.totalBytes),
+            (.cpu, busyShare(host), nil, nil),
             (.load, loadShare(host), nil, nil),
             (.disk, diskShare(host), diskOccupied, host.disk?.totalBytes),
         ]
@@ -345,11 +369,12 @@ extension MachineStatus.Cbase: Decodable {
 }
 
 extension MachineStatus.Cpu: Decodable {
-    private enum Keys: String, CodingKey { case count, load1, load5, load15 }
+    private enum Keys: String, CodingKey { case count, load1, load5, load15, busy, iowait }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        self.init(count: c.int(.count), load1: c.dbl(.load1), load5: c.dbl(.load5), load15: c.dbl(.load15))
+        self.init(count: c.int(.count), load1: c.dbl(.load1), load5: c.dbl(.load5), load15: c.dbl(.load15),
+                  busy: c.dblOpt(.busy), busyReported: c.contains(.busy), iowait: c.dblOpt(.iowait))
     }
 }
 
@@ -394,6 +419,9 @@ final class ServicesStatusModel: ObservableObject {
     /// flag the empty `resources` before the first answer (and after every failed one) could not be told apart from
     /// "answered, nothing measured", and the menu said "measured: 0 of 3".
     @Published private(set) var resourcesLoaded = false
+    /// The number of cores from the answer that carries the services' CPU — their scale until (or without) an answer of
+    /// `/gw/host`. Only this number: the rest of that answer's machine is the own container's quota.
+    @Published private(set) var ownCores: Int?
     /// The host behind the gateway (`/gw/host`) — and ONLY that. The app always talks to a gateway (see `refresh`), and in
     /// gateway operation the web button also discards the resources answer's `host` field: in the user container that is
     /// only its own quota (Sysbox virtualizes `/proc/meminfo`). If `/gw/host` never answers, the value stays `nil` — no
@@ -440,6 +468,11 @@ final class ServicesStatusModel: ObservableObject {
     /// The line "measured: x of n" — `nil` as long as the resources have not answered, no
     /// services run or all are measured (`ServicesRules.measureRow`, like `measureRow` on the web).
     var measureRow: ServicesRules.Measurement? { ServicesRules.measureRow(measurement, loaded: resourcesLoaded) }
+    /// The scale of every CPU figure of the services (`ServicesRules.cpuOfMachine`); `nil` = unknown.
+    var cores: Int? {
+        if let count = calculator?.cpu.count, count > 0 { return count }
+        return ownCores
+    }
     var verdict: ServicesRules.MachineVerdict? { ServicesRules.machineLevel(calculator) }
 
     /// (Re)start for a scope. The same scope keeps its values (re-entry of the shell, no flicker);
@@ -534,6 +567,7 @@ final class ServicesStatusModel: ObservableObject {
         if let response: ProjectResourcesResponse = try? await client.get("/api/project-resources", query: query) {
             guard ownRun == run else { return }
             resources = response.resources
+            ownCores = response.cores
             resourcesLoaded = true
         }
         await serviceStatus

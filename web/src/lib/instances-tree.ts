@@ -65,7 +65,8 @@ export type TreeInstance = {
   container: Part<TreeContainer>; repos: Part<TreeRepo>; services: TreeService[]; chats: TreeChat[]; action: TreeAction | null;
   progress: CopyProgress | null;
 };
-export type Tree = { ops: boolean; asOf: number; instances: TreeInstance[] };
+/** `cores`: the machine's cores, for the scale of `cpu` (`cpuText` in services-status.ts); null with an older server. */
+export type Tree = { ops: boolean; asOf: number; cores: number | null; instances: TreeInstance[] };
 
 /** The situation of an instance in the UI. `waiting` carries the reason in `i.waiting`. */
 export type Situation = "ready" | "starts" | "stops" | "stopped" | "waiting" | "build" | "clearAway" | "error" | "unknown";
@@ -162,7 +163,7 @@ export function readTree(raw: unknown): Tree | null {
   const seen = new Set<string>();
   const unique = instances.filter((i) => (seen.has(i.name) ? false : (seen.add(i.name), true)));
   unique.sort((a, b) => (a.name === MAIN ? -1 : b.name === MAIN ? 1 : 0));
-  return { ops: raw.ops !== false, asOf: countOrNull(raw.asOf) ?? 0, instances: unique };
+  return { ops: raw.ops !== false, asOf: countOrNull(raw.asOf) ?? 0, cores: countOrNull(raw.cores), instances: unique };
 }
 
 export function openParam(open: Iterable<string>, tree: Tree | null): string | null {

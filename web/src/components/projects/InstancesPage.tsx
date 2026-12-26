@@ -56,7 +56,7 @@ import {
   type Tree, type TreeAction, type TreeService, type TreeInstance, type Reason, type Situation, type Part,
 } from "@/lib/instances-tree";
 import { CopyProgressBar, OverrunHint, restSet, stepSet } from "@/components/projects/CopyProgress";
-import { fmtBytes } from "@/lib/services-status";
+import { cpuText, cpuUnitRow, fmtBytes } from "@/lib/services-status";
 import { linkInTree } from "@/lib/preview-links";
 import { showInstanceInCode } from "@/lib/code-show";
 import { PROJECT_JUMP_EVENT, takeInstancesTarget, type InstancesTarget } from "@/lib/project-jump";
@@ -307,6 +307,7 @@ export function InstancesPage({ projectId, projectName, workspaceId, onTab, onCo
     <InstanceDetail
       key={i.name}
       i={i}
+      cores={tree?.cores ?? null}
       t={t}
       busy={busy}
       afterSwitch={afterSwitch.has(i.name)}
@@ -643,8 +644,9 @@ function ActionRow({ action, t }: { action: TreeAction; t: Translator }) {
   );
 }
 
-function InstanceDetail({ i, t, busy, afterSwitch, menu, onBack, onChat, onCode, onTerminal, onStartAbort, onBranch, onStackNew, onService, onStartCommand, onChatOpen, preview }: {
+function InstanceDetail({ i, cores, t, busy, afterSwitch, menu, onBack, onChat, onCode, onTerminal, onStartAbort, onBranch, onStackNew, onService, onStartCommand, onChatOpen, preview }: {
   i: TreeInstance;
+  cores: number | null;
   t: Translator;
   busy: string | null;
   afterSwitch: boolean;
@@ -669,7 +671,7 @@ function InstanceDetail({ i, t, busy, afterSwitch, menu, onBack, onChat, onCode,
   const step = detail ? stepSet(detail, t) : null;
   const rest = detail ? restSet(detail, t) : null;
   const counts = i.cpu !== null || i.memBytes !== null
-    ? `${i.memBytes !== null ? fmtBytes(i.memBytes) : "—"} · ${i.cpu !== null ? `${i.cpu} %` : "—"}`
+    ? `${i.memBytes !== null ? fmtBytes(i.memBytes) : "—"} · ${i.cpu !== null ? cpuText(i.cpu, cores) : "—"}`
     : null;
   // What is stopped, first: a failed container is what one looks for in the list.
   const container = partSituation(i.container) === "list" ? [...i.container.list].sort((x, y) => Number(x.running) - Number(y.running)) : [];
@@ -693,7 +695,7 @@ function InstanceDetail({ i, t, busy, afterSwitch, menu, onBack, onChat, onCode,
                 {situationWord(situation, i, t)}{step ? ` · ${step}` : !detail && i.phase && situation !== "ready" && situation !== "stopped" ? ` · ${i.phase}` : ""}
               </span>
               {i.base && i.name !== MAIN && <span>{t("Base: {base}", { base: instanceTitle(i.base, t) })}</span>}
-              {counts && <span className="tabular-nums" title={t("RAM · CPU")} data-instance-counts>{counts}</span>}
+              {counts && <span className="tabular-nums" title={`${t("RAM · CPU")}\n${cpuUnitRow(cores, t)}`} data-instance-counts>{counts}</span>}
               {i.createdOf && (
                 <span className="min-w-0 truncate" data-instance-created-of={i.createdOf.chatId}>
                   {t("Created by chat {title}", { title: `„${i.createdOf.title ?? t("(deleted)")}“` })}

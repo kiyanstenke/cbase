@@ -90,6 +90,10 @@ final class InstancesPageModel: ObservableObject {
     @Published var notice: String?
     /// What is being worked on right now (`<action>:<instance>` or `service:<instance>:<id>`).
     @Published private(set) var working: Set<String> = []
+    /// The machine's number of cores from `/gw/host`, asked only for a tree without `cores` (a server from before that field).
+    @Published private var machineCores: Int?
+    /// The scale of the instances' CPU, the same as in the header (`ServicesRules.cpuOfMachine`); `nil` = unknown.
+    var cores: Int? { tree?.cores.map { Int($0) } ?? machineCores }
     private var order = InstancesTree.AnswerOrder()
 
     init(client: APIClient, projectId: String) {
@@ -115,6 +119,12 @@ final class InstancesPageModel: ObservableObject {
         } catch {
             if order.take(mine) { self.error = error.localizedDescription }
         }
+        await machineScale()
+    }
+
+    private func machineScale() async {
+        guard cores == nil, tree?.instances.contains(where: { $0.cpu != nil }) == true else { return }
+        if let host: MachineStatus = try? await client.get("/gw/host"), host.cpu.count > 0 { machineCores = host.cpu.count }
     }
 
     func running(_ key: String) -> Bool { working.contains(key) }
@@ -1083,7 +1093,7 @@ private struct InstancePage: View {
         var meta: [String] = []
         if let base = i.base, i.name != InstancesTree.main { meta.append(L("from {base}", ["base": ProjectInstancesPage.title(base)])) }
         if let mem = i.memBytes { meta.append(formatBytes(mem)) }
-        if let cpu = i.cpu { meta.append(servicesCpuText(cpu)) }
+        if let cpu = i.cpu { meta.append(servicesCpuText(cpu, cores: model.cores)) }
         if let from = i.createdOf {
             meta.append(L("created by “{chat}”", ["chat": from.title ?? L("deleted chat")]))
         }
@@ -1091,7 +1101,17 @@ private struct InstancePage: View {
         // (Code/CopyProgressDisplay.swift; the same words as on the web).
         let detail = ProjectInstancesPage.progress(i)
         let step = detail.flatMap { CopyProgressText.stepSet($0) }
-        return VStack(alignment: .leading, spacing: 5) {
+        // The ⓘ stays outside the combined element: inside it VoiceOver would find no button. It stands on the line of the numbers, the last one.
+        return HStack(alignment: .lastTextBaseline, spacing: 2) {
+            headerText(i, situation: situation, meta: meta, detail: detail, step: step)
+            if i.cpu != nil { CbInfoButton(text: servicesCpuUnitText(cores: model.cores), reach: 9) }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func headerText(_ i: InstancesTree.Instance, situation: InstancesTree.Situation, meta: [String],
+                            detail: InstancesTree.ProgressDetail?, step: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 InstanceTile(i: i, large: true)
                 Text(ProjectInstancesPage.situationText(i))
@@ -1122,7 +1142,6 @@ private struct InstancePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("instance-header-\(i.name)")
     }

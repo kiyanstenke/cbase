@@ -86,6 +86,8 @@ final class AppsModel: ObservableObject {
     @Published private(set) var projectsLoad = FirstLoad()
     /// The load per project and instance (`GET /api/project-resources?disk=0`); `nil` = no measurement yet.
     @Published var resources: [ProjectResourceRow]?
+    /// The machine's cores from the same answer: the scale of the load's CPU.
+    @Published private(set) var cores: Int?
     @Published var loading = true
     @Published var error = ""
     @Published var info = ""
@@ -377,6 +379,7 @@ final class AppsModel: ObservableObject {
     func refreshResources() async {
         if let response: ProjectResourcesResponse = try? await client.get("/api/project-resources", query: [URLQueryItem(name: "disk", value: "0")]) {
             resources = response.resources
+            cores = response.cores
         }
     }
 
@@ -682,10 +685,10 @@ struct AppsStack: Identifiable, Sendable {
 
     var title: String { main ? (identifier == nil ? L("Local") : L("Main")) : name }
 
-    /// "2.1 % · 812 MB": only with a measurement of a running container.
-    var lastText: String? {
+    /// "2.1 % · 812 MB": only with a measurement of a running container; the CPU on the scale of the header.
+    func lastText(cores: Int?) -> String? {
         guard running == true, let cpu, let memBytes else { return nil }
-        return "\(String(format: "%.1f", cpu)) % · \(formatBytes(memBytes))"
+        return "\(servicesCpuText(cpu, cores: cores)) · \(formatBytes(memBytes))"
     }
 }
 
@@ -1052,6 +1055,7 @@ private struct AppsPageContent: View {
 
     private func stackContent(_ stack: AppsStack, choice: StackChoice) -> some View {
         let status = stack.status
+        let load = status.tone == .ok ? stack.lastText(cores: model.cores) : nil
         return HStack(spacing: 7) {
             Circle().fill(color(status.tone)).frame(width: 7, height: 7)
             Text(stack.title)
@@ -1061,10 +1065,14 @@ private struct AppsPageContent: View {
                 Text(stack.chatTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Text(status.tone == .ok ? (stack.lastText ?? status.word) : status.word)
+            Text(load ?? status.word)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(status.tone == .error ? Color.red : Color.secondary)
                 .lineLimit(1)
+                // In large text the chat's title gives way, not the figure.
+                .layoutPriority(1)
+                // The row is one button, so the unit of the CPU stands in what VoiceOver reads, not behind a second button.
+                .accessibilityLabel(load.map { "\($0). \(servicesCpuUnitText(cores: model.cores))" } ?? status.word)
             if choice != .no {
                 // The checkmark of the choice; invisible with the same width in the other selectable rows so the column on the right lines up.
                 Image(systemName: "checkmark")

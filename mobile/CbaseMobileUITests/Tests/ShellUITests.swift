@@ -842,7 +842,8 @@ final class ShellUITests: CbaseUITestBase {
     ///  • the scope counts: 2 services in the project, 3 in the whole workspace — and a scope switch asks again at once
     ///    (otherwise the old number would stand until the next 20 s tick);
     ///  • the colour comes from the machine, and the PERFORMANCE button's label names the reason (RAM 92 %, although swap
-    ///    stands higher — swap does not count); the button shows the CPU of the measured services (12.3 %), the ports
+    ///    stands higher — swap does not count); the button shows the CPU of the measured services (12.34 % of one
+    ///    core = 1.5 % of the 8 cores), the ports
     ///    button's label names no machine;
     ///  • the PORTS popover lists the running services (not the stopped one) and carries the agent browser as a section —
     ///    and NO resources, no machine;
@@ -910,8 +911,8 @@ final class ShellUITests: CbaseUITestBase {
             "The performance button's label does not name the reason for the colour (RAM 92 % on the server; swap stands higher but does not count): \"\(performance.label)\""
         )
         XCTAssertTrue(
-            waitForFixture(timeout: 10) { (performance.value as? String) == "12.3 %" },
-            "The performance button does not show the CPU of the measured services (12.3 %): \"\(performance.value as? String ?? "")\""
+            waitForFixture(timeout: 10) { (performance.value as? String) == "1.5 %" },
+            "The performance button does not show the CPU of the measured services as a share of the machine (1.5 %): \"\(performance.value as? String ?? "")\""
         )
         attach(app, "Ports and performance button with three running services")
         headerWithoutWrap(app, "Coding")
@@ -959,6 +960,18 @@ final class ShellUITests: CbaseUITestBase {
         }
         XCTAssertFalse(app.buttons["status-agent-browsers"].exists, "The performance menu contains the agent browser — it belongs in the ports menu")
         attach(app, "Performance menu")
+        // The ⓘ at the machine's CPU: 44 points to tap, and its explanation opens from INSIDE the popover, which stays; one tap beside closes
+        // only the explanation. Counter-tests: `reach: 9` gone ⇒ red at the size; the ⓘ gone ⇒ red.
+        let explain = perfMenu.buttons["Explanation"]
+        XCTAssertTrue(explain.exists, "The machine's CPU has no explanation (ⓘ)")
+        XCTAssertGreaterThanOrEqual(min(explain.frame.width, explain.frame.height), 44, "The ⓘ at the CPU is too small to tap: \(explain.frame)")
+        explain.tap()
+        let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'whole machine (8 cores)' AND label CONTAINS 'Waiting for the disk: 4%'")).firstMatch
+        XCTAssertTrue(explanation.waitForExistence(timeout: 5), "The ⓘ does not explain the CPU: unit and waiting for the disk")
+        attach(app, "Performance menu: the CPU explained")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.82)).tap()
+        XCTAssertTrue(explanation.waitForNonExistence(timeout: 5), "The explanation does not close")
+        XCTAssertTrue(perfMenu.exists, "Closing the explanation closed the performance menu too")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.82)).tap()
         XCTAssertTrue(perfMenu.waitForNonExistence(timeout: 5), "The performance menu does not close")
 
@@ -1102,7 +1115,7 @@ final class ShellUITests: CbaseUITestBase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.82)).tap()
         XCTAssertTrue(menu.waitForNonExistence(timeout: 5), "The performance menu does not close")
         // Without a machine the labels name no reason for the colour — neither "Server" nor the
-        // container (RAM 25 %, load 20 % per core, disk 40 % — the reason would be the disk).
+        // container (RAM 25 %, CPU 12 %, disk 40 % — the reason would be the disk).
         for foreign in ["Server", "Disk", "container"] {
             XCTAssertFalse(performance.label.contains(foreign), "Without `/gw/host` the label names a machine (\"\(foreign)\"): \"\(performance.label)\"")
             XCTAssertFalse(button.label.contains(foreign), "The ports button's label names a machine (\"\(foreign)\"): \"\(button.label)\"")

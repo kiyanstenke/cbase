@@ -283,7 +283,7 @@ test("Ports · Performance: the services-status module computes scope, trigger a
   assert.deepEqual(own, [], "the entries cut by workspace/project themselves — runningInScope in the module does that");
   // The count (ports) and the CPU/RAM numbers (performance) come from triggerContent — from THE SAME count, no own
   // comparison with n at either of the two triggers.
-  assert.ok(/const \{ count, counts, muted \} = triggerContent\(n, sum\);/.test(pill), "the trigger content does not come from triggerContent(n, sum)");
+  assert.ok(/const \{ count, counts, muted \} = triggerContent\(n, sum, cores\);/.test(pill), "the trigger content does not come from triggerContent(n, sum, cores)");
   assert.ok(!/\bsumText\b/.test(pill), "the file computes the number text itself (sumText) — past the count condition of the module");
   const ports = triggerOf(pill, "data-status-ports", PATH);
   const perf = triggerOf(pill, "data-status-performance", PATH);
@@ -295,8 +295,8 @@ test("Ports · Performance: the services-status module computes scope, trigger a
   assert.ok(/\{counts && <span className="hidden tabular-nums md:inline">\{counts\}<\/span>\}/.test(perf), "the performance trigger does not show the CPU/RAM counts from triggerContent");
   assert.ok(/\btriggerTone\(\s*portsOpen\s*,\s*muted\s*\)/.test(ports), "the muted tone of the ports trigger does not depend on triggerContent(…).muted");
   // The tooltips — per entry only what its menu shows; the module builds the rows.
-  assert.ok(/const \{ row1, performanceRow, ports, performance \} = tooltipRows\(\{ count: n, scopeName, stage, forwarded: forwards\.length \}, t\);/.test(pill),
-    "the tooltips do not come from tooltipRows({ count: n, scopeName, stage, forwarded }, t)");
+  assert.ok(/const \{ row1, performanceRow, ports, performance \} = tooltipRows\(\{ count: n, scopeName, stage, forwarded: forwards\.length, unit: counts \? cpuUnitRow\(cores, t\) : "" \}, t\);/.test(pill),
+    "the tooltips do not come from tooltipRows({ count: n, scopeName, stage, forwarded, unit }, t)");
   assert.ok(/\btitle=\{ports\}/.test(ports) && /\baria-label=\{row1\}/.test(ports), "the ports trigger does not carry title/aria-label from tooltipRows");
   assert.ok(/\btitle=\{performance\}/.test(perf) && /\baria-label=\{performanceRow\}/.test(perf), "the performance trigger does not carry title/aria-label from tooltipRows");
   assert.ok(!/\bt\("Machine: /.test(pill) && !/\.join\(\s*"\\n"\s*\)/.test(pill), "the file builds tooltip rows itself — the reason for the color would live in two places");
@@ -447,7 +447,7 @@ test("Ports · Performance separated: two triggers, two menus from ONE state, no
   const perfMenu = pill.slice(pill.search(/\sdata-status-performance-menu\s/));
   assert.ok(portsStart > 0 && portsMenu.length > 200 && perfMenu.length > 200,
     "anchor: the two menus cannot be found (the ports menu stands before the performance entry) — update");
-  const PERF_PARTS = [/\bdata-host\b/, /\bramShare\(/, /\bloadShare\(/, /\bswapShare\(/, /\bdiskShare\(/, /<ProgressBar\b/, /\bt\("Resources"\)/,
+  const PERF_PARTS = [/\bdata-host\b/, /\bramShare\(/, /\bbusyShare\(/, /\bloadShare\(/, /\bswapShare\(/, /\bdiskShare\(/, /<ProgressBar\b/, /\bt\("Resources"\)/,
     /\bresourcesSection\(/, /\bramCapacity\(/, /\bdiskBytes\b/, /\bdata-services-measured\b/, /\{counts\b/, /\bt\("This machine"\)/];
   const PORTS_PARTS = [/\bt\("Running services"\)/, /\bt\("Forwarded"\)/, /\bt\("Not registered"\)/, /\bdoForward\(/, /\bfwdRow\b/, /\bbridge\(\)/,
     /\bdata-ports-source\b/, /\bappsProjectHref\(/, /\bt\("All services → Apps"\)/, /\bservices\.map\(/];
@@ -807,13 +807,13 @@ function machineProbes() {
     const disk = (10 + random() * 1990) * GB;
     probes.push({
       at: i,
-      cpu: { count, load1: random() * 2.5 * count, load5: random() * count, load15: random() * count },
+      cpu: { count, load1: random() * 2.5 * count, load5: random() * count, load15: random() * count, busy: random() * 1.2 - 0.1 },
       mem: { totalBytes: total, availableBytes: random() * 1.2 * total }, // also available > total
       disk: { path: "/", totalBytes: disk, freeBytes: random() * 1.1 * disk }, // also free > total
     });
   }
-  probes.push({ at: 64, cpu: { count: 4, load1: 0, load5: 0, load15: 0 }, mem: { totalBytes: 16 * GB, availableBytes: 16 * GB }, disk: { totalBytes: 100 * GB, freeBytes: 100 * GB } });
-  probes.push({ at: 65, cpu: { count: 4, load1: 4, load5: 4, load15: 4 }, mem: { totalBytes: 16 * GB, availableBytes: 0 }, disk: { totalBytes: 100 * GB, freeBytes: 0 } });
+  probes.push({ at: 64, cpu: { count: 4, load1: 0, load5: 0, load15: 0, busy: 0 }, mem: { totalBytes: 16 * GB, availableBytes: 16 * GB }, disk: { totalBytes: 100 * GB, freeBytes: 100 * GB } });
+  probes.push({ at: 65, cpu: { count: 4, load1: 4, load5: 4, load15: 4, busy: 1 }, mem: { totalBytes: 16 * GB, availableBytes: 0 }, disk: { totalBytes: 100 * GB, freeBytes: 0 } });
   return probes;
 }
 const SWAP_EMPTY = { totalBytes: 8 * 2 ** 30, freeBytes: 8 * 2 ** 30 };
@@ -900,7 +900,7 @@ test("Web ↔ iOS (a): the color thresholds are the same numbers with the same c
 
 // ── (b) Inputs of the stage ───────────────────────────────────────────────────────────────────
 
-test("Web ↔ iOS (b): the stage is the highest of RAM in use, load per core, disk in use — computed the same, without swap", () => {
+test("Web ↔ iOS (b): the stage is the highest of RAM in use, CPU use (an older server: load per core), disk in use — computed the same, without swap", () => {
   const web = webStage();
   const ios = iosStage();
   console.log(`  [Web↔iOS inputs] Web ${web.kinds.join(" · ")} · iOS ${ios.kinds.join(" · ")}`);
@@ -909,8 +909,8 @@ test("Web ↔ iOS (b): the stage is the highest of RAM in use, load per core, di
   // Which inputs, in which order (on a tie the earlier one wins).
   assert.deepEqual(ios.kinds, web.kinds,
     `inputs of the stage: Web (${RULES_WEB} machineLevel) has ${web.kinds.join(" · ")}, iOS (${RULES_IOS} inlets) has ${ios.kinds.join(" · ")}`);
-  assert.deepEqual(web.kinds, ["ram", "load", "disk"],
-    `inputs of the stage: both sides have ${web.kinds.join(" · ")} — the rule is RAM · load · disk, without swap`);
+  assert.deepEqual(web.kinds, ["ram", "cpu", "load", "disk"],
+    `inputs of the stage: both sides have ${web.kinds.join(" · ")} — the rule is RAM · CPU (an older server: load) · disk, without swap`);
   assert.deepEqual(web.declared, web.kinds,
     `${RULES_WEB}: STAGES_INLETS says ${web.declared.join(" · ")}, machineLevel computes ${web.kinds.join(" · ")} — the list tells something other than what is computed`);
   assert.deepEqual([...ios.cases].sort(), [...ios.kinds].sort(),
@@ -937,8 +937,8 @@ test("Web ↔ iOS (b): the stage is the highest of RAM in use, load per core, di
       }
     }
   }
-  // What the formulas read — the rule in words: RAM in use, load per core, disk in use.
-  const reads = { ram: ["mem.availableBytes", "mem.totalBytes"], load: ["cpu.count", "cpu.load1"], disk: ["disk.freeBytes", "disk.totalBytes"] };
+  // What the formulas read — the rule in words: RAM in use, CPU use, load per core, disk in use.
+  const reads = { ram: ["mem.availableBytes", "mem.totalBytes"], cpu: ["cpu.busy"], load: ["cpu.count", "cpu.load1"], disk: ["disk.freeBytes", "disk.totalBytes"] };
   for (const [kind, fields] of Object.entries(reads)) {
     const read = [...new Set(web.formulas[kind].canon.match(/\b(?:mem|cpu|disk|swap)\.\w+/g) || [])].sort();
     assert.deepEqual(read, fields, `"${kind}" reads ${read.join(", ")} — the rule means ${fields.join(", ")}`);
@@ -953,7 +953,7 @@ test("Web ↔ iOS (b): the stage is the highest of RAM in use, load per core, di
       `${PILL_WEB}: the machine block does not call ${call}(host) (from @/lib/services-status) — it computes "${kind}" itself or does not show it`);
   }
   const raw = [...new Set(pillQ.match(/\b(?:availableBytes|freeBytes|load1|load5|load15)\b/g) || [])];
-  assert.deepEqual(raw, [], `${PILL_WEB} reads raw machine values (${raw.join(", ")}) — the module computes the shares (ramShare, loadShare, diskShare, swapShare), not the pill`);
+  assert.deepEqual(raw, [], `${PILL_WEB} reads raw machine values (${raw.join(", ")}) — the module computes the shares (ramShare, busyShare, loadShare, diskShare, swapShare), not the pill`);
 
   // And outside the formulas: no swap in the body of the rules (e.g. as a condition or a fifth way).
   assert.equal(web.swapInBody, false, `swap: Web (${RULES_WEB} machineLevel) reads the swap, iOS does not — swap does not count`);
@@ -961,7 +961,7 @@ test("Web ↔ iOS (b): the stage is the highest of RAM in use, load per core, di
 
   // The verdict: the HIGHEST, and the stage from it with the same threshold function.
   equal("choice of the highest (new displaces the best so far if new … best so far)", { displaced: web.displaced }, { displaced: ios.displaced });
-  assert.ok([">", ">="].includes(web.displaced), `both sides choose with "${web.displaced}" — that is not the highest (max of RAM, load, disk)`);
+  assert.ok([">", ">="].includes(web.displaced), `both sides choose with "${web.displaced}" — that is not the highest (max of RAM, CPU, disk)`);
   assert.equal(web.verdictOver, "stageFrom", `${RULES_WEB}: machineLevel does not color via stageFrom — the thresholds from (a) would not apply there`);
   assert.equal(ios.verdictOver, "stage", `${RULES_IOS}: machineLevel does not color via ServicesRules.stage — the thresholds from (a) would not apply there`);
 });
@@ -1642,7 +1642,7 @@ test("(g) server at the very top: the machine block before 'Resources' (web and 
   // Per kind: the part from the module, the bar receives it, the line "cbase …" stands below it.
   const block = perf.slice(perf.lastIndexOf("{host && (() => {", host), res);
   assert.ok(block.length > 500, `${PILL_WEB}: the machine block (\`{host && (() => {\`) cannot be found — update the anchor`);
-  const KINDS = ["ram", "load", "swap", "disk"];
+  const KINDS = ["ram", "cpu", "swap", "disk"];
   const missing = [];
   for (const kind of KINDS) {
     if (!new RegExp(String.raw`\bcbasePart\(host, "${kind}"\)`).test(block)) missing.push(`${kind}: cbasePart(host, "${kind}")`);
@@ -1686,6 +1686,8 @@ test("(g) server at the very top: the machine block before 'Resources' (web and 
   for (const f of ["memBytes", "cpuCores", "swapBytes", "diskBytes"]) {
     assert.ok(new RegExp(String.raw`${f}: c\.dblOpt\(\.${f}\)`).test(rules), `iOS: MachineStatus.cbase does not read ${f} via dblOpt (null means "not measured", never 0)`);
   }
+  // Optional too, and a missing field is told from `null`: an older server keeps its load, an unmeasured CPU claims nothing.
+  assert.ok(/busy: c\.dblOpt\(\.busy\), busyReported: c\.contains\(\.busy\), iowait: c\.dblOpt\(\.iowait\)/.test(rules), "iOS: `cpu.busy` is not decoded optionally with `busyReported`, or `cpu.iowait` not optionally");
   console.log(`  [server at the top] Web data-host ${host} < Resources ${res} · iOS machine ${r} < resources ${rs}, instances ${ia}; 4 bars per side with cbase part`);
 });
 
@@ -1757,4 +1759,120 @@ test("Web ↔ iOS (f6): the machine (/gw/host) waits for no other request — no
   assert.equal(web, "own request", `${PILL_WEB}: the machine waits for another request`);
   assert.equal(round, "alongside the resources", `${RULES_IOS}: the machine (/gw/host) waits for the resources — server block and color would come only after them`);
   assert.equal(returning, "at once, tick restarted", `${SHELL_IOS}: the return from the background makes the service values wait`);
+});
+
+// ── (h) CPU: the same words on both sides ────────────────────────────────────────────────────
+//
+// The CPU use, its unit and the load behind it are explained in tooltips (web) and behind the ⓘ (iOS). Counter-tests: one word changed in
+// one German dictionary ⇒ red; `cpuRows` gone from the pill or `servicesDiskWaitText` from the ⓘ ⇒ red; iOS naming the load "CPU" again (`L("Load")` gone from the machine section) ⇒ red.
+test("Web ↔ iOS (h): unit, load and heading of the CPU carry the same words, English and German, and the load is never called CPU", () => {
+  const german = (file, key) => {
+    const at = readRepo(file).split(`"${key}": "`);
+    assert.equal(at.length, 2, `${file}: "${key}" stands ${at.length - 1} times`);
+    return at[1].slice(0, at[1].indexOf('"'));
+  };
+  const WEB_DE = "web/src/lib/i18n-de.ts";
+  const IOS_DE = "mobile/CbaseMobile/Kit/LocDEMobile.swift";
+  const web = withoutComments(readRepo(RULES_WEB)) + withoutComments(readRepo(PILL_WEB));
+  const button = withoutComments(readRepo(BUTTON_IOS));
+  for (const key of ["CPU: 100% is the whole machine ({n} cores)", "CPU: 100% is one core", "Load", "{n} cores", "Waiting for the disk: {pct}%",
+    "Load (running and waiting work) of the last 1, 5 and 15 minutes: {one} · {five} · {fifteen}"]) {
+    assert.ok(web.includes(`t("${key}"`), `web does not say "${key}"`);
+    assert.ok(button.includes(`L("${key}"`), `iOS does not say "${key}"`);
+    assert.equal(german(IOS_DE, key), german(WEB_DE, key), `German of "${key}"`);
+  }
+  for (const [webKey, iosKey] of [["Machine: CPU {pct}% in use", "CPU {pct} % in use"], ["Machine: load {pct}% per core", "Load {pct} % per core"]]) {
+    assert.ok(web.includes(`t("${webKey}"`) && button.includes(`L("${iosKey}"`), webKey);
+    assert.equal(`Rechner: ${german(IOS_DE, iosKey)}`, german(WEB_DE, webKey));
+  }
+  // Said at the machine's CPU, on both sides: what waits for the disk, then the load.
+  assert.ok(web.includes("title={cpuRows(host, t) || undefined} data-machine-cpu"), `${PILL_WEB}: the tooltip of the machine's CPU is not cpuRows`);
+  assert.ok(button.includes("info: [servicesCpuUnitText(cores: model.cores), servicesDiskWaitText(calculator), servicesLoadText(calculator)]") && button.includes("CbInfoButton(text: info,"),
+    `${BUTTON_IOS}: the ⓘ of the machine's CPU does not say unit, waiting for the disk and load`);
+});
+
+// Every place that shows docker's percent goes through the ONE scale: trigger, menu, projects, instances, the Apps page and the tab
+// "Instances". Counter-test: `${r.cpu}%` back in the pill, or `String(format: "%.1f", cpu)` in AppsPage.swift ⇒ red.
+test("CPU: no place prints docker's percent past the scale (cpuText, servicesCpuText)", () => {
+  const found = [];
+  for (const file of [PILL_WEB, RULES_WEB, "web/src/app/apps/page.tsx", "web/src/components/projects/InstancesPage.tsx"]) {
+    const text = withoutComments(readRepo(file));
+    if (file !== RULES_WEB && !/\bcpuText\(/.test(text)) found.push(`${file}: no cpuText(…)`);
+    for (const m of text.matchAll(/\$?\{\s*[\w.?]*\bcpu\s*\}\s*%/g)) found.push(`${file}: ${m[0]}`);
+  }
+  for (const file of [BUTTON_IOS, "mobile/CbaseMobile/Shell/AppsPage.swift", "mobile/CbaseMobile/Code/ProjectInstances.swift"]) {
+    const text = withoutComments(readRepo(file));
+    if (!/\bservicesCpuText\(/.test(text)) found.push(`${file}: no servicesCpuText(…)`);
+    for (const m of text.matchAll(/String\(format: "[^"]*", (?:\w+\.)?cpu\)/g)) found.push(`${file}: ${m[0]}`);
+  }
+  assert.deepEqual(found, []);
+});
+
+// … and the scale has to ARRIVE there. A lost number of cores raises no error: every figure is then too high by the number of cores, with a
+// tooltip that says so. Per place: where the number comes from (web: the expression itself, computed on answers), and that every call hands
+// exactly that on. Counter-tests, each red: `setCores(…)` gone or `setCores(null)` on the Apps page, `cores={null}` at InstanceDetail,
+// `const cores = null` or `sumText(sum)` without it in the pill; iOS: `return nil` in ServicesStatusModel.cores, `cores = response.cores` gone
+// from AppsPage.swift, `cores: nil` in ProjectInstances.swift, `cores = nil` in the decoder.
+const APPS_WEB = "web/src/app/apps/page.tsx";
+const INSTANCES_WEB = "web/src/components/projects/InstancesPage.tsx";
+const APPS_IOS = "mobile/CbaseMobile/Shell/AppsPage.swift";
+const INSTANCES_IOS = "mobile/CbaseMobile/Code/ProjectInstances.swift";
+const MODELS_IOS = "mobile/CbaseMobile/Models/ServiceModels.swift";
+test("CPU: the number of cores arrives at every place that shows a service's, project's or instance's CPU", () => {
+  const once = (file, anchor) => {
+    const at = [...withoutComments(readRepo(file)).matchAll(anchor)];
+    assert.equal(at.length, 1, `${file}: ${anchor} stands ${at.length} times — the scale has no (or a second) source`);
+    return at[0][1];
+  };
+  // Web: the source, computed.
+  const source = (file, anchor, name, cases) => {
+    const expression = once(file, anchor);
+    const fn = new Function(...name, `"use strict"; return (${expression});`);
+    for (const [args, cores] of cases) assert.equal(fn(...args), cores, `${file}: ${expression} on ${JSON.stringify(args)}`);
+  };
+  const ANSWERS = [[[{ host: { cpu: { count: 4 } } }], 4], [[{ host: null }], null], [[{}], null]];
+  source(PILL_WEB, /\bsetOwnCores\(([^;]+)\);/g, ["r"], ANSWERS);
+  source(APPS_WEB, /\bsetCores\(([^;]+)\);/g, ["r"], ANSWERS);
+  source(PILL_WEB, /\bconst cores = ([^;]+);/g, ["host", "ownCores"],
+    [[[{ cpu: { count: 4 } }, 2], 4], [[null, 2], 2], [[{ cpu: { count: 0 } }, 2], 2], [[null, null], null]]);
+  source(INSTANCES_WEB, /\bcores=\{([^}]*)\}/g, ["tree"], [[[{ cores: 4 }], 4], [[{ cores: null }], null], [[null], null]]);
+  // Web: every call hands it on. The scale is the last argument, of `cpuUnitRow` the first.
+  for (const [file, atLeast] of [[PILL_WEB, 4], [APPS_WEB, 4], [INSTANCES_WEB, 2]]) {
+    const text = withoutComments(readRepo(file)).replace(/^import\b[\s\S]*?;$/gm, "").replace(/^const lastText = \(s: Stack, cores: number \| null\)/m, "");
+    const calls = bracketAreas(text, /\b(?:cpuText|cpuUnitRow|triggerContent|sumText|instanceMeasurement|lastText)\(/g, file);
+    assert.ok(calls.length >= atLeast, `${file}: only ${calls.length} calls with a scale — update the anchor`);
+    for (const c of calls) assert.ok(parts(c.inside).includes("cores"), `${file}: a call without the number of cores: (${c.inside})`);
+  }
+  // iOS: the sources by their text …
+  const flat = (s) => s.replace(/\s+/g, " ").trim();
+  const model = withoutComments(readRepo(RULES_IOS));
+  assert.equal(flat(inBracket(model, /\bvar cores: Int\? \{/, RULES_IOS, "ServicesStatusModel.cores")),
+    "if let count = calculator?.cpu.count, count > 0 { return count } return ownCores");
+  assert.equal(once(RULES_IOS, /\bownCores = (.+)$/gm), "response.cores");
+  assert.equal(once(APPS_IOS, /^\s*cores = (.+)$/gm), "response.cores");
+  assert.equal(once(MODELS_IOS, /^\s*cores = (.+)$/gm), "host?.cpu?.count");
+  // … and every hand-over.
+  for (const [file, atLeast] of [[BUTTON_IOS, 6], [APPS_IOS, 3], [INSTANCES_IOS, 2]]) {
+    const given = [...withoutComments(readRepo(file)).matchAll(/\bcores: (?!Int\?)([^,)]+)/g)].map((m) => m[1]);
+    assert.ok(given.length >= atLeast, `${file}: only ${given.length} hand-overs of the scale — update the anchor`);
+    assert.deepEqual(given.filter((g) => g !== "model.cores" && g !== "cores"), [], `${file}: a CPU figure without the number of cores`);
+  }
+});
+
+// iOS has no tooltip: the unit stands behind the ⓘ or, in a row that is one button, in what VoiceOver reads. And an instance tree of a server
+// from before the field `cores` takes the machine's number from /gw/host, the header's own source — otherwise 0.6 of 4 cores read "60 %" on the
+// page and "15 %" in the header. Counter-tests: the fallback, the ⓘ or the label gone ⇒ red.
+test("CPU on iOS: the instance page and the Apps rows say the unit, and a tree without cores takes the machine's number", () => {
+  const flat = (s) => s.replace(/\s+/g, " ").trim();
+  const page = withoutComments(readRepo(INSTANCES_IOS));
+  assert.equal(flat(inBracket(page, /\bvar cores: Int\? \{/, INSTANCES_IOS, "InstancesPageModel.cores")), "tree?.cores.map { Int($0) } ?? machineCores");
+  const load = flat(inBracket(page, /\bfunc load\(fresh: Bool = false\) async \{/, INSTANCES_IOS, "InstancesPageModel.load"));
+  assert.ok(load.includes("await machineScale()"), `${INSTANCES_IOS}: load() does not ask for the scale`);
+  const scale = flat(inBracket(page, /\bfunc machineScale\(\) async \{/, INSTANCES_IOS, "machineScale"));
+  assert.ok(scale.startsWith("guard cores == nil, tree?.instances.contains(where: { $0.cpu != nil }) == true else { return }"), scale);
+  assert.ok(/let host: MachineStatus = try\? await client\.get\("\/gw\/host"\), host\.cpu\.count > 0 \{ machineCores = host\.cpu\.count \}/.test(scale), scale);
+  const header = flat(inBracket(page, /\bprivate func header\(_ i: InstancesTree\.Instance\) -> some View \{/, INSTANCES_IOS, "header"));
+  assert.ok(header.includes("if i.cpu != nil { CbInfoButton(text: servicesCpuUnitText(cores: model.cores), reach: 9) }"), `${INSTANCES_IOS}: the CPU has no unit behind an ⓘ`);
+  const apps = flat(withoutComments(readRepo(APPS_IOS)));
+  assert.ok(apps.includes('.accessibilityLabel(load.map { "\\($0). \\(servicesCpuUnitText(cores: model.cores))" } ?? status.word)'), `${APPS_IOS}: the load of a row does not say its unit`);
 });
