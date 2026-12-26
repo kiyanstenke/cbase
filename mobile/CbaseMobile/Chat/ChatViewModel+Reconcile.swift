@@ -190,6 +190,10 @@ extension ChatViewModel {
               let row = try? JSONDecoder().decode(LogEntry.self, from: data), row.id > 0 else { return }
         guard row.id > max(logRows.last?.id ?? 0, streamRowsId) else { return }
         streamRowsId = row.id
+        if row.role == LoginCard.role {
+            if let card = LoginCard(json: parseJSON(row.text)) { show(card) }
+            return
+        }
         // `buildTimeline` starts with `lastClearAt = 0` — a single row must not erase the state of the whole history.
         let remembered = lastClearAt
         let fresh = buildTimeline([row]).filter { item in !timeline.contains { $0.id == item.id } }

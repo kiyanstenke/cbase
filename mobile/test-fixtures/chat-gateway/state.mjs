@@ -894,6 +894,7 @@ function gitViewSmall() {
 const NOTIFY_KINDS = [
   { key: "question", chat: true, preset: true, label: "Rückfrage", hint: "Ein Lauf braucht deine Antwort und steht so lange still." },
   { key: "approval", chat: true, preset: true, label: "Freigabe", hint: "Ein Agent will ein Werkzeug ausführen, das deine Freigabe braucht — der Lauf wartet." },
+  { key: "login", chat: true, preset: true, label: "Anmeldung", hint: "Ein Agent braucht deine Anmeldung auf einer Website — er wartet, bis du sie erledigst." },
   { key: "review", chat: true, preset: true, label: "Review", hint: "Eine Review-Node wartet auf dein Urteil." },
   { key: "finished", chat: true, preset: false, label: "Antwort fertig", hint: "Ein Lauf ist zu Ende und hat geantwortet." },
   { key: "workflow", chat: true, preset: false, label: "Workflow-Schritt", hint: "Ein Workflow hat einen Schritt erreicht, der ein Häkchen trägt." },
@@ -907,7 +908,7 @@ const NOTIFY_KINDS = [
   { key: "info", chat: false, preset: false, label: "Hinweis", hint: "Aufnahmen und sonstige Hinweise." },
 ];
 const NOTIFY_CHAT_KINDS = NOTIFY_KINDS.filter((a) => a.chat).map((a) => a.key);
-const NOTIFY_SCHEDULE_KINDS = ["schedule", "question", "approval"];
+const NOTIFY_SCHEDULE_KINDS = ["schedule", "question", "approval", "login"];
 // The global default per kind at module start (`reset-run` resets it the same way).
 S.notifyGlobal = Object.fromEntries(NOTIFY_KINDS.map((a) => [a.key, a.preset]));
 // Auto-compact: the global stage as on the real server (autocompact.js).

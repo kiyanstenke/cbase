@@ -38,7 +38,8 @@ final class APIClient: @unchecked Sendable {
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
     /// The gateway says that the session is over, and which one (`era`). THE place that hears it for every request (set by `SessionStore`).
-    var onSessionEnded: (@Sendable (Int) -> Void)?
+    /// `byGateway`: the request went to the gateway itself; behind any other path the user's container could say the same.
+    var onSessionEnded: (@Sendable (Int, _ byGateway: Bool) -> Void)?
     /// Counts sessions: a request belongs to the one it was sent in, however late its answer comes.
     private let eras = OSAllocatedUnfairLock(initialState: 0)
     var era: Int { eras.withLock { $0 } }
@@ -112,16 +113,19 @@ final class APIClient: @unchecked Sendable {
     }
 
     /// Fire-and-forget calls (terminal input, browser events): the response body does not matter, but the status code is checked.
-    /// `timeout` like for `post` (deleting a user tears down containers and volumes).
+    /// `timeout` like for `post` (deleting a user tears down containers and volumes). `headers`: what one route asks for beside the session
+    /// (the open vault, Models/VaultStore.swift).
     @discardableResult
     func send<Body: Encodable>(
         _ path: String,
         method: HTTPMethod = .post,
         query: [URLQueryItem] = [],
         body: Body,
+        headers: [String: String] = [:],
         timeout: TimeInterval? = nil
     ) async throws -> Data {
         var request = try makeRequest(path, method: method, query: query)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
@@ -380,7 +384,7 @@ final class APIClient: @unchecked Sendable {
         guard (200..<300).contains(http.statusCode) else {
             let decoded = try? decoder.decode([String: JSONValue].self, from: data)
             // Only the gateway's own 401 speaks of the session (`gateway: true`); a wrong password or a token somewhere behind it does not.
-            if http.statusCode == 401, decoded?["gateway"]?.boolValue == true { onSessionEnded?(asked) }
+            if http.statusCode == 401, decoded?["gateway"]?.boolValue == true { onSessionEnded?(asked, http.url?.path().hasPrefix("/gw/") == true) }
             // Behind the tunnel a long request ends with 524 and an HTML page — without text from the body the status code stands
             // there (never an empty message).
             let fromBody = (decoded?["error"]?.stringValue ?? decoded?["detail"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)

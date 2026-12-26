@@ -239,6 +239,8 @@ struct RunningTasksSheet: View {
         if p.kind == .wakeup, let until = p.until {
             let target = Date(timeIntervalSince1970: until / 1000)
             time = "\(L("at {time}", ["time": target.formatted(date: .omitted, time: .shortened)])) · \(L("in {time}", ["time": Self.durationShort(target.timeIntervalSince(now))]))"
+        } else if p.waitsForLogin {
+            time = L("waiting for your sign-in")
         } else if p.kind == .agent, let until = p.until {
             time = SubagentEntry.waitingUntilText(Date(timeIntervalSince1970: until / 1000))
         } else if let since = p.since {

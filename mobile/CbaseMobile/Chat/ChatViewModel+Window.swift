@@ -90,7 +90,7 @@ extension ChatViewModel {
             let remembered = self.lastClearAt
             let all = self.buildTimeline(self.logRows), own = self.buildTimeline(page.rows)
             self.lastClearAt = max(remembered, self.lastClearAt)
-            self.timeline = TimelineItem.older(Array(all.prefix(own.count)), own: own.last?.blocks.count ?? 0, before: self.timeline)
+            self.timeline = TimelineItem.older(all.prefix(own.count).map(self.current), own: own.last?.blocks.count ?? 0, before: self.timeline)
         }
     }
 
@@ -120,6 +120,13 @@ extension TimelineItem {
                 page[index].dimmed = true
                 page[index].ask?.answerable = false
             }
+        }
+        // A sign-in whose later rows stand here already: it stands once, where it began, with what is known last.
+        var timeline = timeline
+        for index in page.indices {
+            guard let later = timeline.firstIndex(where: { $0.login != nil && $0.login?.id == page[index].login?.id }) else { continue }
+            page[index].login = timeline[later].login
+            timeline.remove(at: later)
         }
         guard var last = page.last, last.blocks.count > own, let first = timeline.first, first.role == .assistant else { return page + timeline }
         last.blocks = Array(last.blocks.prefix(own)) + first.blocks

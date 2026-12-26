@@ -24,6 +24,14 @@ struct AgentJump: Equatable {
     var expired: Bool { Date().timeIntervalSince(at) > Self.valid }
 }
 
+/// From a notification "An agent needs you to sign in" to the card in its chat (`MobileChatView.loginJumpLead`).
+struct LoginJump: Equatable {
+    let id = UUID()
+    let chatId: String
+    let at = Date()
+    var expired: Bool { Date().timeIntervalSince(at) > AgentJump.valid }
+}
+
 extension ChatViewModel {
     /// Where an "agent in chat" jump leads in the subagent sheet — `nil` while the agent is in no list. Twin of
     /// `agentJumpTarget` in web/src/lib/agent-jump.ts.

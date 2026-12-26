@@ -444,6 +444,13 @@ enum GraphRuns {
         }
     }
 
+    /// What a run waits for when its step needs a person to sign in: the server's sentence with the website, `nil` otherwise. There is no form
+    /// for it here: a login goes through the card in the chat of the run and through no other way. Like `signInOf`.
+    static func signInOf(_ run: View) -> String? {
+        guard run.state == "waiting", let w = run.wait, w.kind == "agent_login" else { return nil }
+        return w.question.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The request for an input; `nil` if there is nothing to send: no form, no child chat, a foreign button, an empty free
     /// text (for the ask card: neither selection nor text) or free text where the form has none. A button takes precedence
     /// over a text; a selection that is no option drops; without multiple choice the first counts. Like `responseRequest`.

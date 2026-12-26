@@ -3,6 +3,8 @@ import Foundation
 struct GatewayUser: Codable, Hashable, Sendable {
     let username: String
     let role: String
+    /// An administrator chose this password: the app asks for an own one. `nil` from a server before API level 3.
+    var provisional: Bool?
 }
 
 /// The API range of a server (`api` in `GET /gw/info`, VERSIONING.md "API level"); the app's side is `ApiContract`.
@@ -34,6 +36,8 @@ struct GatewayInfo: Codable, Sendable {
 
 struct LoginResponse: Codable, Sendable {
     let user: GatewayUser
+    /// The account has moved to the proof with this sign-in.
+    let upgraded: Bool?
 }
 
 struct EnvironmentResponse: Codable, Sendable {
@@ -989,6 +993,8 @@ enum TimelineRole: String, Hashable, Sendable {
     /// Approval card of a dynamic workflow: role "workflow_approval", the ruling as a row of its own,
     /// "workflow_approval_ruling" (Chat/WorkflowApproval.swift). A role of its OWN, not that of the tool approval.
     case workflowApproval
+    /// A sign-in an agent waits for: role "login", one card per sign-in however many rows it has (Models/LoginModels.swift).
+    case login
 }
 
 /// A row in the history about the usage limit (parked, resumed, discarded), live via SSE and identical from the stored
@@ -1343,6 +1349,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
     var message: InboundAgentMessage? // only role .message (Chat/InboundAgentMessage.swift)
     var approval: ApprovalCardState?
     var marker: WorkflowMarker? // only role .divider: start/end marker of a dynamic workflow (Chat/WorkflowMarker.swift)
+    var login: LoginCard? // only role .login
     var wfApproval: WorkflowApprovalState? // only role .workflowApproval (Chat/WorkflowApproval.swift)
     /// Only role .divider: set ⇒ an event (completion notice, workflow marker), drawn as a status row with a symbol instead
     /// of a line (Chat/CompletionNotice.swift `SeparatorTone`); nil ⇒ a real boundary (compaction, hint).
@@ -1374,6 +1381,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
         approval: ApprovalCardState? = nil,
         marker: WorkflowMarker? = nil,
         wfApproval: WorkflowApprovalState? = nil,
+        login: LoginCard? = nil,
         tone: SeparatorTone? = nil,
         dimmed: Bool = false,
         at: Double = Date().timeIntervalSince1970 * 1000
@@ -1399,6 +1407,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
         self.approval = approval
         self.marker = marker
         self.wfApproval = wfApproval
+        self.login = login
         self.tone = tone
         self.dimmed = dimmed
         self.at = at

@@ -26,12 +26,16 @@ final class SessionStore: ObservableObject {
     /// The session ended under an app in use: its shell, with every open sheet and form, stands below the pages of this store (`SignInCover`)
     /// until the same account is signed in again. Another account or server gets a shell of its own. `user` and `client` stay with it.
     @Published private(set) var shellStands = false
+    /// Said while an account signs in with its readable password for the last time.
+    @Published private(set) var movingNote = ""
     /// The last requests of the session before (`leave`), and which departure a late answer belongs to.
     private var goodbyes: Task<Void, Never>?
     private var departure = 0
 
     private let defaults = UserDefaults.standard
     private var pendingPushToken: String?
+    /// The own password is being changed: the server has ended the session of every request that is still under way, not this one.
+    private var renewing = false
 
     init() {
         serverAddress = UserDefaults.standard.string(forKey: "cbase.mobile.server") ?? ""
@@ -54,8 +58,8 @@ final class SessionStore: ObservableObject {
             var url = try normalizedURL(serverAddress)
             if signedOutOf == url.host() { forgetCookies(of: url) }
             var nextClient = client(for: url)
-            let (info, answeredAt): (GatewayInfo, URL?) = try await nextClient.getWithAddress("/gw/info")
-            guard info.gateway else { throw APIError(status: 0, message: L("No cbase gateway is running at this address.")) }
+            let (answer, answeredAt): (GatewayInfo, URL?) = try await nextClient.getWithAddress("/gw/info")
+            guard answer.gateway else { throw APIError(status: 0, message: L("No cbase gateway is running at this address.")) }
             // A gateway behind TLS redirects a GET to https and refuses every other http request, signing in first of all.
             if let secured = ServerAddress.secured(url, answeredAt: answeredAt) {
                 url = secured
@@ -65,15 +69,21 @@ final class SessionStore: ObservableObject {
             defaults.set(serverAddress, forKey: "cbase.mobile.server")
             if nextClient !== client { shellStands = false }
             client = nextClient
+            // Another name than the one signed in with here: this device would find nothing of what it remembers, and take a vault for a new one.
+            let foreign = answer.authenticated && memory.signedInAs.map { !SignIn.names(answer.user, $0) } ?? false
+            if foreign { forgetCookies(of: url) }
+            let signedIn = answer.authenticated && !foreign
             // Not signed in: the standing shell still belongs to the one it was built for.
-            if info.authenticated || !shellStands { begin(info.user) }
+            if signedIn || !shellStands { begin(signedIn ? answer.user : nil) }
             // Before signing in: a server that no longer speaks this app's level would fail at every later route.
-            guard apply(info) else { return }
-            if info.authenticated {
+            guard apply(answer) else { return }
+            if signedIn {
                 signedOutOf = nil
+                if let name = answer.user?.username { memory.rememberSignIn(name) }
                 await ensureEnvironment()
             } else {
-                phase = .needsLogin(setup: info.setup)
+                if foreign { notice = SignInRefused.otherAccount.localizedDescription }
+                phase = .needsLogin(setup: answer.setup)
             }
         } catch {
             if !shellStands {
@@ -89,8 +99,13 @@ final class SessionStore: ObservableObject {
     private func client(for url: URL) -> APIClient {
         if shellStands, let client, client.baseURL == url { return client }
         let fresh = APIClient(baseURL: url)
-        fresh.onSessionEnded = { [weak self, weak fresh] era in
-            Task { @MainActor in if let self, let fresh { self.sessionEnded(fresh, era: era) } }
+        fresh.onSessionEnded = { [weak self, weak fresh] era, byGateway in
+            Task { @MainActor in
+                guard let fresh else { return }
+                // Said by something behind the gateway: it is asked itself.
+                if !byGateway, (try? await fresh.get("/gw/info") as GatewayInfo)?.authenticated != false { return }
+                self?.sessionEnded(fresh, era: era)
+            }
         }
         return fresh
     }
@@ -140,12 +155,42 @@ final class SessionStore: ObservableObject {
     private var olderServerNoticeKey: String { "cbase.mobile.olderServerNotice:\(serverAddress)" }
     private func olderServerNoticeValue(_ info: GatewayInfo) -> String { "level=\(info.api?.level ?? 1) build=\(info.build ?? info.version ?? "")" }
 
+    /// What this device remembers about the connected server.
+    var memory: VaultMemory { VaultMemory(server: serverAddress) }
+
+    /// Signs in with the proof of the password. The readable password leaves the device only for a server from before 0.16 and once for an account
+    /// that has not moved yet, never for one this device knows to have moved (`SignIn.way`).
     func login(username: String, password: String, setup: Bool, setupToken: String = "") async throws {
         guard let client else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
-        // First-time setup also carries the one-time token from the gateway's log (server/gateway/setup-token.js).
-        struct Credentials: Codable { let username: String; let password: String; let setupToken: String? }
-        let token = setup ? setupToken.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let response: LoginResponse = try await client.post(setup ? "/gw/setup" : "/gw/login", body: Credentials(username: username, password: password, setupToken: token))
+        let signIn = SignIn(client: client, memory: memory)
+        defer { movingNote = "" }
+        var byProof = true
+        let response: LoginResponse
+        if setup {
+            // First-time setup also carries the one-time token from the gateway's log (server/gateway/setup-token.js).
+            let new = try await newPassword(password)
+            if case .readable = new { byProof = false }
+            response = try await client.post("/gw/setup", body: SetupBody(username: username, setupToken: setupToken.trimmingCharacters(in: .whitespacesAndNewlines), password: new))
+        } else {
+            let body: LoginBody
+            switch try await signIn.way(username) {
+            case .proof(let parameters):
+                body = LoginBody(username: username, proof: await PasswordKeys.derive(password, parameters).proof, deviceId: PushNotifications.installationID)
+            case .lastReadable:
+                movingNote = L("This once more the server sees your password. From now on it gets only a proof that you know it.")
+                body = LoginBody(username: username, password: password, upgrade: NewProof(await PasswordKeys.derive(password)), deviceId: PushNotifications.installationID)
+            case .oldServer:
+                body = LoginBody(username: username, password: password)
+            }
+            response = try await client.post("/gw/login", body: body)
+            byProof = body.proof != nil || response.upgraded == true
+        }
+        if byProof { memory.rememberProof(username) }
+        guard SignIn.names(response.user, username) else {
+            forgetCookies(of: client.baseURL)
+            throw SignInRefused.otherAccount
+        }
+        memory.rememberSignIn(username)
         begin(response.user)
         signedOutOf = nil
         departure += 1
@@ -218,7 +263,7 @@ final class SessionStore: ObservableObject {
     /// the shell instead of an app in which every request fails. `era`: the session the refused request was sent in; the refusal of an
     /// earlier one, however late it comes, says nothing about this one.
     private func sessionEnded(_ ended: APIClient, era: Int) {
-        guard client === ended, era == ended.era, phase == .ready else { return }
+        guard client === ended, era == ended.era, phase == .ready, !renewing else { return }
         ended.nextEra()
         forgetCookies(of: ended.baseURL)
         shellStands = true
@@ -260,22 +305,145 @@ final class SessionStore: ObservableObject {
         for cookie in jar.cookies(for: server) ?? [] { jar.deleteCookie(cookie) }
     }
 
+    // ── The own password ──
+
+    /// The keys of the own current password, as the server has it stored now. Whether it is the right one shows when the proof is sent.
+    func keys(_ password: String) async throws -> PasswordKeys {
+        guard let client, let user else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
+        let signIn = SignIn(client: client, memory: memory)
+        var way = try await signIn.way(user.username)
+        // On the day of the update the session in use is one from before, and nobody has to sign out and in for that. Not on a server that is known to take proofs.
+        if way == .lastReadable, !memory.serverTakesProofs {
+            if let moved = try await move(password, of: user.username, client) { return moved }
+            way = try await signIn.way(user.username)
+        }
+        guard case .proof(let parameters) = way else { throw APIError(status: 409, message: "", code: "SIGN_IN_AGAIN") }
+        return await PasswordKeys.derive(password, parameters)
+    }
+
+    /// Signs in once more with the password just typed, which moves the account to the proof, and lets go of the session before. `nil`: the account has moved
+    /// on another device meanwhile.
+    private func move(_ password: String, of name: String, _ client: APIClient) async throws -> PasswordKeys? {
+        let memory = self.memory, keys = await PasswordKeys.derive(password)
+        let here = { self.client === client && self.user?.username == name }
+        guard here() else { throw CancellationError() }
+        let former = client.farewell(), response: LoginResponse
+        do {
+            response = try await client.post("/gw/login", body: LoginBody(username: name, password: password, upgrade: NewProof(keys), deviceId: PushNotifications.installationID))
+        } catch let error as APIError where error.isUnauthorized {
+            // The password is wrong, the session is not over.
+            throw APIError(status: 403, message: L("Wrong password."), code: "PROOF")
+        }
+        if response.upgraded == true { memory.rememberProof(name) }
+        guard here() else {
+            if user == nil { forgetCookies(of: client.baseURL) }
+            throw CancellationError()
+        }
+        guard SignIn.names(response.user, name) else {
+            sessionEnded(client, era: client.era)
+            notice = SignInRefused.otherAccount.localizedDescription
+            throw SignInRefused.otherAccount
+        }
+        memory.rememberSignIn(name)
+        // What is still under way was sent in the session before.
+        client.nextEra()
+        user = response.user
+        // Unheard on purpose: without an answer the former session stays in the list of the server until it runs out, or the next password ends it.
+        _ = await unheard { let _: OKResponse = try await former.post("/gw/logout", timeout: Self.goodbye) }
+        // The phone was registered with the session that is gone.
+        if let pendingPushToken { await registerPushToken(pendingPushToken) }
+        return response.upgraded == true ? keys : nil
+    }
+
+    /// A password somebody gets, in the form this server takes. The server sees no more than a proof, so how long it is, is checked here.
+    func newPassword(_ password: String) async throws -> NewPassword {
+        guard let client else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
+        guard password.unicodeScalars.count >= PasswordRule.minWithoutVault else { throw APIError(status: 0, message: L("At least {n} characters.", ["n": PasswordRule.minWithoutVault])) }
+        do {
+            let _: SignIn.Start = try await client.post("/gw/login/start", body: SignIn.StartBody(username: user?.username ?? ""))
+        } catch let error as APIError where SignIn.oldServer(error) {
+            guard !memory.serverTakesProofs else { throw SignInRefused.readableAsked }
+            return .readable(password)
+        }
+        return .proof(NewProof(await PasswordKeys.derive(password)))
+    }
+
+    /// Changes the own password. The server ends every session and gives this one a new cookie; what was sent before belongs to the old one, and
+    /// its refusal must not sign this device out. Returns what the vault's password is now (PASSWORD_WRAP_STATES).
+    func changePassword(from current: PasswordKeys, to fresh: PasswordKeys, vaultWrap: VaultPasswordWrapBody?, auth: String?) async throws -> String {
+        guard let client else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
+        let new = NewProof(fresh)
+        let body = PasswordChangeBody(currentProof: current.proof, proof: new.proof, salt: new.salt, iterations: new.iterations, vaultWrap: vaultWrap, deviceId: PushNotifications.installationID)
+        renewing = true
+        defer { renewing = false }
+        do {
+            let answer = try await client.send("/gw/account/password", method: .post, body: body, headers: auth.map { [VaultContract.vaultHeader: $0] } ?? [:], timeout: 45)
+            client.nextEra()
+            user?.provisional = false
+            // The server forgot the phones of every session, this one included.
+            if let pendingPushToken { await registerPushToken(pendingPushToken) }
+            return try JSONDecoder().decode(PasswordChanged.self, from: answer).vaultPassword
+        } catch let error as APIError where error.isUnauthorized {
+            renewing = false
+            sessionEnded(client, era: client.era)
+            throw error
+        } catch where unclear(error) {
+            guard await holds(new.salt, client) else {
+                throw APIError(status: 0, message: L("No clear answer came from the server, so it is not known whether the password was changed. Try again. If your current password is refused, the new one is in force."))
+            }
+            user?.provisional = false
+            if (try? await client.get("/gw/info") as GatewayInfo)?.authenticated == false {
+                // The new session was in the answer that got lost.
+                renewing = false
+                sessionEnded(client, era: client.era)
+                notice = L("Your password was changed. Sign in with the new one.")
+            } else {
+                client.nextEra()
+            }
+            return vaultWrap == nil ? "former" : "current"
+        }
+    }
+
+    /// The salt the server names for this account says whether it holds the new password. Anything else proves nothing.
+    private func holds(_ salt: String, _ client: APIClient) async -> Bool {
+        guard let name = user?.username, case .proof(let held)? = try? await SignIn(client: client, memory: memory).way(name) else { return false }
+        return held.salt == salt
+    }
+
+    /// The deliberate step of the person for a server that was set back on purpose: this device begins with it like a new one.
+    func forgetServer() {
+        for vault in memory.forget() { VaultStore.lock.remove(vault) }
+    }
+
     /// Deletes the OWN account (POST /gw/account/delete, App Store guideline 5.1.1(v)). Like `logout`, the push device goes first —
     /// afterwards there is no session to remove it with; if the deletion is refused (403 wrong password, 409 last admin), the device
     /// is registered again and the error goes to the sheet unchanged (it words it by its code). On 202 the app returns to the login — or to the setup if the
     /// gateway already reports no user.
     func deleteAccount(password: String) async throws {
-        guard let client else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
+        guard let client, let user else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
+        let memory = self.memory
+        let proof: AccountDeleteBody = switch try await SignIn(client: client, memory: memory).way(user.username) {
+        case .proof(let parameters): AccountDeleteBody(proof: await PasswordKeys.derive(password, parameters).proof)
+        case .lastReadable, .oldServer:
+            // Not even for a name of which nothing is known here: a server that takes proofs has no use for a readable password.
+            if memory.serverTakesProofs { throw SignInRefused.readableAsked } else { AccountDeleteBody(password: password) }
+        }
         // Unheard on purpose: the deletion right after it takes the server's row of this device along.
         try? await removePushDevice(client)
         do {
-            try await client.deleteOwnAccount(password: password)
+            try await client.deleteOwnAccount(proof)
         } catch {
-            if let pendingPushToken { await registerPushToken(pendingPushToken) }
-            throw error
+            // No answer, and no session any more: it went with the account.
+            let gone = unclear(error) ? (try? await client.get("/gw/info") as GatewayInfo)?.authenticated == false : false
+            if !gone {
+                if let pendingPushToken { await registerPushToken(pendingPushToken) }
+                throw error
+            }
         }
+        // The key for its vault, and everything this device knew about it, go along.
+        if let vault = memory.forget(account: user.username) { VaultStore.lock.remove(vault) }
         let info: GatewayInfo? = try? await client.get("/gw/info")
-        user = nil
+        self.user = nil
         if let info, !apply(info) { return }
         phase = .needsLogin(setup: info?.setup ?? false)
     }

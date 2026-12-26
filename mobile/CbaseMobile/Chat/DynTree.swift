@@ -40,7 +40,7 @@ enum DynTree {
         let phase: String?
         /// Journal state: running · waiting · finished · error · skipped · stopped · without-result.
         let status: String
-        /// Only for "waiting": cap · storage · stagger · limit · credit-gate · project.
+        /// Only for "waiting": cap · storage · stagger · limit · credit-gate · project · login.
         let reason: String?
         /// Only for reason "cap": the cap that held it at admission (journal) — run · user. The number stands on the run.
         let cap: String?
@@ -450,6 +450,7 @@ enum DynTree {
         case "project": t = ("waiting · project", "waiting for the project", "The project's container is not ready yet — the agent starts as soon as it is.")
         case "storage": t = ("waiting · memory", "waiting for free memory",
                               "Memory is tight (container above 80 % of its limit or host below 20 % free) — the agents start one after another as soon as there is room again.")
+        case "login": t = ("waiting · sign-in", "waiting for your sign-in", "The agent needs you to sign in to a website — the card in the chat asks for it.")
         case "without": t = ("waiting", "waiting", "waiting")
         default: t = ("waiting · {reason}", "waiting · {reason}", "waiting · {reason}")
         }
@@ -466,7 +467,7 @@ enum DynTree {
             let n: Int? = agent.cap == "run" ? cap?.run : agent.cap == "user" ? cap?.user : nil
             if let n, n >= 1, let kind = agent.cap { return revision(kind, n: n) }
             return revision("cap")
-        case "stagger", "limit", "credit-gate", "project", "storage": return revision(reason)
+        case "stagger", "limit", "credit-gate", "project", "storage", "login": return revision(reason)
         case "": return revision("without")
         default: return revision("otherwise", reason: reason)
         }

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 // own slim header.
 struct MobileChatView: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var vault: VaultStore
+    @EnvironmentObject private var session: SessionStore
     @StateObject private var model: ChatViewModel
     @State private var showingSettings = false
     @State private var showingRename = false
@@ -289,12 +291,27 @@ struct MobileChatView: View {
             // after the first message the list leads it — it reloads.
             let appState = state
             let draft = state.chatDraftIdentifier
+            model.logins = vault.logins
             model.atCreation = { chat in appState.draftCreated(chat, from: draft) }
             model.afterFirstMessage = { _ in Task { await appState.chatList?.load() } }
             await model.start()
         }
         // The jump "agent in chat" from outside (`AppState.openChat(_:agent:)`) — on appearing and on arrival.
         .task(id: state.agentJump?.id) { await agentJumpLead() }
+        // From a notification to the card of the sign-in.
+        .task(id: state.loginJump?.id) { await loginJumpLead() }
+        .sheet(item: $model.loginSheet) { request in
+            Group {
+                switch request {
+                case .answer(let card): LoginSheet(start: card, model: model, logins: vault.logins)
+                case .save(let offer): LoginSaveSheet(offer: offer, logins: vault.logins)
+                }
+            }
+            .environmentObject(vault)
+            .environmentObject(session)
+            .environmentObject(state)
+            .cbSheet(.whole)
+        }
         // Write the draft at once, otherwise only the model's 300 ms throttle carries it.
         .onDisappear { model.flushDraft(); model.leaveField(); model.leaveScreen() }
         // Run ended → the git state may have changed (the agent writes files). The task list is not
@@ -348,6 +365,33 @@ struct MobileChatView: View {
                 }
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
+    /// To the newest open sign-in of THIS chat, once its history and the list of open ones are there. Nothing open any more: the chat alone.
+    private func loginJumpLead() async {
+        guard let jump = state.loginJump else { return }
+        guard !jump.expired else { state.loginJump = nil; return }
+        guard jump.chatId == model.chat.id else { return }
+        while !Task.isCancelled, state.loginJump?.id == jump.id, !jump.expired {
+            if !model.loadingLog, let card = model.newestOpenLogin, timelineHandle.scroll(to: "login-\(card.id)") { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        if !Task.isCancelled, state.loginJump?.id == jump.id { state.loginJump = nil }
+    }
+
+    /// The browser of the agent that waits, where a person can sign in by hand.
+    private func openBrowser(of card: LoginCard) {
+        Task {
+            do {
+                guard try await state.openBrowser(chatId: card.chatId, agentId: card.agentId ?? "") else {
+                    return vault.logins.fail(card, L("The agent's browser is closed. Sign in here, or decline."))
+                }
+                vault.logins.went(card)
+            } catch is CancellationError {
+            } catch {
+                vault.logins.fail(card, L("The agent's browser can't be reached right now. Try again in a moment."))
+            }
         }
     }
 
@@ -703,6 +747,7 @@ struct MobileChatView: View {
                 onDecideApproval: { requestId, allow, reason, input in
                     Task { await model.decideApproval(requestId: requestId, allow: allow, reason: reason, updatedInput: input) }
                 },
+                onOpenBrowser: openBrowser,
                 onMessageAction: { text in
                     messageActionText = text
                     showingMessageActions = true
@@ -806,6 +851,8 @@ struct MobileChatView: View {
                 runningTasks: runningTasks
             )))
         }
+        // A sign-in that waits and stands in no loaded row: here at the end, where somebody sees it.
+        rows += model.loginsOutside.reversed().map { .item($0) }
         // Rows without content are skipped — a cell without height still costs the row spacing on both sides (see
         // `rendersContent`).
         let visible = model.timeline.filter { item in

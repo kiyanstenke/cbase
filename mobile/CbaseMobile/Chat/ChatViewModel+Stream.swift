@@ -125,6 +125,8 @@ extension ChatViewModel {
         // The progress tree: on EVERY connection from the route — also the first; an event from the
         // gap is otherwise gone for good. Only in the Coding chat (the function checks `withDynWorkflows`).
         Task { await loadDynTree() }
+        // The sign-ins that wait: an open one may lie before the loaded window.
+        Task { await loadLogins() }
         // The graph workflow starts likewise: on EVERY connection from the route — only in the
         // Coding chat, never in the draft (the function checks both).
         Task { await loadGraphRuns() }
@@ -303,6 +305,9 @@ extension ChatViewModel {
             // Every way out of an open request writes this one: a decision, the end of the turn, the end of the asking agent.
             permissionRequests.removeAll { $0.requestId == id }
             markApprovalDecided(requestId: id, ruling: ApprovalRuling(json: event))
+        case LoginCard.role:
+            // The same card as in the row of the history (Chat/ChatViewModel+Login.swift).
+            if let card = LoginCard(json: event["card"]) { show(card) }
         case "ask_request":
             // Question with answer options → tappable card in the history.
             guard let requestId = event["requestId"]?.stringValue, !requestId.isEmpty else { return }

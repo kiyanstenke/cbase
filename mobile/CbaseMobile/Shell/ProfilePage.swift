@@ -21,6 +21,7 @@ private struct AccountSection: View {
     @State private var showServerSwitch = false
     @State private var showAdministration = false
     @State private var showDeleteAccount = false
+    @State private var showPassword = false
 
     var body: some View {
         PaneScaffold(title: L("Account"), subtitle: session.user?.username ?? "–") {
@@ -66,6 +67,10 @@ private struct AccountSection: View {
                         }
                     }
                     PaneCard {
+                        PillButton(title: L("Change password…"), systemImage: "lock") {
+                            showPassword = true
+                        }
+                        .accessibilityIdentifier("account-password")
                         PillButton(title: L("Sign out"), systemImage: "rectangle.portrait.and.arrow.right", destructive: true) {
                             showLogout = true
                         }
@@ -93,6 +98,10 @@ private struct AccountSection: View {
             }
             .environmentObject(session)
             .cbSheet(.whole)
+        }
+        .sheet(isPresented: $showPassword) {
+            PasswordChangeSheet()
+                .cbSheet(.whole)
         }
         .sheet(isPresented: $showDeleteAccount) {
             DeleteAccountSheet()
@@ -135,7 +144,7 @@ struct DeleteAccountSheet: View {
         NavigationStack {
             CbForm {
                 Section {
-                    Text(L("All your workspaces, chats, projects and provider logins stored on this server are deleted. This cannot be undone."))
+                    Text(L("All your workspaces, chats, projects and provider logins stored on this server are deleted, and your vault with all its logins. This cannot be undone."))
                         .font(.subheadline)
                     SecureField(L("Password"), text: $password)
                         .textContentType(.password)

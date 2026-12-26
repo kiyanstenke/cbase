@@ -54,6 +54,9 @@ final class ChatTimelineHandle {
     /// To the visible end of the chat — in the inverted list the rest position (offset = −top inset), which is fixed
     /// without any height estimate. The path goes through the coordinator, because an ANIMATED ride has to be corrected
     /// afterwards: its target is fixed at the start, but the inset can still change on the way.
+    /// Brings a row into view; false while it is not in the list.
+    func scroll(to id: String) -> Bool { coordinator?.scroll(to: id) ?? false }
+
     func scrollToLatest(animated: Bool = true) {
         coordinator?.scrollToLatest(animated: animated)
     }
@@ -199,6 +202,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
     let onShowPermission: (PermissionRequest) -> Void
     /// Approval card of a tool with an approval marker: requestId, approve, reason, parameters.
     let onDecideApproval: (String, Bool, String, JSONValue?) -> Void
+    /// A sign-in card: to the agent's browser.
+    let onOpenBrowser: (LoginCard) -> Void
     let onMessageAction: (String) -> Void
     let onTextHighlight: (ChatTextSelection) -> Void
     let onViewImage: (UIImage) -> Void
@@ -435,6 +440,21 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             collection.setContentOffset(target, animated: true)
         }
 
+        /// Without a ride: the rows on the way are not built yet, and their real heights would carry the target away. So it is set again once they are.
+        func scroll(to id: String) -> Bool {
+            guard let collection, let path = dataSource?.indexPath(for: id), collection.window != nil else { return false }
+            expandPin = nil
+            pendingLatest = false
+            UIView.performWithoutAnimation {
+                for _ in 0..<2 {
+                    collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
+                    settleLayout(collection)
+                }
+            }
+            updateAway()
+            return true
+        }
+
         /// End of the animated ride: set exactly to the CURRENT rest position.
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
             guard pendingLatest else { return }
@@ -595,6 +615,16 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
                         onWorkflowApproval: { requestId, accept in
                             guard let model = parent?.model else { return }
                             Task { await model.decideWorkflowApproval(requestId: requestId, accept: accept) }
+                        },
+                        login: parent?.model.logins.map { logins in
+                            LoginRowActions(
+                                logins: logins,
+                                answer: { parent?.model.loginSheet = .answer($0) },
+                                openBrowser: { parent?.onOpenBrowser($0) },
+                                done: { parent?.model.finishLogin($0) },
+                                decline: { parent?.model.declineLogin($0) },
+                                save: { parent?.model.loginSheet = .save($0) }
+                            )
                         },
                         // "Running" applies only to the newest answer row of a running turn — `streaming` knows the row itself,
                         // `busy` only the stage (see `liveId`).

@@ -140,7 +140,7 @@ struct ChatComposer: View {
             // The agent's task list (CLI-own Task* tools) — the technical step sequence
             // of the running job. It stays as it is and, as on the web, stands ABOVE the
             // strips: it is multi-line and has a shape of its own.
-            NativeTaskBar(tasks: model.nativeTasks)
+            NativeTaskBar(tasks: model.nativeTasks, running: model.busy && !model.waiting)
                 .padding(.horizontal, 10)
                 .padding(.bottom, model.nativeTasks.contains { $0.status != "completed" } ? 8 : 0)
             // With glass (iOS 26) ONE glass body: the stack slides under the island by `stripDeep`, and

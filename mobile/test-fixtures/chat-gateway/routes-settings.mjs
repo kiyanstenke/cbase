@@ -14,11 +14,16 @@ export function resetChatAutoArchive() {
   treeWakeNotice = 30;
 }
 
+// The sign-in with a proof, as far as the shell's tests need it: every account signs in with one, and where a password is sent or set, the body
+// carries the proof (NEW_PROOF_FIELDS, DELETE_PROOF_FIELDS in server/gateway/vault-contract.js). The real thing is in vault-gateway.mjs.
+const SIGN_IN_START = { scheme: 2, salt: "AAAAAAAAAAAAAAAAAAAAAA", iterations: 600_000 };
+const newProof = (b) => ["proof", "salt", "iterations"].every((k) => b[k]) && !("password" in b);
+
 // Account self-deletion, as server/gateway/index.js answers POST /gw/account/delete: the body is EXACTLY the contract's key list
-// (ACCOUNT_DELETE_FIELDS in server/gateway/administration-contract.js — web/test/administration-binding.test.mjs pins this literal
+// (DELETE_PROOF_FIELDS in server/gateway/vault-contract.js — web/test/administration-binding.test.mjs pins this literal
 // to it), otherwise 400. `POST /fixture/account-delete { mode }` picks the answer: "202" deleted (the default), "403" wrong password,
 // "409" last admin with other users; `GET` reads the mode and every body received. `/fixture/reset-run` resets it.
-const ACCOUNT_DELETE_KEYS = ["password"];
+const ACCOUNT_DELETE_KEYS = ["proof"];
 const ACCOUNT_DELETE_MODES = ["202", "403", "409"];
 let accountDelete = { mode: "202", bodies: [] };
 export function resetAccountDelete() {
@@ -27,8 +32,8 @@ export function resetAccountDelete() {
 
 // The server's version and API range in `GET /gw/info` (VERSIONING.md "API level"; the app's side is
 // mobile/CbaseMobile/Models/ApiContract.swift). `POST /fixture/server-api { variant }` picks the server the app meets:
-// "current" (the default: a build record and `api: { level: 2, oldest: 1 }`), "old" (a server from before the contract —
-// none of the version fields, i.e. level 1 → soft notice), "newer" (`oldest: 3` — it no longer accepts the app's level 2 → blocking
+// "current" (the default: a build record and `api: { level: 3, oldest: 1 }`), "old" (a server from before the contract —
+// none of the version fields, i.e. level 1 → soft notice), "newer" (`oldest: 4` — it no longer accepts the app's level → blocking
 // screen) and "older" (`level: 1` — older than the app → soft notice). The app reads /gw/info at LAUNCH (and again when Settings opens), so a
 // test sets the variant in the `preparation` of `launchApp` — or later, to meet a server updated while the app runs; `/fixture/reset-run` returns to "current". An optional `build` replaces the variant's build id —
 // the app remembers a dismissed older-server notice per server AND build, so a test that proves the memory gives each run a
@@ -37,9 +42,9 @@ export function resetAccountDelete() {
 // /fixture/ — the test runner's — do not count): `GET /fixture/client`.
 const SERVER_API_BUILD = { build: "0.2.0+3.gabc1234", commit: "abc1234def5678901234567890abcdef12345678", release: "20261123-1795000000000" };
 const SERVER_API_VARIANTS = {
-  current: { version: "0.2.0", ...SERVER_API_BUILD, api: { level: 2, oldest: 1 }, gatewayVersion: "0.2.0" },
+  current: { version: "0.2.0", ...SERVER_API_BUILD, api: { level: 3, oldest: 1 }, gatewayVersion: "0.2.0" },
   old: { version: "0.1.0" },
-  newer: { version: "0.9.0", ...SERVER_API_BUILD, build: "0.9.0", api: { level: 3, oldest: 3 }, gatewayVersion: "0.9.0" },
+  newer: { version: "0.9.0", ...SERVER_API_BUILD, build: "0.9.0", api: { level: 4, oldest: 4 }, gatewayVersion: "0.9.0" },
   older: { version: "0.1.5", ...SERVER_API_BUILD, build: "0.1.5", api: { level: 1, oldest: 1 }, gatewayVersion: "0.1.5" },
 };
 let serverApiVariant = "current";
@@ -123,7 +128,7 @@ async function routesAdministration(req, res, path, method, url) {
   if (path === "/gw/admin/users" && method === "POST") {
     const b = await body(req);
     const username = String(b.username || "").trim();
-    if (!username || !b.password || !["user", "admin"].includes(b.role)) return json(res, 400, { error: "username, password and role are required" });
+    if (!username || !newProof(b) || !["user", "admin"].includes(b.role)) return json(res, 400, { error: "username, proof, salt, iterations and role are required" });
     if (administrationStatus().user.some((n) => n.username === username)) return json(res, 409, { error: "Username taken" });
     S.administration.push(vwUser(`u-${username}`, username, b.role, "missing", { ramGiB: 8, cpuPrio: "normal", cpuMax: null }, 0));
     return json(res, 200, { ok: true, id: `u-${username}` });
@@ -160,7 +165,7 @@ async function routesAdministration(req, res, path, method, url) {
   }
   if (what === "password" && method === "POST") {
     const b = await body(req);
-    if (!b.password) return json(res, 400, { error: "password: text" });
+    if (!newProof(b)) return json(res, 400, { error: "proof, salt and iterations are required" });
     return json(res, 200, { ok: true });
   }
   if (what === "resources" && method === "PUT") {
@@ -632,6 +637,7 @@ export async function routesSettings(ctx) {
       return json(res, 200, { ok: true, values: S.notifyGlobal });
     }
     if (path === "/gw/env/ensure" && method === "POST") return json(res, 200, { ready: true });
+    if (path === "/gw/login/start" && method === "POST") return json(res, 200, SIGN_IN_START);
     if (path === "/gw/logout" && method === "POST") return json(res, 200, { ok: true });
     if (path === "/fixture/account-delete" && method === "POST") {
       const b = (await body(req)) || {};
@@ -646,7 +652,7 @@ export async function routesSettings(ctx) {
       const b = await body(req);
       accountDelete.bodies.push(b);
       const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b) : [];
-      if (keys.join(",") !== ACCOUNT_DELETE_KEYS.join(",") || typeof b.password !== "string" || !b.password) {
+      if (keys.join(",") !== ACCOUNT_DELETE_KEYS.join(",") || typeof b.proof !== "string" || !b.proof) {
         return json(res, 400, { error: `the body is exactly ${ACCOUNT_DELETE_KEYS.join(", ")}` });
       }
       if (accountDelete.mode === "403") return json(res, 403, { error: "Wrong password", code: "PASSWORD" });

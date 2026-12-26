@@ -22,7 +22,8 @@ extension ChatViewModel {
                     live: true,
                     foreground: a.foreground,
                     startedAt: ms(a.startedAt),
-                    parkedUntil: ms(a.parkedUntil)
+                    parkedUntil: ms(a.parkedUntil),
+                    waitsForLogin: a.waitsForLogin
                 )
             },
             workflows: withDynWorkflows

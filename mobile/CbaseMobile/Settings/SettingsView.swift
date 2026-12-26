@@ -4,7 +4,7 @@ import UIKit
 // Settings: the same pages as the desktop client, in the SAME GROUPS and order. The source of the order is
 // `SETTINGS_GROUPS` in `web/src/components/settings/SettingsModal.tsx`:
 //
-//   Account & connections  provider · usage · integrations · environment
+//   Account & connections  provider · usage · integrations · logins · environment
 //   Behavior               models · hooks · browser · chats · workflows (pulled out of "Usage")
 //   Appearance & device    appearance · notify · language
 //   Administration         administration (admins only)
@@ -22,6 +22,7 @@ struct SettingsView: View {
     @EnvironmentObject private var theme: ThemeStore
     @State private var showLogout = false
     @State private var showDeleteAccount = false
+    @State private var showPassword = false
     /// The page a jump from outside leads to (`takeJump`); `nil` = the list.
     @State private var jump: SettingsJump?
 
@@ -43,6 +44,9 @@ struct SettingsView: View {
                     }
                     row(L("Integrations"), "link.badge.plus") {
                         IntegrationsSettingsView()
+                    }
+                    row(L("Logins"), "key") {
+                        VaultSettingsView()
                     }
                     row(L("Environment"), "server.rack") {
                         EnvironmentSettingsView()
@@ -84,8 +88,8 @@ struct SettingsView: View {
                     }
                 }
                 // Account — like About below NOT a group of the list above (those are bound one-to-one to the web's
-                // `SETTINGS_GROUPS`). People, and App Review, look for "sign out" and "delete account" in the settings; the two rows
-                // open the SAME confirmation and the SAME sheet as Profile → Account, so there is still one way to do each.
+                // `SETTINGS_GROUPS`). People, and App Review, look for "sign out" and "delete account" in the settings; the rows
+                // open the SAME confirmation and the SAME sheets as Profile → Account, so there is still one way to do each.
                 Section(L("Account")) {
                     CbSettingRow(title: L("Signed in as"), symbol: "person.crop.circle", withInfo: false) {
                         Text(verbatim: session.user?.username ?? "–")
@@ -94,6 +98,11 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .layoutPriority(1)
                     }
+                    Button { showPassword = true } label: {
+                        CbSettingRow(title: L("Change password…"), symbol: "lock", withInfo: false)
+                    }
+                    .foregroundStyle(CbColor.text)
+                    .accessibilityIdentifier("settings-account-password")
                     Button { showLogout = true } label: {
                         CbSettingRow(title: L("Sign out"), symbol: "rectangle.portrait.and.arrow.right", withInfo: false)
                     }
@@ -141,6 +150,10 @@ struct SettingsView: View {
                     .environmentObject(theme)
             }
             .toolbar { SheetClose(label: L("Done")) { dismiss() } }
+            .sheet(isPresented: $showPassword) {
+                PasswordChangeSheet()
+                    .cbSheet(.whole)
+            }
             .sheet(isPresented: $showDeleteAccount) {
                 DeleteAccountSheet()
                     .environmentObject(session)

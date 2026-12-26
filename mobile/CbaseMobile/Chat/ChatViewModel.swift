@@ -46,6 +46,11 @@ final class ChatViewModel: ObservableObject {
     @Published var permissionRequests: [PermissionRequest] = []
     /// The ones being decided here: hidden, not gone. If the decision fails, the card is back exactly if the server still holds it.
     @Published var decidingRequests: Set<String> = []
+    /// Open sign-ins whose rows lie before the loaded window (Chat/ChatViewModel+Login.swift).
+    @Published var loginsBeforeWindow: [LoginCard] = []
+    /// The app's one store of sign-ins (Models/LoginStore.swift), set by the view. Without it a card is read only.
+    weak var logins: LoginStore?
+    @Published var loginSheet: LoginSheetRequest?
     var visibleRequests: [PermissionRequest] { permissionRequests.filter { !decidingRequests.contains($0.requestId) } }
     @Published var providers: [Provider] = []
     /// The GLOBALLY active provider (`active` from `/api/providers`): an old chat without a stored
@@ -345,6 +350,8 @@ struct SubagentLive: Identifiable, Hashable, Sendable {
     let toolUses: Int
     /// Parked at the usage limit: when it resumes — only with status "parked", else `nil`.
     let parkedUntil: Date?
+    /// Parked until a person has signed in for it; there is no time then.
+    let waitsForLogin: Bool
     /// A call waits for it — only then does the "Move to background" button show. The server sets the field
     /// only on foreground agents; if it is missing, it is a background agent.
     let foreground: Bool
@@ -380,6 +387,7 @@ struct SubagentLive: Identifiable, Hashable, Sendable {
         toolUses = json["toolUses"]?.intValue ?? 0
         let until = json["parkedUntil"]?.doubleValue ?? 0
         parkedUntil = status == "parked" && until > 0 ? Date(timeIntervalSince1970: until / 1000) : nil
+        waitsForLogin = status == "parked" && json["waitsFor"]?.stringValue == "login"
         foreground = json["foreground"]?.boolValue ?? false
         waitingForCpu = json["waitingForCpu"]?.boolValue ?? false
     }
@@ -418,6 +426,8 @@ struct SubagentEntry: Identifiable, Hashable {
     let state: HistoryState.Agent?
     /// Parked at the usage limit: when it resumes. `nil` while it works or is finished.
     var parkedUntil: Date? = nil
+    /// Parked until a person has signed in for it.
+    var waitsForLogin: Bool = false
     /// A running foreground agent a call waits for — button "Move to background".
     var foreground: Bool = false
     /// "CPU saver": a command waits for CPU before starting — adds "waiting for CPU" to the card.
@@ -425,6 +435,11 @@ struct SubagentEntry: Identifiable, Hashable {
 
     /// Stopped by hand (server status "stopped"). The marker in the history carries this state.
     var stopped: Bool { status == "stopped" }
+
+    /// What a parked agent waits for: the person, or a time.
+    var waitingFor: String? {
+        waitsForLogin ? L("waiting for your sign-in") : parkedUntil.map(Self.waitingUntilText)
+    }
 
     /// "waiting until 14:05" — the same computation as on the web (`waitingUntilText` in web/src/lib/agents.ts): local time of the
     /// device, 24 hours, two digits.

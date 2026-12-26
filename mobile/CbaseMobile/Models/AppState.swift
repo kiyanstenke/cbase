@@ -431,6 +431,7 @@ final class AppState: ObservableObject {
     /// A jump "agent in chat" (`openChat(_:agent:)`, Chat/AgentJump.swift): the view of THIS chat opens the subagent sheet with the
     /// agent as soon as its history is loaded, and clears the request.
     @Published var agentJump: AgentJump?
+    @Published var loginJump: LoginJump?
     /// A file to show over its chat, from a link (Shell/ViewLinks.swift); `MobileChatView` presents it and clears it.
     @Published var viewJump: ViewJump?
 
@@ -1022,6 +1023,23 @@ final class AppState: ObservableObject {
         openChat(id)
     }
 
+    /// Open the chat at the sign-in that waits in it.
+    func openChat(atLoginIn id: String) {
+        loginJump = LoginJump(chatId: id)
+        openChat(id)
+    }
+
+    /// The browser an agent of the chat works in, as the visible category. False only if the environment says that it has none (any more).
+    func openBrowser(chatId: String, agentId: String) async throws -> Bool {
+        guard let client, let browserModel else { throw CancellationError() }
+        let answer: AgentBrowsersResponse = try await client.get("/api/browsers", timeout: 20)
+        guard let browser = answer.browsers.last(where: { $0.kind == "agent" && $0.chatId == chatId && $0.agentId == agentId }) else { return false }
+        browserModel.watch(agent: browser)
+        openCoding(.browser)
+        fadeInContent()
+        return true
+    }
+
     /// The values the draft view starts with: the last entry's choice, otherwise the entered project.
     var draftDefault: NewChatDraft {
         if let chatDraft { return chatDraft }
@@ -1291,6 +1309,7 @@ final class AppState: ObservableObject {
         let projectId = string("projectId")
         let chatId = string("chatId")
         // Every push carries `chatId` and opens through `openChat`.
+        if string("kind") == LoginCard.role, !chatId.isEmpty { loginJump = LoginJump(chatId: chatId) }
         await openCodingChat(chatId, workspaceId: workspaceId, projectId: projectId)
     }
 

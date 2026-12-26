@@ -1825,7 +1825,7 @@ final class CodingUITests: CbaseUITestBase {
         discardOpenFiles(app)
         let discard = app.buttons["branch-dismiss"]
         XCTAssertTrue(waitUntil(timeout: 10) { discard.exists && discard.label == "Discard the 2 listed" }, "The unlisted files are forgotten: \(discard.label)")
-        XCTAssertTrue(app.staticTexts["and 3 more"].exists)
+        XCTAssertTrue(app.staticTexts["and 3 more"].waitForExistence(timeout: 5), "The number of the unlisted is gone") // the list is still moving
         attach(app, "Branch sheet: partly discarded")
         _ = fixturePost(server + "/fixture/reset-run", body: [:])
     }

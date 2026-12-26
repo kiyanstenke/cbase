@@ -30,3 +30,5 @@ let LocDE: [String: String] = LocDEBase
     .merging(LocDETimeline) { _, timeline in timeline }
     // Code map
     .merging(LocDECodemap) { _, codemap in codemap }
+    // Password vault, own password, sign-in
+    .merging(LocDEVault) { _, vault in vault }

@@ -135,7 +135,8 @@ struct GraphRunCard: View {
     /// Expanded: reason or step, the worktree path, "Open".
     @ViewBuilder private func details(_ card: GraphRuns.Card) -> some View {
         let kind = model.graphChildChat(run)
-        if !card.row2.isEmpty || !card.worktree.isEmpty || kind != nil || card.response != nil {
+        let signIn = GraphRuns.signInOf(run)
+        if !card.row2.isEmpty || !card.worktree.isEmpty || kind != nil || card.response != nil || signIn != nil {
             VStack(alignment: .leading, spacing: 6) {
                 if !card.row2.isEmpty {
                     Text(card.row2)
@@ -166,6 +167,17 @@ struct GraphRunCard: View {
                     GraphRunResponse(model: model, run: run, form: form)
                         .id("\(form.kind)|\(form.requestId)|\(run.wait?.question ?? "")")
                         .padding(.top, 2)
+                }
+                if let signIn {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !signIn.isEmpty { Text(verbatim: signIn).font(.footnote).foregroundStyle(.primary) }
+                        Text(kind == nil ? L("The card in this chat asks for the login.") : L("Open its chat: the card there asks for the login."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("chat-graph-login-\(run.startId)")
                 }
                 if let kind, let onOpen {
                     Button(L("Open")) { onOpen(kind) }

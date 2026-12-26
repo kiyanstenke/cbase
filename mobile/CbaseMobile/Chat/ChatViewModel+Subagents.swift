@@ -213,6 +213,7 @@ extension ChatViewModel {
             error: block?.resultIsError ?? false,
             state: state,
             parkedUntil: live.parkedUntil,
+            waitsForLogin: live.waitsForLogin,
             foreground: live.foreground,
             waitingForCpu: live.waitingForCpu
         )

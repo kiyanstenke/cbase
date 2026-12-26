@@ -349,6 +349,12 @@ class CbaseUITestBase: XCTestCase {
             "-cbase.mobile.codingOverview", "0",
             // The boot splash (3.4 s overlay) would swallow the first taps of every test.
             "-cbase.mobile.boot-splash", "0",
+            // The app remembers per HOST which servers take proofs, and refuses to send such a server a readable password. Every fixture is the same host:
+            // without the pin a test that signs in the old way is refused after one that signed in with a proof.
+            "-cbase.mobile.signInByProof", "()",
+            // And whose vault belongs to a user name: every test sets up a server of its own with the same name on it, which is an account made anew.
+            "-cbase.mobile.vaultAccount", "{}",
+            "-cbase.mobile.signedInAs", "{}",
             // Pin the CATEGORY too. The app restores it per workspace;
             // a test that last stood in the code tab let the next one start in a
             // view without a chats overview (and the rescue swipe does not work in the
@@ -549,7 +555,9 @@ class CbaseUITestBase: XCTestCase {
             if whole.waitForExistence(timeout: 6) {
                 whole.tap()
             } else {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
+                // Only if it did open: otherwise the tap lands in the chat, with large text on the model, and opens the chat's settings.
+                let aside = app.otherElements["PopoverDismissRegion"]
+                if aside.exists { aside.tap() }
             }
         }
         // Check for VISIBLE, not for "exists": chats, terminal and browser stay

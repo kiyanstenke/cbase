@@ -26,6 +26,8 @@ enum RunningTasks {
         let foreground: Bool
         let startedAt: Double?
         let parkedUntil: Double?
+        /// Parked until a person has signed in for it.
+        var waitsForLogin = false
     }
 
     struct WorkflowInput: Hashable, Sendable {
@@ -88,6 +90,8 @@ enum RunningTasks {
         let anchor: String
         let reason: String
         let prompt: String
+        /// Only on an agent that waits until a person has signed in for it.
+        var waitsForLogin = false
         var id: String { key }
     }
 
@@ -115,7 +119,7 @@ enum RunningTasks {
         for (i, a) in e.agents.enumerated() where a.live && !a.foreground {
             let id = !a.agentId.isEmpty ? a.agentId : !a.key.isEmpty ? a.key : String(i)
             alongside(Item(kind: .agent, key: "agent:\(id)", name: a.name, since: time(a.startedAt), until: time(a.parkedUntil),
-                        reference: a.agentId, anchor: a.key.isEmpty ? a.agentId : a.key, reason: "", prompt: ""))
+                        reference: a.agentId, anchor: a.key.isEmpty ? a.agentId : a.key, reason: "", prompt: "", waitsForLogin: a.waitsForLogin))
         }
         for w in e.workflows where w.status == "running" && !w.runId.isEmpty {
             alongside(Item(kind: .workflow, key: "workflow:\(w.runId)", name: w.name, since: time(w.startedAt), until: nil,

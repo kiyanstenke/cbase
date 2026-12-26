@@ -109,6 +109,8 @@ extension TimelineItem {
             return approval != nil
         case .workflowApproval:
             return wfApproval != nil
+        case .login:
+            return login != nil
         case .user, .divider, .clear, .info, .goal, .monitor:
             // These rows carry their content themselves (bubble, divider, card) and are visible even with empty text.
             return true
@@ -507,6 +509,8 @@ private func parsedTaskId(_ result: String) -> String? {
 /// promise of scaling that does not exist here. The conversation's frame stays fixed.
 struct NativeTaskBar: View {
     let tasks: [NativeTask]
+    /// A turn is at work. An open item outlives it (an agent waiting for a timer), and the ring must not turn that long.
+    let running: Bool
     private static let shownLimit = 3   // no more fits above the keyboard
 
     private var open: [NativeTask] { tasks.filter { $0.status != "completed" } }
@@ -520,7 +524,7 @@ struct NativeTaskBar: View {
                         let active = task.status == "in_progress"
                         Group {
                             if active {
-                                TaskActiveSpinner()
+                                TaskActiveSpinner(running: running)
                             } else {
                                 RoundedRectangle(cornerRadius: 4)
                                     .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1)
@@ -556,19 +560,20 @@ struct NativeTaskBar: View {
 }
 
 /// The mark of the item in work: a short arc turning on a faint ring. Driven by the clock (`TimelineView`), so it keeps its
-/// pace across re-renders and does not animate the row's position; with Reduce Motion it stands still.
+/// pace across re-renders and does not animate the row's position; with Reduce Motion, and while no turn runs, it stands still.
 struct TaskActiveSpinner: View {
+    let running: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
+        TimelineView(.animation(paused: reduceMotion || !running)) { context in
             let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
             ZStack {
                 Circle().stroke(Color.accentColor.opacity(0.22), lineWidth: 1.75)
                 Circle()
                     .trim(from: 0, to: 0.3)
                     .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
-                    .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+                    .rotationEffect(.degrees(reduceMotion || !running ? 0 : turn * 360))
             }
             .padding(1)
         }

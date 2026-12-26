@@ -273,6 +273,7 @@ struct AdministrationUserView: View {
     /// The draft — `nil` as long as no input differs from the saved state (the page then shows the CURRENT saved state);
     /// arises only in `setDraft`, dropped on saving and discarding.
     @State private var draft: AdministrationResources?
+    @EnvironmentObject private var session: SessionStore
     @State private var passwordOpen = false
     @State private var deleteQuestion = false
 
@@ -289,7 +290,12 @@ struct AdministrationUserView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.tick() }
         .sheet(isPresented: $passwordOpen) {
-            if let n = model.user(id) { AdministrationPasswordSheet(n: n, model: model).cbSheet(.whole) }
+            // The own password goes with the vault it opens; a reset would leave the vault behind.
+            if let n = model.user(id), SignInName.canonical(n.username) == SignInName.canonical(session.user?.username ?? "") {
+                PasswordChangeSheet().cbSheet(.whole)
+            } else if let n = model.user(id) {
+                AdministrationPasswordSheet(n: n, model: model).cbSheet(.whole)
+            }
         }
         .confirmationDialog(
             L("Delete “{name}”?", ["name": model.user(id)?.username ?? ""]),
@@ -567,6 +573,7 @@ private struct AdministrationCreateSheet: View {
     @State private var username = ""
     @State private var password = ""
     @State private var role = "user"
+    @EnvironmentObject private var session: SessionStore
     @State private var running = false
     @State private var error = ""
 
@@ -580,12 +587,13 @@ private struct AdministrationCreateSheet: View {
                         .accessibilityIdentifier("administration-create-name")
                     SecureField(L("Password"), text: $password)
                         .textContentType(.newPassword)
+                        .disabled(running)
                         .accessibilityIdentifier("administration-create-password")
                     Picker(L("Role"), selection: $role) {
                         ForEach(AdministrationContract.roles, id: \.self) { r in Text(administrationRoleWord(r)).tag(r) }
                     }
                 } footer: {
-                    Text(L("Limits can be changed afterwards."))
+                    Text(L("At least {n} characters.", ["n": PasswordRule.minWithoutVault]) + " " + L("After signing in, the user is asked to choose a password of their own.") + " " + L("Limits can be changed afterwards."))
                 }
                 if !error.isEmpty {
                     Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote) }
@@ -610,7 +618,7 @@ private struct AdministrationCreateSheet: View {
         error = ""
         do {
             try await client.setUpUser(AdministrationCreateBody(
-                username: username.trimmingCharacters(in: .whitespaces), password: password, role: role
+                username: username.trimmingCharacters(in: .whitespaces), password: try await session.newPassword(password), role: role
             ))
             await model.load()
             dismiss()
@@ -625,6 +633,7 @@ private struct AdministrationPasswordSheet: View {
     let n: AdministrationUser
     @ObservedObject var model: AdministrationModel
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: SessionStore
     @State private var password = ""
     @State private var running = false
     @State private var error = ""
@@ -635,7 +644,10 @@ private struct AdministrationPasswordSheet: View {
                 Section {
                     SecureField(L("New password"), text: $password)
                         .textContentType(.newPassword)
+                        .disabled(running)
                         .accessibilityIdentifier("administration-password-field")
+                } footer: {
+                    Text(L("At least {n} characters.", ["n": PasswordRule.minWithoutVault]) + " " + L("After signing in, the user is asked to choose a password of their own.") + " " + L("The user is signed out everywhere. Their vault goes on opening with the password from before."))
                 }
                 if !error.isEmpty {
                     Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote) }
@@ -658,7 +670,7 @@ private struct AdministrationPasswordSheet: View {
         running = true
         error = ""
         do {
-            try await client.setPassword(n.id, password)
+            try await client.setPassword(n.id, try await session.newPassword(password))
             dismiss()
         } catch {
             self.error = error.localizedDescription

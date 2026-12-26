@@ -17,7 +17,8 @@ import Foundation
 enum ApiContract {
     /// The one API level this build speaks. Raise it only together with the server's `API_LEVEL.level` (the backend module
     /// `api-level.js`) and VERSIONING.md.
-    static let level = 2
+    /// Level 3 is the sign-in with a proof instead of the password, and the vault.
+    static let level = 3
 
     /// The App Store page of the app — the way out of the blocking screen.
     static let storeAddress = "https://apps.apple.com/app/id6838276587"

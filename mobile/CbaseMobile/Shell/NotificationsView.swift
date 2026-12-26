@@ -33,7 +33,7 @@ struct NotificationsView: View {
                         // A requested review or a triggered run opens in the normal chat list.
                         if let chatId = event.chatId, !chatId.isEmpty {
                             dismiss()
-                            state.openChat(chatId)
+                            if event.kind == LoginCard.role { state.openChat(atLoginIn: chatId) } else { state.openChat(chatId) }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
@@ -58,7 +58,7 @@ struct NotificationsView: View {
                                     // Done: no longer a prompt — the card is closed.
                                     Text(L("Answered")).font(.caption2).foregroundStyle(.secondary)
                                 } else if event.chatId?.isEmpty == false {
-                                    Text(event.kind == "review" ? L("Answer review →") : L("Open chat →"))
+                                    Text(event.kind == "review" ? L("Answer review →") : event.kind == LoginCard.role ? L("Sign in →") : L("Open chat →"))
                                         .font(.caption2)
                                         .foregroundStyle(.tint)
                                 }
@@ -85,10 +85,10 @@ struct NotificationsView: View {
         }
     }
 
-    /// A question or review whose card is already closed (answered or
+    /// A question, review or sign-in whose card is already closed (answered or
     /// dismissed) — it stays as history but no longer asks for anything.
     private func answered(_ event: ServiceEvent) -> Bool {
-        event.resolved && (event.kind == "question" || event.kind == "review")
+        event.resolved && ["question", "review", LoginCard.role].contains(event.kind)
     }
 
     private func symbol(_ event: ServiceEvent) -> String {
@@ -97,6 +97,7 @@ struct NotificationsView: View {
         case "down": return "exclamationmark.triangle.fill"
         case "question": return "questionmark.circle.fill"
         // A requested review waits for a HUMAN — the same symbol as in the history.
+        case LoginCard.role: return "key.fill"
         case "review": return "person.crop.circle.badge.checkmark"
         case "trigger", "workflow": return "bolt.fill"
         default: return "checkmark.circle.fill"
@@ -107,7 +108,7 @@ struct NotificationsView: View {
         if answered(event) { return .secondary }
         switch event.kind {
         case "down": return .red
-        case "question", "review", "trigger", "workflow": return .accentColor
+        case "question", "review", "trigger", "workflow", LoginCard.role: return .accentColor
         default: return .green
         }
     }

@@ -1,0 +1,4 @@
+/* The questions iOS asks in the name of the app. German: de.lproj. */
+"NSFaceIDUsageDescription" = "cbase opens your vault with Face ID.";
+"NSLocalNetworkUsageDescription" = "cbase connects to the cbase server you enter, which may be on your local network.";
+"NSPhotoLibraryAddUsageDescription" = "Save images and videos you share from cbase to your photo library.";

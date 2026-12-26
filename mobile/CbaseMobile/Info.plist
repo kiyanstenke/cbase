@@ -40,6 +40,9 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- German: de.lproj/InfoPlist.strings. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>cbase opens your vault with Face ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>cbase connects to the cbase server you enter, which may be on your local network.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -1575,8 +1575,8 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertFalse(app.otherElements["top-bar"].exists, "The shell is still there after the deletion")
         let bodies = accountDeleteBodies(server)
         XCTAssertEqual(bodies.count, 1, "The deletion did not reach the server exactly once: \(bodies)")
-        XCTAssertEqual(bodies.first?.keys.sorted(), ["password"], "The body is not exactly {password}")
-        XCTAssertEqual(bodies.first?["password"] as? String, "account-password")
+        XCTAssertEqual(bodies.first?.keys.sorted(), ["proof"], "The body is not exactly {proof}")
+        XCTAssertNotEqual(bodies.first?["proof"] as? String, "account-password", "The password itself left the device")
         attach(app, "Delete account: login screen")
     }
 

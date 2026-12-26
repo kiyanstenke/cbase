@@ -256,7 +256,7 @@ export async function routesShowcase(ctx) {
   const { req, res, url, path, method } = ctx;
     if (!SHOWCASE) return NEXT;
     if (path === "/gw/info" && method === "GET") {
-      return json(res, 200, { gateway: true, version: "1.0", api: { level: 2, oldest: 1 }, setup: false, authenticated: true, user: { username: "demo", role: "admin" } });
+      return json(res, 200, { gateway: true, version: "1.0", api: { level: 3, oldest: 1 }, setup: false, authenticated: true, user: { username: "demo", role: "admin" } });
     }
     if (path === "/api/usage" && method === "GET") {
       return json(res, 200, {

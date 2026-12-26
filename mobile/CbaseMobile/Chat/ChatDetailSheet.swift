@@ -1283,7 +1283,7 @@ struct SubagentsSheet: View {
                 .padding(.trailing, 14)
                 .padding(.bottom, 2)
                 // The tokens — if the number is missing, a dash stands; behind it for a running agent the pace or
-                // "waits until …" (parked at the usage limit).
+                // "waits until …" (parked at the usage limit) or "waiting for your sign-in".
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text("\(tokenColumn(entry)) \(L("tokens"))")
                         .monospacedDigit()
@@ -1291,7 +1291,7 @@ struct SubagentsSheet: View {
                         .accessibilityIdentifier("chat-agents-tokens")
                     if let addition = addition(entry) {
                         Text("· \(addition)")
-                            .foregroundStyle(entry.parkedUntil != nil || entry.waitingForCpu ? Color.orange : Color.secondary)
+                            .foregroundStyle(entry.waitingFor != nil || entry.waitingForCpu ? Color.orange : Color.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -1309,7 +1309,7 @@ struct SubagentsSheet: View {
     /// when it continues. A finished one carries nothing: its state stands as a word one row above.
     private func addition(_ entry: SubagentEntry) -> String? {
         guard entry.running else { return nil }
-        if let until = entry.parkedUntil { return SubagentEntry.waitingUntilText(until) }
+        if let waiting = entry.waitingFor { return waiting }
         if entry.waitingForCpu { return L("waiting for CPU") } // RS „Rechenleistung schonen“
         if let tempo = entry.tempo { return L("{n} tokens/min", ["n": ChatViewModel.formatTokens(tempo)]) }
         return nil
@@ -1482,7 +1482,7 @@ struct SubagentsSheet: View {
     private func metrics(_ entry: SubagentEntry) -> String {
         var parts: [String] = []
         if let word = stateWord(entry) { parts.append(word) }
-        if entry.running, let until = entry.parkedUntil { parts.append(SubagentEntry.waitingUntilText(until)) }
+        if entry.running, let waiting = entry.waitingFor { parts.append(waiting) }
         if !entry.model.isEmpty { parts.append(entry.model) }
         if let seconds = runtime(entry) { parts.append(ChatViewModel.formatDuration(seconds)) }
         if let tokens = entry.tokens {

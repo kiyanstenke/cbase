@@ -151,6 +151,9 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertEqual(cookie(server, "GET /gw/info"), "", "The next start still carries the session")
     }
 
+    /// What the gateway itself says when it is asked: a refusal behind `/api` alone does not end a session, the user's container could have sent it.
+    private static let nobodySignedIn: [String: Any] = ["path": "/gw/info", "times": 1, "json": ["gateway": true, "setup": false, "authenticated": false]]
+
     /// The session has ended on the server (another device, a new password): the login with that sentence, not an app full of error lines.
     /// Counter-test: without `onSessionEnded` in `APIClient.validate` the app stays where it is (red).
     func testAnEndedSessionLeadsToTheLogin() throws {
@@ -159,6 +162,7 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
         openSettings(app, page: "Hooks")
         // The next request of all: the services' own poll, every few seconds.
+        answer(server, Self.nobodySignedIn)
         answer(server, ["path": "/api/project-services", "status": 401, "json": ["error": "Not signed in", "gateway": true]])
         let notice = app.descendants(matching: .any)["session-notice"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 45), "Nothing says that the session has ended")
@@ -169,7 +173,8 @@ final class LateAnswersUITests: CbaseUITestBase {
 
     /// The sign-in lies over the app that stood there: the open form is there again with its text, the refusal of a request the ended session
     /// had sent does not end the next one, and the form can be saved.
-    /// Counter-tests: without `shellStands = true` the form is gone (red); without `era == ended.era` the late refusal leads to the login (red).
+    /// Counter-test: without `shellStands = true` the form is gone (red). That a late refusal ends nothing is held by `era` and by asking the gateway, each measured in
+    /// web/test/ios-session.test.mjs.
     func testAFormOutlivesAnEndedSession() throws {
         let (server, app) = try formUnderAnEndedSession()
         signIn(app)
@@ -192,13 +197,13 @@ final class LateAnswersUITests: CbaseUITestBase {
         let (server, app) = try formUnderAnEndedSession()
         let other: [String: Any] = ["username": "somebody-else", "role": "user"]
         answer(server, ["method": "POST", "path": "/gw/login", "json": ["user": other]])
-        signIn(app)
+        signIn(app, as: "somebody-else") // an answer for another name than the one typed is refused
         XCTAssertTrue(waitUntilHittable(app.buttons["overview-new-chat"], timeout: 25), "The new shell does not come")
         XCTAssertFalse(app.descendants(matching: .any)["scheduled-instructions"].exists, "The form of the one before is there")
     }
 
-    private func signIn(_ app: XCUIApplication) {
-        clearAndType(app.textFields["login-username"], "mobile-fixture")
+    private func signIn(_ app: XCUIApplication, as name: String = "mobile-fixture") {
+        clearAndType(app.textFields["login-username"], name)
         clearAndType(app.secureTextFields["login-password"], "fixture-password")
         app.buttons["login-submit"].tap()
         declinePasswordSaving(app)
@@ -223,6 +228,7 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(waitForFixture(timeout: 15) { self.held(server) == 1 }, "No request is under way: this proves nothing")
+        answer(server, Self.nobodySignedIn)
         answer(server, ["path": "/api/project-services", "status": 401, "times": 1, "json": over])
         XCTAssertTrue(waitUntilHittable(app.textFields["login-username"], timeout: 45), "The ended session does not lead to the login")
         return (server, app)

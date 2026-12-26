@@ -4,17 +4,30 @@ import SwiftUI
 @main
 struct CbaseMobileApp: App {
     @UIApplicationDelegateAdaptor(CbaseAppDelegate.self) private var appDelegate
-    @StateObject private var session = SessionStore()
+    @StateObject private var session: SessionStore
+    /// The password vault of the account signed in (Models/VaultStore.swift).
+    @StateObject private var vault: VaultStore
     @StateObject private var state = AppState()
     @StateObject private var theme = ThemeStore()
     /// A language change rebuilds the whole UI: the English strings are the dictionary keys,
     /// so there is no reactive binding per text.
     @State private var languageToken = Loc.lang.rawValue
 
+    init() {
+        let session = SessionStore()
+        let vault = VaultStore(session: session)
+        _session = StateObject(wrappedValue: session)
+        _vault = StateObject(wrappedValue: vault)
+        VaultCover.shared.start(vault)
+        // A share sheet that ended with the app has not taken its file away.
+        VaultExport.clear()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(session)
+                .environmentObject(vault)
                 .environmentObject(state)
                 .environmentObject(theme)
                 // Accent from Settings → Appearance (the asset if none is chosen), plus the window tint.

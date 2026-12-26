@@ -9,17 +9,36 @@ extension Notification.Name {
 struct RootView: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var theme: ThemeStore
+    @EnvironmentObject private var vault: VaultStore
     @State private var cover = SignInCover()
+    /// "Choose your password", after an administrator set it. Over a shell that stands (with an open sheet, perhaps) in a window of its own like the
+    /// sign-in, otherwise in its place: iOS then still gets to ask whether to save the password that was just typed.
+    @State private var passwordCover = SignInCover()
+    /// Put off until the next sign-in or start.
+    @State private var passwordLater = false
+    /// The page stands until it closes itself: once the password is changed nothing is due any more, but what became of the vault has to be read first.
+    @State private var passwordStands = false
+    @State private var shellSeen = false
     /// Boot splash as in the desktop client — runs once per cold start over everything,
     /// while `bootstrap()` sets up the connection in the background.
     @State private var showBootSplash = BootSplashView.isEnabled
     /// The soft notice for an older server (Shell/ServerCompatibility.swift), decided on entering `.ready`.
     @State private var showOlderServerNotice = false
 
+    private var passwordDue: Bool { session.phase == .ready && (passwordStands || (session.user?.provisional == true && !passwordLater)) }
+    private var passwordPage: PasswordChangeSheet {
+        PasswordChangeSheet {
+            passwordStands = false
+            passwordLater = true
+        }
+    }
+
     var body: some View {
         ZStack {
             Group {
-                if session.phase == .ready || session.shellStands {
+                if passwordDue && !shellSeen {
+                    passwordPage
+                } else if session.phase == .ready || session.shellStands {
                     AppShell()
                         .overlay(alignment: .top) {
                             if showOlderServerNotice {
@@ -32,6 +51,8 @@ struct RootView: View {
                                 .transition(.move(edge: .top).combined(with: .opacity))
                             }
                         }
+                        .onAppear { shellSeen = true }
+                        .onDisappear { shellSeen = false }
                 } else {
                     SessionPage()
                 }
@@ -53,6 +74,21 @@ struct RootView: View {
                     .cbAccentRoot().preferredColorScheme(theme.preference.colorScheme).background(WindowLevel()).background(WindowFont()))
             } else {
                 cover.hide()
+            }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if case .needsLogin = phase {
+                passwordLater = false
+                passwordStands = false
+            }
+        }
+        .onChange(of: passwordDue, initial: true) { _, due in if due { passwordStands = true } }
+        .onChange(of: passwordDue && shellSeen, initial: true) { _, covered in
+            if covered {
+                passwordCover.show(passwordPage.environmentObject(session).environmentObject(vault).environmentObject(theme)
+                    .cbAccentRoot().preferredColorScheme(theme.preference.colorScheme).background(WindowLevel()).background(WindowFont()))
+            } else {
+                passwordCover.hide()
             }
         }
     }
@@ -80,7 +116,7 @@ private struct SessionPage: View {
     }
 }
 
-/// The sign-in over a standing shell (`SessionStore.shellStands`), in a window of its own: a page inside the shell's window would lie below
+/// A page over a standing shell — the sign-in (`SessionStore.shellStands`), a password to choose — in a window of its own: a page inside the shell's window would lie below
 /// its open sheets, and taking the shell away would take their unsaved text along.
 @MainActor
 private final class SignInCover {
@@ -288,6 +324,9 @@ struct LoginView: View {
     @State private var setupToken = ""
     @State private var busy = false
     @State private var error = ""
+    /// The server wants the readable password of an account that has moved to the proof: the only way on is to forget the server.
+    @State private var refused = false
+    @State private var askForget = false
 
     var body: some View {
         NavigationStack {
@@ -308,7 +347,7 @@ struct LoginView: View {
 
                 SessionNotice()
 
-                Section(setup ? L("Create admin account") : L("Sign in with your account")) {
+                Section {
                     TextField(L("Username"), text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -319,6 +358,14 @@ struct LoginView: View {
                         .submitLabel(.go)
                         .onSubmit { Task { await submit() } }
                         .accessibilityIdentifier("login-password")
+                } header: {
+                    Text(setup ? L("Create admin account") : L("Sign in with your account"))
+                } footer: {
+                    if setup {
+                        Text(L("At least {n} characters.", ["n": PasswordRule.minWithoutVault]))
+                    } else if !session.movingNote.isEmpty {
+                        Text(session.movingNote).accessibilityIdentifier("login-moving")
+                    }
                 }
 
                 if setup {
@@ -336,6 +383,12 @@ struct LoginView: View {
                     Section {
                         Label(error, systemImage: "exclamationmark.circle")
                             .foregroundStyle(.red)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("login-error")
+                        if refused {
+                            Button(L("Forget this server…"), role: .destructive) { askForget = true }
+                                .accessibilityIdentifier("login-forget")
+                        }
                     }
                 }
 
@@ -364,6 +417,16 @@ struct LoginView: View {
             }
             .navigationTitle(L("sign-in"))
             .onAppear { username = session.savedUsername }
+            .confirmationDialog(L("Forget this server?"), isPresented: $askForget, titleVisibility: .visible) {
+                Button(L("Forget this server"), role: .destructive) {
+                    session.forgetServer()
+                    error = ""
+                    refused = false
+                }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L("The app then sends this server your password itself the next time you sign in. Do this only if you know that the server was set back on purpose."))
+            }
         }
     }
 
@@ -371,10 +434,13 @@ struct LoginView: View {
         guard !busy else { return }
         busy = true
         error = ""
+        refused = false
         do {
             try await session.login(username: username, password: password, setup: setup, setupToken: setupToken)
         } catch {
-            self.error = error.localizedDescription
+            // Only the first account is something that may have been made without an answer.
+            self.error = vaultErrorText(error, changing: setup)
+            refused = error as? SignInRefused == .readableAsked
         }
         busy = false
     }

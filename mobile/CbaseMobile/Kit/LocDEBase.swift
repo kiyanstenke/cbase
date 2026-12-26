@@ -1054,7 +1054,6 @@ let LocDEBase: [String: String] = [
     "Browser — runs on the server/locally in the same network as the hosted apps (localhost reachable)": "Browser — läuft auf dem Server/lokal im selben Netz wie die gehosteten Apps (localhost erreichbar)",
     "Browser was closed.": "Browser wurde beendet.",
     "Start browser": "Browser starten",
-    "DevTools are not responding — the browser needs a restart.": "DevTools reagieren nicht — der Browser muss neu gestartet werden.",
     "Restart browser": "Browser neu starten",
     "Start command — leave empty to let the scan derive it": "Startbefehl — leer lassen, damit der Scan ihn ableitet",
     "Click to edit — changes survive re-scans": "Klicken zum Bearbeiten — Änderungen überleben Re-Scans",

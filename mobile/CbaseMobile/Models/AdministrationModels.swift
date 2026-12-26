@@ -278,24 +278,20 @@ struct AdministrationLockBody: Encodable, Sendable {
 
 struct AdministrationCreateBody: Encodable, Sendable {
     let username: String
-    let password: String
+    let password: NewPassword
     let role: String
-    enum CodingKeys: String, CodingKey { case username, password, role }
+    enum CodingKeys: String, CodingKey { case username, role }
     func encode(to encoder: Encoder) throws {
+        try password.encode(into: encoder)
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(username, forKey: .username)
-        try c.encode(password, forKey: .password)
         try c.encode(role, forKey: .role)
     }
 }
 
 struct AdministrationPasswordBody: Encodable, Sendable {
-    let password: String
-    enum CodingKeys: String, CodingKey { case password }
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(password, forKey: .password)
-    }
+    let password: NewPassword
+    func encode(to encoder: Encoder) throws { try password.encode(into: encoder) }
 }
 
 /// The refusal of the account deletion in the reader's language: per code of `AdministrationContract.accountDeleteCodes` its own
@@ -309,14 +305,11 @@ func accountDeleteErrorText(_ error: Error) -> String {
     }
 }
 
-/// POST /gw/account/delete — exactly the current password (re-authentication; a missing or extra key is 400).
+/// POST /gw/account/delete — the proof of the current password, or the password itself where the account still signs in with it. Exactly one
+/// of the two keys; the other is left out.
 struct AccountDeleteBody: Encodable, Sendable {
-    let password: String
-    enum CodingKeys: String, CodingKey { case password }
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(password, forKey: .password)
-    }
+    var proof: String?
+    var password: String?
 }
 
 // ── An action without a response ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -389,14 +382,14 @@ extension APIClient {
         try await send("/gw/admin/users", body: body)
     }
 
-    func setPassword(_ id: String, _ password: String) async throws {
+    func setPassword(_ id: String, _ password: NewPassword) async throws {
         try await send("/gw/admin/users/\(id)/password", body: AdministrationPasswordBody(password: password))
     }
 
     /// Deletes the caller's OWN account. 202: the session is gone and the gateway erases in the background; 403 wrong password,
     /// 409 the last active admin while other users exist (`APIError.code`, in words: `accountDeleteErrorText`).
-    func deleteOwnAccount(password: String) async throws {
-        try await send(AdministrationContract.accountDeletePath, body: AccountDeleteBody(password: password))
+    func deleteOwnAccount(_ body: AccountDeleteBody) async throws {
+        try await send(AdministrationContract.accountDeletePath, body: body)
     }
 
     /// `withData` also deletes the volumes (`purge=1`). If the teardown fails, the user stays locked (500 with a sentence).

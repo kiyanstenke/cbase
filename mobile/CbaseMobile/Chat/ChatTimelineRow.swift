@@ -20,6 +20,8 @@ struct TimelineRow: View {
     var onDecideApproval: ((String, Bool, String, JSONValue?) -> Void)? = nil
     /// Decision on the approval card of a dynamic workflow (requestId, accept).
     var onWorkflowApproval: ((String, Bool) -> Void)? = nil
+    /// What a sign-in card can do. If missing, it stays readable but without buttons.
+    var login: LoginRowActions? = nil
     /// The turn of this row is still running (see `AssistantMessageView.live`). The stage computes it from the model;
     /// whoever builds the row without a stage keeps the default and gets the old behaviour.
     var live: Bool = true
@@ -109,6 +111,10 @@ struct TimelineRow: View {
         case .workflowApproval:
             if let card = item.wfApproval {
                 WorkflowApprovalView(card: card, onDecide: onWorkflowApproval)
+            }
+        case .login:
+            if let card = item.login {
+                LoginCardView(card: card, actions: login)
             }
         }
     }

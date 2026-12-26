@@ -931,7 +931,7 @@ let LocDEMobile: [String: String] = [
     "Delete account…": "Konto löschen…",
     "Signed in as": "Angemeldet als", // Settings → Account
     "Delete account": "Konto löschen",
-    "All your workspaces, chats, projects and provider logins stored on this server are deleted. This cannot be undone.": "Alle deine Workspaces, Chats, Projekte und Anbieter-Anmeldungen auf diesem Server werden gelöscht. Das lässt sich nicht rückgängig machen.",
+    "All your workspaces, chats, projects and provider logins stored on this server are deleted, and your vault with all its logins. This cannot be undone.": "Alle deine Workspaces, Chats, Projekte und Anbieter-Anmeldungen auf diesem Server werden gelöscht, dazu dein Tresor mit allen Zugängen. Das lässt sich nicht rückgängig machen.",
     "Enter your password to confirm.": "Gib zur Bestätigung dein Passwort ein.",
     "Deleting…": "Löscht…",
     "Wrong password.": "Falsches Passwort.",
@@ -958,4 +958,10 @@ let LocDEMobile: [String: String] = [
     "No longer available — please choose again.": "Nicht mehr verfügbar — bitte neu wählen.",
     "{voice} (no longer available)": "{voice} (nicht mehr verfügbar)",
     "The workflow needs a name.": "Der Workflow braucht einen Namen.",
+    // An agent, a workflow or a step that waits until a person has signed in for it
+    "waiting · sign-in": "wartet · Anmeldung",
+    "waiting for your sign-in": "wartet auf deine Anmeldung",
+    "The agent needs you to sign in to a website — the card in the chat asks for it.": "Der Agent braucht dich für die Anmeldung bei einer Website — die Karte im Chat fragt danach.",
+    "Open its chat: the card there asks for the login.": "Öffne seinen Chat: Die Karte dort fragt nach dem Zugang.",
+    "The card in this chat asks for the login.": "Die Karte in diesem Chat fragt nach dem Zugang.",
 ]

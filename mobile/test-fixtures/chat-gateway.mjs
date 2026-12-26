@@ -12,6 +12,7 @@ import { routesChat } from "./chat-gateway/routes-chat.mjs";
 import { routesAnswers } from "./chat-gateway/answers.mjs";
 import { routesShowcase, applyShowcase } from "./chat-gateway/showcase.mjs";
 import { upgradeBrowserStream, closeBrowserStreams } from "./chat-gateway/browser-stream.mjs";
+import { answerAsContainer, routesVaultGateway, stopVaultGateway } from "./chat-gateway/vault-gateway.mjs";
 import { NEXT, json, clearRun, chatStreams, globalStreams } from "./chat-gateway/state.mjs";
 
 const port = Number(process.argv[2] || 17718);
@@ -24,6 +25,7 @@ const host = process.env.CBASE_FIXTURE_HOST || "127.0.0.1";
 const ROUTERS = [
   routesShowcase, // only with CBASE_FIXTURE_SHOWCASE=1 (App Store screenshots); otherwise it answers nothing
   routesAnswers, // answers a test chose for one route (hold, fail); otherwise it only counts
+  routesVaultGateway, // a real gateway beside this one, for the sign-in and the vault
   routesSettings,
   routesUsage,
   routesScheduled, // before routes-chat: the job chats live under /api/chats/<id>
@@ -38,7 +40,7 @@ const ROUTERS = [
 // The opt-in showcase data set (chat-gateway/showcase.mjs) rewrites the seed in place before the first request.
 applyShowcase();
 
-const server = http.createServer(async (req, res) => {
+const handle = async (req, res) => {
   const url = new URL(req.url || "/", `http://127.0.0.1:${port}`);
   const path = url.pathname;
   const method = req.method || "GET";
@@ -52,7 +54,9 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     return json(res, 500, { error: String(error?.stack || error) });
   }
-});
+};
+answerAsContainer(handle);
+const server = http.createServer(handle);
 
 // WebSockets: only the streamed browser (display wire contract).
 server.on("upgrade", (req, socket) => {
@@ -63,7 +67,8 @@ server.listen(port, host, () => {
   process.stdout.write(`CBASE_MOBILE_FIXTURE_READY ${port}\n`);
 });
 
-function shutdown() {
+async function shutdown() {
+  await stopVaultGateway();
   clearRun();
   closeBrowserStreams();
   for (const response of [...chatStreams, ...globalStreams]) {

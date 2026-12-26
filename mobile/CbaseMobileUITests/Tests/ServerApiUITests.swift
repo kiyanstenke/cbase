@@ -1,7 +1,7 @@
 // UI tests for the API contract between app and server (Models/ApiContract.swift, Shell/ServerCompatibility.swift): the About
 // rows in Settings, the header the app names itself with, and the app's answer to servers of other API levels — the fixture's
 // `/gw/info` variants (`POST /fixture/server-api`, routes-settings.mjs): "current", "old" (no version fields), "newer"
-// (`oldest: 3`) and "older" (`level: 1`).
+// (`oldest: 4`) and "older" (`level: 1`).
 import XCTest
 
 final class ServerApiUITests: CbaseUITestBase {
@@ -15,13 +15,13 @@ final class ServerApiUITests: CbaseUITestBase {
 
         let (version, build) = try openAboutRows(app)
         let serverRow = aboutRow(app, "settings-about-server")
-        XCTAssertTrue(serverRow.label.contains("0.2.0+3.gabc1234 · API 2"), "Server row: \(serverRow.label)")
+        XCTAssertTrue(serverRow.label.contains("0.2.0+3.gabc1234 · API 3"), "Server row: \(serverRow.label)")
         attach(app, "Settings: About with version and server")
 
         // The fixture records the header of the app's LAST request (the test runner's /fixture/ calls do not count).
         let client = try XCTUnwrap(fixtureJSON(server + "/fixture/client"), "GET /fixture/client did not answer")
         let header = try XCTUnwrap(client["client"] as? String, "The app's last request (\(client["path"] ?? "?")) carried no X-Cbase-Client")
-        XCTAssertEqual(header, "ios/\(version) (\(build)); api=2", "X-Cbase-Client outside the contract")
+        XCTAssertEqual(header, "ios/\(version) (\(build)); api=3", "X-Cbase-Client outside the contract")
         XCTAssertEqual(client["userAgent"] as? String, "CbaseMobile/\(version)", "User-Agent outside the contract")
     }
 

@@ -23,6 +23,12 @@ final class CbaseAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         return true
     }
 
+    /// A keyboard of another maker could read along what is typed into the vault: while a page or sheet of it is up, only the one of iOS is allowed.
+    /// Not tried with a real one: the simulator loads none, and iOS may keep its first answer until the app starts anew. Hidden password fields don't depend on it.
+    func application(_ application: UIApplication, shouldAllowExtensionPointIdentifier point: UIApplication.ExtensionPointIdentifier) -> Bool {
+        point != .keyboard || !VaultCover.shared.vaultOnScreen
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         NotificationCenter.default.post(name: .cbasePushToken, object: token)
