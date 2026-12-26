@@ -56,7 +56,8 @@ extension ChatViewModel {
     /// to the last stored reply. Then the run end fetches the history (`joinedMidRun`), and `logRows` stays
     /// what it was — it describes the history `timeline` was built from.
     /// Behind the rows stays what only this app knows: an error and the answer of a local command stand in no row. They stay
-    /// until the user writes the next message; before it they belong to a turn that is over (as on the web, `rowsAsHistory`).
+    /// until the user writes the next message; before it they belong to a turn that is over (as on the web, `rowsAsHistory`). An error
+    /// whose reason is among the rows (`storedRow`) goes: it would stand there twice after every return from the background.
     /// `beforeWindow`/`older`: how many server rows lie before the window and whether they exist — without them `rows` is the
     /// whole history.
     func takeOverHistory(_ rows: [LogEntry], beforeWindow: Int = 0, older: Bool = false) { // internal, for extensions
@@ -70,7 +71,8 @@ extension ChatViewModel {
         logBeforeWindow = beforeWindow
         logOlder = older
         logLoaded = true
-        let own = timeline.suffix(from: (timeline.lastIndex { $0.role == .user } ?? -1) + 1).filter { $0.isError || $0.role == .info }
+        let own = timeline.suffix(from: (timeline.lastIndex { $0.role == .user } ?? -1) + 1)
+            .filter { item in item.role == .info || (item.isError && !rows.contains { $0.id == item.storedRow }) }
         applyTimeline(buildTimeline(rows) + own)
     }
 

@@ -1334,6 +1334,8 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
     /// Only on an answer the stream reopened (`ChatViewModel.openResponse`): this many blocks were already there. A delta never
     /// continues a stored block, it begins the next one, as after a reload.
     var liveFrom = 0
+    /// Only on an error whose reason the server has stored: the id of that row (`ChatViewModel.takeOverHistory`).
+    var storedRow = 0
     var summary: RunSummary?
     var label: String
     var achieved: Bool?

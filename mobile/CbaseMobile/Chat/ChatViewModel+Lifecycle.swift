@@ -149,13 +149,16 @@ extension ChatViewModel {
         // goal ("Goal set: …") — one cbase does not know and the next compaction
         // discards. A command handled locally leaves the attachments: they belong to the
         // next message, not the command. Same rule as on the web (ChatPane.send).
+        // While one waits for the server nothing else goes out: a second tap set the goal and sent the task twice.
+        guard !commandRunning else { return }
         if text.hasPrefix("/") {
+            commandRunning = true
+            defer { commandRunning = false }
             do {
                 let command = try await runSlash(text, attachments: selectedAttachments)
                 switch command {
                 case .handled:
-                    input = ""
-                    dismissDraft()
+                    takeOut(trimmed)
                     return
                 case .send(let actual, let shown):
                     text = actual
@@ -169,9 +172,8 @@ extension ChatViewModel {
             }
         }
 
-        input = ""
-        dismissDraft()
-        attachments = []
+        takeOut(trimmed)
+        attachments.removeAll { selectedAttachments.contains($0) }
         quotes = []
         // If a turn was already running, this message is QUEUED — it then appears in the
         // queue strip above the composer and in the history only once adopted.
@@ -241,6 +243,21 @@ extension ChatViewModel {
             // With quotes back into their card and the typed text into the field — not the composed one.
             giveBack(quoteList.isEmpty ? (display ?? text) : trimmed, quotes: quoteList, attachments: selectedAttachments, error: error.localizedDescription)
         }
+    }
+
+    /// Out of the field: what was sent. What was typed behind a command while it waited for the server stays, with its draft.
+    private func takeOut(_ sent: String) {
+        input = Self.typedBehind(sent, input)
+        if input.isEmpty { dismissDraft() } else { flushDraft() }
+    }
+
+    /// What stands behind `sent` in the field by now; a text that is another one by now stays whole (as on the web, `ChatPane.send`).
+    nonisolated static func typedBehind(_ sent: String, _ now: String) -> String { // internal, for the test
+        let typed = now.drop(while: \.isWhitespace)
+        guard typed.hasPrefix(sent) else { return now }
+        let rest = typed.dropFirst(sent.count)
+        guard rest.first?.isWhitespace ?? true else { return now }
+        return String(rest.drop(while: \.isWhitespace))
     }
 
     /// The text that comes back from a failed send, before what stands in the field by now (as on the web, `ChatPane.send`).

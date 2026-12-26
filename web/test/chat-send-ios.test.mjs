@@ -7,7 +7,9 @@
 //       the project's container, leave the chat idle; the turn of a step does not end with it
 //   (4) ChatViewModel+Questions.swift `takeOverOpenAsk`: the card the server names is open, no other one
 //   (5) ChatViewModel+Slash.swift: /compact during a turn is refused with a reason (`send` keeps the command); the decimal sign
-//   (6) ChatViewModel+Stream.swift: an error whose reason the server has stored (`rowId`) is not added behind the reloaded rows, by source
+//   (6) ChatViewModel+Stream.swift `run_error`, ChatViewModel+Reconcile.swift `takeOverHistory`: an error whose reason the server has stored
+//       (`rowId`) stands there once after a reload and after every reconcile; without its row it stays
+//   (7) ChatViewModel+Lifecycle.swift `send`: a command that waits for the server goes out once, and what is typed or attached meanwhile stays
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/chat-send-ios.test.mjs
@@ -132,9 +134,115 @@ test("counter-tests (1)–(5): the code as it was is caught", () => {
   ]);
 });
 
-test("(3) the mark for a turn that has not begun; (6) a stored reason stands there once", () => {
+// ── (6), (7): the history's rows and the field ──
+const FIELD_RULES = `import Foundation
+extension ChatViewModel {
+${cut(chat("Blocks"), "    func addError(_ text", "    func pushInfo(")}
+${cut(chat("Reconcile"), "    func takeOverHistory(", "    /// The reconciliation of a `connected`")}
+    func runError(_ event: JSONValue) {
+${cut(chat("Stream"), '            let code = event["code"]', '        case "compacting":')}
+    }
+    func send() async {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines), selectedAttachments = attachments
+        var text = trimmed, display: String?
+${cut(chat("Lifecycle"), "        guard !commandRunning else { return }", "        // If a turn was already running, this message")}
+        sent.append(display ?? text)
+    }
+${cut(chat("Lifecycle"), "    private func takeOut(", "    /// The text that comes back from a failed send, before")}
+}`;
+const FIELD_HOST = `${SHIMS}
+enum TimelineRole { case user, assistant, info, hint }
+enum BlockKind { case text, error }
+struct ChatBlock { var kind: BlockKind; var text: String }
+struct TimelineItem {
+    var role: TimelineRole, blocks: [ChatBlock], storedRow = 0
+    init(role: TimelineRole, blocks: [ChatBlock]) { self.role = role; self.blocks = blocks }
+    var isError: Bool { role == .assistant && blocks.allSatisfy { $0.kind == .error } }
+}
+struct LogEntry { let id: Int; let role: TimelineRole; let text: String }
+struct Attachment: Hashable { let name: String }
+enum SlashResult { case handled, notCommand, send(actual: String, display: String) }
+@MainActor final class ChatViewModel {
+    var timeline: [TimelineItem] = [], logRows: [LogEntry] = [], logBeforeWindow = 0, logOlder = false, logLoaded = true
+    var joinedMidRun = false, historyAfterRun = false, streamOpen = false, streamGotText = false, openBubble: Int?
+    /// What the next reload brings; nil: it fails.
+    var stored: [LogEntry]?
+    func finishAssistant() {}
+    func closeOpenBubble() {}
+    func buildTimeline(_ rows: [LogEntry]) -> [TimelineItem] { rows.map { TimelineItem(role: $0.role, blocks: [ChatBlock(kind: .text, text: $0.text)]) } }
+    func applyTimeline(_ items: [TimelineItem]) { timeline = items }
+    func reloadChatAndLog() async { if let stored { takeOverHistory(stored) } }
+    var shown: String { timeline.flatMap(\\.blocks).map(\\.text).joined(separator: "|") }
+
+    var input = "", attachments: [Attachment] = [], quotes: [String] = [], commandRunning = false, sent: [String] = [], draft = "?"
+    let commands = Calls<SlashResult>()
+    func runSlash(_ text: String, attachments: [Attachment]) async throws -> SlashResult { try await commands.next() }
+    func dismissDraft() { draft = "" }
+    func flushDraft() { draft = input }
+}`;
+const FIELD_DRIVER = `
+@MainActor func main() async throws {
+    var out: [String: [String]] = [:]
+    let question = LogEntry(id: 1, role: .user, text: "question"), reason = LogEntry(id: 2, role: .hint, text: "reason")
+    let named = try JSONDecoder().decode(JSONValue.self, from: Data("{\\"code\\":1,\\"stderr\\":\\"x\\",\\"rowId\\":2}".utf8))
+    let unnamed = try JSONDecoder().decode(JSONValue.self, from: Data("{\\"code\\":1,\\"stderr\\":\\"x\\"}".utf8))
+    func chat(joined: Bool, _ stored: [LogEntry]?) -> ChatViewModel { let m = ChatViewModel(); m.takeOverHistory([question]); m.joinedMidRun = joined; m.stored = stored; return m }
+    for (name, event) in [("named", named), ("unnamed", unnamed)] {
+        let live = chat(joined: false, nil); live.runError(event); let first = live.shown
+        live.takeOverHistory([question]); let before = live.shown
+        live.takeOverHistory([question, reason])
+        let joined = chat(joined: true, [question, reason]); joined.runError(event); await settle()
+        let failed = chat(joined: true, nil); failed.runError(event); await settle()
+        out[name] = [first, before, live.shown, joined.shown, failed.shown]
+    }
+    func command(_ answer: Result<SlashResult, Error>, meanwhile: (ChatViewModel) -> Void) async -> ChatViewModel {
+        let m = ChatViewModel(); m.input = "/goal ship"; m.attachments = [Attachment(name: "a")]
+        let first = Task { await m.send() }; await settle()
+        let second = Task { await m.send() }; await settle()
+        meanwhile(m)
+        await m.commands.answer(answer); await settle()
+        if m.commands.count > 1 { await m.commands.answer(answer) }
+        await first.value; await second.value
+        return m
+    }
+    func state(_ m: ChatViewModel) -> String { "\\(m.sent.joined(separator: ",")) \\(m.commands.count) [\\(m.input)] [\\(m.draft)] \\(m.attachments.map(\\.name).joined(separator: ",")) \\(m.commandRunning)" }
+    let goal = Result<SlashResult, Error>.success(.send(actual: "ship", display: "/goal ship"))
+    out["command"] = [
+        state(await command(goal) { _ in }),
+        state(await command(goal) { $0.input = "/goal ship\\nand the docs"; $0.attachments.append(Attachment(name: "b")) }),
+        state(await command(goal) { $0.input = "/goal ships" }),
+        state(await command(.success(.handled)) { $0.input = "" }),
+        state(await command(.failure(Refused(text: "no"))) { _ in }),
+    ]
+    let plain = ChatViewModel(); plain.input = " hello "; plain.attachments = [Attachment(name: "a")]; await plain.send()
+    out["plain"] = [state(plain)]
+    print(String(decoding: try JSONEncoder().encode(out), as: UTF8.self))
+}
+try await main()
+`;
+const ERROR = "Error (exit {code}):\n{stderr}";
+const FIELD_EXPECTED = {
+  named: [`question|${ERROR}`, `question|${ERROR}`, "question|reason", "question|reason", `question|${ERROR}`],
+  unnamed: [`question|${ERROR}`, `question|${ERROR}`, `question|reason|${ERROR}`, `question|reason|${ERROR}`, `question|${ERROR}`],
+  command: ["/goal ship 1 [] []  false", "/goal ship 1 [and the docs] [and the docs] b false", "/goal ship 1 [/goal ships] [/goal ships]  false", " 1 [] [] a false", " 1 [/goal ship] [?] a false"],
+  plain: ["hello 0 [] []  false"],
+};
+const field = (rules) => runSwift({ "JSONValue.swift": read("Models", "JSONValue.swift"), "FieldHost.swift": FIELD_HOST, "FieldRules.swift": rules }, FIELD_DRIVER);
+
+test("(6)–(7) a stored reason stands there once, a command goes out once", () => { assert.deepEqual(field(FIELD_RULES), FIELD_EXPECTED); });
+test("counter-tests (6)–(7): the code as it was is caught", () => {
+  caught(FIELD_RULES, FIELD_EXPECTED, field, [
+    ["(item.isError && !rows.contains { $0.id == item.storedRow })", "item.isError"],
+    ["if !logRows.contains(where: { $0.id == row }) { addError(notice, row: row) }", "if row == 0 { addError(notice, row: row) }"],
+    ["guard !commandRunning else { return }", ""],
+    ["return String(rest.drop(while: \\.isWhitespace))", "return \"\""],
+    ["guard rest.first?.isWhitespace ?? true else { return now }", ""],
+    ["attachments.removeAll { selectedAttachments.contains($0) }", "attachments = []"],
+  ]);
+});
+test("(3) the mark for a turn that has not begun", () => {
   assert.match(chat("Lifecycle"), /if !wasRunning \{ startPending = true \}\n\s*busy = true/, "set with `busy`, not behind a running turn");
   assert.match(cut(chat("Stream"), 'case "run_started":', 'case "run_done"'), /startPending = false/);
-  assert.match(cut(chat("Stream"), 'case "run_error":', 'case "compacting":'), /await reloadChatAndLog\(\)\n\s*if event\["rowId"\] == nil \{ addError\(notice\) \}/);
+  assert.match(cut(chat("Stream"), "        busy = running\n", "        await reconcileHistory("), /if running \{ startPending = false \}/, "a begin that fell into a gap");
   assert.match(chat("Stream"), /await reconcileHistory\(event, running: running\)\n\s*if Task\.isCancelled \{ return \}\n\s*if let open = event\["openAsk"\]\?\.stringValue \{ takeOverOpenAsk\(open\) \}/, "behind the rows it is about");
 });

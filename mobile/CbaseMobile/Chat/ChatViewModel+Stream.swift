@@ -80,6 +80,7 @@ extension ChatViewModel {
         eventStreamConnected = true
         let running = event["running"]?.boolValue == true
         busy = running
+        if running { startPending = false } // its `run_started` may have fallen into the gap
         waiting = event["waiting"]?.boolValue == true
         // Compacting survives a reload too: it keeps running on the server, and the
         // chat accepts only queued messages meanwhile.
@@ -242,15 +243,16 @@ extension ChatViewModel {
             let notice = L("Error (exit {code}):\n{stderr}", ["code": code, "stderr": stderr])
             // Joined mid-run also means here "the stream was incomplete" — `run_done` alone used to reload,
             // and a run that ended with an error kept its gap for good. The error row is not
-            // in the database: it is added AFTER the reload, otherwise the new history would sweep it away again. If the server has
-            // stored the reason (`rowId`), the reload has brought it.
+            // in the database: it is added AFTER the reload, otherwise the new history would sweep it away again. Where the server has
+            // stored the reason (`rowId`), the reload brings it, unless it failed.
+            let row = event["rowId"]?.intValue ?? 0
             if joinedMidRun || historyAfterRun {
                 joinedMidRun = false
                 historyAfterRun = false
                 finishAssistant()
                 Task {
                     await reloadChatAndLog()
-                    if event["rowId"] == nil { addError(notice) }
+                    if !logRows.contains(where: { $0.id == row }) { addError(notice, row: row) }
                 }
                 return
             }
@@ -258,7 +260,7 @@ extension ChatViewModel {
             // `finishAssistant` saw the error row as the last row, left the reply `streaming` (no copying, shown as "running")
             // and still set `streamOpen = false` — and `openBubble` no longer found it either.
             finishAssistant()
-            addError(notice)
+            addError(notice, row: row)
         case "compacting":
             compacting = true
         case "compacted":

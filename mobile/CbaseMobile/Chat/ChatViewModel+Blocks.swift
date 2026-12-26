@@ -302,9 +302,12 @@ extension ChatViewModel {
 
     /// Not private: the view reports through this too (e.g. a photo that exists only in iCloud).
     /// Behind the running reply like any other row (`closeOpenBubble`): the next delta would otherwise be written into the error row.
-    func addError(_ text: String) {
+    /// `row`: the history row in which the server has stored the reason (`run_error`); once that row is loaded, it stands for the error.
+    func addError(_ text: String, row: Int = 0) {
         closeOpenBubble()
-        timeline.append(TimelineItem(role: .assistant, blocks: [ChatBlock(kind: .error, text: text)]))
+        var item = TimelineItem(role: .assistant, blocks: [ChatBlock(kind: .error, text: text)])
+        item.storedRow = row
+        timeline.append(item)
     }
 
     func pushInfo(title: String, body: String) { // internal, for extensions
