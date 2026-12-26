@@ -82,6 +82,21 @@ const typedMeanwhile = run(async (s, b) => {
   assert.equal(s.field().value, "and then the docs", "only what was sent leaves the field");
 });
 
+const wordGrows = run(async (s, b) => {
+  const goal = held();
+  b.on("PATCH", /^\/api\/chats\/A$/, async (m, body) => { await goal.promise; return { id: "A", ...body }; });
+  b.on("POST", /^\/api\/chats\/A\/message$/, () => ({ ok: true }));
+  await s.go("A");
+  await typed(s, "/goal finish the migration");
+  enter(s);
+  await b.until(() => s.posts(/^\/api\/chats\/A$/).length === 1, "the goal");
+  await typed(s, "/goal finish the migrations");
+  goal.give();
+  await b.until(() => sent(s).length === 1, "the task");
+  await b.settle();
+  assert.equal(s.field().value, "/goal finish the migrations", "another text by now: no piece of a word is left of it");
+});
+
 const compactBusy = run(async (s, b) => {
   await s.go("A", { running: true });
   await s.send("/compact keep the API decisions");
@@ -112,6 +127,18 @@ const stepRuns = run(async (s, b) => {
   await b.until(() => sent(s).length === 1, "the answer");
   s.harness("A", "workflow_run", { run: workflow({ step: 2 }) });
   s.harness("A", "run_started");
+  s.harness("A", "workflow_run", { run: workflow({ step: 2, status: "waiting", pending: "review" }) });
+  await b.settle();
+  assert.ok(stopButton(b), "the step's turn still runs");
+});
+
+const beganInTheGap = run(async (s, b) => {
+  b.on("POST", /^\/api\/chats\/A\/message$/, () => ({ ok: true, workflow: true }));
+  await s.go("A", { workflow: workflow({ status: "waiting", question: "Which branch?" }) });
+  await s.send("main");
+  await b.until(() => sent(s).length === 1, "the answer");
+  s.connected("A", { running: true, workflow: workflow({ step: 2 }) }); // `run_started` fell into the gap
+  await b.settle();
   s.harness("A", "workflow_run", { run: workflow({ step: 2, status: "waiting", pending: "review" }) });
   await b.settle();
   assert.ok(stopButton(b), "the step's turn still runs");
@@ -217,10 +244,12 @@ cases(test, assert, {
   "(1) … and a failed upload lets go of it": [uploadRuns(true), { [PANE]: [["if (uploading) {", "if (false) {"]] }],
   "(2) a command waiting for the server runs once": [goalTwice, { [PANE]: [["if (commandsRef.current.has(from.key)) return;", ""]] }],
   "(2) … and what is typed behind it stays": [typedMeanwhile, { [PANE]: [["if (from.here() && now !== typed && now.trim() !== trimmedInput) {", "if (false) {"]] }],
+  "(2) … but no piece of a word": [wordGrows, { [PANE]: [["&& /^\\s/.test(behind) ?", "?"]] }],
   "(3) /compact during a turn says that it cannot": [compactBusy, { "components/chat/chatSlash.ts": [["if (compact(arg) === false) throw", "if (compact(arg) === null) throw"]] }],
   "(4) an answer that begins no turn leaves the chat idle": [answered("answer first"), { [PANE]: [["if (status && status !== \"running\" && startPendingRef.current)", "if (false)"]] }],
   "(4) … also when the workflow's event comes before the answer": [answered("event first"), { [PANE]: [["if (status && status !== \"running\" && startPendingRef.current)", "if (false)"]] }],
   "(4) … and a step's turn goes on": [stepRuns, { [PANE]: [["if (status && status !== \"running\" && startPendingRef.current)", "if (status && status !== \"running\")"]] }],
+  "(4) … also one whose begin fell into a gap of the stream": [beganInTheGap, { [PANE]: [["if (evt.running) startPendingRef.current = false;", ""]] }],
   "(5) Stop without a turn hangs nowhere": [stopEarly, { [PANE]: [["if (r.note && activeIdRef.current === id) {", "if (false) {"]] }],
   "(5) … a turn that begins meanwhile can be stopped": [stopLate, { [PANE]: [["setStopping(false); // a \"Stop\" pressed before it met no turn", ""]] }],
   "(5) … and is not taken for none": [stopLate, { [PANE]: [["if (runStartRef.current === turn) {", "if (true) {"]] }],

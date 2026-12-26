@@ -628,6 +628,7 @@ export function ChatPane({
         if (typeof evt.contextTokens === "number" && evt.contextTokens > 0) setCtxTokens(evt.contextTokens);
         // The already streamed text of the running turn (`streamText` → reducer, seedStreamedText).
         joinedMidRunRef.current = Boolean(evt.running);
+        if (evt.running) startPendingRef.current = false; // its `run_started` may have fallen into the gap
         // What the run events set, whose turn may have ended (or begun) while the stream was down: an abort that is through, the text
         // indicator, the clock. The clock counts from the server's start of the turn; an older server does not name it.
         setStopping(false);
@@ -1087,7 +1088,8 @@ export function ChatPane({
     const taken = () => {
       const now = taRef.current?.value ?? "";
       if (from.here() && now !== typed && now.trim() !== trimmedInput) {
-        setInput(now.trimStart().startsWith(trimmedInput) ? now.trimStart().slice(trimmedInput.length).trimStart() : now);
+        const behind = now.trimStart().slice(trimmedInput.length);
+        setInput(now.trimStart().startsWith(trimmedInput) && /^\s/.test(behind) ? behind.trimStart() : now);
         return;
       }
       if (from.here()) { composerRef.current?.clear(); draft.erase(); }
