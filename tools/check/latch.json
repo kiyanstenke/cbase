@@ -201,6 +201,7 @@
     "git-operation.test.js",
     "git-write-deadline.test.js",
     "git-silence.test.js",
+    "git-file-actions.test.js",
     "git-long-action.test.js",
     "files-find.test.js",
     "files-chains.test.js",

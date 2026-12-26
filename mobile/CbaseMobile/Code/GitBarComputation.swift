@@ -65,6 +65,13 @@ enum GitBar {
     /// Whether there is anything to do on this repo — the default for whether it starts expanded under "Changes".
     static func hasSomethingToDo(_ r: RepoSituation) -> Bool { primaryButton(r) != .nothing }
 
+    /// The numbers of the groups "Staged Changes" and "Changes" — from the server's counts, not from the rows: the list of files is cut off at
+    /// a cap, and "is anything staged" taken from a cut list committed everything. `staged` nil = the server sent no counts: the rows then.
+    static func groupCounts(staged: Double?, unstaged: Double?, untracked: Double?, rows: (staged: Int, unstaged: Int, conflicts: Int)) -> (staged: Int, unstaged: Int) {
+        guard let staged else { return (rows.staged, rows.unstaged) }
+        return (max(rows.staged, count(staged) - rows.conflicts), max(rows.unstaged, count(unstaged) + count(untracked) - rows.conflicts))
+    }
+
     /// What "Synchronize" runs in order (via `…/git/<step>`).
     static func syncSteps(_ r: RepoSituation) -> [String] {
         if !r.remote { return [] }

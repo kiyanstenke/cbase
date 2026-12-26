@@ -68,6 +68,8 @@ const SABOTAGES = [
   ["bar", "empty parents count", "guard case .string(let s) = e, !s.isEmpty else { return nil }", "guard case .string(let s) = e else { return nil }"],
   ["bar", "\"copied\" as added", "\"C\": (\"renamed\", \"copied\"),", "\"C\": (\"added\", \"copied\"),"],
   ["bar", "diff without path check", "o[\"path\"] == .string(path), ", ""],
+  ["bar", "the group numbers from the capped rows", "max(rows.staged, count(staged) - rows.conflicts)", "rows.staged"],
+  ["bar", "a conflict counts as staged", "count(staged) - rows.conflicts", "count(staged)"],
   ["bar", "synchronise pushes before pulling", "return s.isEmpty ? [\"fetch\"] : s", "return s.isEmpty ? [\"fetch\"] : Array(s.reversed())"],
   ["bar", "lock file at \".lck\"", "name.hasSuffix(\".lock\")", "name.hasSuffix(\".lck\")"],
   ["bar", "second tap does not return to the default", "$0.count == 1 && $0[0] == key", "$0.count == 2 && $0[0] == key"],
@@ -282,10 +284,14 @@ const REFUSALS = [
   { code: "OPERATION_LOSES", confirm: "c1" }, { code: "OPERATION_LOSES", confirm: "", error: "x" }, { code: "OPERATION_CHANGED", confirm: "c1", error: "changed" }, { confirm: "c1", error: "without code" },
 ];
 
+// The numbers of the two change groups: counts of the server (missing, nonsense, with conflicts, beyond the capped rows) and the rows shown.
+const GROUPS = [null, { staged: 1, unstaged: 320, untracked: 4 }, { staged: 3, unstaged: 3, untracked: 0 }, { staged: 0, unstaged: 0, untracked: 0 }, { staged: -1, unstaged: 2.5, untracked: 1 }]
+  .flatMap((counts) => [[0, 300, 0], [1, 2, 2], [0, 0, 3], [0, 0, 0]].map(([staged, unstaged, conflicts]) => ({ counts, rows: { staged, unstaged, conflicts } })));
+
 const INPUT = {
   operations: OPERATIONS, refusals: REFUSALS,
   graphs: GRAPHS, colors: COLORS, geometry: GEOMETRY, maxPx: MAX_PX, more: MORE, statuses: STATUSES, extents: EXTENTS,
-  states: STATES, select: SELECT, shown: SHOWN, graphRepos: GRAPH_REPOS, choices: CHOICES, collapsed: COLLAPSED, toggle: TOGGLE,
+  states: STATES, groups: GROUPS, select: SELECT, shown: SHOWN, graphRepos: GRAPH_REPOS, choices: CHOICES, collapsed: COLLAPSED, toggle: TOGGLE,
   status: STATUS, paths: filePaths(), rawLog: RAW_LOG, rawFiles: RAW_FILES, rawDiff: RAW_DIFF,
 };
 
@@ -338,6 +344,7 @@ async function webRows() {
     const pt = p.kind === "commit" ? `commit:${flag(p.unknown)}` : p.kind === "synchronize" ? `sync:${p.ahead},${p.behind}` : p.kind;
     emit("R", String(i), `${pt}|${l.syncSteps(x).join(",")}|${flag(l.hasChanges(x))}|${flag(l.hasSomethingToDo(x))}`);
   });
+  INPUT.groups.forEach((x, i) => { const n = l.groupCounts(x.counts, x.rows); emit("N", String(i), `${n.staged}|${n.unstaged}`); });
   INPUT.select.forEach((x, i) => emit("W", String(i), list(l.selectRepo(x.selection, x.k, x.addition))));
   INPUT.shown.forEach((x, i) => emit("Z", String(i), `${list(l.shownRepos(x.repos, (k) => k, x.selection))}|${list(l.tidySelection(x.selection, x.repos))}`));
   INPUT.graphRepos.forEach((x, i) => emit("Q", String(i), optText(l.graphRepo(x.existing, x.choice, x.shown, x.withRemote))));
@@ -474,6 +481,12 @@ func runBar_NS_L(_ P: String) {
         case .nothing: pt = "off"
         }
         emitRow(P + "R", String(i), "\(pt)|\(NS_L.syncSteps(l).joined(separator: ","))|\(flag(NS_L.hasChanges(l)))|\(flag(NS_L.hasSomethingToDo(l)))")
+    }
+    for (i, x) in a(input["groups"]).enumerated() {
+        let c = x["counts"], r = x["rows"]
+        let g = NS_L.groupCounts(staged: n(c?["staged"]), unstaged: n(c?["unstaged"]), untracked: n(c?["untracked"]),
+                                 rows: (Int(n(r?["staged"]) ?? 0), Int(n(r?["unstaged"]) ?? 0), Int(n(r?["conflicts"]) ?? 0)))
+        emitRow(P + "N", String(i), "\(g.staged)|\(g.unstaged)")
     }
     for (i, x) in a(input["select"]).enumerated() {
         emitRow(P + "W", String(i), list(NS_L.selectRepo(strs(x["selection"]), s(x["k"]) ?? "", b(x["addition"]) ?? false)))
@@ -667,7 +680,7 @@ test("execution side: the git sheet calls the bound computations instead of keep
   const missing = [];
   for (const [location, text, calls] of [
     ["GitModel", model, ["GitBar.normGitGraphLog(", "GitBar.normGitCommitFiles(", "GitBar.normGitCommitFileDiff(", "GitBar.readCollapsed(", "GitBar.writeCollapsed(", "GitBar.readGraphChoice(", "GitGraph.readExtent(", "GitBar.graphRepo(", "GitBar.shownRepos(", "GitBar.selectRepo(", "GitBar.tidySelection(", "GitBar.syncSteps("]],
-    ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo("]],
+    ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo(", "GitBar.groupCounts(", "let smartAll = r.groupCounts.staged == 0", "let smartAll = repo.groupCounts.staged == 0"]],
     ["GitModel (open operation)", model, ["GitOperation.loss(", ".openOperation"]],
     ["GitRepo", code("Models/GitModels.swift"), ["GitOperation.norm(operation)", "decode(JSONValue.self, forKey: .operation", "operation == nil && operationError == nil"]],
     ["GitPane (not readable)", pane, ["if repo.knowsNoOperation {", "if repo.knowsNoOperation && !repo.conflicts.isEmpty {", "repo.operationError"]],

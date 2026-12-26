@@ -14,6 +14,13 @@ found" — a parameter, not a common denominator.
 after a restart). While it runs it counts as work on its project (`../runtime/git-work.js`). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
 `server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
 
+**What the git actions promise** (`../git.js`; guard `server/backend/test/git-file-actions.test.js`): discarding a file takes back only
+what is not staged; a file name is never a pattern; the capped list of changes keeps conflicts and staged files first (`truncated`; the
+clients take their numbers from `counts`); `/git/pull` merges when both sides have commits, unless `pull.rebase`, `pull.ff` or
+`branch.<name>.rebase` says otherwise, and answers a conflict with `conflicts: true`; when `/git/commit` with `push` has committed but not
+pushed, the error carries `committed: true` — repeat the push, not the commit; `/git/checkout` with the name of a remote branch switches to
+the local branch of that name or creates one that follows it.
+
 **An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in
 the middle of (`operation`, null = none, missing = not read, `operationError` says why), and `POST …/git/operation { repo,
 action, kind, state, confirm? }` continues, skips, aborts or quits it (`quit` only when a branch was checked out in the middle

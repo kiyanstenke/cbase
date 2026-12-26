@@ -417,7 +417,8 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
     if (e?.situation?.setupLock) return done(409, setupRunningResponse(e.situation.setupLock));
     // An operation git stopped in the middle of: why nothing was done, or what would be lost (../git-operation.js).
     if (e?.refusal) return done(e.refusal.status, e.refusal.body);
-    const nb = notReady(e); return nb ? done(409, nb) : done(400, otherwise ?? { error: String(e.message || e) });
+    const made = e?.committed ? { committed: true } : {}; // "commit & push": the commit stands, only the push failed (../git.js gitCommit)
+    const nb = notReady(e); return nb ? done(409, { ...nb, ...made }) : done(400, { ...(otherwise ?? { error: String(e.message || e) }), ...made });
   };
   // The response under a lock (terminal, debugger) — `what` is "a terminal" or "a debugger".
   const locked = (reason, what) => ({ code: "LOCKED", reason, error: T`The project is locked right now (${reason}) — ${what} can be opened afterwards.` });
@@ -514,7 +515,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // `content: true` (the diff tab of the code tabs in the chat): additionally both sides as text; without the field the
   // ordinary response.
   if (sub === "/git/diff" && m === "POST") { const b = await readBody(req); try { return done(200, await gitDiff(root, b.repo || "", b.file, { staged: !!b.staged, content: b.content, ...g })); } catch (e) { return failed(e); } }
-  if (sub === "/git/pull" && m === "POST") { const b = await readBody(req); const ctx = await gitAuthCtx(root, b.repo || "", g, accessOf); try { await gitPull(root, b.repo || "", ctx.auth, { ...g, accessesFor }); return done(200, await tree(b.repo)); } catch (e) { return failed(e, gitErrPayload(e, ctx.host)); } }
+  if (sub === "/git/pull" && m === "POST") { const b = await readBody(req); const ctx = await gitAuthCtx(root, b.repo || "", g, accessOf); try { const r = await gitPull(root, b.repo || "", ctx.auth, { ...g, accessesFor }); const t = await tree(b.repo); return done(200, { ...t, conflicts: !!r.conflicts }); } catch (e) { return failed(e, gitErrPayload(e, ctx.host)); } }
   if (sub === "/git/fetch" && m === "POST") { const b = await readBody(req); const ctx = await gitAuthCtx(root, b.repo || "", g, accessOf); try { await gitFetch(root, b.repo || "", ctx.auth, { ...g, accessesFor }); return done(200, await tree(b.repo)); } catch (e) { return failed(e, gitErrPayload(e, ctx.host)); } }
   // `workingTree: true` ("discard block" in the diff tab): against the working tree instead of the index (git.js gitApply).
   if (sub === "/git/apply" && m === "POST") { const b = await readBody(req); try { await gitApply(root, b.repo || "", b.patch, { reverse: !!b.reverse, workingTree: b.workingTree, ...g }); return done(200, await tree()); } catch (e) { return failed(e); } }

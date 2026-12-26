@@ -283,7 +283,8 @@ final class GitModel: ObservableObject {
     /// An action: the server answers with the fresh tree. Returns the error (nil = succeeded); `report` additionally puts it
     /// at the top of the sheet (the commit field shows its own below itself).
     @discardableResult
-    private func run<Body: Encodable>(_ path: String, body: Body, report: Bool = true, asked: ((GitOperation.Loss) -> Void)? = nil) async -> String? {
+    private func run<Body: Encodable>(_ path: String, body: Body, report: Bool = true, refused: ((APIError) -> Void)? = nil,
+                                      asked: ((GitOperation.Loss) -> Void)? = nil) async -> String? {
         busy = true
         defer { busy = false }
         do {
@@ -295,6 +296,7 @@ final class GitModel: ObservableObject {
             return nil
         } catch {
             if let asked, let loss = GitOperation.loss((error as? APIError)?.body.map(JSONValue.object)) { asked(loss); return "" }
+            if let refusal = error as? APIError { refused?(refusal) }
             if report { self.error = error.localizedDescription }
             onError?(error)
             return error.localizedDescription
@@ -339,12 +341,16 @@ final class GitModel: ObservableObject {
         struct Body: Encodable { let repo: String; let message: String; let push: Bool; let all: Bool; let amend: Bool; let confirm: String? }
         let text = (messages[r.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if kind != .amend && text.isEmpty { return L("Please enter a commit message.") }
-        let smartAll = r.staged.isEmpty
+        let smartAll = r.groupCounts.staged == 0
         let all = kind == .all || (kind != .amend && smartAll)
-        let error = await run("commit", body: Body(repo: r.relPath, message: text, push: kind == .push, all: all, amend: kind == .amend, confirm: confirm), report: false) { loss in
+        var committed = false
+        let error = await run("commit", body: Body(repo: r.relPath, message: text, push: kind == .push, all: all, amend: kind == .amend, confirm: confirm), report: false,
+                              refused: { committed = $0.body?["committed"] == .bool(true) }) { loss in
             self.operationQuestion = OperationQuestion(repo: r, action: "commit", loss: loss, again: again)
         }
-        if error == nil { messages[r.id] = nil }
+        // Only the push failed: the message is used up, the same commit again would be a second one — the button now offers the push.
+        if committed { await load(quiet: true) }
+        if error == nil || committed { messages[r.id] = nil }
         return error
     }
 
@@ -352,6 +358,8 @@ final class GitModel: ObservableObject {
     func synchronize(_ r: GitRepo, report: Bool = true) async -> String? {
         for step in GitBar.syncSteps(r.situation) {
             if let error = await run(step, body: RepoBody(repo: r.relPath), report: report) { return error }
+            // The pull stopped at a conflict: the card shows it, and there is nothing to push yet.
+            if repos.first(where: { $0.id == r.id })?.openOperation != nil { return nil }
         }
         return nil
     }
@@ -563,6 +571,12 @@ extension GitRepo {
     }
 
     var conflicts: [GitChange] { changes.filter { $0.kind == "conflict" } }
+
+    /// How many files the two groups really have (`changes` is cut off at the server's cap).
+    var groupCounts: (staged: Int, unstaged: Int) {
+        GitBar.groupCounts(staged: counts.map { Double($0.staged) }, unstaged: counts.map { Double($0.unstaged) }, untracked: counts.map { Double($0.untracked) },
+                           rows: (staged.count, notStaged.count, conflicts.count))
+    }
 
     /// Push has something to do: commits ahead, or a remote without upstream (push sets it).
     var canPush: Bool { ahead > 0 || (remote != nil && (upstream ?? "").isEmpty) }
@@ -1055,7 +1069,8 @@ struct GitRepoBody: View {
         let staged = repo.staged
         let unstaged = repo.notStaged
         let conflicts = repo.conflicts
-        let clean = staged.isEmpty && unstaged.isEmpty && conflicts.isEmpty
+        let n = repo.groupCounts
+        let clean = n.staged == 0 && n.unstaged == 0 && conflicts.isEmpty
         VStack(alignment: .leading, spacing: 2) {
             if let operation = repo.openOperation {
                 GitOperationCard(model: m, repo: repo, operation: operation)
@@ -1096,8 +1111,8 @@ struct GitRepoBody: View {
                 }
             }
 
-            if !staged.isEmpty {
-                GitGroupsHeader(title: "Staged Changes", count: staged.count) {
+            if n.staged > 0 {
+                GitGroupsHeader(title: "Staged Changes", count: n.staged) {
                     GitSymbolButton(systemImage: "minus", label: L("Unstage all"), size: 28) { Task { await m.unstage(repo, nil) } }
                         .accessibilityIdentifier("git-all-back")
                 }
@@ -1106,12 +1121,13 @@ struct GitRepoBody: View {
                         GitSymbolButton(systemImage: "minus", label: L("Undo"), size: 28) { Task { await m.unstage(repo, [c.path]) } }
                     }
                 }
+                GitRowsMissing(n: n.staged - staged.count)
             }
 
             // "Changes" also carries the untracked files; empty only if EVERYTHING is clean — then as an empty row.
-            if !unstaged.isEmpty || clean {
-                GitGroupsHeader(title: "Changes", count: unstaged.isEmpty ? nil : unstaged.count) {
-                    if !unstaged.isEmpty {
+            if n.unstaged > 0 || clean {
+                GitGroupsHeader(title: "Changes", count: n.unstaged == 0 ? nil : n.unstaged) {
+                    if n.unstaged > 0 {
                         GitSymbolButton(systemImage: "arrow.uturn.backward", label: L("Discard all changes"), size: 28, destructive: true) {
                             allDismiss = true
                         }
@@ -1119,7 +1135,7 @@ struct GitRepoBody: View {
                             .accessibilityIdentifier("git-all-stage")
                     }
                 }
-                if unstaged.isEmpty {
+                if n.unstaged == 0 {
                     // A failed status is unknown, not "no changes" (text from the server, translated).
                     Text(repo.statusError ?? L("Working tree clean"))
                         .cbFont(13)
@@ -1134,6 +1150,7 @@ struct GitRepoBody: View {
                         GitSymbolButton(systemImage: "plus", label: L("Stage"), size: 28) { Task { await m.stage(repo, [c.path]) } }
                     }
                 }
+                GitRowsMissing(n: n.unstaged - unstaged.count)
             }
         }
         .padding(.leading, indented ? 16 : 0)
@@ -1149,11 +1166,26 @@ struct GitRepoBody: View {
             }
         }
         .confirmationDialog(
-            L("Discard all {n} changes? Untracked files will be deleted. This cannot be undone.", ["n": unstaged.count]),
+            L("Discard all {n} changes? Untracked files will be deleted. This cannot be undone.", ["n": repo.groupCounts.unstaged]),
             isPresented: $allDismiss,
             titleVisibility: .visible
         ) {
             Button(L("Discard all changes"), role: .destructive) { Task { await m.discard(repo, nil) } }
+        }
+    }
+}
+
+/// The files of a group the server's capped list does not carry.
+struct GitRowsMissing: View {
+    let n: Int
+
+    var body: some View {
+        if n > 0 {
+            Text(L("{n} more files", ["n": n]))
+                .cbFont(13)
+                .foregroundStyle(CbColor.textMuted)
+                .padding(.leading, 18)
+                .frame(minHeight: 32)
         }
     }
 }
@@ -1249,7 +1281,7 @@ struct GitCommitField: View {
     var body: some View {
         let p = GitBar.primaryButton(repo.situation)
         let text = (model.messages[repo.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let smartAll = repo.staged.isEmpty
+        let smartAll = repo.groupCounts.staged == 0
         let active = p != .nothing
         let comesNothing: Bool = { if case .commit = p { return false } else { return true } }()
         let amendEmpty = smartAll && text.isEmpty

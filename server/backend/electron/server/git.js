@@ -40,6 +40,13 @@ export { CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockInIndex, indexChecksum, needsF
 
 const pexec = promisify(execFile);
 const MAX_CHANGES = 300; // Cap the file list — the sidebar is an overview, not a diff viewer.
+// Which entries of the status fit under the cap: conflicts first, then what is staged, then the rest — a staged file cut off made the
+// clients take "nothing is staged" for granted and commit everything. The order of the list stays git's.
+function withinCap(lines) {
+  if (lines.length <= MAX_CHANGES) return new Set(lines);
+  const rank = ({ x, y }) => (UNMERGED.has(`${x}${y}`) ? 0 : x !== " " && x !== "?" ? 1 : 2);
+  return new Set([0, 1, 2].flatMap((n) => lines.filter((z) => rank(z) === n)).slice(0, MAX_CHANGES));
+}
 const US = "\u001f"; // Unit separator as a robust field separator in the git-log format.
 // Output cap of a git call (in B and per command in the project container), 8 MiB — except for `git status`: 85,000
 // untracked files are 13 MB of output, and at the old cap the status silently failed as "clean". ESTIMATED, NOT MEASURED:
@@ -124,15 +131,22 @@ async function git(cwd, args, opts = {}) {
   // `withoutDeadline` (submodules, LFS content) only with an instance; without one every call stays the plain one.
   const r = await gitRun(inst, cwd, args, { timeout: opts.timeout, env: opts.env, maxBuffer: opts.maxBuffer || GIT_OUTPUT, ...(opts.withoutDeadline ? { withoutDeadline: true } : {}), ...(opts.envAlways ? { envAlways: opts.envAlways } : {}) });
   if (r.code === 0) return r.stdout;
-  const text = String(r.stderr || "").trim() || "git command failed";
+  const reason = String(r.stderr || "").trim();
+  const output = reason || r.cap ? "" : reasonInOutput(r.stdout);
+  const text = reason || output || "git command failed";
   const err = new Error(r.cap === "deadline" ? endedText(args, opts.timeout, text) : text);
   err.code = r.code;
   err.stdout = r.stdout;
+  if (output) err.fromOutput = true;
   if (r.cap) err.cap = r.cap;
   throw withStatus(err, inst, r);
 }
 
 const gitModule = (...a) => git(...a);
+
+// Some refusals git writes to stdout only ("nothing to commit, working tree clean"). Such a text can name files of the repo, so nothing
+// is recognised in it: the error carries `fromOutput` (workspaces/git-auth.js gitErrPayload).
+const reasonInOutput = (stdout) => String(stdout || "").slice(0, 2000).trim();
 
 // What a call that ran into its deadline says. A writing one did NOT "fail": it stopped somewhere, and the message must not read as
 // "nothing happened".
@@ -162,12 +176,14 @@ async function gitInB(cwd, args, opts = {}) {
     });
     return stdout;
   } catch (e) {
-    const msg = String(e.stderr || e.message || e).trim();
+    const said = e?.stderr || e?.killed || typeof e?.code !== "number" ? "" : reasonInOutput(e.stdout);
+    const msg = String(e.stderr || said || e.message || e).trim();
     const output = e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"; // the cap, not git, ended the call
     const deadline = !output && e?.killed === true;
     const err = new Error(deadline ? endedText(args, opts.timeout, msg) : msg || "git command failed");
     err.code = e.code;
     err.stdout = e.stdout; // some commands (git diff) deliver stdout even on exit≠0
+    if (said) err.fromOutput = true;
     if (output || deadline) err.cap = output ? "output" : "deadline";
     throw err;
   }
@@ -469,11 +485,13 @@ async function readRepoInfo(root, run = (args) => (args === READ_OPERATION ? ope
   try {
     const out = await run(READ_COMMANDS.status);
     const lines = parseStatusZ(out); // a rename is ONE entry (its target path)
+    const shown = withinCap(lines);
     let staged = 0, unstaged = 0, untracked = 0;
-    for (const { x, y, path: p } of lines) {
+    for (const line of lines) {
+      const { x, y, path: p } = line;
       if (x === "?" && y === "?") untracked++;
       else { if (x !== " ") staged++; if (y !== " ") unstaged++; }
-      if (info.changes.length < MAX_CHANGES) info.changes.push({ x, y, path: p, ...classify(x, y) });
+      if (shown.has(line)) info.changes.push({ x, y, path: p, ...classify(x, y) });
     }
     info.counts = { staged, unstaged, untracked, total: lines.length };
     info.clean = lines.length === 0;
@@ -782,16 +800,19 @@ async function repoAt(projectPath, relPath, opts = {}) {
 export async function listBranches(projectPath, relPath, opts = {}) {
   const { root, git } = await repoAt(projectPath, relPath, opts);
   let current = "";
-  try { current = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim(); } catch { /* detached */ }
-  const locals = (await git(root, ["branch", "--format=%(refname:short)"]))
-    .split("\n").map((s) => s.trim()).filter(Boolean);
+  try { current = namesUnder(await git(root, ["symbolic-ref", "--quiet", "HEAD"]), "refs/heads/")[0] || ""; } catch { /* detached */ }
+  const locals = namesUnder(await git(root, ["branch", "--format=%(refname)"]), "refs/heads/");
   let remotes = [];
   try {
-    remotes = (await git(root, ["branch", "-r", "--format=%(refname:short)"]))
-      .split("\n").map((s) => s.trim()).filter(Boolean).filter((r) => !r.endsWith("/HEAD"));
+    // A symbolic ref (`origin/HEAD`, which git shortens to "origin") is no branch of the remote.
+    const rows = (await git(root, ["branch", "-r", "--format=%(refname)%09%(symref)"])).split("\n").map((z) => z.split("\t"));
+    remotes = namesUnder(rows.filter(([, symref]) => !symref?.trim()).map(([ref]) => ref).join("\n"), "refs/remotes/");
   } catch { /* no remotes */ }
   return { current, locals, remotes };
 }
+// Full ref names → names below `prefix`. Anything else falls out: git lists "(HEAD detached at …)" and "(no branch, rebasing …)" among
+// the branches. NOT `:short`, which turns "x" into "heads/x" as soon as a tag has the same name.
+const namesUnder = (out, prefix) => out.split("\n").map((z) => z.trim()).filter((z) => z.startsWith(prefix)).map((z) => z.slice(prefix.length));
 
 // Commit. opts.all → stage EVERYTHING first (add -A); otherwise the already staged changes are committed (VS Code behavior).
 // opts.push → push afterwards. opts.amend → the last commit is amended: with a message it gets the new one, without it keeps
@@ -805,26 +826,36 @@ export async function gitCommit(projectPath, relPath, message, opts = {}) {
   await askAboutMarkers(repo, opts);
   if (opts.all) await git(root, ["add", "-A"]);
   await git(root, opts.amend ? ["commit", "--amend", ...(msg ? ["-m", msg] : ["--no-edit"])] : ["commit", "-m", msg]);
-  if (opts.push) await pushRepo(root, access(opts.auth));
+  // The commit stands even if the push fails: `committed` in the answer tells the clients to repeat the PUSH, not the commit.
+  if (opts.push) {
+    try { await pushRepo(root, access(opts.auth)); } catch (e) {
+      e.committed = true;
+      e.message = `${T("The commit was made, but the push failed:")}\n${e.message}`;
+      throw e;
+    }
+  }
   return { ok: true };
 }
 
 // ── Staging / Diff / Sync ───────────────────────────────────────────────────
+// A file a client names is a NAME, never a pattern: without this "app/[id]/page.tsx" also hits "app/i/page.tsx".
+// Guard: server/backend/test/git-file-actions.test.js.
+const LITERAL = "--literal-pathspecs";
 export async function gitStage(projectPath, relPath, files, opts = {}) {
   const { root, git } = await repoAt(projectPath, relPath, opts);
   const list = files === "all" ? null : (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list || !list.length) await git(root, ["add", "-A"]);
-  else await git(root, ["add", "--", ...list]);
+  else await git(root, [LITERAL, "add", "--", ...list]);
   return { ok: true };
 }
 export async function gitUnstage(projectPath, relPath, files, opts = {}) {
   const { root, git } = await repoAt(projectPath, relPath, opts);
   const list = files === "all" ? null : (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list || !list.length) await git(root, ["reset", "-q"]); // take everything out of the index
-  else await git(root, ["restore", "--staged", "--", ...list]).catch(ifRefused(() => git(root, ["reset", "-q", "HEAD", "--", ...list])));
+  else await git(root, [LITERAL, "restore", "--staged", "--", ...list]).catch(ifRefused(() => git(root, [LITERAL, "reset", "-q", "HEAD", "--", ...list])));
   return { ok: true };
 }
-// Discard the changes of a file (back to HEAD); untracked → delete the file.
+// Discard the UNSTAGED changes of a file (back to the index, what is staged stays); untracked → delete the file.
 export async function gitDiscard(projectPath, relPath, file, opts = {}) {
   const { root, git, instance } = await repoAt(projectPath, relPath, opts);
   // opts.all → all UNSTAGED changes at once (the head of the "Changes" group): the work tree back to the index, untracked
@@ -853,7 +884,10 @@ export async function gitDiscard(projectPath, relPath, file, opts = {}) {
       fs.rmSync(abs, { recursive: true, force: true });
     }
   } else {
-    await git(root, ["checkout", "HEAD", "--", f]).catch(ifRefused(() => git(root, ["restore", "--staged", "--worktree", "--", f])));
+    // A file only announced (`git add -N`) has an empty entry in the index: going back to it would leave an empty file. All of it is
+    // unstaged, so it goes like an untracked one.
+    const announced = (await git(root, [LITERAL, "diff", "--name-only", "--diff-filter=A", "--", f], { timeout: GIT_RUN_CAP_MS })).trim();
+    await git(root, announced ? [LITERAL, "rm", "-q", "-f", "--", f] : [LITERAL, "checkout", "--", f]);
   }
   return { ok: true };
 }
@@ -866,9 +900,9 @@ export async function gitDiff(projectPath, relPath, file, opts = {}) {
   if (!f) throw new Error(T("No file given"));
   let diff;
   if (opts.staged) {
-    diff = await raw(root, ["diff", "--staged", "--", f]);
+    diff = await raw(root, [LITERAL, "diff", "--staged", "--", f]);
   } else {
-    diff = await raw(root, ["diff", "--", f]);
+    diff = await raw(root, [LITERAL, "diff", "--", f]);
     if (!diff.trim()) diff = await raw(root, ["diff", "--no-index", "--", "/dev/null", f]);
   }
   return { path: f, staged: !!opts.staged, diff };
@@ -892,10 +926,35 @@ async function networkAccess(instance, root, auth, opts, kind) {
 // A dead line ends every network command by itself (runtime/git-silence.js) — what the user has configured for that stays. B's own
 // environment counts only for a git in B; into a project container it does not go.
 const silent = (git, root, instance) => silenceEnv(git, root, instance ? {} : process.env);
+// Both sides have commits: git refuses a plain `pull` until somebody has decided between merge and rebase. Whoever has (`pull.rebase`,
+// `pull.ff`, `branch.<name>.rebase`) gets a plain `pull`; otherwise it merges, like the button "merge". Asked of the configuration, not
+// read from git's refusal (its text is translated and changes).
+async function pullArgs(git, root) {
+  let names;
+  try { names = (await git(root, ["config", "--name-only", "--get-regexp", "^(pull\\.(rebase|ff)|branch\\..*\\.rebase)$"])).split("\n").filter(Boolean); } catch (e) {
+    if (e?.code !== 1) return ["pull"]; // 1 = none of them is set; anything else: not known, so git decides
+    names = [];
+  }
+  const ofBranches = names.filter((n) => n.startsWith("branch."));
+  if (names.length > ofBranches.length) return ["pull"];
+  if (ofBranches.length) {
+    const head = await git(root, ["symbolic-ref", "--quiet", "HEAD"]).catch(() => "");
+    if (ofBranches.includes(`branch.${namesUnder(head, "refs/heads/")[0]}.rebase`)) return ["pull"];
+  }
+  return ["pull", "--no-rebase", "--no-edit"];
+}
+/** → `{ ok, conflicts? }`; with conflicts the merge or rebase stays open like after gitMerge/gitRebase. */
 export async function gitPull(projectPath, relPath, auth, opts = {}) {
-  const { root, git, access, instance } = await repoAt(projectPath, relPath, opts);
+  const repo = await repoAt(projectPath, relPath, opts);
+  const { root, git, access, instance } = repo;
   const quiet = await silent(git, root, instance);
-  await git(root, ["pull"], { env: { ...quiet, ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) } });
+  const args = await pullArgs(git, root);
+  try {
+    await git(root, args, { env: { ...quiet, ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) } });
+  } catch (e) {
+    if (e?.code === 1) return stoppedOr(e, repo); // 128 = git refused before it did anything, for example because of conflicts from before
+    throw e;
+  }
   if (instance) {
     const l = await lfsFetch(instance, root, { env: { ...quiet, ...await networkAccess(instance, root, auth, opts, { lfs: true }) } });
     if (!l.ok) {
@@ -1150,7 +1209,7 @@ export async function gitLog(projectPath, relPath, opts = {}) {
   if (opts.graph != null) return gitGraphLog(projectPath, relPath, opts);
   const { root, raw } = await repoAt(projectPath, relPath, opts);
   // %ct + relativeDe instead of %cr (see gitStashList).
-  const args = ["log", `--format=%H${US}%h${US}%s${US}%an${US}%ct`, "-n", String(Math.min(500, opts.limit || 100))];
+  const args = [...(opts.file ? [LITERAL] : []), "log", `--format=%H${US}%h${US}%s${US}%an${US}%ct`, "-n", String(Math.min(500, opts.limit || 100))];
   if (opts.file) args.push("--", String(opts.file));
   const out = await raw(root, args);
   return { commits: out.split("\n").filter(Boolean).map((l) => { const [hash, short, subject, author, ct] = l.split(US); return { hash, short, subject, author, relative: relativeDe(parseInt(ct, 10) || 0) }; }) };
@@ -1854,6 +1913,25 @@ export async function gitPush(projectPath, relPath, auth, opts = {}) {
   return { ok: true };
 }
 
+// The name of a remote branch ("origin/x") would put `git checkout` on a detached HEAD, where the next commits belong to no branch. Whoever
+// chooses one means the branch: the local one of that name, otherwise a new one that follows it. → the arguments, null for any other name.
+// Decided here and not in the clients: installed apps send the remote's name as it stands in the list.
+async function followRemote(git, root, b) {
+  const rows = (await git(root, ["for-each-ref", "--format=%(refname)%09%(symref)", `refs/heads/${b}`, `refs/remotes/${b}`]))
+    .split("\n").map((z) => z.trim().split("\t"));
+  if (rows.some(([ref]) => ref === `refs/heads/${b}`)) return null;
+  // "origin" alone is `refs/remotes/origin/HEAD` for git, a pointer to the remote's main branch.
+  const hit = rows.find(([ref]) => ref === `refs/remotes/${b}`) || rows.find(([ref]) => ref === `refs/remotes/${b}/HEAD`);
+  if (!hit) return null;
+  const branch = (hit[1] || hit[0]).slice("refs/remotes/".length);
+  // The name of a remote may contain a slash itself.
+  const remote = (await git(root, ["remote"])).split("\n").map((z) => z.trim()).filter((r) => r && branch.startsWith(`${r}/`)).sort((x, y) => y.length - x.length)[0];
+  if (!remote) return null;
+  const name = noOption(branch.slice(remote.length + 1), T("branch##invalid value"));
+  const local = (await git(root, ["for-each-ref", "--format=%(refname)", `refs/heads/${name}`])).split("\n").includes(`refs/heads/${name}`);
+  return local ? ["checkout", name] : ["checkout", "--track", "-b", name, `refs/remotes/${branch}`];
+}
+
 // Switch branch (or create a new one with create=true).
 export async function gitCheckout(projectPath, relPath, branch, opts = {}) {
   const repo = await repoAt(projectPath, relPath, opts);
@@ -1862,6 +1940,6 @@ export async function gitCheckout(projectPath, relPath, branch, opts = {}) {
   if (!b) throw new Error(T("Branch name missing"));
   noOption(b, T("branch##invalid value")); // `--orphan=…`, `-f` (discards changes)
   await refuseWhileOpen(repo);
-  await git(root, opts.create ? ["checkout", "-b", b] : ["checkout", b]);
+  await git(root, opts.create ? ["checkout", "-b", b] : (await followRemote(git, root, b)) ?? ["checkout", b]);
   return { ok: true };
 }

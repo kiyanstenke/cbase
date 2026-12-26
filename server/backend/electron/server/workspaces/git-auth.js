@@ -57,12 +57,13 @@ async function gitAuthCtx(root, rel, opts = {}, { workspaceId = null } = {}) {
   return { host, ws, auth: cred ? { askpass: GIT_ASKPASS_FILE, username: cred.username, secret: cred.secret, host: hostWithPort || host } : null };
 }
 // Error payload: auth errors are flagged so the UI can show an access modal.
+// A text git wrote to stdout (`fromOutput`, git.js) can name files of the repo and is never taken for a rejected access.
 // `host` is the host git names in the message (git.js hostFromGitError — pull and fetch also carry the access of the
 // submodule hosts, so the rejected one may differ from the remote's); only when it names none, the remote's
 // (`host` of the caller).
 const gitErrPayload = (e, host) => {
   const msg = String(e?.message || e);
-  if (!isGitAuthError(msg)) return { error: msg };
+  if (e?.fromOutput || !isGitAuthError(msg)) return { error: msg };
   return { error: msg, authRequired: true, host: hostFromGitError(msg) || host || "", ssh: isSshAuthError(msg) };
 };
 

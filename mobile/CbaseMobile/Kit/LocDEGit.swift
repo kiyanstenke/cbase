@@ -90,6 +90,7 @@ let LocDEGit: [String: String] = [
     "Stash changes": "Änderungen stashen",
     "Stashes …": "Stashes …",
     "Abort merge": "Merge abbrechen",
+    "{n} more files": "{n} weitere Dateien",
     // An open merge, rebase, cherry-pick or revert (Models/GitOperation.swift; same texts as on the web)
     "Rebase of {branch} onto {onto}": "Rebase von {branch} auf {onto}",
     "Merge in progress": "Merge läuft",

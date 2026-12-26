@@ -26,7 +26,7 @@ import { hunkPatch, parseDiff } from "@/lib/diff-tab";
 import {
   SECTIONS_KEY, GIT_SECTIONS, GRAPH_REPO_KEY, readGraphChoice, HEIGHTS_KEY, HEADER_HEIGHT, MIN_BODY, ORDER_KEY, SPLIT_STEP, asShares, tidySelection,
   insertPlace, shownRepos, graphRepo, isFolderEntry, hasChanges, hasSomethingToDo, readShares, readOrder, readCollapsed,
-  primaryButton, toggleCollapsed as toggleCollapsedIn, column, syncSteps, availableHeight, move as moveInOrder, distribute, selectRepo, pull, targetFromPlace,
+  groupCounts, primaryButton, toggleCollapsed as toggleCollapsedIn, column, syncSteps, availableHeight, move as moveInOrder, distribute, selectRepo, pull, targetFromPlace,
   targetStep, type Shares, type GitSection, type Heights,
 } from "@/lib/git-bar";
 
@@ -231,17 +231,24 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   }, [setTree, refresh]);
 
   // If auth is missing (private remote, no credentials), a modal opens that saves credentials for the WORKSPACE and repeats the action
-  // afterwards. `authAsked` stops a sequence of steps (sync: pull, then push) as soon as the modal stands; otherwise the second step
+  // afterwards. `halted` stops a sequence of steps (sync: pull, then push) as soon as the modal stands or the pull stopped at a conflict; otherwise the second step
   // would ask again and displace the retry of the first.
   const [authAsk, setAuthAsk] = useState<null | { host: string; ssh: boolean; endpoint: string; body: Record<string, unknown> }>(null);
-  const authAsked = useRef(false);
+  const halted = useRef(false);
   const act = useCallback<Act>(async (endpoint, body) => {
     try {
-      const result = await api<GitTree>(path(`/git/${endpoint}`), { method: "POST", body: JSON.stringify(body) });
+      const result = await api<GitTree & { conflicts?: boolean }>(path(`/git/${endpoint}`), { method: "POST", body: JSON.stringify(body) });
+      if (result?.conflicts) halted.current = true;
       takeOver(result);
     } catch (e) {
-      const err = e as Error & { authRequired?: boolean; host?: string; ssh?: boolean };
-      if (err.authRequired) { authAsked.current = true; setAuthAsk({ host: err.host || "", ssh: !!err.ssh, endpoint, body }); return; }
+      const err = e as Error & { authRequired?: boolean; host?: string; ssh?: boolean; committed?: boolean };
+      if (err.authRequired) {
+        halted.current = true;
+        // "Commit & push": if the commit is made already, only the push is still missing; the same request again would commit once more.
+        setAuthAsk({ host: err.host || "", ssh: !!err.ssh, ...(err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }) });
+        if (err.committed) refresh().catch(() => {});
+        return;
+      }
       onError?.(e);
       // An action that failed (or was ended) can still have changed something: the view shows what is there, not what was before.
       refresh().catch(() => {});
@@ -255,10 +262,10 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   }, []);
   // Sync like VS Code (lib/git-bar.ts `syncSteps`): first pull, then push; nothing to do means fetch; without upstream push (publish).
   const synchronize = useCallback(async (r: GitRepo) => {
-    authAsked.current = false;
+    halted.current = false;
     for (const step of syncSteps(r)) {
       await act(step, { repo: r.relPath });
-      if (authAsked.current) return;
+      if (halted.current) return;
     }
   }, [act]);
   // Work would be lost, or conflict markers committed: the server asks first. Its question stands here, and only the yes to exactly that
@@ -982,6 +989,7 @@ function RepoBody({ repo, indented, onDiff }: {
   const staged = stagedOf(repo);
   const unstaged = unstagedOf(repo);
   const conflicts = conflictsOf(repo);
+  const n = groupCounts(repo.counts, { staged: staged.length, unstaged: unstaged.length, conflicts: conflicts.length });
   const rel = repo.relPath;
   const [stashOpen, setStashOpen] = useState(false);
   const [wtOpen, setWtOpen] = useState(false);
@@ -1002,7 +1010,7 @@ function RepoBody({ repo, indented, onDiff }: {
   const submodulesRead = useRead(smOpen ? here : null, async () => (await api<{ submodules: { path: string; sha: string; state: string; describe: string }[] }>(path(`/git/submodules?repo=${encodeURIComponent(rel)}`))).submodules);
   const { value: submodules, load: loadSubmodules } = submodulesRead;
 
-  const allClean = staged.length === 0 && unstaged.length === 0 && conflicts.length === 0;
+  const allClean = n.staged === 0 && n.unstaged === 0 && conflicts.length === 0;
 
   return (
     // Indented: 7 px + 1 px line + 8 px = the same 16 px as before (`pl-4`); the line stands centred under the head's chevron
@@ -1012,7 +1020,7 @@ function RepoBody({ repo, indented, onDiff }: {
       : "pb-1 pl-1 pt-1"}`}>
       {repo.operationError && <div className="mb-1 mr-1 break-words rounded-lg border border-edge bg-panel px-2 py-1.5 text-[11px] leading-snug text-warn" role="status" data-git-operation-unknown>{t("Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}", { reason: repo.operationError })}</div>}
       {op && <GitOperationCard op={op} run={(action) => operate(repo, action)} />}
-      <CommitArea repo={repo} stagedCount={staged.length} />
+      <CommitArea repo={repo} stagedCount={n.staged} />
 
       {/* Conflicts are a group like the others (VS Code: "Merge Changes"), not a red field: the files carry their "!". The way out of the
       merge or rebase they belong to is the card above — a conflict of `stash pop` has none. */}
@@ -1022,27 +1030,29 @@ function RepoBody({ repo, indented, onDiff }: {
         </Group>
       )}
 
-      {staged.length > 0 && (
-        <Group title="Staged Changes" count={staged.length} actions={<IconAct title={t("Unstage all")} onRun={() => act("unstage", { repo: rel, all: true })}><MinusIcon /></IconAct>}>
+      {n.staged > 0 && (
+        <Group title="Staged Changes" count={n.staged} actions={<IconAct title={t("Unstage all")} onRun={() => act("unstage", { repo: rel, all: true })}><MinusIcon /></IconAct>}>
           {staged.map((c) => <FileRow key={"s:" + c.path} change={c} onOpen={(fixed) => onDiff({ kind: "change", repo: rel, file: c.path, staged: true }, { fixed })} actions={<IconAct title={t("Unstage")} onRun={() => act("unstage", { repo: rel, files: [c.path] })}><MinusIcon /></IconAct>} />)}
+          {n.staged > staged.length && <BlankLine>{t("{n} more files", { n: n.staged - staged.length })}</BlankLine>}
         </Group>
       )}
 
       {/* "Changes" also carries the untracked files (U); there is no group "Untracked" of its own. Empty only if EVERYTHING is clean;
       then it stays as an empty line. */}
-      {(unstaged.length > 0 || allClean) && (
-        <Group title="Changes" count={unstaged.length || undefined} actions={unstaged.length > 0 ? (
+      {(n.unstaged > 0 || allClean) && (
+        <Group title="Changes" count={n.unstaged || undefined} actions={n.unstaged > 0 ? (
           <>
-            <IconAct title={t("Discard all changes")} danger confirm={t("Discard all {n} changes? Untracked files will be deleted. This cannot be undone.", { n: unstaged.length })} onRun={() => act("discard", { repo: rel, all: true })}><DiscardIcon /></IconAct>
+            <IconAct title={t("Discard all changes")} danger confirm={t("Discard all {n} changes? Untracked files will be deleted. This cannot be undone.", { n: n.unstaged })} onRun={() => act("discard", { repo: rel, all: true })}><DiscardIcon /></IconAct>
             <IconAct title={t("Stage all")} onRun={() => act("stage", { repo: rel, all: true })}><PlusIcon /></IconAct>
           </>
         ) : undefined}>
-          {unstaged.length === 0
+          {n.unstaged === 0
             ? <BlankLine>{repo.statusError || t("Working tree clean")}</BlankLine>
             : unstaged.map((c) => <FileRow key={"u:" + c.path} change={c} onOpen={(fixed) => onDiff({ kind: "change", repo: rel, file: c.path, staged: false }, { fixed })} actions={<>
                 <IconAct title={t("Discard changes")} danger confirm={t("Discard \"{name}\"? This cannot be undone.", { name: base(c.path) })} onRun={() => act("discard", { repo: rel, file: c.path, untracked: c.kind === "untracked" })}><DiscardIcon /></IconAct>
                 <IconAct title={t("Stage")} onRun={() => act("stage", { repo: rel, files: [c.path] })}><PlusIcon /></IconAct>
               </>} />)}
+          {n.unstaged > unstaged.length && <BlankLine>{t("{n} more files", { n: n.unstaged - unstaged.length })}</BlankLine>}
         </Group>
       )}
 
@@ -1142,7 +1152,11 @@ function CommitArea({ repo, stagedCount }: { repo: GitRepo; stagedCount: number 
       if (!(await actAsked("commit", "commit", { repo: repo.relPath, message: text, push: kind === "push", all, amend: kind === "amend" }))) return;
       setMsg("");
       if (field.current) field.current.style.height = "auto";
-    } catch (e) { setError(String((e as Error).message)); } finally { setBusy(""); }
+    } catch (e) {
+      // Only the push failed: the message is used up, the same commit again would be a second one.
+      if ((e as { committed?: boolean }).committed) setMsg("");
+      setError(String((e as Error).message));
+    } finally { setBusy(""); }
   }
   const main = () => {
     if (p.kind !== "commit") { setError(t("Nothing to commit.")); return; }

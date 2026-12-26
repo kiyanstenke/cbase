@@ -49,6 +49,8 @@ const source = fs.readFileSync(SOURCE, "utf8");
 const SABOTAGES = {
   "statusError is skipped (would mean \"no changes\")": { old: `  if (r.statusError) return { kind: "commit", unknown: true };\n`, fresh: "" },
   "sync pushes before pulling": { old: `  if (count(r.behind) > 0) s.push("pull");\n  if (count(r.ahead) > 0) s.push("push");`, fresh: `  if (count(r.ahead) > 0) s.push("push");\n  if (count(r.behind) > 0) s.push("pull");` },
+  "group numbers from the capped rows": { old: `    staged: Math.max(rows.staged, count(counts.staged) - rows.conflicts),`, fresh: `    staged: rows.staged,` },
+  "a conflict counts as staged": { old: `count(counts.staged) - rows.conflicts`, fresh: `count(counts.staged)` },
   "second click stays on the repo": { old: `selection && selection.length === 1 && selection[0] === key ? null : [key]`, fresh: `[key]` },
   "storage accepts every truthy value": { old: `(value as Record<string, unknown>)[id] === true`, fresh: `(value as Record<string, unknown>)[id]` },
   "order accepts unknown entries": { old: `if ((GIT_SECTIONS as readonly unknown[]).includes(v) && !out.includes(v as GitSection))`, fresh: `if (!out.includes(v as GitSection))` },
@@ -124,6 +126,17 @@ function checkSync(m) {
   assert.deepEqual(syncSteps(repo({ ahead: 1, behind: 1 })), ["pull", "push"], "pull first, then push");
   assert.deepEqual(syncSteps(repo()), ["fetch"], "when level, look whether there is anything new");
   assert.deepEqual(syncSteps(repo({ ahead: NaN, behind: undefined })), ["fetch"]);
+}
+
+// The numbers of the two change groups — and with them what "Commit" takes: "nothing staged" means ALL. The server cuts the list of files
+// off, so the counts decide and not the rows.
+function checkGroups(m) {
+  const { groupCounts } = m;
+  const rows = (staged, unstaged, conflicts = 0) => ({ staged, unstaged, conflicts });
+  assert.deepEqual(groupCounts({ staged: 1, unstaged: 320, untracked: 4 }, rows(0, 300)), { staged: 1, unstaged: 324 }, "the staged file is not among the rows — it still counts");
+  assert.deepEqual(groupCounts({ staged: 2, unstaged: 2, untracked: 0 }, rows(0, 0, 2)), { staged: 0, unstaged: 0 }, "a conflict is neither staged nor a plain change");
+  assert.deepEqual(groupCounts({ staged: 0, unstaged: 1, untracked: 1 }, rows(0, 2)), { staged: 0, unstaged: 2 });
+  assert.deepEqual(groupCounts(null, rows(1, 2)), { staged: 1, unstaged: 2 }, "without counts the rows");
 }
 
 function checkSelection(m) {
@@ -311,6 +324,7 @@ function checkHeights(m) {
 function check(m) {
   checkPrimary(m);
   checkSync(m);
+  checkGroups(m);
   checkSelection(m);
   checkGraphAndStorage(m);
   checkOrder(m);
@@ -319,6 +333,7 @@ function check(m) {
 
 test("primary button: commit · publish · synchronise · off — and an unreadable status stays \"commit, unknown\"", () => checkPrimary(real));
 test("sync button: pull first, then push; without upstream push; when level fetch; without remote nothing", () => checkSync(real));
+test("numbers of the change groups: from the counts, not from the capped rows", () => checkGroups(real));
 test("selection of repositories: click, second click, Cmd-click; vanished repos ⇒ default; graph repo", () => checkSelection(real));
 test("graph: step 50, cap 500, and the storage of the collapsed sections", () => checkGraphAndStorage(real));
 test("order: storage normalised, insertion point, in place no movement, up/down, invisible ones keep their place", () => checkOrder(real));
@@ -340,6 +355,10 @@ function checkBinding(git) {
   assert.ok(/from "@\/lib\/git-bar"/.test(git), "GitSidebar.tsx does not import the computations from @/lib/git-bar");
   assert.ok(/const p = primaryButton\(repo\);/.test(git) && /data-git-primary=\{p\.kind\}/.test(git), "the primary button does not compute its kind via primaryButton(repo)");
   assert.ok(/for \(const step of syncSteps\(r\)\)/.test(git), "the sync does not go through syncSteps(r)");
+  assert.ok(/<CommitArea repo=\{repo\} stagedCount=\{n\.staged\} \/>/.test(git) && /const n = groupCounts\(repo\.counts, /.test(git), "whether anything is staged does not come from groupCounts — a capped list would commit everything");
+  assert.ok(/if \(result\?\.conflicts\) halted\.current = true;/.test(git) && /if \(halted\.current\) return;/.test(git), "the sync goes on to push after a pull that stopped at a conflict");
+  assert.ok(/err\.committed \? \{ endpoint: "push", body: \{ repo: body\.repo \} \} : \{ endpoint, body \}/.test(git), "after a login the commit is repeated although only the push is missing");
+  assert.ok(/\.committed\) setMsg\(""\);/.test(git), "the message of a commit that was made stays in the field when the push fails");
   assert.ok(/selectRepo\(tidySelection\(a, keys\), k, addition\)/.test(git) && /shownRepos\(repos, repoKey, choice\)/.test(git), "the selection of repositories does not compute via selectRepo/shownRepos");
   assert.ok(/graphRepo\(repos\.map\(repoKey\), choice, shown\.map\(repoKey\), repos\.filter\(\(r\) => r\.remote\)\.map\(repoKey\)\)/.test(git), "the repo of the graph does not come from graphRepo");
   assert.ok(/readCollapsed\(localStorage\.getItem\(SECTIONS_KEY\)\)/.test(git), "the collapsed sections do not come from storage via readCollapsed");
@@ -374,6 +393,9 @@ test("binding: GitSidebar.tsx calls the computations (with counter-proof)", () =
   checkBinding(git);
   const sabotages = {
     "primary button computed itself": git.replace("const p = primaryButton(repo);", "const p = { kind: \"commit\" as const, unknown: false };"),
+    "staged counted in the capped rows": git.replace("stagedCount={n.staged}", "stagedCount={staged.length}"),
+    "push after a conflict": git.replace("if (result?.conflicts) halted.current = true;", ""),
+    "commit repeated after the login": git.replace('err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }', "{ endpoint, body }"),
     "graph not mounted": git.replace("<GitGraph ", "<GitGraphGone "),
     "stack computes the heights itself": git.replace("const px = shares && bar > 0 ? distribute(open, shares, available) : null;", "const px = shares && bar > 0 ? Object.fromEntries(open.map((id) => [id, available / open.length])) : null;"),
     "order unchecked from storage": git.replace("readOrder(localStorage.getItem(ORDER_KEY))", "JSON.parse(localStorage.getItem(ORDER_KEY) ?? \"[]\")"),

@@ -353,6 +353,7 @@ export const DE = {
   "Command contains a NUL byte": "Befehl enthält ein NUL-Byte",
   "Command required (e.g. npx).": "Command erforderlich (z. B. npx).",
   "Commit message missing": "Commit-Nachricht fehlt",
+  "The commit was made, but the push failed:": "Der Commit steht, aber der Push ist fehlgeschlagen:",
   "Commit {} does not exist in any repository of this project.": "Commit {0} gibt es in keinem Repo dieses Projekts.",
   "Commit {} is not on {}.": "Commit {0} liegt nicht auf {1}.",
   "Commit {} not found (or ambiguous)": "Commit {0} nicht gefunden (oder nicht eindeutig)",

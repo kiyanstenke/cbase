@@ -130,7 +130,6 @@
   "argv": [
    "symbolic-ref",
    "--quiet",
-   "--short",
    "HEAD"
   ]
  },
@@ -141,7 +140,7 @@
   "access": "",
   "argv": [
    "branch",
-   "--format=%(refname:short)"
+   "--format=%(refname)"
   ]
  },
  {
@@ -152,7 +151,7 @@
   "argv": [
    "branch",
    "-r",
-   "--format=%(refname:short)"
+   "--format=%(refname)%09%(symref)"
   ]
  },
  {
@@ -174,6 +173,7 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "--literal-pathspecs",
    "add",
    "--",
    "a.txt"
@@ -204,6 +204,7 @@
    "core.fsmonitor=false",
    "-c",
    "log.showSignature=false",
+   "--literal-pathspecs",
    "diff",
    "--no-ext-diff",
    "--no-textconv",
@@ -231,6 +232,7 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "--literal-pathspecs",
    "restore",
    "--staged",
    "--",
@@ -262,6 +264,7 @@
    "core.fsmonitor=false",
    "-c",
    "log.showSignature=false",
+   "--literal-pathspecs",
    "diff",
    "--no-ext-diff",
    "--no-textconv",
@@ -294,6 +297,7 @@
    "core.fsmonitor=false",
    "-c",
    "log.showSignature=false",
+   "--literal-pathspecs",
    "diff",
    "--no-ext-diff",
    "--no-textconv",
@@ -580,6 +584,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(pull\\.(rebase|ff)|branch\\..*\\.rebase)$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "pull"
   ]
  },
@@ -733,8 +749,30 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=false",
+   "-c",
+   "log.showSignature=false",
+   "--literal-pathspecs",
+   "diff",
+   "--no-ext-diff",
+   "--no-textconv",
+   "--name-only",
+   "--diff-filter=A",
+   "--",
+   "a.txt"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "--literal-pathspecs",
    "checkout",
-   "HEAD",
    "--",
    "a.txt"
   ]
@@ -822,6 +860,18 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "for-each-ref",
+   "--format=%(refname)%09%(symref)",
+   "refs/heads/main",
+   "refs/remotes/main"
   ]
  },
  {
@@ -979,6 +1029,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "for-each-ref",
+   "--format=%(refname)%09%(symref)",
+   "refs/heads/main",
+   "refs/remotes/main"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "checkout",
    "main"
   ]
@@ -1067,6 +1129,7 @@
    "core.fsmonitor=false",
    "-c",
    "log.showSignature=false",
+   "--literal-pathspecs",
    "diff",
    "--no-ext-diff",
    "--no-textconv",
@@ -1521,6 +1584,7 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "--literal-pathspecs",
    "add",
    "--",
    "d.txt"
@@ -1664,6 +1728,18 @@
    "--name-only",
    "--get-regexp",
    "^(core\\.sshcommand|ssh\\.variant)$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(pull\\.(rebase|ff)|branch\\..*\\.rebase)$"
   ]
  },
  {
@@ -2124,6 +2200,7 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "--literal-pathspecs",
    "add",
    "--",
    "a.txt"
