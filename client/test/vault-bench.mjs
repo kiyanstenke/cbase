@@ -2,6 +2,7 @@
 // is a software key here (`touch`), the clock and the timers are the test's, the network is fetch.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { asReleased, prepareSetup, RELEASED } from "../../server/gateway/gateway-harness.mjs";
 import { fillReceiver, newDevice } from "../../server/gateway/vault-device.mjs";

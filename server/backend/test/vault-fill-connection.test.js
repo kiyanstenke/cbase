@@ -28,7 +28,11 @@ test("(5) only over a connection nobody can read", { skip }, async (t) => {
   const s = await browser();
   site.seen.length = 0;
   await t.test("a certificate nobody vouches for", async () => {
-    const r = await signIn(s, `${BAD}/form`, { look: false, tab: await tabAt(s, `${LOGIN}/empty`).then(async (tab) => { await s.cdp.send("Page.navigate", { url: `${BAD}/form` }, tab.sessionId); return tab; }) });
+    const tab = await tabAt(s, `${LOGIN}/empty`);
+    await s.cdp.send("Page.navigate", { url: `${BAD}/form` }, tab.sessionId);
+    // The answer to the command comes before the warning stands in the tab; until then it is a page on its way.
+    await waitFor(async () => (await evaluate(s.cdp, tab.sessionId, "location.protocol").catch(() => "")) === "chrome-error:", "the warning stands there");
+    const r = await signIn(s, `${BAD}/form`, { look: false, tab });
     // The page of the warning was left when the browser was locked, so it is not the page anybody approved.
     assert.deepEqual([r.status, r.posts], ["page_changed", []]);
   });

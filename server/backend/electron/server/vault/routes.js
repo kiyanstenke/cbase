@@ -57,7 +57,13 @@ export async function loginRoutes(ctx) {
     return send(res, r.status, r.body);
   }
   const chatRoute = CHAT.exec(p);
-  if (!chatRoute) return NEXT;
+  if (chatRoute) return chatLogin(ctx, chatRoute);
+  return NEXT;
+}
+
+/** The cards of a chat, "done" at one of them, and the question of an agent. */
+async function chatLogin(ctx, chatRoute) {
+  const { req, res, m } = ctx;
   const id = decodeURIComponent(chatRoute[1]);
   if (!store.getChat(id)) return send(res, 404, { error: "chat not found" });
   if (chatRoute[3]) {

@@ -108,7 +108,11 @@ const scene = async (fn) => {
       },
       snap() { seen.push(`[${s.states()}]`); },
       over: async () => { await waitForTruthy(() => (job ? occurrence() !== "open" : !["running", "waiting"].includes(run()?.status)) && !running(), "over"); await ctx.waitForIdle(); },
-      crash: ctx.crash,
+      /** The server falls once it has written down that the agents work: what it knew of them is what the restart finds. */
+      async crash() {
+        await waitForTruthy(() => !rows("SELECT data FROM subagents WHERE chat_id = ?", id).some((a) => JSON.parse(a.data).status === "starting"), "the agents run");
+        await ctx.crash();
+      },
     };
     try {
       await fn(s);
