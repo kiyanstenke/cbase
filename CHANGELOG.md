@@ -6,14 +6,34 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Workspace settings, behind the gear at the bottom of the left rail of Coding: rename the workspace, see what is in it, and delete it.
+  In the iOS app the gear stands at the bottom of the right drawer and at every workspace in the lists of workspaces.
+- A whole workspace can be deleted. The question before it names what goes for good, in numbers, and which running work has to end first, with the
+  way there, and which background work and terminals it stops; the name of the workspace has to be typed. Its files on the server are deleted only when
+  that is ticked, and then what exists only in the folder is named first: commits, changes and stashes of every repository in it (submodules, worktrees
+  and clones in ignored folders too), files git ignores (without dependencies and build output), files under no version control, and what could not be
+  read. If any of that has changed before you confirm, the background work is stopped, nothing is deleted, and you are shown what it is now. Only what
+  changes while the project containers are already being removed is found later; the message then says that they are gone. Only the folder cbase itself
+  created for the workspace is ever deleted. If a step fails, the answer says what is already gone, and deleting again goes on from there; what could
+  not be deleted is named.
+- When a workspace is deleted, every other window and device leaves it by itself and says so. Places in the vault that name it or one of its projects are taken out
+  of the logins, and public links to files of its chats end. A login that is left without a place stays in the vault, and no agent can ask for it;
+  replacing its password after a sign-in gives it the place chosen there.
+
 ### Changed
 
+- `DELETE /api/workspaces/:id` needs the name of the workspace in its body (`{ "name": "…" }`); `"files": true` also deletes its files and needs `"seen"`, the mark of
+  `GET /api/workspaces/:id/deletion/files`.
 - The CPU of services, projects and instances counts in shares of the whole machine (web and iOS), like the machine's own CPU and cbase's part
   beside it. Before, 100 % was one core there, as Docker reports it. The tooltip says the unit (iOS: the ⓘ in the performance display and on an
   instance's page; in the rows of the Apps tab VoiceOver reads it).
 
 ### Fixed
 
+- Deleting a workspace left things behind: its browser profiles, code maps, service logs and notices, settings of its projects, and rows of question
+  chats and interrupted turns.
 - The CPU in the performance display is the CPU use now: the share of all cores that was busy since the last measurement. It was the load average
   divided by the cores, which counts waiting work and lags by minutes, so a machine that was 13 % busy could stand red at 100 %. The load of the last 1,
   5 and 15 minutes is in the tooltip (iOS: behind the ⓘ), and beside it the share of the cores that waits for the disk, so a machine that is stuck on
