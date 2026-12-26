@@ -509,6 +509,11 @@ export async function runningPort(userId) {
   return s.state === "running" && !stopping.has(userId) && !teardown.has(userId) ? s.port : null;
 }
 
+/** Since when nobody has used a container, for the idle stop (ms). `lastActivity` is what THIS gateway process saw, undefined = nothing:
+ *  before its start somebody may have worked until a moment ago, and a container started later (a scheduled job, a reboot) was not idle
+ *  before that. */
+export const idleSince = ({ lastActivity, gatewayStart, startedAt }) => Math.max(lastActivity || 0, gatewayStart, Date.parse(startedAt || "") || 0);
+
 // What "busy" means in the response of /api/runs/active. Running dynamic workflows do NOT count in `busy` — the deploy does not
 // wait for them because it restarts the container right away and the restart resumes them. The reaper, however, puts a container
 // to SLEEP, and afterwards nobody wakes it: a workflow in the field `dynWorkflows` is therefore busyness for it. A copy WAITING in

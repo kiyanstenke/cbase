@@ -135,6 +135,7 @@ const account = signIn({ users, passwordWraps, brake, checks, send, readBody, cl
 
 // Activity per user (for the idle reaper).
 const lastActivity = new Map();
+const GATEWAY_START = Date.now();
 const touch = (uid) => lastActivity.set(uid, Date.now());
 // No container for a locked or deleted user — deleting locks FIRST (users.lockUser), then tears down. A request that already
 // passed authentication and the schedule wakeup get no further here; a start already running is awaited by containers.destroy.
@@ -918,11 +919,13 @@ if (IDLE_STOP_MIN > 0) {
     try {
       for (const c of await containers.listAll()) {
         if (c.state !== "running" || !c.userId) continue;
-        const idleMs = Date.now() - (lastActivity.get(c.userId) || 0);
         // A scheduled occurrence soon: leave it — a stop now would mean stop and start within minutes.
         const occurrence = users.getScheduleOccurrence(c.userId);
         if (occurrence && occurrence - Date.now() < REAPER_GRACE_PERIOD_MS) continue;
-        if (activeStreams(c.userId) === 0 && idleMs > IDLE_STOP_MIN * 60_000) {
+        if (activeStreams(c.userId) > 0) continue;
+        const { startedAt } = await containers.status(c.userId);
+        const idleMs = Date.now() - containers.idleSince({ lastActivity: lastActivity.get(c.userId), gatewayStart: GATEWAY_START, startedAt });
+        if (idleMs > IDLE_STOP_MIN * 60_000) {
           // Run-aware: NEVER put a container with an active chat/scan to sleep (otherwise the run dies). The backend reports its
           // busy status via /api/runs/active.
           if (await containers.busy(c.userId)) continue;

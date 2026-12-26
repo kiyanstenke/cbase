@@ -1289,3 +1289,13 @@ test("if the old container is still there after its removal, nothing is created 
     assert.deepEqual(changes(), ["start", "start", "start", "rm"]);
   });
 });
+
+// Sabotage: 0 in place of the gateway's start (as it was) or the container's start not asked ⇒ red.
+test("the idle stop counts from what the gateway knows: its own start and the container's, until it has seen the user", () => {
+  const gatewayStart = Date.parse("2026-10-15T10:00:00Z"), at = (time) => Date.parse(`2026-10-15T${time}:00Z`);
+  const since = (lastActivity, startedAt) => containers.idleSince({ lastActivity, gatewayStart, startedAt });
+  assert.equal(since(undefined, "2026-10-15T08:00:00Z"), gatewayStart, "after a restart of the gateway nobody is idle yet");
+  assert.equal(since(undefined, "2026-10-15T11:00:00.123456789Z"), at("11:00") + 123, "started for a scheduled job");
+  assert.equal(since(at("12:00"), "2026-10-15T11:00:00Z"), at("12:00"));
+  for (const unknown of [null, undefined, "", "0001-01-01T00:00:00Z"]) assert.equal(since(undefined, unknown), gatewayStart, String(unknown));
+});
