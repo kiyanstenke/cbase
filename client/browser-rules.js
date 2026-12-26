@@ -260,6 +260,11 @@ export function keyCommand(input) {
   return KEYS[String(input.key || "").toLowerCase()] || null;
 }
 
+/** One page back or forward, for the buttons and the keys. The old methods of the webContents are only for an Electron without
+ *  `navigationHistory`: both return nothing, so calling one after the other goes two pages. */
+export const goBack = (wc) => { if (wc.navigationHistory?.goBack) wc.navigationHistory.goBack(); else wc.goBack?.(); };
+export const goForward = (wc) => { if (wc.navigationHistory?.goForward) wc.navigationHistory.goForward(); else wc.goForward?.(); };
+
 // ── Remembered tabs ──────────────────────────────────────────────────────────
 // Stored in client-settings.json under `browserTabs[scope]`: only URLs and the index of the active
 // tab. Titles are not stored (they return on load), nor are about:blank tabs. If nothing remains

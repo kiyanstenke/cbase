@@ -16,7 +16,7 @@
 import { app, WebContentsView, ipcMain, session } from "electron";
 import nodeNet from "node:net";
 
-import { containerMeasurement, allowedPermission, forwardDecision, rememberedTabs, originIsLocal, clampRect, liveScopes, measurementCache, measurementForRequest, notMeasurableText, portFromUrl, scopeProfile, tabsToRemember, keyCommand, urlWithPort } from "./browser-rules.js";
+import { containerMeasurement, allowedPermission, forwardDecision, goBack, goForward, rememberedTabs, originIsLocal, clampRect, liveScopes, measurementCache, measurementForRequest, notMeasurableText, portFromUrl, scopeProfile, tabsToRemember, keyCommand, urlWithPort } from "./browser-rules.js";
 import { localPortsForScope, forwardingNeedsMeasurement } from "./forwarding-rules.js";
 
 // Chrome match patterns know NO port — `http://localhost/*` matches every port on that host.
@@ -310,8 +310,8 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
       else if (command === "reload") wc.reload();
       else if (command === "newTab") openTab(s, "about:blank");
       else if (command === "tabClose") closeTab(s, tab.id);
-      else if (command === "back") wc.navigationHistory?.goBack?.() ?? wc.goBack?.();
-      else if (command === "before") wc.navigationHistory?.goForward?.() ?? wc.goForward?.();
+      else if (command === "back") goBack(wc);
+      else if (command === "before") goForward(wc);
     });
 
     // A page may close itself (`window.close()`). Then the webContents is gone but the view stays —
@@ -606,8 +606,8 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
   });
 
   const control = {
-    back: (wc) => (wc.navigationHistory?.goBack ? wc.navigationHistory.goBack() : wc.goBack?.()),
-    forward: (wc) => (wc.navigationHistory?.goForward ? wc.navigationHistory.goForward() : wc.goForward?.()),
+    back: goBack,
+    forward: goForward,
     reload: (wc) => wc.reload(),
     stop: (wc) => wc.stop(),
   };

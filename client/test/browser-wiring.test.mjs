@@ -15,6 +15,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { goBack, goForward, keyCommand } from "../browser-rules.js";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => fs.readFileSync(path.join(here, "..", name), "utf8");
 const browser = read("browser.js");
@@ -245,4 +247,23 @@ test("a destroyed scope leaves no open hints behind", () => {
   const block = browser.slice(browser.indexOf("function destroyScope(scope)"), browser.indexOf("function openTab("));
   assert.ok(/for \(const \[id, h\] of openHints\) if \(h\.scope === scope\) openHints\.delete\(id\);/.test(block),
     "the hints of a destroyed scope stay until quit — their answer would load into a view that no longer exists");
+});
+
+// Sabotage, seen red: `wc.navigationHistory?.goBack?.() ?? wc.goBack?.()` in the handler (goBack returns nothing, so both ran).
+test("a key goes one page back or forward, with the old and the new methods of Electron", () => {
+  const start = browser.indexOf('wc.on("before-input-event", ') + 'wc.on("before-input-event", '.length;
+  const body = browser.slice(start, browser.indexOf("\n    });", start) + "\n    }".length);
+  assert.ok(body.startsWith("(ev, input) => {"), "the handler is not where it was");
+  for (const [key, both, old] of [["[", "history back", "contents back"], ["]", "history forward", "contents forward"]]) {
+    const calls = [], say = (what) => () => { calls.push(what); };
+    const contents = { goBack: say("contents back"), goForward: say("contents forward") };
+    const press = (wc) => {
+      calls.length = 0;
+      new Function("wc", "keyCommand", "goBack", "goForward", `return ${body};`)(wc, keyCommand, goBack, goForward)({ preventDefault() {} }, { type: "keyDown", key, meta: true });
+      return [...calls];
+    };
+    assert.deepEqual(press({ ...contents, navigationHistory: { goBack: say("history back"), goForward: say("history forward") } }), [both]);
+    assert.deepEqual(press(contents), [old]);
+  }
+  assert.ok(/back: goBack,\s+forward: goForward,/.test(browser), "the buttons go another way than the keys");
 });
