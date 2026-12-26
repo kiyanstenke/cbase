@@ -215,6 +215,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   let waitPhaseYield = null; // likewise here, because the finally block removes it from runWaitPhaseYield
   let handedOff = false; // the resume retry hands the run to a recursive doRun call
   let hintIds = []; // the silent hints this turn carries (runs/hints.js)
+  let modelAnswered = false; // did the model give one answer in this run? (see keepSession)
+  const inputsUnanswered = []; // this run's input rows (see handleRunEvent) behind the model's last answer
   let providerMonitorStart = null;
   let providerMonitorStop = null;
   let providerMonitorController = null;
@@ -1044,7 +1046,6 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const memoryElsewhere = Boolean(chat.forkPending || injectSummary);
     let liveSession = "";
     let sessionKept = false;
-    let modelAnswered = false;
     const keepSession = (answered = false) => {
       if (sessionKept || !liveSession) return;
       try {
@@ -1093,7 +1094,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (!parentId && typeof evt.text === "string") {
           try {
             const row = store.addMessage(chat.id, "input", JSON.stringify({ text: evt.text, beginning: !inputIds.length && !preambleResumed }));
-            if (row) inputIds.push(row);
+            if (row) { inputIds.push(row); inputsUnanswered.push(row); }
           } catch (e) { console.error("[run] input not stored:", e?.message || e); }
         }
         return;
@@ -1101,6 +1102,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (evt.type === "assistant") {
         if (!parentId && evt.message?.model !== "<synthetic>") {
           modelAnswered = true;
+          inputsUnanswered.length = 0;
           if (memoryElsewhere) keepSession(true);
         }
         const u = evt.message?.usage;
@@ -1608,10 +1610,16 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // workspace stock, so that later chats inherit them (devtools/agent-browser.js).
       expireBrowserTicket(chat.id);
       airlockExpiry(chat.id); // the run token of the Coding MCP airlock (on the retry the recursive call writes a new one)
-      // Exactly those carried; on the retry the recursive call carries them, at the server's end the repetition does.
+      // Parked at the limit before the model said a word: the continuation sends the input again, so its wording goes — the look-back
+      // would show it once per attempt (what the person wrote stays as their row).
+      if (scheduleParked && inputsUnanswered.length) { try { store.deleteInputs(chat.id, inputsUnanswered); } catch { /* it then stands there twice */ } }
+      // Exactly those carried; on the retry the recursive call carries them, at the server's end the repetition does — and so does
+      // that continuation.
       if (!atServerEnd) {
-        hintsConsumed(hintIds);
-        digestSeen(chat.id);
+        if (!scheduleParked || modelAnswered) {
+          hintsConsumed(hintIds);
+          digestSeen(chat.id);
+        }
         try { store.clearActiveRun(chat.id); } catch {}
       }
       // Hook "beforeRunBroadcast", consumer: the end of a scheduled run — conclude the row, advance the occurrence,

@@ -71,8 +71,10 @@ function shorten(entries, max) {
 const ASIDE = new Set(["sub_text", "login", "workflow_marker", "capture", "approval", "approval_ruling"]);
 /**
  * The rows of the input that is sent now, as indexes: the user rows at the end. Rows that background agents write meanwhile can already stand
- * behind them (their calls and texts, a card, the report added to the call that started one) — they say nothing here and end nothing. A `hint`
- * for the person only directly behind the input (a scheduled run that closes what was open): one further back belongs to an earlier message.
+ * behind them (their calls and texts, a card, the report added to the call that started one) — they say nothing here and end nothing.
+ * A turn that is sent AGAIN (after a restart, at a usage limit) or that a workflow's command step sends has rows of that behind its
+ * message: `behind`, as long as no message was found — further back they belong to an earlier one, and that one stays. The same for a
+ * `hint` for the person (a scheduled run that closes what was open).
  */
 function rowsOfTheInput(list) {
   const json = (r) => { try { return JSON.parse(r.text) || {}; } catch { return {}; } };
@@ -82,11 +84,14 @@ function rowsOfTheInput(list) {
     if (r.role === "tool") { const b = json(r); if (b.id && b.name && !b.parent) calls.add(b.id); }
     else if (r.role === "tool_result" && calls.delete(json(r).id)) answers.add(i);
   });
-  const aside = (r, i) => ASIDE.has(r.role) || ((r.role === "tool" || r.role === "thinking") && Boolean(json(r).parent)) || (r.role === "tool_result" && !answers.has(i));
+  const aside = (r, i) => ASIDE.has(r.role) || ((r.role === "tool" || r.role === "thinking") && Boolean(json(r).parent)) || (r.role === "tool_result" && !answers.has(i))
+    || (r.role === "monitor" && json(r).event !== "fired");
+  const behind = (r) => r.role === "hint" || r.role === "limit" || (r.role === "meta" && json(r).resumed === true)
+    || (r.role === "workflow" && json(r).kind === "command" && json(r).native === false);
   const input = new Set();
   for (let i = list.length - 1; i >= 0; i--) {
     if (list[i].role === "user") input.add(i);
-    else if (!aside(list[i], i) && (input.size || list[i].role !== "hint")) break;
+    else if (!aside(list[i], i) && (input.size || !behind(list[i]))) break;
   }
   return input;
 }
