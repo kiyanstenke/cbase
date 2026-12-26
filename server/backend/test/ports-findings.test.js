@@ -251,12 +251,12 @@ test("a service's description is changeable and is delivered in the list", async
 test("a start command that is too long is rejected instead of silently cut", async () => {
   await withServer(async ({ base, proj }) => {
     const svc = (await addService(base, proj.id, { name: "web", port: 31820, startCommand: "node server.js" })).body;
-    const lang = `node server.js # ${"x".repeat(320)}`;
+    const lang = `node server.js # ${"x".repeat(2000)}`;
     const r = await json(`${base}/api/project-services/${svc.id}`, {
       method: "PATCH", body: JSON.stringify({ startCommand: lang }),
     });
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /300/);
+    assert.match(r.body.error, /2,?000/);
     // And the stock stays untouched - a rejected write must change nothing.
     const target = await json(`${base}/api/project-services/${svc.id}/command-history`);
     assert.equal(target.body.history.length, 0);

@@ -73,7 +73,7 @@ async function world(work, replace) {
     await b.until(() => q("[data-open-a]"), "the page");
     /** A press counts until the next timer (`pressed`), and `settle` can be over before that. Timers of one length fire in their order: this one
      *  after that of the press, an order and no waiting time. */
-    const pressOver = () => new Promise((r) => { setTimeout(r, 0); });
+    const pressOver = () => { let over = false; setTimeout(() => { over = true; }, 0); return b.until(() => over, "the end of the press"); };
     /** By itself: an answer of the server, a timer. */
     const byItself = async (name) => { await b.settle(); await pressOver(); globalThis.set(name); await b.settle(); };
     /** The server answers what was asked with "ask later", `times` times at once. */

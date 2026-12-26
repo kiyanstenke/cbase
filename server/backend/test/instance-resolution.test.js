@@ -69,7 +69,7 @@ export const TABLE = [
   { file: "server/projects/instance-fields.js", call: "store.projectInstance", count: 1, reason: "Display of the services pill: the identifier `<project>/<instance>` comes from the resource row of EVERY instance of the project (identifierParts), not from a chat — no instance of a chat is looked for, only name, DNS, chat and state of this row are read" },
   { file: "server/projectbox/cleanUp.js", call: "store.instanceFor", count: 1, reason: "Name of the project container of MAIN for clean-up and deletion — a copy has its name from containerName" },
   { file: "server/projectbox/services.js", call: "runInstance", count: 1, reason: "Seam of the services: `instanceFor(projectId, instance)` gets the instance as an argument; without it main" },
-  { file: "server/projectbox/services.js", call: "store.projectInstance", count: 1, reason: ROW_THIS_INSTANCE },
+  { file: "server/projectbox/services.js", call: "store.projectInstance", count: 2, reason: ROW_THIS_INSTANCE },
   { file: "server/projectbox/setup/procedure.js", call: "store.projectInstance", count: 8, reason: SETUP_MAIN },
   { file: "server/projectbox/setup/procedure.js", call: "runInstance", count: 5, reason: `${SETUP_MAIN}; plus unpacking a ZIP source (unpackSource) and cloning a git source (cloneSource) — each a server state OF THE SOURCE in main —, and reading the remote hints at the end of the setup (remoteHintsRead: the code repos of the project in main)` },
   // Uploading afterwards: the root of the project, no chat (an upload belongs to the human and the project; the copy of a chat has a

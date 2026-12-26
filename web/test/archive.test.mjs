@@ -170,9 +170,9 @@ test("ChatPane: ?chat= and the preselection go through openTarget — no list.so
 
 test("ChatStage: when archived the stage accepts nothing — onDragOver/onDrop check it, project choice and \"ask question\" depend on it", () => {
   const over = stage.slice(stage.indexOf("onDragOver={(e) => {"), stage.indexOf("}}", stage.indexOf("onDragOver={(e) => {")));
-  assert.ok(over.includes("!archived"), "onDragOver raises the drop flag only if not archived");
+  assert.ok(/if \(archived\) e\.dataTransfer\.dropEffect = "none";[^\n]*\n\s*else if \(!folderView\) setDragOver\(true\);/.test(over) && over.split("setDragOver(true)").length === 2, "onDragOver raises the drop flag only if not archived");
   const drop = stage.slice(stage.indexOf("onDrop={(e) => {"), stage.indexOf("}}", stage.indexOf("onDrop={(e) => {")));
-  const hold = drop.indexOf("if (archived) return;");
+  const hold = drop.indexOf("if (archived || folderView) return;");
   assert.ok(hold > 0 && hold < drop.indexOf("addFiles("), "onDrop returns when archived BEFORE addFiles");
   // The entry cards are gone; in their place the project choice hangs below the field on the archive.
   assert.ok(stage.includes("{empty && !archived && (\n          <div className=\"cb-strip-bottom"), "the project choice depends on !archived");
@@ -362,7 +362,7 @@ test("After the permanent deletion the view reports the ids (CHATS_DELETED) BEFO
   const code = withoutK(pane);
   assert.match(code, /= useArchive\(\{[^}]*\bchatAway\b[^}]*\}\);/, "ChatPane passes chatAway to useArchive");
   const way = bodyOf(code, "function chatAway(id: string) {");
-  assert.ok(way.includes("if (activeIdRef.current === id) {") && way.includes("setActiveId(null);") && way.includes("dropChatCache(id);"), "chatAway closes the open chat and clears the cache");
+  assert.ok(/if \(activeIdRef\.current === id\) \{[^}]*\bleaveChat\(\);\s*\}/.test(way) && bodyOf(code, "function leaveChat() {").includes("setActiveId(null);") && way.includes("dropChatCache(id);"), "chatAway closes the open chat and clears the cache");
   assert.ok(bodyOf(code, "async function deleteChat(chat: Chat) {").includes("gone.forEach(chatAway);"), "deleting ONE chat goes the same way");
 });
 
