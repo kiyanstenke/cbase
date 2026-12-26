@@ -68,6 +68,8 @@ enum CodemapQuestions {
         var answer: String
         var at: String
         var status: String
+        /// The server's words, else "": why a failed answer failed; for a running one that waits at a limit, for what and until when.
+        var note = ""
     }
 
     struct Prefs: Hashable, Sendable {
@@ -463,7 +465,8 @@ enum CodemapQuestions {
             let status = str(x["status"])
             // an unknown status is no answer that is still coming: it ends the polling
             return Turn(question: str(x["question"]), context: (x["context"]?.arrayValue ?? []).compactMap(chip), answer: str(x["answer"]),
-                        at: str(x["at"]), status: turnStates.contains(status) ? status : "failed")
+                        at: str(x["at"]), status: turnStates.contains(status) ? status : "failed",
+                        note: str(x["note"]))
         }
     }
 

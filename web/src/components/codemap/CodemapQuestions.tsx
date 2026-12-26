@@ -259,8 +259,9 @@ function Turns({ t, q, refs, onHandover }: { t: T; q: QuestionsState; refs: Mark
           </div>
           {turn.answer
             ? <div className="text-[12.5px] leading-relaxed text-fg/90 [&_p]:my-1"><MarkdownReferenceContext.Provider value={refs}><Markdown src={turn.answer} /></MarkdownReferenceContext.Provider></div>
-            : turn.status === "running" ? <div className="cb-cm-pulse text-[12px] text-dim" role="status">{t("Answering…")}</div> : null}
-          {turn.status === "failed" && <div className="text-[11.5px] text-danger">{t("The answer failed.")}</div>}
+            : turn.status === "running" && !turn.note ? <div className="cb-cm-pulse text-[12px] text-dim" role="status">{t("Answering…")}</div> : null}
+          {turn.status === "running" && turn.note && <div className="text-[12px] text-dim" role="status" data-codemap-turn-note>{turn.note}</div>}
+          {turn.status === "failed" && <div className="break-words text-[11.5px] text-danger">{t("The answer failed.")}{turn.note && ` ${turn.note}`}</div>}
           {turn.status === "stopped" && <div className="text-[11.5px] text-dim">{t("Stopped.")}</div>}
           {turn.status === "done" && turn.answer && onHandover && (
             <button type="button" className="mt-1 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg"

@@ -9,7 +9,7 @@
 import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { getActiveProviderId, isProviderId, providerForChat } from "../providers/index.js";
+import { getActiveProviderId, getConnector, isProviderId, providerForChat } from "../providers/index.js";
 import { defaultModelFor } from "../account/providers.js";
 import { deleteChatPermanently } from "../chats/erase.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
@@ -18,7 +18,7 @@ import { InstanceChoiceError, instanceChoice } from "../runs/instance-switch.js"
 import { deliverUserPrompt } from "../runs/queue.js";
 import { depositHint } from "../runs/hints.js";
 import { pendingRunInputs, running, runStreamText, stopRun } from "../runs/state.js";
-import { parkedAfterSwitch } from "../runs/auto-continue.js";
+import { autoContinueView, cancelAutoContinue, parkedAfterSwitch } from "../runs/auto-continue.js";
 import { maybeAutoTitle, switchChatProvider } from "../runs/post-run.js";
 import { instanceForChat } from "../runs/instance.js";
 import {
@@ -178,14 +178,14 @@ export async function createThread(project, b) {
   return { status: 201, body: { thread: await threadView(store.getChat(chat.id)) } };
 }
 
-/** `POST /api/questions/:id/ask` — a follow-up question (409 while a turn runs, 409 in the archive). */
+/** `POST /api/questions/:id/ask` — a follow-up question (409 while a turn runs or waits for its continuation, 409 in the archive). */
 export function askThread(chat, b) {
   const q = questionText(b?.text);
   if (q.error) return fail(400, q.error);
   const c = chipsFrom(b?.context);
   if (c.error) return fail(400, c.error);
   if (chat.archivedAt) return fail(409, T("The thread is archived — restore it first."), { archived: true });
-  if (running.has(chat.id)) return fail(409, T("The thread is still answering"), { running: true });
+  if (busy(chat.id)) return fail(409, T("The thread is still answering"), { running: true });
   const refused = startTurn(chat, q.text, c.chips);
   return refused || { status: 200, body: { ok: true } };
 }
@@ -235,22 +235,42 @@ export function deleteThread(chat, erase) {
   return { status: 204, body: null };
 }
 
-/** `POST /api/questions/:id/stop` */
+/** `POST /api/questions/:id/stop` — also ends an answer whose turn waits at a limit (its continuation goes with it). */
 export function stopThread(chat) {
-  if (!running.has(chat.id)) return { status: 200, body: { ok: false, note: T("no run is running") } };
   const ask = store.openQuestionAsk(chat.id);
+  if (!running.has(chat.id)) {
+    if (!parkedTurn(chat.id)) return { status: 200, body: { ok: false, note: T("no run is running") } };
+    // Settled before the row goes: whoever reads in between must not find a turn that is over and call it failed.
+    if (ask) {
+      const asks = store.questionAsks(chat.id);
+      store.endQuestionAsk(ask.id, { status: "stopped", answer: finalText(rowsOf(chat.id, asks, asks.findIndex((a) => a.id === ask.id))) });
+    }
+    cancelAutoContinue(chat.id, { by: "human" });
+    return { status: 200, body: { ok: true } };
+  }
   if (ask) stoppedByHuman.add(ask.id);
   return { status: 200, body: { ok: stopRun(chat.id, { by: "human" }) !== false } };
 }
 
-/** `GET /api/questions/:id/turns` — the plain question/answer pairs; a running turn shows what has arrived so far. */
+/** The hook "beforeRunBroadcast" (server.js), every end of a run: a question keeps what the run said when it failed, with the
+ *  provider that was asked — the clients show it under the question. */
+export function questionRunEnded({ chat, error, parked, aborted }) {
+  if (!error || parked || aborted || !isQuestionChat(chat)) return;
+  const ask = store.openQuestionAsk(chat.id);
+  if (ask) store.setQuestionError(ask.id, `${getConnector(providerForChat(chat))?.label || ""}: ${error}`);
+}
+
+/** `GET /api/questions/:id/turns` — the plain question/answer pairs; a running turn shows what has arrived so far. `note` (only where
+ *  there is something to say): why a failed one failed; for a running one that waits at a limit, for what and until when. */
 export async function threadTurns(chat) {
   await settleThread(chat);
   const asks = store.questionAsks(chat.id);
+  const wait = autoContinueView(parkedTurn(chat.id)); // null while the chat runs
+  const waiting = wait ? { note: `${wait.limitText} — ${wait.text}` } : {};
   const turns = asks.map((a, i) => {
-    if (a.status !== "running") return { question: a.question, context: a.context, answer: a.answer, at: iso(a.createdAt), status: a.status };
+    if (a.status !== "running") return { question: a.question, context: a.context, answer: a.answer, at: iso(a.createdAt), status: a.status, ...(a.status === "failed" && a.error ? { note: a.error } : {}) };
     const sofar = [finalText(rowsOf(chat.id, asks, i)), String(runStreamText.get(chat.id) || "")].filter(Boolean).join("\n\n");
-    return { question: a.question, context: a.context, answer: sofar, at: iso(a.createdAt), status: "running" };
+    return { question: a.question, context: a.context, answer: sofar, at: iso(a.createdAt), status: "running", ...waiting };
   });
   return { status: 200, body: { turns } };
 }
@@ -287,16 +307,20 @@ function finalText(rows) {
   rows.forEach((r, k) => { if (BREAKS.has(r.role)) from = k + 1; });
   return rows.slice(from).filter((r) => r.role === "assistant").map((r) => String(r.text || "")).join("\n\n").trim();
 }
-const busy = (chatId) => running.has(chatId) || Boolean(pendingRunInputs.get(chatId)?.length) || Boolean(store.getPendingResume(chatId));
+/** The wait row of a turn that goes on later (usage limit, credit gate, project lock) — not that of a compaction. */
+const parkedTurn = (chatId) => { const row = store.getPendingResume(chatId); return row && (row.kind || "run") === "run" ? row : null; };
+const busy = (chatId) => running.has(chatId) || Boolean(pendingRunInputs.get(chatId)?.length) || Boolean(parkedTurn(chatId));
 
-/** Settle the open ask of a chat if its turn is over (see above). */
+/** Settle the open asks of a chat if its turn is over (see above) — an older one too, left open by a turn that never came to its end. */
 export async function settleThread(chat) {
   const asks = store.questionAsks(chat.id);
-  const i = asks.length - 1;
+  for (let i = 0; i < asks.length; i++) if (asks[i].status === "running") await settleAsk(chat, asks, i);
+}
+async function settleAsk(chat, asks, i) {
+  if (busy(chat.id)) return;
   const ask = asks[i];
-  if (!ask || ask.status !== "running" || busy(chat.id)) return;
   const rows = rowsOf(chat.id, asks, i);
-  if (!rows.some((r) => r.role === "user")) return; // not started yet
+  if (i === asks.length - 1 && !rows.some((r) => r.role === "user")) return; // not started yet
   const answer = finalText(rows);
   const status = stoppedByHuman.has(ask.id) ? "stopped" : answer ? "done" : "failed";
   stoppedByHuman.delete(ask.id);

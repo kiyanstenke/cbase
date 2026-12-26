@@ -1,7 +1,8 @@
 // The rows of the code map's questions (questions/): a question thread IS a chat row with `kind = 'question'`; what a thread
 // needs beyond the chat lives in two tables of its own.
 //   question_asks   ONE row per question (user turn): the text as typed, the context chips (JSON, questions/contract.js
-//                   chipsFrom), the answer's final text once the turn ended, its status (running · done · failed · stopped)
+//                   chipsFrom), the answer's final text once the turn ended, its status (running · done · failed · stopped),
+//                   `error` = what the run said when it ended with an error
 //   question_refs   ONE row per (question, function) the answer leans on: the chips' functions and the functions its
 //                   citations name (questions/references.js), with the digest of the function's lines at answer time —
 //                   `stale` compares it with the current one
@@ -35,10 +36,13 @@ function initQuestionsSchema() {
     CREATE INDEX IF NOT EXISTS idx_question_refs_chat ON question_refs(chat_id);
     CREATE INDEX IF NOT EXISTS idx_question_refs_fn ON question_refs(fn);
   `);
+  if (!db.prepare("PRAGMA table_info(question_asks)").all().some((c) => c.name === "error")) {
+    db.exec("ALTER TABLE question_asks ADD COLUMN error TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 const mapAsk = (r) => ({
-  id: r.id, chatId: r.chat_id, question: r.question, context: parseList(r.context), answer: r.answer, status: r.status,
+  id: r.id, chatId: r.chat_id, question: r.question, context: parseList(r.context), answer: r.answer, status: r.status, error: r.error,
   createdAt: r.created_at, endedAt: r.ended_at ?? null,
 });
 function parseList(text) {
@@ -66,6 +70,9 @@ function endQuestionAsk(id, { status, answer = null, at = Date.now() }) {
   return db.prepare(`UPDATE question_asks SET status = ?, ended_at = ?${answer === null ? "" : ", answer = ?"} WHERE id = ? AND status = 'running'`)
     .run(...(answer === null ? [status, at, id] : [status, at, String(answer), id])).changes > 0;
 }
+
+/** Keep what the run of a question said when it ended with an error. */
+const setQuestionError = (id, error) => db.prepare("UPDATE question_asks SET error = ? WHERE id = ?").run(String(error || ""), id);
 
 /** The references of one question: `[{ fn, file, digest }]` (replaces the question's earlier rows). */
 function setQuestionRefs(chatId, askId, refs) {
@@ -119,6 +126,6 @@ function deleteQuestionRows(chatId) {
 }
 
 export {
-  QUESTION_STATUS, initQuestionsSchema, addQuestionAsk, questionAsks, openQuestionAsk, endQuestionAsk, setQuestionRefs, fillQuestionDigest, questionRefs,
+  QUESTION_STATUS, initQuestionsSchema, addQuestionAsk, questionAsks, openQuestionAsk, endQuestionAsk, setQuestionError, setQuestionRefs, fillQuestionDigest, questionRefs,
   questionChatIds, questionMarks, openQuestionChatIds, deleteQuestionRows,
 };

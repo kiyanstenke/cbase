@@ -8,7 +8,7 @@
 //   POST   /api/questions/:id/ask   { text, context }  -> { ok }  (409 while running)
 //   PATCH  /api/questions/:id       { title?, pinned?, archived?, provider?, model?, effort? } -> { thread }
 //   DELETE /api/questions/:id       -> 204 (409 unless archived)
-//   GET    /api/questions/:id/turns -> { turns: [{ question, context, answer, at, status }] }
+//   GET    /api/questions/:id/turns -> { turns: [{ question, context, answer, at, status, note? }] }
 //   POST   /api/questions/:id/stop
 //   GET|PUT /api/questions/prefs    -> { provider, model, effort }
 //
@@ -36,7 +36,8 @@ export type QuestionThread = {
 };
 export const QUESTION_TURN_STATES = ["running", "done", "failed", "stopped"] as const;
 export type QuestionTurnState = (typeof QUESTION_TURN_STATES)[number];
-export type QuestionTurn = { question: string; context: QuestionChip[]; answer: string; at: string; status: QuestionTurnState };
+/** `note` (the server's words, else ""): why a failed answer failed; for a running one that waits at a limit, for what and until when. */
+export type QuestionTurn = { question: string; context: QuestionChip[]; answer: string; at: string; status: QuestionTurnState; note: string };
 export type QuestionPrefs = { provider: string; model: string; effort: string };
 /** The server's default when nothing is stored (FK8): a fast model, low effort. */
 export const QUESTION_PREFS_DEFAULT: QuestionPrefs = { provider: "claude", model: "", effort: "low" };
@@ -99,6 +100,7 @@ export function normQuestionTurns(raw: unknown): QuestionTurn[] {
     question: str(x.question), context: chips(x.context), answer: str(x.answer), at: str(x.at),
     // an unknown status is no answer that is still coming: it ends the polling
     status: (QUESTION_TURN_STATES as readonly string[]).includes(str(x.status)) ? (x.status as QuestionTurnState) : "failed",
+    note: str(x.note),
   }));
 }
 export function normQuestionMarks(raw: unknown): Map<string, number> {

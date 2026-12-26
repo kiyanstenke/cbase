@@ -207,6 +207,7 @@ import { setTreeSource } from "./runs/tree.js";
 import { setTurnStepObserver } from "./runs/human-input.js";
 import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
 import { questionRoutes } from "./questions/routes.js";
+import { questionRunEnded } from "./questions/threads.js";
 import { noteRoutes } from "./notes/routes.js";
 import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphEndsRestartGrace, graphRunSeen, graphRowChanged, graphWaitsAtStart, letExpire } from "./workflows/graph-background.js";
 import { setExpiredConsumer } from "./workflows/graph-message.js";
@@ -667,8 +668,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // turn's last answer (chats/captures-show.js). On this kind because it fires at EVERY outcome, also before a queued follow-up
     // turn (like "git-view"); registered behind the two.
     // In the same subscriber (the hook sequence is part of the golden) a child chat's turn is over: its report counts
-    // (chats/child-reports.js) — here for the same reason, a report does not wait for the turns queued behind it.
-    registerHook("beforeRunBroadcast", (e) => { runOver(e); if (e.chat?.id) stepWithoutTurn(e.chat.id); return capturesShowHook(e); }, { name: "captures-show" });
+    // (chats/child-reports.js) — here for the same reason, a report does not wait for the turns queued behind it. And a question of
+    // the code map keeps why its answer failed (questions/threads.js).
+    registerHook("beforeRunBroadcast", (e) => { runOver(e); questionRunEnded(e); if (e.chat?.id) stepWithoutTurn(e.chat.id); return capturesShowHook(e); }, { name: "captures-show" });
     // The real beginning of a scheduled run (do-run.js behind turnBegins) — `startedAt`.
     registerHook("turnStart", scheduledTurnStart, { name: "scheduled" });
     // Outer-loop agents with the switch "Cancel on new message": a turn in the observed chat cancels their open runs on this cha

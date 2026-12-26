@@ -165,10 +165,10 @@ const CHECKS = {
       answers.push(undefined);
       await qapi.questionsDelete("t2");
       assert.deepEqual([calls[7].url, calls[7].method], ["/api/questions/t2", "DELETE"]);
-      answers.push({ turns: [{ question: "a", answer: "b", status: "done", context: [{ kind: "function", file: "x" }, { kind: "flow", label: "f", ids: ["i"] }] }, { question: "c", status: "weird" }] });
+      answers.push({ turns: [{ question: "a", answer: "b", status: "done", context: [{ kind: "function", file: "x" }, { kind: "flow", label: "f", ids: ["i"] }] }, { question: "c", status: "weird", note: "why" }] });
       const turns = await qapi.questionsTurns("t2");
       assert.equal(calls[8].url, "/api/questions/t2/turns");
-      assert.deepEqual(turns.map((x) => [x.status, x.context.length]), [["done", 1], ["failed", 0]], "an unknown status ends the polling; a chip without its id drops");
+      assert.deepEqual(turns.map((x) => [x.status, x.context.length, x.note]), [["done", 1, ""], ["failed", 0, "why"]], "an unknown status ends the polling; a chip without its id drops; the server's note arrives");
       answers.push({});
       assert.deepEqual(await qapi.questionsPrefsGet(), { provider: "claude", model: "", effort: "low" }, "the default when nothing is stored");
       answers.push({ provider: "codex", model: "m", effort: "medium" });
@@ -365,10 +365,12 @@ const SOURCE_CHECKS = {
     has(w, D, "if (openId) { await patch(openId, { provider: p.provider, model: p.model, effort: p.effort }); return; }", "a change in a thread changes that thread");
     has(w, D, "try { setPrefsRaw(await questionsPrefsPut(p)); }", "else it is kept per user");
     has(w, Q, "instanceName(q.opened ? q.opened.instance : instance)", "FK9: the instance in the head");
-    has(w, D, "questionsCreate(projectId, { text, context, instance, ...prefs })", "a new thread binds to the map's instance");
+    has(w, D, "questionsCreate(projectId, { text, context, instance, ...prefsRead.value })", "a new thread binds to the map's instance");
   },
   life(w) {
-    has(w, D, "if (list[list.length - 1]?.status === \"running\") timer = setTimeout(read, QUESTION_POLL_MS);", "the answer is read again while it runs");
+    has(w, D, "if (last?.status === \"running\") timer = setTimeout(read, last.note ? QUESTION_LIST_POLL_MS : QUESTION_POLL_MS);", "the answer is read again while it runs, less often while it waits at a limit");
+    has(w, Q, "{turn.status === \"running\" && turn.note && <div", "a turn that waits says for what and until when, instead of \"Answering…\"");
+    has(w, Q, "{t(\"The answer failed.\")}{turn.note && ` ${turn.note}`}", "a failed one says why");
     has(w, D, "fail(e);\n        // One failed read (a network blip) must not leave the answer standing at \"Answering…\": try again, more slowly.\n        timer = setTimeout(read, QUESTION_POLL_MS * 4);", "a failed read is tried again");
     has(w, D, "if (!active || !threads.some((x) => x.running && x.id !== openId)) return;\n    const timer = setTimeout(refresh, QUESTION_LIST_POLL_MS);", "a thread answering in the background is read again");
     has(w, D, "}, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);\n    return () => { off = true; clearTimeout(timer); };", "a search waits until the typing pauses");
@@ -416,11 +418,12 @@ const SOURCE_SABOTAGES = {
   "the hand-over stays in the map": { file: S, old: "const draftToChat = useCallback((text: string) => { activateTab(CHAT); toComposer(text); }, [activateTab, toComposer]);", fresh: "const draftToChat = useCallback((text: string) => { toComposer(text); }, [activateTab, toComposer]);", catches: "handover" },
   "the hand-over overwrites the draft": { file: P, old: "setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\\n\\n${text}` : text));", fresh: "setInput(text);", catches: "handover" },
   "a thread change becomes the default": { file: D, old: "if (openId) { await patch(openId, { provider: p.provider, model: p.model, effort: p.effort }); return; }", fresh: "", catches: "model" },
-  "a new thread on main": { file: D, old: "questionsCreate(projectId, { text, context, instance, ...prefs })", fresh: "questionsCreate(projectId, { text, context, instance: null, ...prefs })", catches: "model" },
+  "a new thread on main": { file: D, old: "questionsCreate(projectId, { text, context, instance, ...prefsRead.value })", fresh: "questionsCreate(projectId, { text, context, instance: null, ...prefsRead.value })", catches: "model" },
   "a failed read ends the polling": { file: D, old: "        timer = setTimeout(read, QUESTION_POLL_MS * 4);\n", fresh: "", catches: "life" },
   "background threads stand still": { file: D, old: "    const timer = setTimeout(refresh, QUESTION_LIST_POLL_MS);\n", fresh: "    const timer = setTimeout(() => {}, QUESTION_LIST_POLL_MS);\n", catches: "life" },
   "every keystroke reloads": { file: D, old: "}, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);", fresh: "}, 0);", catches: "life" },
-  "the answer is read once": { file: D, old: "if (list[list.length - 1]?.status === \"running\") timer = setTimeout(read, QUESTION_POLL_MS);", fresh: "", catches: "life" },
+  "a failed answer without its reason": { file: Q, old: "{turn.note && ` ${turn.note}`}", fresh: "", catches: "life" },
+  "the answer is read once": { file: D, old: "if (last?.status === \"running\") timer = setTimeout(read, last.note ? QUESTION_LIST_POLL_MS : QUESTION_POLL_MS);", fresh: "", catches: "life" },
   "warm on every focus": { file: D, old: "if (!warmDue(lastWarm.current, key, now, QUESTION_WARM_GAP_MS)) return;", fresh: "", catches: "life" },
   "delete beside the live threads": { file: Q, old: "{th.archived && <RowBtn label={t(\"Delete for good\")}", fresh: "{<RowBtn label={t(\"Delete for good\")}", catches: "life" },
 };

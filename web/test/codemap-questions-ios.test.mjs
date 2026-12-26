@@ -129,7 +129,7 @@ const CHIPS_FOR_DRAFT = [[], [{ kind: "function", id: "f", label: "Db.Pool", fil
 const INSTANCES = [null, "", "p1/copy-k1", "p1/copy-", "p1/feature", "p1/copy-k2/x"];
 const COMPOSERS = [["", "draft"], ["  \n", "draft"], ["hello  \n", "draft"], ["a\n\nb", "c"]];
 const RAW_THREADS = { threads: [{ id: "a", title: "T", pinned: true, archived: "yes", instance: "", fns: ["f", 3, ""], stale: true, running: 1, preview: "p", updatedAt: "u" }, { title: "no id" }, "junk", { id: "b", instance: "p/copy-x", provider: "codex", model: "m", effort: "high" }] };
-const RAW_TURNS = { turns: [{ question: "q", context: [{ kind: "function", id: "f", file: "a.ts", line: 3, callers: ["x", 1], label: "" }, { kind: "file" }, { kind: "flow", ids: ["i"], entry: "" }, { kind: "zzz" }], answer: "a", at: "t", status: "done" }, { question: "r", status: "weird" }, 5, { status: "running" }] };
+const RAW_TURNS = { turns: [{ question: "q", context: [{ kind: "function", id: "f", file: "a.ts", line: 3, callers: ["x", 1], label: "" }, { kind: "file" }, { kind: "flow", ids: ["i"], entry: "" }, { kind: "zzz" }], answer: "a", at: "t", status: "done" }, { question: "r", status: "weird", note: "why" }, 5, { status: "running" }] };
 const RAW_MARKS = [{ counts: { a: 2, b: 0, c: -1, d: 2.7, e: "3", "": 4 } }, null, { counts: [] }];
 const RAW_PREFS = [{ provider: "codex", model: "gpt", effort: "high" }, {}, null, { provider: "", effort: "" }];
 const LISTQ = [[false, "", null], [true, "  pool  ", "f#x"], [false, "   ", ""]];
@@ -148,7 +148,7 @@ const SABOTAGES = {
   "suggest: archived threads offered": { old: "for t in threads where !t.archived {", fresh: "for t in threads {", catches: "suggest" },
   "handover: code blocks kept in the key statement": { old: "answer.replacingOccurrences(of: \"```[\\\\s\\\\S]*?```\", with: \"\", options: .regularExpression)", fresh: "answer", catches: "handover" },
   "instance: the copy's path kept": { old: "if let m = groups(\"/copy-([^/]+)$\", instance), let name = m[1] { return name }", fresh: "", catches: "instance" },
-  "norm: an unknown turn status kept": { old: "status: turnStates.contains(status) ? status : \"failed\")", fresh: "status: status)", catches: "norm" },
+  "norm: an unknown turn status kept": { old: "status: turnStates.contains(status) ? status : \"failed\",", fresh: "status: status,", catches: "norm" },
   "linkify: fenced code linked": { old: "if let open = fence {", fresh: "if let open = fence, false {", catches: "linkify" },
   "composer: the draft replaces the text": { old: "current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty\n            ? text", fresh: "true\n            ? text", catches: "handover" },
 };
@@ -207,7 +207,7 @@ func run_${E}(_ input: JSONValue) -> [String: Any] {
         return ${E}.instanceName(s).map { $0 as Any } ?? NSNull()
     }
     let turns = ${E}.turns(input["turns"]).map { t -> [String: Any] in
-        ["question": t.question, "context": t.context.map { plain(${E}.json($0)) }, "answer": t.answer, "at": t.at, "status": t.status]
+        ["question": t.question, "context": t.context.map { plain(${E}.json($0)) }, "answer": t.answer, "at": t.at, "status": t.status, "note": t.note]
     }
     let marks = (input["marks"]?.arrayValue ?? []).map { ${E}.marks($0) }
     let prefs = (input["prefs"]?.arrayValue ?? []).map { p -> [String] in let x = ${E}.prefs(p); return [x.provider, x.model, x.effort] }
@@ -378,6 +378,8 @@ test("(2) the question stands in the chat's user bubble, smaller and on the righ
   assert.match(turn, /HStack \{[\s\S]{0,200}Spacer\(minLength: 54\)\s*VStack\(alignment: \.leading, spacing: 3\) \{\s*Text\(turn\.question\)\s*\.cbFont\(12\.5\)/);
   assert.match(turn, /\.cbFont\(10\.5, design: \.monospaced\)\s*\.foregroundStyle\(CbColor\.textMuted\)\s*\.lineLimit\(1\)\s*\}\s*\}\s*\.padding\(\.horizontal, 10\)\s*\.padding\(\.vertical, 7\)\s*\.modifier\(ChatUserBubble\(radius: 16\)\)/);
   assert.ok(turn.indexOf("ChatUserBubble") < turn.indexOf("MarkdownView("), "the answer comes below the bubble, outside it");
+  assert.match(turn, /Text\(turn\.note\.isEmpty \? L\("Answering…"\) : turn\.note\)/, "a turn that waits at a limit says so");
+  assert.match(turn, /Text\(turn\.note\.isEmpty \? L\("The answer failed\."\) : "\\\(L\("The answer failed\."\)\) \\\(turn\.note\)"\)/, "a failed one says why");
 });
 
 test("(2) the chat hands its composer over, none for an archived chat", () => {

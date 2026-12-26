@@ -79,7 +79,9 @@ export function useQuestions(projectId: string | null, instance: string | null, 
       questionsTurns(openId).then((list) => {
         if (off) return;
         setTurns(list);
-        if (list[list.length - 1]?.status === "running") timer = setTimeout(read, QUESTION_POLL_MS);
+        const last = list[list.length - 1];
+        // One that waits at a limit (its note says until when) goes on in minutes or hours: asked for less often.
+        if (last?.status === "running") timer = setTimeout(read, last.note ? QUESTION_LIST_POLL_MS : QUESTION_POLL_MS);
         else refresh();
       }).catch((e) => {
         if (off) return;
@@ -102,14 +104,15 @@ export function useQuestions(projectId: string | null, instance: string | null, 
   const ask = useCallback(async (text: string, context: QuestionChip[], fresh = false): Promise<boolean> => {
     if (!projectId || !text.trim()) return false;
     setError(null);
-    const pending: QuestionTurn = { question: text, context, answer: "", at: new Date().toISOString(), status: "running" };
+    const pending: QuestionTurn = { question: text, context, answer: "", at: new Date().toISOString(), status: "running", note: "" };
     try {
       if (openId && !fresh) {
         await questionsAsk(openId, { text, context });
         setTurns((l) => [...l, pending]);
         setPoll((n) => n + 1);
       } else {
-        const thread = await questionsCreate(projectId, { text, context, instance, ...prefs });
+        // Choices that were not read are not sent: the server takes the stored ones.
+        const thread = await questionsCreate(projectId, { text, context, instance, ...prefsRead.value });
         setOpened(thread);
         setOpenId(thread.id);
         setTurns([pending]);
@@ -117,7 +120,7 @@ export function useQuestions(projectId: string | null, instance: string | null, 
       }
       return true;
     } catch (e) { fail(e); return false; }
-  }, [projectId, openId, instance, prefs, refresh]);
+  }, [projectId, openId, instance, prefsRead.value, refresh]);
 
   const stop = useCallback(async () => {
     if (!openId) return;

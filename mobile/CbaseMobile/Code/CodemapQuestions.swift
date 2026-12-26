@@ -145,6 +145,8 @@ final class CodemapQuestionsModel: ObservableObject {
                         await self.loadMarks()
                         return
                     }
+                    // One that waits at a limit (its note says until when) goes on in minutes or hours: asked for less often.
+                    if self.turns.last?.note.isEmpty == false { wait = CodemapQuestions.listPollSeconds }
                 } catch is CancellationError {
                     return
                 } catch {
@@ -171,9 +173,13 @@ final class CodemapQuestionsModel: ObservableObject {
                 turns.append(pending)
                 poll(id)
             } else {
-                var body: [String: JSONValue] = ["text": .string(text), "context": context, "instance": instance.map(JSONValue.string) ?? .null,
-                                                 "provider": .string(prefs.provider), "effort": .string(prefs.effort)]
-                if !prefs.model.isEmpty { body["model"] = .string(prefs.model) }
+                var body: [String: JSONValue] = ["text": .string(text), "context": context, "instance": instance.map(JSONValue.string) ?? .null]
+                // Choices that were not read are not sent: the server takes the stored ones.
+                if metaLoad.unread == nil {
+                    body["provider"] = .string(prefs.provider)
+                    body["effort"] = .string(prefs.effort)
+                    if !prefs.model.isEmpty { body["model"] = .string(prefs.model) }
+                }
                 let raw: JSONValue = try await client.post(base, body: JSONValue.object(body))
                 guard let thread = CodemapQuestions.thread(raw["thread"]) else { throw QuestionError() }
                 draft = ""
@@ -488,11 +494,12 @@ private struct CodemapThreadPage: View {
             if !turn.answer.isEmpty {
                 MarkdownView(source: graph.map { CodemapQuestions.linkify($0, turn.answer) } ?? turn.answer, spacing: 6)
                     .accessibilityIdentifier("codemap-answer")
-            } else if turn.status == "running" {
-                Text(L("Answering…")).cbFont(13).foregroundStyle(CbColor.textMuted)
+            }
+            if turn.status == "running", turn.answer.isEmpty || !turn.note.isEmpty {
+                Text(turn.note.isEmpty ? L("Answering…") : turn.note).cbFont(13).foregroundStyle(CbColor.textMuted)
             }
             if turn.status == "failed" {
-                Text(L("The answer failed.")).cbFont(12.5).foregroundStyle(Color.red)
+                Text(turn.note.isEmpty ? L("The answer failed.") : "\(L("The answer failed.")) \(turn.note)").cbFont(12.5).foregroundStyle(Color.red)
             } else if turn.status == "stopped" {
                 Text(L("Stopped.")).cbFont(12.5).foregroundStyle(CbColor.textMuted)
             }
