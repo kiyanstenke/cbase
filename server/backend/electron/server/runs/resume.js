@@ -5,6 +5,8 @@
 
 import * as store from "../store.js";
 import { broadcast, sse } from "../runtime/sse.js";
+import { resolveNotices } from "../services.js";
+import { openAskOf } from "./ask.js";
 import { stepTurnInterrupted } from "./background.js";
 import { MAX_RESUME_ATTEMPTS, causeFromRunKind, compacting, running } from "./state.js";
 import { startRun } from "./do-run.js";
@@ -137,7 +139,10 @@ function resumeInterruptedWork() {
     // Resume automatically uses the stored claudeSessionId (previous turn) if there is one — otherwise a fresh run
     // with the same prompt.
     // If the process had already begun a later turn, only that one is repeated: the answers of the turns before stay.
+    // A question card the turn had asked goes with it, and so does its notice: the repeated turn asks again.
+    const asked = openAskOf(r.chatId)?.requestId || null;
     try { if (r.turnAfter) store.deleteMessagesAfter(r.chatId, r.turnAfter); else if (r.startedAt) store.deleteMessagesFrom(r.chatId, r.startedAt); } catch {}
+    if (asked && openAskOf(r.chatId)?.requestId !== asked) resolveNotices({ id: r.chatId, requestId: asked, kinds: ["question"] });
     try { store.bumpActiveRunAttempts(r.chatId); } catch {}
     store.addMessage(r.chatId, "meta", JSON.stringify({ resumed: true, at: Date.now() }));
     sse(r.chatId, { type: "harness", subtype: "run_resumed" });

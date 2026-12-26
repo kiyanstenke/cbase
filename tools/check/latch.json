@@ -119,6 +119,7 @@
     "chat-tree-providers.test.js",
     "chat-tree-mixed.test.js",
     "chat-fork-providers.test.js",
+    "ask-restart.test.js",
     "questions.test.js",
     "code-notes.test.js",
     "chat-list-without-empty.test.js",
