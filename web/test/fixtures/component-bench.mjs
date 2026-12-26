@@ -20,6 +20,16 @@ const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", 
 const srcDir = path.join(webDir, "src");
 
 /** `replace`: { "<path under src>": [[old, fresh], …] } — a sabotage in memory; each `old` must stand there exactly once. */
+const REACT_KEYS = ["Fiber", "Props", "Container", "Events", "Listeners", "Handles", "Resources", "Marker"].map((k) => `__react${k}$bench`);
+/** React hangs its whole tree on every element as plain properties. A failed `assert.equal(element, …)` prints all of it, hundreds of thousands
+ *  of lines, and the comparison of these lines takes hundreds of gigabytes. Here they are properties nobody prints; React notices nothing. */
+function hideReactFromPrinting(w) {
+  for (const key of REACT_KEYS) Object.defineProperty(w.EventTarget.prototype, key, {
+    configurable: true, get() { return undefined; },
+    set(value) { Object.defineProperty(this, key, { value, writable: true, configurable: true, enumerable: false }); },
+  });
+}
+
 export async function bundle(entry, { replace = {}, stub = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-component-bench-"));
   const outfile = path.join(dir, "bundle.cjs");
@@ -28,6 +38,11 @@ export async function bundle(entry, { replace = {}, stub = {} } = {}) {
     setup(b) {
       b.onResolve({ filter: /\.css$/ }, (a) => ({ path: a.path, namespace: "empty" }));
       b.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "" }));
+      b.onLoad({ filter: /react-dom-client\.development\.js$/ }, (a) => {
+        const parts = fs.readFileSync(a.path, "utf8").split("randomKey = Math.random().toString(36).slice(2)");
+        if (parts.length !== 2) throw new Error("React names its properties in another way: hideReactFromPrinting needs a look");
+        return { contents: parts.join('randomKey = "bench"'), loader: "js", resolveDir: path.dirname(a.path) };
+      });
       b.onLoad({ filter: /\.tsx?$/ }, (a) => {
         const rel = path.relative(srcDir, a.path);
         const loader = a.path.endsWith("x") ? "tsx" : "ts";
@@ -71,6 +86,7 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
   const { outfile, dir } = await bundle(entry, { replace, stub });
   const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="cbase-topnav-center"></div><div id="root"></div></body></html>', { url, pretendToBeVisual: true });
   const w = dom.window;
+  hideReactFromPrinting(w);
   const set = (k, v) => { Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
   for (const k of ["document", "navigator", "localStorage", "sessionStorage", "Element", "Node", "NodeFilter", "Text", "Range", "Event", "CustomEvent",
     "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent", "StorageEvent", "DOMParser", "MutationObserver", "DocumentFragment", "SVGElement", "ShadowRoot", "history", "location",

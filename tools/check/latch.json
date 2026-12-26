@@ -665,6 +665,7 @@
     "chat-tree.test.mjs",
     "chat-children-ios.test.mjs",
     "chat-children.test.mjs",
+    "component-bench.test.mjs",
     "chat-report-binding.test.mjs",
     "code-instance-binding.test.mjs",
     "code-instance.test.mjs",
