@@ -88,6 +88,7 @@ forEachProvider("(5) a restart while they wait, and an answer that reached nobod
   const fresh = await b.open();
   assert.notEqual(fresh.agentId, old.agentId);
   b.hold.open("wm");
+  await b.parked(fresh);
   await b.gate.decline(fresh.id);
   await b.heard("sub", "declined");
   await b.turnsOver();
