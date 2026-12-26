@@ -218,7 +218,7 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
     const t0 = Date.now();
     const rounds = wf.doneRounds(cursor, node.id);
     const base = { nodeId: node.id, nodeTitle: title, step: run.step };
-    const verdict = await judgeNodeDone(chat, node, lastOutput, vars, loop, doneJudgeModel(g.workflow.run), { overruled });
+    const verdict = await judgeNodeDone(chat, node, lastOutput, vars, loop, doneJudgeModel(g.workflow.run, chat), { overruled });
     // After the verdict the run may be a different one: a `cancel` during the verdict ends it,
     // and the "not done" branch below would then start another paid agent turn unchecked on a
     // cancelled run.

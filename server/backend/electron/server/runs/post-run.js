@@ -6,7 +6,7 @@
 import { compactConversation, runOnce } from "../claude.js";
 import { PROVIDERS, providerForChat, resolveModelFor, resolveModelRef } from "../providers/index.js";
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, getUiLang } from "../i18n.js";
 import fs from "node:fs";
 import path from "node:path";
 import * as autocompact from "../autocompact.js";
@@ -17,7 +17,7 @@ import { createOutputLocation } from "./outputs.js";
 import { writeInRuntimeFolder } from "./runtime-write.js";
 import { attachmentRefs } from "./compaction-attachments.js";
 import { formatSummary, groupAsText, groups, historyAsText, summaryMessage } from "./compaction-baseline.js";
-import { agentRunFor } from "../settings/agent-models.js";
+import { agentRunFor, autoModelFor } from "../settings/agent-models.js";
 import { sandboxed } from "./sandboxing.js";
 import { onceBooking } from "./booking.js";
 import { autoContinueView, cancelAutoContinue, isLimitError, maybeAutoContinue, parkJudge, drainQueue } from "./auto-continue.js";
@@ -86,7 +86,7 @@ async function maybeAutoTitle(chat, userText, assistantText, { approval = false 
     // Sandboxed: empty cwd, no tools — the same way as classification and extraction (runs/sandboxing.js). The chat text
     // is foreign text, and the fence in the prompt alone did not keep the model from reading a file named in it.
     try {
-      title = await runOnce(prompt, { timeoutMs: 30_000, ...agentRunFor("title"), ...sandboxed(), chatId: chat.id, approval, atConsumption: onceBooking("title", chat.id) });
+      title = await runOnce(prompt, { timeoutMs: 30_000, ...agentRunFor("title", autoModelFor("title", chat)), ...sandboxed(), chatId: chat.id, approval, atConsumption: onceBooking("title", chat.id) });
     } catch { return; }
     title = String(title || "").split("\n").map((l) => l.trim()).find(Boolean) || "";
     title = title.replace(/[*`#_]/g, "").replace(/^[\s"'„«»]+/, "").replace(/[\s"'"«».]+$/, "").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -124,7 +124,7 @@ async function judgeGoal(chat, userText, assistantText, { overruled = false, tar
   const prompt = [
     "You soberly check whether the overarching target of a chat is ACHIEVED after the last answer.",
     "Judge strictly: achieved only if the target is completely fulfilled in substance (not merely begun or announced).",
-    'Answer with NOTHING but a JSON object in exactly this form: {"achieved": true, "note": "short reason, at most 12 words, in German"}',
+    'Answer with NOTHING but a JSON object in exactly this form: {"achieved": true, "note": "short reason, at most 12 words, in ' + (getUiLang() === "de" ? "German" : "English") + '"}',
     "",
     "Target:",
     // The full stored length: a target carrying a pasted list must not end for the judge after its first third.
@@ -137,8 +137,9 @@ async function judgeGoal(chat, userText, assistantText, { overruled = false, tar
     String(assistantText).slice(0, 6000),
   ].join("\n");
   // `...sandboxed()` comes AFTER every spread (guard oneshot-sandboxing.test.js): a spread after it could overwrite cwd.
-  const out = await runOnce(prompt, { timeoutMs: 30_000, ...agentRunFor("goal"), ...sandboxed(), chatId: chat.id, overruled, atConsumption: onceBooking("target", chat.id) });
-  const obj = JSON.parse((String(out || "").match(/\{[\s\S]*\}/) || ["{}"])[0]);
+  const out = await runOnce(prompt, { timeoutMs: 30_000, ...agentRunFor("goal", autoModelFor("goal", chat)), ...sandboxed(), chatId: chat.id, overruled, atConsumption: onceBooking("target", chat.id) });
+  let obj;
+  try { obj = JSON.parse((String(out || "").match(/\{[\s\S]*\}/) || ["{}"])[0]); } catch { return null; }
   if (typeof obj.achieved !== "boolean") return null;
   return { achieved: obj.achieved, note: String(obj.note || "").slice(0, 140) };
 }
@@ -212,7 +213,14 @@ async function goalGateAfterRun(chat, userText, assistantText, depth = 0, { over
         at: "goal", userText: String(userText || "").slice(0, 4000),
         assistantText: String(assistantText || "").slice(0, 8000), depth,
       })) return;
-      throw e;
+      // The judge could not be asked at all (model refused, not signed in, no network): said in the chat — otherwise the target
+      // stands there, set and never checked, and nobody learns why. Nothing continues.
+      if (appliesStill()) {
+        const row = { achieved: false, failed: true, note: T`The goal check failed: ${String(e?.message || e).replace(/\s+/g, " ").slice(0, 300)}` };
+        store.addMessage(chat.id, "goal", JSON.stringify(row));
+        sse(chat.id, { type: "harness", subtype: "goal_check", ...row });
+      }
+      return;
     }
     if (!v) return; // unusable verdict → rather show nothing and do not continue
     if (!appliesStill()) return; // paused, deleted or changed during the verdict: it lapses without a row (see appliesStill)

@@ -12,7 +12,7 @@ import * as store from "../store.js";
 import { T, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
 import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
-import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentModelFor, agentModelSetting, agentRow } from "./agent-models.js";
+import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentModelFor, agentModelSetting, agentRow, autoModelFor } from "./agent-models.js";
 import { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, creditGateOn } from "../runs/limit-gate.js";
 import { HOOKS_MAX, HOOK_EVENTS, cleanAgentHooks, loadAgentHooks } from "../toolchain/profiles.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
@@ -75,12 +75,15 @@ export async function settingsRoutes(ctx) {
         // `null` means "auto model", and a level alone is not a model.
         const efforts = {};
         const effective = {};
+        // What "Auto" stands for NOW ("" = dynamic): with OpenRouter active not the Claude names of the table.
+        const defaults = {};
         for (const k of AGENT_MODEL_KEYS) {
           agents[k] = agentModelSetting(k);
           efforts[k] = agentEffortSetting(k);
           effective[k] = agentEffective(k);
+          defaults[k] = AGENT_MODEL_DEFAULTS[k] && autoModelFor(k);
         }
-        return send(res, 200, { agents, defaults: AGENT_MODEL_DEFAULTS, efforts, effective });
+        return send(res, 200, { agents, defaults, efforts, effective });
       }
       if (p === "/api/agent-models" && m === "PUT") {
         const b = await readBody(req);

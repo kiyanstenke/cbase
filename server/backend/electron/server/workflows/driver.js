@@ -9,7 +9,7 @@ import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, runStillOur, lastOutput as lastOutputValue, logRunStep, notifyNodeReached, runLockKey, runStepStart, stepSkipped, workflowGraph, workflowIntent, workflowNote } from "./run-state.js";
-import { agentRunFor, agentModelFor } from "../settings/agent-models.js";
+import { agentRunFor, agentModelFor, autoModelFor } from "../settings/agent-models.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { autocompactPercent, clearChatContext, compactChatContext, compactionDue, switchChatProvider, unsummarized } from "../runs/post-run.js";
 import { defaultModelFor } from "../account/providers.js";
@@ -222,7 +222,7 @@ async function verdictOneshot(chat, prompt, model = "", { overruled = false } = 
   const id = chat.id;
   runningVerdicts.set(id, (runningVerdicts.get(id) || 0) + 1);
   try {
-    return await runOnce(prompt, { ...sandboxed(), timeoutMs: 60_000, model: model || agentModelFor("workflow"), effort: agentRunFor("workflow").effort, chatId: chat.id, overruled, atConsumption: onceBooking("workflow_verdict", chat.id) });
+    return await runOnce(prompt, { ...sandboxed(), timeoutMs: 60_000, model: model || agentModelFor("workflow", autoModelFor("workflow", chat)), effort: agentRunFor("workflow").effort, chatId: chat.id, overruled, atConsumption: onceBooking("workflow_verdict", chat.id) });
   } finally {
     const n = (runningVerdicts.get(id) || 1) - 1;
     if (n > 0) runningVerdicts.set(id, n); else runningVerdicts.delete(id);
@@ -281,11 +281,11 @@ async function judgeNodeDone(chat, node, lastOutput, vars, loop, model = "", { o
 // What the completion gate of THIS workflow judges with (run settings): model with provider in
 // the form "provider::model" (which runOnce understands), a provider alone with its default
 // model, otherwise the app agent "workflow" — the same choice as for conditions and lists.
-function doneJudgeModel(run) {
+function doneJudgeModel(run, chat = null) {
   const s = wf.normalizeRunSettings(run);
   if (s.doneModel) return s.doneProvider ? `${s.doneProvider}::${s.doneModel}` : s.doneModel;
   if (isProviderId(s.doneProvider)) return `${s.doneProvider}::${defaultModelFor(s.doneProvider)}`;
-  return agentModelFor("workflow");
+  return agentModelFor("workflow", autoModelFor("workflow", chat));
 }
 // List of a loop without fixed elements.
 async function produceWorkflowList(chat, node, lastOutput, vars, { overruled = false, skipped = false } = {}) {

@@ -5,7 +5,7 @@ import { classifyProjectDump, curateContext, mergeFits, mergeProjectContext } fr
 import { DUP_BLOCK, findSimilarContext } from "../dedup.js";
 import { missingCodePaths } from "../okf.js";
 import * as store from "../store.js";
-import { CURATOR_ENABLED, agentRunFor } from "../settings/agent-models.js";
+import { CURATOR_ENABLED, agentRunFor, autoModelFor } from "../settings/agent-models.js";
 import { sse } from "../runtime/sse.js";
 import { withFormHints, checkContextForm } from "./context-form.js";
 
@@ -123,7 +123,7 @@ async function curateAfterRun(chat, userText, assistantText, runStart, { approva
     const existing = store.listProjectContext(chat.projectId, { withBody: false })
       .map((e) => ({ id: e.id, category: e.category, title: e.title, summary: e.summary }));
     const suggestions = await curateContext({
-      userText, assistantText, existing, categories: PROJECT_CATEGORIES, ...agentRunFor("curator"), chatId: chat.id, approval,
+      userText, assistantText, existing, categories: PROJECT_CATEGORIES, ...agentRunFor("curator", autoModelFor("curator", chat)), chatId: chat.id, approval,
     });
     for (const s of suggestions) {
       store.insertSuggestion(chat.projectId, chat.id, {

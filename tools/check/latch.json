@@ -361,6 +361,7 @@
     "oneshot-consumption.test.js",
     "openrouter-catalog.test.js",
     "openrouter-cost.test.js",
+    "openrouter-side-jobs.test.js",
     "outerloop-agenda-keeper.test.js",
     "outerloop-analysis.test.js",
     "outerloop-trigger.test.js",

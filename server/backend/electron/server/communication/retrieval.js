@@ -10,7 +10,7 @@ import { wallTimeText } from "../cron.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { sandboxed } from "../runs/sandboxing.js";
-import { agentRunFor } from "../settings/agent-models.js";
+import { agentRunFor, autoModelFor } from "../settings/agent-models.js";
 import { bookingCounts } from "../providers/connectors/consumption.js";
 import { chatStatusSituation, chatStatusSince, chatStatusHistory } from "./chat-status.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
@@ -64,7 +64,7 @@ export async function summaryOnDemand(reader, target, { since } = {}) {
   try {
     const out = await runOnce(chatStatusPrompt({ chat: situation, rows: rows.map((z) => ({ ...z, at: wallTimeText(z.at, tz) })), truncated }), {
       // `chatId`: the call runs under the approval of the reading chat.
-      timeoutMs: 120_000, ...agentRunFor(RETRIEVAL_ROLE), ...sandboxed(), chatId: reader.id,
+      timeoutMs: 120_000, ...agentRunFor(RETRIEVAL_ROLE, autoModelFor(RETRIEVAL_ROLE, reader)), ...sandboxed(), chatId: reader.id,
       atConsumption: (v) => bookRetrieval(reader.id, v),
     });
     return { ...situation, summary: String(out || "").trim() };

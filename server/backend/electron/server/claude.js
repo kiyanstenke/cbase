@@ -267,7 +267,7 @@ export async function routeDumpToProject({ text, projects = [], model, effort = 
     "Decide:",
     '- Text belongs UNAMBIGUOUSLY to exactly ONE project → decision "project" + its projectId.',
     '- Fits NO project (general / workspace-wide) → decision "none".',
-    '- Ambiguous, several would come into question or too little to go on → decision "unsure" + candidates (project ids) + a short German follow-up question (question).',
+    '- Ambiguous, several would come into question or too little to go on → decision "unsure" + candidates (project ids) + a short follow-up question (question).',
     'When in doubt, prefer "unsure" over a wrong assignment.',
     "",
     "Answer with NOTHING but ONE JSON object:",

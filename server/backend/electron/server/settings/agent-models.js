@@ -1,7 +1,7 @@
 // App agents and their models: env defaults (CURATOR_*, TITLE, GOAL), AGENT_MODEL_KEYS/DEFAULTS,
 // agentModelSetting, agentModelFor. Trap: AGENT_MODEL_KEYS and the catalog in AgentModelSettings.tsx are TWO lists.
 
-import { DEFAULT_MODEL_FALLBACK, getActiveProviderId, isProviderId } from "../providers/index.js";
+import { DEFAULT_MODEL_FALLBACK, getActiveProviderId, isProviderId, providerForChat } from "../providers/index.js";
 import * as store from "../store.js";
 import { defaultModelFor } from "../account/providers.js";
 import { effortSavable } from "../workflows.js";
@@ -59,19 +59,37 @@ function agentEffortSetting(key) {
   return u.kind === "level" ? u.level : "";
 }
 /**
+ * The model of a task nobody chose one for. The defaults above are names of Claude: Codex maps them, OpenRouter refuses them (its
+ * ids are vendor/model). With OpenRouter active its own default model stands in; without one the model of `chat` (its provider
+ * answers in this chat), otherwise "" — nothing is guessed from the catalog. A default from the environment that names a vendor or
+ * a provider ("vendor/model", "provider::model") stays.
+ * @param {string} key
+ * @param {{provider?: string, model?: string} | null} [chat]
+ * @returns {string}
+ */
+function autoModelFor(key, chat = null) {
+  const preset = AGENT_MODEL_DEFAULTS[key] ?? "";
+  if (getActiveProviderId() !== "openrouter" || /\/|::/.test(preset)) return preset;
+  const own = defaultModelFor("openrouter");
+  if (own || !chat) return own;
+  const provider = providerForChat(chat);
+  const model = chat.model || defaultModelFor(provider);
+  return model ? `${provider}::${model}` : "";
+}
+/**
  * The run description of an app agent: model AND effort level. This is how the level travels through the wrappers
  * around `runOnce` (claude.js) — as its own field next to `model`, never inside the model reference: the model string
  * is read as a NAME in several places (the start gate …), and each of those readers would
  * have to strip a level again. A forgotten field instead falls back to the default level — visible and covered
  * (server/backend/test/oneshot-level.test.js).
  * @param {string} key
- * @param {string} [fallback]
+ * @param {string} [fallback]  a task about a chat passes `autoModelFor(key, chat)`
  * @returns {{model: string, effort: string}}
  */
-function agentRunFor(key, fallback = AGENT_MODEL_DEFAULTS[key] ?? "") {
+function agentRunFor(key, fallback = autoModelFor(key)) {
   return { model: agentModelFor(key, fallback), effort: agentEffortSetting(key) };
 }
-function agentModelFor(key, fallback = AGENT_MODEL_DEFAULTS[key] ?? "") {
+function agentModelFor(key, fallback = autoModelFor(key)) {
   const s = agentModelSetting(key);
   if (s) return `${s.provider}::${s.model}`;
   // An empty entry means "default model of the active provider" per the table above — and that is what must come
@@ -80,4 +98,4 @@ function agentModelFor(key, fallback = AGENT_MODEL_DEFAULTS[key] ?? "") {
   return fallback || defaultModelFor(getActiveProviderId());
 }
 
-export { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, CURATOR_ENABLED, agentEffortSetting, agentRunFor, agentModelFor, agentModelSetting, agentRow };
+export { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, CURATOR_ENABLED, agentEffortSetting, agentRunFor, agentModelFor, agentModelSetting, agentRow, autoModelFor };

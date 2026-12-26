@@ -1108,6 +1108,7 @@ export const DE = {
   "The folder “{}” does not exist.": "Der Ordner „{0}“ fehlt.",
   "The folder “{}” leads outside the root through a link.": "Der Ordner „{0}“ führt über einen Verweis aus der Wurzel hinaus.",
   "The goal is being checked": "Das Ziel wird gerade geprüft",
+  "The goal check failed: {}": "Die Zielprüfung ist gescheitert: {0}",
   "The goal is paused — the goal gate's continuation is dropped.": "Das Ziel ruht — die Fortsetzung des Ziel-Gates entfällt.",
   "The graph has no file filter.": "Der Graph hat keinen Dateifilter.",
   "The graph is too large or malformed, the check aborted: {}": "Der Graph ist zu groß oder fehlerhaft, die Prüfung brach ab: {0}",
