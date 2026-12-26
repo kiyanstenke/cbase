@@ -79,13 +79,13 @@ export const statusesText = (all: ViewStatuses): string => JSON.stringify({ v: 1
 
 /** The remembered keys (groups and states, each `apiBase|instance`) of copies of a target that no longer exist — `copies`
  *  is the LOADED list (an unloaded one must delete nothing: empty is not unknown). The main instance (empty identifier) stays. */
-export const REMEMBERED_PREFIXES = ["cbase-code-groups:", "cbase-code-views:"] as const;
+export const REMEMBERED_PREFIXES = ["cbase-code-groups:", "cbase-code-views:", "cbase-code-draft:"] as const; // a draft: `…|<path>` behind it
 export function orphanedKey(key: readonly string[], apiBase: string, copies: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (const k of key) {
     const p = REMEMBERED_PREFIXES.find((x) => k.startsWith(`${x}${apiBase}|`));
     if (!p) continue;
-    const identifier = k.slice(p.length + apiBase.length + 1);
+    const identifier = k.slice(p.length + apiBase.length + 1).split("|")[0];
     if (identifier !== "" && !copies.has(identifier)) out.push(k);
   }
   return out;

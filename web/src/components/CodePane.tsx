@@ -39,6 +39,7 @@ import { takeOverGitTree, useGitState } from "@/lib/git-state";
 import { pathMatches, closeShortcutText, tabShortcut, type FileDraft, type DiffSource } from "@/lib/chat-tabs";
 import { isMac } from "@/lib/chat-bar";
 import { inShell } from "@/lib/shell-bridge";
+import { codeDrafts, type DraftStore } from "@/lib/code-drafts";
 import { allBuffers, draftForeign, saveAll, loadBuffer, type EditorHolder, type Buffer, type SaveError } from "@/lib/buffer";
 import { inView, renameInView, useCoordinates, waitingText } from "@/components/code/coordinates";
 import { BufferEditor, useBufferTabs, type BufferEditorRef, type StatusStorage } from "@/components/code/BufferEditor";
@@ -244,6 +245,10 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   const st = controlled;
   const stRef = useRef(st);
   stRef.current = st;
+  // The drafts: those of the chat (controlled), on the Files page its own (lib/code-drafts.ts).
+  const ownDrafts = useMemo(() => codeDrafts(apiBase, instance ?? null), [apiBase, instance]);
+  const draftsRef = useRef<DraftStore>(ownDrafts);
+  draftsRef.current = controlled?.draft ?? ownDrafts;
   // For each open tab the buffer of its file (held, subscribed; `bufferTick` grows per change); tabs name paths of THIS view, the buffer is canonical.
   const target = useMemo(() => ({ apiBase, instance: instance ?? null }), [apiBase, instance]);
   const location = useMemo(() => tabLocation(apiBase, instance ?? null), [apiBase, instance]); // tabs from another window (lib/tab-foreign.ts)
@@ -777,11 +782,11 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     loading.current.add(path);
     if (!(path in langRef.current)) loadLanguage(basename(path)).then((ext) => setLangByPath((p) => ({ ...p, [path]: ext })));
     try {
-      const r = await loadBuffer(k.target, k.path, { draft: stRef.current?.draft.read(path) ?? null, onError: (e) => onErrorRef.current?.(e) });
+      const r = await loadBuffer(k.target, k.path, { draft: draftsRef.current.read(path), onError: (e) => onErrorRef.current?.(e) });
       // A file restored from storage that no longer exists loses its tab (with a draft no error comes).
       if (r.kind === "error" && isMissingReading(r.error) && gr.restored.current.delete(path)) { applyGroups((s) => G.remove(s, E.hitsFile((x) => x === path))); return; }
       gr.restored.current.delete(path);
-      if (r.kind === "text" && r.draft === "done") { stRef.current?.draft.write(path, null); written.current.delete(path); }
+      if (r.kind === "text" && r.draft === "done") { draftsRef.current.write(path, null); written.current.delete(path); }
       if (r.kind === "text" && r.draft === "takenOver") written.current.set(path, { base: r.buffer.status.saved, content: r.buffer.text, sha: r.buffer.status.base });
       setTabs((prev) => prev.map((x) => x.path !== path ? x
         : r.kind === "file" ? { ...x, loaded: true, binary: r.binary, tooLarge: r.tooLarge, image: r.image, mime: r.mime, size: r.size, error: undefined }
@@ -797,8 +802,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   // (3) Remember drafts: one per tab with own changes (base + content + their checksum), a clean tab forgets its own.
   //     Bundled after a short pause, immediately on unmount (chat switch) and on leaving the page (reload).
   const saveDrafts = useCallback(() => {
-    const s = stRef.current;
-    if (!s) return;
+    const drafts = draftsRef.current;
     const notRemembered = new Map<string, boolean>();
     for (const x of tabsRef.current) {
       const p = bufferOf(x.path);
@@ -806,14 +810,14 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
       const last = written.current.get(x.path);
       const { saved, text, base: sha } = p.status;
       if (p.dirty) {
-        if ((last && last.base === saved && last.content === text && last.sha === sha) || (!last && draftForeign(s.draft.read(x.path), p))) continue; // a foreign draft stays
+        if ((last && last.base === saved && last.content === text && last.sha === sha) || (!last && draftForeign(drafts.read(x.path), p))) continue; // a foreign draft stays
         // false = not remembered (too large, storage full): the dot stays, the hint stands (chat/chatTabs.ts then keeps it
         // in the page's memory: it survives a chat switch, not a reload).
-        const ok = s.draft.write(x.path, { base: saved, content: text, at: Date.now(), buffer: p.buffer, ...(sha ? { sha } : {}) });
+        const ok = drafts.write(x.path, { base: saved, content: text, at: Date.now(), buffer: p.buffer, ...(sha ? { sha } : {}) });
         written.current.set(x.path, { base: saved, content: text, sha });
         notRemembered.set(x.path, !ok);
       } else if (last) {
-        s.draft.write(x.path, null);
+        drafts.write(x.path, null);
         written.current.delete(x.path);
         notRemembered.set(x.path, false);
       }
@@ -822,17 +826,38 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
       ? { ...x, notRemembered: notRemembered.get(x.path) || undefined } : x)));
   }, [bufferOf]);
   useEffect(() => {
-    if (!isControlled) return;
     let h = setTimeout(saveDrafts, 300);
     const off = change.subscribe(() => { clearTimeout(h); h = setTimeout(saveDrafts, 300); }); // per key, without rendering
     return () => { off(); clearTimeout(h); };
-  }, [tabs, bufferTick, isControlled, saveDrafts, change]);
+  }, [tabs, bufferTick, saveDrafts, change]);
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   useEffect(() => {
-    if (!isControlled) return;
     const flush = () => saveDrafts();
     window.addEventListener("pagehide", flush);
-    return () => { window.removeEventListener("pagehide", flush); saveDrafts(); stRef.current?.reportUnsaved([]); };
-  }, [isControlled, saveDrafts]);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      if (!stRef.current && dismissRef.current?.()) for (const x of tabsRef.current) draftsRef.current.write(x.path, null); // confirmed as lost (CodeArea)
+      else saveDrafts();
+      stRef.current?.reportUnsaved([]);
+    };
+  }, [saveDrafts]);
+  // The Files page forgets the draft of a tab that goes (closed after the question, renamed, deleted); in the chat its tabs do.
+  const draftTabs = useRef<string[]>([]);
+  useEffect(() => {
+    if (isControlled) return;
+    const open = tabs.map((x) => x.path);
+    for (const p of draftTabs.current) if (!open.includes(p)) { ownDrafts.write(p, null); written.current.delete(p); }
+    draftTabs.current = open;
+  }, [tabs, isControlled, ownDrafts]);
+  // What is too large for a draft: the browser asks before the page goes. Not in the desktop client (chat/chatTabs.ts: Electron shows no question).
+  const onlyInMemory = !isControlled && tabs.some((x) => x.notRemembered);
+  useEffect(() => {
+    if (!onlyInMemory || inShell(window)) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [onlyInMemory]);
   // (4) The dot on the tab: the paths whose buffer carries unsaved content, immediately (the draft follows bundled).
   const dirtyKey = isControlled ? tabs.filter((x) => bufferOf(x.path)?.dirty).map((x) => x.path).join("\n") : ""; // also unloaded ones (rename/peek)
   useEffect(() => { stRef.current?.reportUnsaved(dirtyKey ? dirtyKey.split("\n") : []); }, [dirtyKey]);

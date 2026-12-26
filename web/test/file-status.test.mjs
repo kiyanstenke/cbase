@@ -195,18 +195,18 @@ function checkCodePane(s) {
   assert.doesNotMatch(c, /\/files\/(read|write)/, "CodePane reads or writes a file past the buffer");
   assert.match(s, /^import \{[^}]*\bloadBuffer\b[^}]*\} from "@\/lib\/buffer";$/m, "CodePane does not load through lib/buffer.ts");
   const load = body(s, "const loadTab = useCallback(");
-  assert.match(load, /loadBuffer\(k\.target, k\.path, \{ draft: stRef\.current\?\.draft\.read\(path\) \?\? null,/, "the draft does not reach the buffer (withDraft computes there)");
-  assert.match(load, /r\.draft === "done"\) \{ stRef\.current\?\.draft\.write\(path, null\);/, "a finished draft stays around and comes back on the next open");
+  assert.match(load, /loadBuffer\(k\.target, k\.path, \{ draft: draftsRef\.current\.read\(path\),/, "the draft does not reach the buffer (withDraft computes there)");
+  assert.match(load, /r\.draft === "done"\) \{ draftsRef\.current\.write\(path, null\);/, "a finished draft stays around and comes back on the next open");
   const save = body(s, "const saveFile = useCallback(");
   assert.match(save, /const r = await p\.save\(\{/, "saveFile does not save through the buffer");
   assert.match(save, /if \(r\.kind !== "saved"\) return;\s*stRef\.current\?\.saved\?\.\(path\);/, "a save does not nudge the tabs of the same target");
   assert.match(body(s, "const readNew = useCallback("), /bufferOf\(x\.path\)\?\.checkBack\(\{/, "readNew does not read through the buffer (afterReread)");
   // The draft carries the checksum of its base; what could not be remembered is said.
   const saveValue = body(s, "const saveDrafts = useCallback(");
-  assert.match(saveValue, /const ok = s\.draft\.write\(x\.path, \{ base: saved, content: text, at: Date\.now\(\), buffer: p\.buffer, \.\.\.\(sha \? \{ sha \} : \{\}\) \}\);/, "the draft without the checksum of its base or without the id of its buffer");
+  assert.match(saveValue, /const ok = drafts\.write\(x\.path, \{ base: saved, content: text, at: Date\.now\(\), buffer: p\.buffer, \.\.\.\(sha \? \{ sha \} : \{\}\) \}\);/, "the draft without the checksum of its base or without the id of its buffer");
   // A remembered draft that carries something other than this tab's buffer (handover on relocation) is not overwritten - the tab
   // writes only once it has written itself (lib/buffer.ts draftFremd).
-  assert.match(saveValue, /\|\| \(!last && draftForeign\(s\.draft\.read\(x\.path\), p\)\)\) continue;/, "a foreign draft is overwritten with the buffer's text");
+  assert.match(saveValue, /\|\| \(!last && draftForeign\(drafts\.read\(x\.path\), p\)\)\) continue;/, "a foreign draft is overwritten with the buffer's text");
   assert.match(saveValue, /notRemembered\.set\(x\.path, !ok\);/, "a draft that was not remembered stays silent");
   assert.match(s, /\{active && !active\.loaded && <div[^>]*data-code-loading>\{waitingText\(coord, t\)\}<\/div>\}/, "the waiting file tab does not show the error when reading the projects");
   assert.match(s, /\{active\.notRemembered && <span[^>]*data-code-not-remembered>\{t\("Too large for a draft — it will not survive a reload; save before closing\."\)\}<\/span>\}/, "the \"too large\" hint is missing");
@@ -254,14 +254,14 @@ const SAB_BUFFER = {
 const SAB_CODEPANE = {
   "reads itself": codePane.replace(`  const loadTab = useCallback(async (path: string) => {\n`, "  const loadTab = useCallback(async (path: string) => {\n    void calls(`/files/read?path=${encodeURIComponent(path)}`);\n"),
   "writes itself": codePane.replace(`    const r = await p.save({\n`, "    await calls(`/files/write`, { method: \"PUT\", body: \"\" });\n    const r = await p.save({\n"),
-  "draft past the buffer": codePane.replace(`{ draft: stRef.current?.draft.read(path) ?? null,`, `{ draftless: null,`),
-  "finished draft stays": codePane.replace(`r.draft === "done") { stRef.current?.draft.write(path, null);`, `r.draft === "done") {`),
+  "draft past the buffer": codePane.replace(`{ draft: draftsRef.current.read(path),`, `{ draftless: null,`),
+  "finished draft stays": codePane.replace(`r.draft === "done") { draftsRef.current.write(path, null);`, `r.draft === "done") {`),
   "saves past the buffer": codePane.replace(`const r = await p.save({`, `const r = await saveWithoutBuffer(path, {`),
   "no nudge after saving": codePane.replace(`    stRef.current?.saved?.(path); // the other tabs of this target (a diff of the same file) reread`, `    // no nudge`),
   "reread past the buffer": codePane.replace(`bufferOf(x.path)?.checkBack({`, `bufferOf(x.path)?.loadAgain({`),
   "draft without sha": codePane.replace(`at: Date.now(), buffer: p.buffer, ...(sha ? { sha } : {}) });`, `at: Date.now(), buffer: p.buffer });`),
   "draft without buffer": codePane.replace(`at: Date.now(), buffer: p.buffer, ...(sha`, `at: Date.now(), ...(sha`),
-  "foreign draft overwritten": codePane.replace(` || (!last && draftForeign(s.draft.read(x.path), p))) continue;`, `) continue;`),
+  "foreign draft overwritten": codePane.replace(` || (!last && draftForeign(drafts.read(x.path), p))) continue;`, `) continue;`),
   "waits without error text": codePane.replace(`data-code-loading>{waitingText(coord, t)}</div>}`, `data-code-loading>{t("Loading…##inline")}</div>}`),
   "not remembered silent": codePane.replace(`notRemembered.set(x.path, !ok);`, `notRemembered.set(x.path, false);`),
   "no too-large hint": codePane.replace(`{active.notRemembered && <span`, `{false && <span`),
