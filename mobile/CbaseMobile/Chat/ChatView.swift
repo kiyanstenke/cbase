@@ -249,16 +249,9 @@ struct MobileChatView: View {
             allowedContentTypes: [.data, .image, .pdf, .plainText, .sourceCode, .json],
             allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result {
-                Task {
-                    for url in urls {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        if let data = try? Data(contentsOf: url) {
-                            await model.upload(name: url.lastPathComponent, data: data)
-                        }
-                    }
-                }
+            switch result {
+            case .success(let urls): model.attachFiles(urls)
+            case .failure(let error): model.addError(error.localizedDescription)
             }
         }
         .alert(L("Rename chat"), isPresented: $showingRename) {

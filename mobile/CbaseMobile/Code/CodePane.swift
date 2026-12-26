@@ -270,6 +270,8 @@ final class CodeBrowserModel: ObservableObject {
         defer { uploading = false }
 
         var jobs: [(url: URL, relative: String)] = []
+        /// What could not be read, by name: the rest goes up, and nobody would notice the gap.
+        var unread: [String] = []
         var scoped: [URL] = []
         defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
         for url in urls {
@@ -282,10 +284,14 @@ final class CodeBrowserModel: ObservableObject {
                 // `makeIterator` is not allowed in an asynchronous context
                 // (an error in Swift 6).
                 let walker = FileManager.default
-                    .enumerator(at: url, includingPropertiesForKeys: keys)?
+                    .enumerator(at: url, includingPropertiesForKeys: keys, errorHandler: { place, _ in
+                        unread.append(place.lastPathComponent)
+                        return true
+                    })?
                     .allObjects ?? []
                 for case let child as URL in walker {
-                    guard (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                    guard let kind = try? child.resourceValues(forKeys: [.isRegularFileKey]) else { unread.append(child.lastPathComponent); continue }
+                    guard kind.isRegularFile == true else { continue }
                     let relative = child.path.replacingOccurrences(of: url.path, with: "")
                         .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                     jobs.append((child, folder + "/" + relative))
@@ -295,7 +301,7 @@ final class CodeBrowserModel: ObservableObject {
             }
         }
         uploadTotal = jobs.count
-        guard !jobs.isEmpty else { return }
+        guard !jobs.isEmpty else { return say(unread: unread) }
 
         var batch: [Item] = []
         var batchBytes = 0
@@ -309,7 +315,7 @@ final class CodeBrowserModel: ObservableObject {
 
         do {
             for job in jobs {
-                guard let handle = try? FileHandle(forReadingFrom: job.url) else { continue }
+                guard let handle = try? FileHandle(forReadingFrom: job.url) else { unread.append(job.url.lastPathComponent); continue }
                 defer { try? handle.close() }
                 var first = true
                 while let data = try handle.read(upToCount: chunk), !data.isEmpty {
@@ -329,9 +335,15 @@ final class CodeBrowserModel: ObservableObject {
             }
             try await flush()
             await reloadUploadTarget(dir)
+            say(unread: unread)
         } catch {
             self.error(error)
         }
+    }
+
+    private func say(unread: [String]) {
+        guard !unread.isEmpty else { return }
+        error = (unread.prefix(5).map { L("\"{name}\" could not be read.", ["name": $0]) } + (unread.count > 5 ? ["…"] : [])).joined(separator: "\n")
     }
 
     /// Put photos from the system picker into a folder. They arrive as bytes (no file URL),

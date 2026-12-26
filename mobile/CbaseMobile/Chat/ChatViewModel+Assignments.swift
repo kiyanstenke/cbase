@@ -64,8 +64,36 @@ extension ChatViewModel {
         }
     }
 
+    /// Takes what was chosen into the field, one after another. The field waits from the CHOICE to the last one (`uploading`): a photo may
+    /// first come from iCloud, and a message sent meanwhile went out without it.
+    func attach<Choice>(_ chosen: [Choice], _ take: @escaping (Int, Choice) async -> Void) {
+        attaching += chosen.count
+        Task {
+            for (index, one) in chosen.enumerated() {
+                await take(index, one)
+                attaching -= 1
+            }
+        }
+    }
+
+    /// Files from the picker; one that cannot be read is named.
+    func attachFiles(_ urls: [URL]) {
+        attach(urls) { _, url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                self.addErrorAtField(L("\"{name}\" could not be read.", ["name": url.lastPathComponent]))
+                return
+            }
+            await self.upload(name: url.lastPathComponent, data: data)
+        }
+    }
+
     func upload(name: String, data: Data) async {
-        guard !data.isEmpty else { return }
+        guard !data.isEmpty else {
+            addErrorAtField(L("\"{name}\" is empty and was left out.", ["name": name]))
+            return
+        }
         // Until the first message has arrived the attachments are the draft's: they stay here and go up with the message.
         if isDraft || firstMessagePending {
             let file = "draft-\(UUID().uuidString)"
@@ -78,8 +106,8 @@ extension ChatViewModel {
             ))
             return
         }
-        uploading = true
-        defer { uploading = false }
+        attaching += 1
+        defer { attaching -= 1 }
         do {
             let attachment = try await client.upload(
                 "/api/chats/\(chat.id)/attachments",
@@ -103,13 +131,13 @@ extension ChatViewModel {
 
     /// Images from the clipboard ("Paste" in the input field, `ClipboardImages`) — one after another, in the order of
     /// the items. An item without a readable image reports as an error line; the others go out anyway.
-    func uploadClipboard(_ images: [NSItemProvider]) async {
-        for (index, provider) in images.enumerated() {
+    func uploadClipboard(_ images: [NSItemProvider]) {
+        attach(images) { index, provider in
             guard let image = await ClipboardImages.load(provider) else {
-                addError(L("Could not read the image from the clipboard."))
-                continue
+                self.addErrorAtField(L("Could not read the image from the clipboard."))
+                return
             }
-            await uploadImage(data: image.data, type: image.type, source: "Bild", number: index + 1)
+            await self.uploadImage(data: image.data, type: image.type, source: "Bild", number: index + 1)
         }
     }
 

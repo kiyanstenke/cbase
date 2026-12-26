@@ -68,6 +68,7 @@ let LocDEMobile: [String: String] = [
     "Overwrite files?": "Dateien überschreiben?",
     "Overwrite": "Überschreiben",
     "These files already exist in this chat: {names}": "Diese Dateien liegen in diesem Chat schon: {names}",
+    "\"{name}\" is empty and was left out.": "„{name}“ ist leer und wurde ausgelassen.",
     "\"{name}\" could not be read.": "„{name}“ konnte nicht gelesen werden.",
     // Artifact from pasted text (the title becomes the file name).
     "Paste text as an artifact": "Text als Artefakt einfügen",

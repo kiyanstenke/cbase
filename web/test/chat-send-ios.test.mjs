@@ -20,7 +20,7 @@ import { caught, cut, read, runSwift, SHIMS } from "./lib/swift-run.mjs";
 const chat = (name) => read("Chat", `ChatViewModel+${name}.swift`);
 const RULES = `extension ChatViewModel {
 ${cut(chat("Assignments"), "    func stopRun()", "    /// \"Steer\"")}
-${cut(chat("Assignments"), "    func cancelQueued(", "    func upload(name")}
+${cut(chat("Assignments"), "    func cancelQueued(", "    /// Takes what was chosen")}
 ${cut(chat("Questions"), "    func takeOverOpenAsk(", "    func pushAsk(")}
 ${cut(chat("Slash"), "    nonisolated static func decimalSign(", "    /// \"1M\"")}
     func workflowEvent(_ event: [String: WorkflowRunState]) {

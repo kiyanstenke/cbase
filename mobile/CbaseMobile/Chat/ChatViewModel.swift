@@ -104,7 +104,9 @@ final class ChatViewModel: ObservableObject {
     /// Autocompact: the global level, so the menu can say "Default · 60 %"
     /// and the context bar draws the threshold.
     @Published var autocompactGlobal: AutocompactDoc?
-    @Published var uploading = false
+    /// Files on their way into the field, from their choice on (`attach`).
+    @Published var attaching = 0
+    var uploading: Bool { attaching > 0 }
     @Published var streamingText = false
     @Published var contextTokens = 0
     @Published var inputTokens = 0

@@ -771,7 +771,7 @@ struct ChatComposer: View {
                             // Images from the clipboard: long press → "Paste" takes them as an attachment,
                             // via the same path as the photos picker below (`uploadImage`).
                             onImagePaste: { images in
-                                Task { await model.uploadClipboard(images) }
+                                model.uploadClipboard(images)
                             }
                         )
                             // No field of its own any more: the text
@@ -798,12 +798,12 @@ struct ChatComposer: View {
                                 isStop: model.busy && !model.canSend,
                                 stopping: model.stopping,
                                 queue: model.busy && model.canSend,
-                                enabled: (model.busy || model.canSend) && !model.uploading,
+                                enabled: model.busy && !model.canSend || model.canSend && !model.uploading,
                                 flight: reduceMotion ? 0 : sendFlight
                             )
                         }
                         .buttonStyle(SendSpringPressStyle())
-                        .disabled((!model.busy && !model.canSend) || model.stopping || model.uploading)
+                        .disabled(model.stopping || (model.canSend ? model.uploading : !model.busy))
                         .sensoryFeedback(.impact(flexibility: .solid), trigger: sendFlight)
                         .sensoryFeedback(trigger: model.stopping) { _, active in active ? .warning : nil }
                         .accessibilityIdentifier("chat-send")
@@ -874,15 +874,13 @@ struct ChatComposer: View {
         .onChange(of: photoItems) {
             let selected = photoItems
             photoItems = []
-            Task {
-                for (index, item) in selected.enumerated() {
-                    guard let data = try? await item.loadTransferable(type: Data.self) else {
-                        model.addError(L("Could not load photo (is it only in iCloud?)."))
-                        continue
-                    }
-                    let image = await ClipboardImages.webSuitable(data: data, type: item.supportedContentTypes.first)
-                    await model.uploadImage(data: image.data, type: image.type, source: "Foto", number: index + 1)
+            model.attach(selected) { index, item in
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    model.addErrorAtField(L("Could not load photo (is it only in iCloud?)."))
+                    return
                 }
+                let image = await ClipboardImages.webSuitable(data: data, type: item.supportedContentTypes.first)
+                await model.uploadImage(data: image.data, type: image.type, source: "Foto", number: index + 1)
             }
         }
     }

@@ -2,11 +2,16 @@
 // client that answers what the case says.
 //   (1) Chat/ChatArtifactSheets.swift, the text sheet: only a stored text closes it; a refusal stands in the sheet, however often it says the
 //       same words, and whatever the chat's own error line holds (ChatViewModel+Artifacts.swift `uploadArtifacts`)
+//   (2) Chat/ChatViewModel+Assignments.swift `attach`: what was chosen holds Send until the last file is there, whatever it takes to fetch it
+//       (a photo from iCloud); a file that cannot be read or is empty is named, as is one of an upload into the project (Code/CodePane.swift)
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-typed-text.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { caught, cut, read, runSwift, SHIMS } from "./lib/swift-run.mjs";
 
 // ── (1) The text sheet ──
@@ -73,5 +78,106 @@ test("counter-tests (1): the comparison with the chat's error is caught", () => 
       "            let errorBefore = model.error; let result = await model.uploadArtifacts([pending], overwrite: overwrite); if !result.failure.isEmpty { model.error = result.failure }\n            error = model.error == errorBefore ? \"\" : model.error"],
     ["failure = error.localizedDescription", "_ = error"],
     ["else if error.isEmpty { dismiss() }", "else { dismiss() }"],
+  ]);
+});
+
+// ── (2) What was chosen ──
+const assignments = read("Chat", "ChatViewModel+Assignments.swift"), code = read("Code", "CodePane.swift");
+const FILE_RULES = `import Foundation
+extension ChatViewModel {
+${cut(assignments, "    func attach<Choice>(", "    /// An image as an attachment")}
+    var uploading: Bool { attaching > 0 }
+}
+extension CodeBrowserModel {
+${cut(code, "    func upload(_ urls: [URL], into dir", "    /// Put photos from the system picker").replace("private func", "func")}
+}`;
+const FILE_HOST = `${SHIMS}
+struct Attachment { let name: String; var file = "", mime = "", size = 0 }
+struct Read: Decodable { struct Item: Decodable { let path: String }; let files: [Item] }
+enum PastedText { static func matches(name: String) -> Bool { false } }
+@MainActor final class Client {
+    var sent: [String] = []
+    func upload(_ path: String, name: String, data: Data, asArtifact: Bool) async throws -> Attachment { Attachment(name: name) }
+    func send(_ path: String, query: [String], body: some Encodable) async throws {
+        sent += try JSONDecoder().decode(Read.self, from: JSONEncoder().encode(body)).files.map(\\.path)
+    }
+}
+@MainActor final class ChatViewModel {
+    struct Chat { let id = "A" }
+    let chat = Chat(), client = Client()
+    var attaching = 0, isDraft = false, firstMessagePending = false, pendingUploads: [String: (String, Data)] = [:], attachments: [Attachment] = [], said: [String] = []
+    var openField: ChatViewModel { self }
+    static func localMimeType(for: String) -> String { "" }
+    func addErrorAtField(_ s: String) { said.append(s) }
+}
+func L(_ s: String, _ p: [String: String]) -> String { p.reduce(s) { $0.replacingOccurrences(of: "{\\($1.key)}", with: $1.value) } }
+@MainActor final class CodeBrowserModel {
+    let client = Client(), apiBase = "/p", instanceQuery: [String] = []
+    var uploading = false, uploadDone = 0, uploadTotal = 0, error = ""
+    func error(_ e: Error) { error = e.localizedDescription }
+    func reloadUploadTarget(_ dir: String) async { error = "" }
+}`;
+const FILE_DRIVER = (dir) => `
+@MainActor func main() async throws {
+    var out: [String: [String]] = [:]
+    let photos = Calls<String>(), m = ChatViewModel()
+    m.attach(["one", "two"]) { _, name in
+        guard let data = try? await photos.next() else { m.addErrorAtField("no " + name); return }
+        await m.upload(name: name, data: Data(data.utf8))
+    }
+    func state() -> String { "\\(m.uploading) \\(m.attachments.map(\\.name).joined(separator: ","))" }
+    let chosen = state(); await settle()
+    await photos.answer(.success("x")); let half = state()
+    await photos.answer(.failure(Refused(text: "")))
+    out["photo"] = [chosen, half, state(), m.said.joined()]
+    for draft in [false, true] {
+        let f = ChatViewModel(); f.isDraft = draft
+        let dir = URL(fileURLWithPath: ${JSON.stringify(dir)})
+        f.attachFiles(["a.txt", "empty.txt", "closed.txt", "gone.txt", "b.txt"].map { dir.appendingPathComponent($0) })
+        while f.uploading { await Task.yield() }
+        out[draft ? "draft" : "files"] = [f.attachments.map(\\.name).joined(separator: ",")] + f.said
+    }
+    let c = CodeBrowserModel()
+    await c.upload([URL(fileURLWithPath: ${JSON.stringify(dir)})])
+    out["folder"] = c.client.sent.map { $0.split(separator: "/").dropFirst().joined(separator: "/") }.sorted() + c.error.components(separatedBy: "\\n").sorted()
+    print(String(decoding: try JSONEncoder().encode(out), as: UTF8.self))
+}
+try await main()
+`;
+const LEFT_OUT = ["a.txt,b.txt", "\"empty.txt\" is empty and was left out.", "\"closed.txt\" could not be read.", "\"gone.txt\" could not be read."];
+const FILES = {
+  photo: ["true ", "true one", "false one", "no two"], files: LEFT_OUT, draft: LEFT_OUT,
+  folder: ["a.txt", "b.txt", "empty.txt", "\"closed.txt\" could not be read.", "\"locked\" could not be read."],
+};
+/** Real files: two texts, an empty one, one nobody may read, and a folder nobody may enter. */
+function files(rules) {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "cbase-chosen-")), locked = path.join(dir, "locked");
+  try {
+    for (const [name, text] of [["a.txt", "a"], ["b.txt", "b"], ["empty.txt", ""], ["closed.txt", "c"]]) fs.writeFileSync(path.join(dir, name), text);
+    fs.chmodSync(path.join(dir, "closed.txt"), 0);
+    fs.mkdirSync(locked);
+    fs.chmodSync(locked, 0);
+    return runSwift({ "Host.swift": FILE_HOST, "Rules.swift": rules }, FILE_DRIVER(dir));
+  } finally {
+    fs.chmodSync(locked, 0o700);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("(2) the message waits for what was chosen, and what could not be read is named", () => {
+  assert.deepEqual(files(FILE_RULES), FILES);
+  const composer = read("Chat", "ChatComposer.swift"), view = read("Chat", "ChatView.swift");
+  assert.match(composer, /model\.attach\(selected\) \{ index, item in\s+guard let data = try\? await item\.loadTransferable/, "photos are fetched outside of it");
+  assert.match(composer, /\.disabled\(model\.stopping \|\| \(model\.canSend \? model\.uploading : !model\.busy\)\)/, "Send waits, Stop does not");
+  assert.match(view, /case \.success\(let urls\): model\.attachFiles\(urls\)/, "the file picker goes its own way");
+});
+test("counter-tests (2): the silent ways are caught", () => {
+  caught(FILE_RULES, FILES, files, [
+    ["        attaching += chosen.count\n", ""],
+    ["            addErrorAtField(L(\"\\\"{name}\\\" is empty and was left out.\", [\"name\": name]))\n", ""],
+    ["                self.addErrorAtField(L(\"\\\"{name}\\\" could not be read.\", [\"name\": url.lastPathComponent]))\n", ""],
+    ["else { unread.append(job.url.lastPathComponent); continue }", "else { continue }"],
+    ["                        unread.append(place.lastPathComponent)\n", "                        _ = place\n"],
+    ["            say(unread: unread)\n", ""],
   ]);
 });
