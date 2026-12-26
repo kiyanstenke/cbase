@@ -269,6 +269,7 @@ export const KIND_IMPORTS = {
   "server/providers/connectors/claude.js": ["spawn"],
   "server/providers/connectors/codex.js": ["execFile", "spawn"],
   "server/providers/connectors/codex-limits.js": ["spawn"],
+  "server/providers/vision-blocks.js": ["spawn"],
   "server/services.js": ["execFile", "spawnSync"], // `spawn` is gone, the start goes through inProject
   "mcp/airlock.js": ["spawn"], // coding MCP airlock: the real stdio server as a child of the wrapper
 };
@@ -279,6 +280,7 @@ export const CHILDREN_ALLOWED = [
   { file: "server/providers/connectors/codex.js", begin: "spawn(codexBin(), args, { cwd, env: cleanCodexEnv() })", reason: "oneshot runOnceCodex: in B; with an instance rejected before anything starts (the Codex detection stays off)" },
   { file: "server/providers/connectors/codex.js", begin: 'execFile(codexBin(), ["login", "status"]', reason: "login status of the account (B)" },
   { file: "server/providers/connectors/codex-limits.js", begin: 'spawn(bin, ["app-server"], { env, stdio: ["pipe", "pipe", "ignore"] })', reason: "rate limits of the account (B): `account/rateLimits/read`, no model call, no project" },
+  { file: "server/providers/vision-blocks.js", begin: 'spawn(bin, ["-v", "error", "-noautorotate", "-i", "pipe:0",', reason: "ffmpeg of B makes an attached image smaller: bytes in, bytes out, no path and no project" },
   { file: "server/terminal.js", begin: "pty.spawn(call.program, call.args,", reason: "THE way with an instance: `docker exec -it` from inProjectCall" },
   { file: "server/terminal.js", begin: "pty.spawn(command, args || [],", reason: "without an instance: login console of the providers (account/routes.js), terminal in B" },
   { file: "server/terminal.js", begin: 'pty.spawn(program, ["-l"],', reason: "without an instance: terminal in B (workspace, not converted project)" },
