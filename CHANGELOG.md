@@ -6,6 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- While the browser is locked for a one-time code, the sign-in card offers "Start anew in the browser" instead of a button that led to a browser
+  nobody could use, and the browser itself says that cbase is signing in there (web and iOS).
+- A screenshot, a recording or a sign-in an agent asks for takes the tab the agent works in or has gone back to, not the one the person has
+  open, and a recording begins with the page as it stands.
+- Models over OpenRouter get only images in a format they take: large photos are made smaller first, and for an SVG or BMP the model is told why it
+  does not see it. An image file is read by its content, whatever its name says. Before, one such image could fail the whole message.
+- When one of several uploaded files fails, the others are uploaded all the same, and one message names what is missing and why (web).
+- Attachments keep their names, and a message whose attachment is gone is refused with the file's name instead of being sent without it.
+- iOS: a text typed as an artifact stays in its sheet when saving fails twice for the same reason, and the message names every file that could
+  not be uploaded.
+- Desktop app: the keys for back and forward in the browser go exactly one page.
+
 ## [0.16.0] - 2026-12-26
 
 ### Added
