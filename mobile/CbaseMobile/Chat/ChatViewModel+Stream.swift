@@ -107,6 +107,7 @@ extension ChatViewModel {
         // the bubble the first delta would open anyway — which can be minutes away if a tool runs in between.
         await reconcileHistory(event, running: running)
         if Task.isCancelled { return }
+        if let open = event["openAsk"]?.stringValue { takeOverOpenAsk(open) }
         // The stream is back and the history is there: an error of the stream or the first fetch is thereby healed — only
         // THIS text (`reconcileError`), an error after it stays. Without a loaded history something is still missing: then it stays.
         if logLoaded, !reconcileError.isEmpty {
@@ -182,6 +183,7 @@ extension ChatViewModel {
             agendaEvent(event)
         case "run_started":
             busy = true
+            startPending = false
             waiting = false
             stopping = false
             // Monitors, commands and wakeups belong to the previous run — otherwise the new run would count
@@ -240,14 +242,15 @@ extension ChatViewModel {
             let notice = L("Error (exit {code}):\n{stderr}", ["code": code, "stderr": stderr])
             // Joined mid-run also means here "the stream was incomplete" — `run_done` alone used to reload,
             // and a run that ended with an error kept its gap for good. The error row is not
-            // in the database: it is added AFTER the reload, otherwise the new history would sweep it away again.
+            // in the database: it is added AFTER the reload, otherwise the new history would sweep it away again. If the server has
+            // stored the reason (`rowId`), the reload has brought it.
             if joinedMidRun || historyAfterRun {
                 joinedMidRun = false
                 historyAfterRun = false
                 finishAssistant()
                 Task {
                     await reloadChatAndLog()
-                    addError(notice)
+                    if event["rowId"] == nil { addError(notice) }
                 }
                 return
             }
@@ -440,6 +443,8 @@ extension ChatViewModel {
             timeline.append(TimelineItem(role: .workflow, workflow: WorkflowLine(json: event["line"] ?? event)))
         case "workflow_run":
             workflowRun = decode(event["run"], as: WorkflowRunState.self)
+            // An answer to it that began no turn (the next question, the end at the round cap) is followed by nothing else: `busy` drops here.
+            if startPending, let status = workflowRun?.status, status != "running" { startPending = false; busy = false }
         case "workflow_marker":
             // Start/end marker of a dynamic workflow, nested under `marker`.
             pushWorkflowMarker(event["marker"])

@@ -176,6 +176,7 @@ extension ChatViewModel {
         // If a turn was already running, this message is QUEUED — it then appears in the
         // queue strip above the composer and in the history only once adopted.
         let wasRunning = busy
+        if !wasRunning { startPending = true }
         busy = true
         // Show the own message IMMEDIATELY — in the same pass as `busy = true`. Otherwise
         // it only appeared once the server echoed it back via SSE: the run indicator
@@ -226,7 +227,8 @@ extension ChatViewModel {
             // has no objection — it reports `running: false` for a parked chat, and a
             // reply bubble (`streamOpen`) does not exist without a process. The limit strip and the
             // queue strip show the state. Same rule as on the web (ChatPane.send).
-            if response.parked == true { busy = false }
+            // `locked`: it waits for the project's container; the turn may have begun by now.
+            if response.parked == true || (response.locked == true && startPending) { startPending = false; busy = false }
             // It had arrived the first time: its row is or comes in the history, and its turn may be over.
             if response.repeated == true {
                 if let echo { dropEcho(echo) }

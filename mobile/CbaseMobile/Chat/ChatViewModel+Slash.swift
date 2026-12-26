@@ -66,6 +66,8 @@ extension ChatViewModel {
             // The typed text counts as the prompt (the paste travels along as an attachment).
             return .send(actual: argument, display: trimmed)
         case "compact":
+            // The command and its instruction stay in the field (`send`): they used to vanish without a word.
+            guard !busy, !compacting else { throw APIError(status: 0, message: L("The current run must finish before /compact.")) }
             try await compact(instruction: argument)
             return .handled
         case "clear":
@@ -311,12 +313,17 @@ extension ChatViewModel {
         return "\(value)"
     }
 
-    /// "1M", "1,3M" — every token display shows millions from 999,500 instead of "1000k".
+    /// The decimal sign of the interface language: an English reader takes the comma for a thousands separator (web: lib/decimal.ts).
+    nonisolated static func decimalSign(_ fixed: String) -> String {
+        Loc.lang == .de ? fixed.replacingOccurrences(of: ".", with: ",") : fixed
+    }
+
+    /// "1M", "1.3M" — every token display shows millions from 999,500 instead of "1000k".
     /// Same form as on the web (`fmtTokens`, lib/agents.ts).
     nonisolated static func millionsShort(_ value: Int) -> String { // pure computation, also outside the main actor (`skillTokenShort`)
         var s = String(format: "%.1f", Double(value) / 1_000_000)
         if s.hasSuffix(".0") { s.removeLast(2) }
-        return s.replacingOccurrences(of: ".", with: ",") + "M"
+        return decimalSign(s) + "M"
     }
 
     static func formatDuration(_ seconds: Int) -> String {

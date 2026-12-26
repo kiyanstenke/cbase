@@ -1,0 +1,140 @@
+// iOS: what Stop, the queue, a waiting workflow, /compact and an open question card promise. The rules are COMPILED out of the app's
+// sources and driven with a client that answers what the case says; the web's counterparts are chat-send.test.mjs and chat-cards.test.mjs.
+//   (1) Chat/ChatViewModel+Assignments.swift `stopRun`: without a turn (`note`) the button is free again and the chat idle; a turn that
+//       began meanwhile goes on; an ordinary stop waits for `run_aborted`
+//   (2) `cancelQueued`: the attachments come back, and never their names as text; an older server's answer still gives the row's text
+//   (3) ChatViewModel+Stream.swift, ChatViewModel+Lifecycle.swift: an answer to a workflow that begins no turn, and a message that waits for
+//       the project's container, leave the chat idle; the turn of a step does not end with it
+//   (4) ChatViewModel+Questions.swift `takeOverOpenAsk`: the card the server names is open, no other one
+//   (5) ChatViewModel+Slash.swift: /compact during a turn is refused with a reason (`send` keeps the command); the decimal sign
+//   (6) ChatViewModel+Stream.swift: an error whose reason the server has stored (`rowId`) is not added behind the reloaded rows, by source
+// Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
+//
+// Run:  node --test web/test/chat-send-ios.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { caught, cut, read, runSwift, SHIMS } from "./lib/swift-run.mjs";
+
+const chat = (name) => read("Chat", `ChatViewModel+${name}.swift`);
+const RULES = `extension ChatViewModel {
+${cut(chat("Assignments"), "    func stopRun()", "    /// \"Steer\"")}
+${cut(chat("Assignments"), "    func cancelQueued(", "    func upload(name")}
+${cut(chat("Questions"), "    func takeOverOpenAsk(", "    func pushAsk(")}
+${cut(chat("Slash"), "    nonisolated static func decimalSign(", "    /// \"1M\"")}
+    func workflowEvent(_ event: [String: WorkflowRunState]) {
+${cut(chat("Stream"), "            workflowRun = decode(event[\"run\"]", "        case \"workflow_marker\"")}
+    }
+    func answered(_ response: Answered) {
+${cut(chat("Lifecycle"), "            if response.parked == true ||", "            // It had arrived the first time")}
+    }
+    func compactCommand(_ argument: String) async throws {
+${cut(chat("Slash"), "            guard !busy, !compacting else { throw", "            return .handled")}
+    }
+}`;
+const HOST = `${SHIMS}
+enum AppLang { case de, en }
+enum Loc { nonisolated(unsafe) static var lang = AppLang.en }
+struct APIError: LocalizedError { let status: Int; let message: String; var errorDescription: String? { message } }
+struct OKResponse: Codable { let ok: Bool?; let note: String? }
+struct QueuedMessage: Codable { let id: String; let text: String }
+struct Attachment: Codable { let name: String }
+struct WorkflowRunState { let status: String }
+struct Answered { var parked: Bool?; var locked: Bool? }
+struct Ask { var requestId: String; var answers: [String]?; var answerable: Bool; var resolved = false }
+struct Item { var ask: Ask? }
+@MainActor final class Client {
+    var answer = "{}"
+    /// Runs while the answer is on its way.
+    var meanwhile: () -> Void = {}
+    func say<T: Decodable>() async throws -> T { meanwhile(); return try JSONDecoder().decode(T.self, from: Data(answer.utf8)) }
+    func post<T: Decodable>(_ path: String) async throws -> T { try await say() }
+    func delete<T: Decodable>(_ path: String) async throws -> T { try await say() }
+}
+@MainActor final class ChatViewModel {
+    struct Chat { let id = "A" }
+    let chat = Chat(), client = Client()
+    var busy = false, stopping = false, startPending = false, compacting = false, streamingText = false
+    var runStartedAt: Date?, workflowRun: WorkflowRunState?
+    var queued: [QueuedMessage] = [], attachments: [Attachment] = [], input = "", timeline: [Item] = [], said: [String] = [], compacted: [String] = []
+    func addError(_ s: String) { said.append("error: " + s) }
+    func pushInfo(title: String, body: String) { said.append(body) }
+    func decode(_ run: WorkflowRunState?, as: WorkflowRunState.Type) -> WorkflowRunState? { run }
+    func compact(instruction: String) async throws { compacted.append(instruction) }
+}`;
+const DRIVER = `
+@MainActor func main() async throws {
+    var out: [String: [String]] = [:]
+    func state(_ m: ChatViewModel) -> String { "busy \\(m.busy) stopping \\(m.stopping)" }
+    func sending() -> ChatViewModel { let m = ChatViewModel(); m.busy = true; m.startPending = true; return m }
+    let nothing = "{\\"ok\\":false,\\"note\\":\\"no run is running\\"}"
+    do {
+        let none = sending(); none.client.answer = nothing; await none.stopRun()
+        let began = sending(); began.client.answer = nothing; began.client.meanwhile = { began.startPending = false; began.runStartedAt = Date() }; await began.stopRun()
+        let real = ChatViewModel(); real.busy = true; real.runStartedAt = Date(); real.client.answer = "{\\"ok\\":true}"; await real.stopRun()
+        let halted = sending(); halted.client.answer = "{\\"ok\\":true,\\"note\\":\\"halts\\"}"; await halted.stopRun()
+        out["stop"] = [state(none), none.said.joined(), state(began), state(real), state(halted), halted.said.joined()]
+    }
+    do {
+        func back(_ answer: String, _ row: String) async -> String {
+            let m = ChatViewModel(); m.queued = [QueuedMessage(id: "q", text: row)]; m.attachments = [Attachment(name: "own")]; m.client.answer = answer
+            await m.cancelQueued(m.queued[0])
+            return m.input + "|" + m.attachments.map(\\.name).joined(separator: ",") + m.said.joined()
+        }
+        let files = "\\"attachments\\":[{\\"name\\":\\"a.png\\"},{\\"name\\":\\"b.png\\"}]"
+        out["queue"] = [await back("{\\"ok\\":true,\\"queue\\":[],\\"text\\":\\"\\",\\(files)}", "a.png, b.png"), await back("{\\"ok\\":true,\\"queue\\":[],\\"text\\":\\"look\\",\\(files)}", "look"),
+                        await back("{\\"ok\\":true,\\"queue\\":[]}", "older")]
+    }
+    do {
+        let asks = sending(); asks.workflowEvent(["run": WorkflowRunState(status: "running")]); let on = state(asks); asks.workflowEvent(["run": WorkflowRunState(status: "waiting")])
+        let step = sending(); step.startPending = false; step.workflowEvent(["run": WorkflowRunState(status: "waiting")])
+        let locked = sending(); locked.answered(Answered(locked: true))
+        let begun = sending(); begun.startPending = false; begun.answered(Answered(locked: true))
+        out["idle"] = [on, state(asks), state(step), state(locked), state(begun)]
+    }
+    do {
+        let m = ChatViewModel()
+        m.timeline = [Item(ask: Ask(requestId: "old", answers: nil, answerable: true)), Item(ask: nil), Item(ask: Ask(requestId: "q1", answers: nil, answerable: false)), Item(ask: Ask(requestId: "sent", answers: ["a"], answerable: false))]
+        func open() -> String { m.timeline.compactMap(\\.ask).filter(\\.answerable).map(\\.requestId).joined(separator: ",") }
+        m.takeOverOpenAsk("q1"); let first = open(); m.takeOverOpenAsk("sent"); let answered = open(); m.takeOverOpenAsk("")
+        out["ask"] = [first, answered, open()]
+    }
+    do {
+        let m = ChatViewModel(); m.busy = true
+        do { try await m.compactCommand("keep it"); out["compact"] = ["accepted"] } catch { out["compact"] = [error.localizedDescription] }
+        m.busy = false; try await m.compactCommand("keep it"); out["compact"]! += m.compacted
+        let en = ChatViewModel.decimalSign("1.2"); Loc.lang = .de; out["sign"] = [en, ChatViewModel.decimalSign("1.2")]
+    }
+    print(String(decoding: try JSONEncoder().encode(out), as: UTF8.self))
+}
+try await main()
+`;
+const EXPECTED = {
+  stop: ["busy false stopping false", "no run is running", "busy true stopping false", "busy true stopping true", "busy false stopping false", ""],
+  queue: ["|a.png,b.png,own", "look|a.png,b.png,own", "older|own"],
+  idle: ["busy true stopping false", "busy false stopping false", "busy true stopping false", "busy false stopping false", "busy true stopping false"],
+  ask: ["q1", "", ""],
+  compact: ["The current run must finish before /compact.", "keep it"],
+  sign: ["1.2", "1,2"],
+};
+const go = (rules) => runSwift({ "Host.swift": HOST, "Rules.swift": rules }, DRIVER);
+
+test("(1)–(5) Stop, queue, waiting workflow, container, question card and /compact", () => { assert.deepEqual(go(`import Foundation\n${RULES}`), EXPECTED); });
+test("counter-tests (1)–(5): the code as it was is caught", () => {
+  caught(`import Foundation\n${RULES}`, EXPECTED, go, [
+    ["if let note = response.note {", "if let note = response.note, note.isEmpty {"],
+    ["if runStartedAt == turn {", "if true {"],
+    ["input = response.text ?? item.text", "input = item.text"],
+    ["attachments = (response.attachments ?? []) + attachments", ""],
+    ["if startPending, let status = workflowRun?.status, status != \"running\" {", "if false {"],
+    ["|| (response.locked == true && startPending)", ""],
+    ["timeline[index].ask?.answerable = ask.requestId == open", ""],
+    ["guard !busy, !compacting else { throw APIError(status: 0, message: L(\"The current run must finish before /compact.\")) }", "guard !busy, !compacting else { return }"],
+  ]);
+});
+
+test("(3) the mark for a turn that has not begun; (6) a stored reason stands there once", () => {
+  assert.match(chat("Lifecycle"), /if !wasRunning \{ startPending = true \}\n\s*busy = true/, "set with `busy`, not behind a running turn");
+  assert.match(cut(chat("Stream"), 'case "run_started":', 'case "run_done"'), /startPending = false/);
+  assert.match(cut(chat("Stream"), 'case "run_error":', 'case "compacting":'), /await reloadChatAndLog\(\)\n\s*if event\["rowId"\] == nil \{ addError\(notice\) \}/);
+  assert.match(chat("Stream"), /await reconcileHistory\(event, running: running\)\n\s*if Task\.isCancelled \{ return \}\n\s*if let open = event\["openAsk"\]\?\.stringValue \{ takeOverOpenAsk\(open\) \}/, "behind the rows it is about");
+});

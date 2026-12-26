@@ -143,6 +143,7 @@ function iosDeviations(t) {
   const deviations = [];
   for (const f of [...SEAM.connected, SEAM.row.field]) if (!t.reconcile.includes(`event["${f}"]`)) deviations.push(`iOS ChatViewModel+Reconcile.swift does not read event["${f}"]`);
   for (const f of SEAM.around) if (!t.stream.includes(`event["${f}"]`)) deviations.push(`iOS ChatViewModel+Stream.swift does not read event["${f}"]`);
+  if (!t.stream.includes('event["openAsk"]')) deviations.push("iOS ChatViewModel+Stream.swift does not read event[\"openAsk\"]");
   const request = block(t.models, "extension PermissionRequest {");
   for (const f of SEAM.approval) if (!request.includes(`json["${f}"]`)) deviations.push(`iOS PermissionRequest does not read json["${f}"]`);
   for (const f of SEAM.seen) if (!t.workflows.includes(`${f}: $0.${f}`)) deviations.push(`iOS ChatViewModel+Workflows.swift: 'seen' without '${f}'`);

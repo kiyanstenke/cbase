@@ -7,8 +7,21 @@ extension ChatViewModel {
     func stopRun() async {
         guard busy, !stopping else { return }
         stopping = true
+        let turn = runStartedAt
         do {
-            let _: OKResponse = try await client.post("/api/chats/\(chat.id)/stop")
+            let response: OKResponse = try await client.post("/api/chats/\(chat.id)/stop")
+            // With a `note` no turn was running (a workflow halted, a sign-in withdrawn, or nothing at all): no `run_aborted` follows.
+            // One that began since is another one, and it can be stopped again. The same rule as the web (`stop` in ChatPane).
+            if let note = response.note {
+                stopping = false
+                if runStartedAt == turn {
+                    startPending = false
+                    busy = false
+                    runStartedAt = nil
+                    streamingText = false
+                }
+                if response.ok != true { pushInfo(title: L("Note"), body: note) }
+            }
         } catch {
             stopping = false
             addError(error.localizedDescription)
@@ -37,10 +50,12 @@ extension ChatViewModel {
         let place = queued.firstIndex { $0.id == item.id } ?? 0
         queued.removeAll { $0.id == item.id }
         do {
-            struct Response: Decodable { let ok: Bool; let queue: [QueuedMessage]? }
+            // `text` and `attachments`: what was written. The row's text may be the names of the files (an older server names neither).
+            struct Response: Decodable { let ok: Bool; let queue: [QueuedMessage]?; let text: String?; let attachments: [Attachment]? }
             let response: Response = try await client.delete("/api/chats/\(chat.id)/message/queue/\(item.id)")
             if let queue = response.queue { queued = queue }
-            if input.isEmpty { input = item.text }
+            if input.isEmpty { input = response.text ?? item.text }
+            attachments = (response.attachments ?? []) + attachments
         } catch {
             // 404: taken into the turn at that very moment, and the stream says so. Anything else: it still waits, its row comes back.
             if (error as? APIError)?.status == 404 { return }

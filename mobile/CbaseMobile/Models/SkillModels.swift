@@ -100,8 +100,8 @@ struct SkillCatalog: Decodable, Hashable, Sendable {
 func skillTokenShort(_ n: Int) -> String {
     if n <= 0 { return "0" }
     if n < 1000 { return String(n) }
-    if n >= 999_950 { return ChatViewModel.millionsShort(n) } // otherwise "1000,0k"
-    return String(format: "%.1fk", Double(n) / 1000).replacingOccurrences(of: ".", with: ",")
+    if n >= 999_950 { return ChatViewModel.millionsShort(n) } // otherwise "1000.0k"
+    return ChatViewModel.decimalSign(String(format: "%.1fk", Double(n) / 1000))
 }
 
 /// The cost line above every skills view: "In the catalogue here: 3 skills · ~255 tokens per request" — or "Catalogue

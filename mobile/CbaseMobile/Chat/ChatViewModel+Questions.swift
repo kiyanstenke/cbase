@@ -24,6 +24,15 @@ extension ChatViewModel {
         closeOpenAsks()
     }
 
+    /// Which card is still open says the server with every `connected` (`openAsk`): the loaded rows do not tell whether a workflow runs
+    /// whose start lies before them. One being answered here stays as it is. The same rule as the web (`withOpenAsk`, chatBubbles.ts).
+    func takeOverOpenAsk(_ open: String) { // internal, for extensions
+        for index in timeline.indices {
+            guard let ask = timeline[index].ask, ask.answers == nil, !ask.resolved, ask.answerable != (ask.requestId == open) else { continue }
+            timeline[index].ask?.answerable = ask.requestId == open
+        }
+    }
+
     func pushAsk(requestId: String, questions: [AskQuestion]) { // internal, for extensions
         // A still-running assistant block is closed: following text starts a
         // new bubble instead of mutating into the card.

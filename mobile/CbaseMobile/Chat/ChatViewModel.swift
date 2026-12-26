@@ -93,6 +93,8 @@ final class ChatViewModel: ObservableObject {
     /// WHOLE history. Subagent blocks stay out — they keep their own lists.
     var nativeTasks: [NativeTask] { nativeTaskList(timeline.filter { !$0.dimmed }.flatMap(\.blocks)) }
     @Published var stopping = false
+    /// `busy` was set for a message whose turn has not begun yet (`run_started` takes it back). Web: `startPendingRef`.
+    var startPending = false // internal, for extensions
     @Published var compacting = false
     /// The server answered /compact with `pending`: the outcome comes only as `compacted`/`compact_failed` on the
     /// stream, so only then does the failure event show its reason (otherwise the HTTP answer already did).

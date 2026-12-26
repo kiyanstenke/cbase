@@ -558,6 +558,7 @@ let LocDEBase: [String: String] = [
     "Chat cleared up to here": "Chat bis hierher geleert",
     "There is no history to clear yet.": "Es gibt noch keinen Verlauf zum Leeren.",
     "The current run must finish before /clear.": "Der laufende Auftrag muss vor /clear abgeschlossen sein.",
+    "The current run must finish before /compact.": "Der laufende Auftrag muss vor /compact abgeschlossen sein.",
     "Delete context entry?": "Kontext-Eintrag löschen?",
     "copied": "kopiert",
     "Copied": "Kopiert",
