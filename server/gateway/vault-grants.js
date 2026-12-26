@@ -19,6 +19,10 @@ import { boundData, fromBase64url, sealFill, totpCode, validPublicKey } from "./
 
 const ASK_MS = 15_000; // measuring the browser takes a moment; a fill itself is not waited for
 const ASK_CAP = 64 * 1024;
+// A question for an outcome that got no answer is asked again after 5, 10, 20 … seconds, about ten minutes in all.
+const AGAIN_MS = 5_000;
+const AGAIN_TIMES = 7;
+const realTimer = (ms, fn) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t); };
 
 /** One request to the container with a total deadline and a cap: `{ status, json }`, or `{ error }` — "unreachable" only when no
  *  connection came about, so that nothing of the body can have arrived; "foreign" when the container of another user than `user` answered. */
@@ -120,9 +124,10 @@ export function candidatesFor(entries, request) {
 
 /** `backend(uid)`: `{ port }` of the user's container, started if need be. `running(uid)`: the port of the one that runs and is connected,
  *  null otherwise. Both look the port up now, so they are asked again before each question: a port kept from before may be another user's. */
-export function vaultGrants({ key, backend, running, isActive, notice, clock = Date.now }) {
+export function vaultGrants({ key, backend, running, isActive, notice, clock = Date.now, after = realTimer }) {
   const grants = new Map(); // id → { uid, session, request, nonce, expires, used, detail }
   const waiting = new Map(); // uid → { ids: [], outcomes: Set, reconnected: bool, running: bool }
+  const unsettled = new Map(); // uid → { ids, times, callOff }: outcomes to ask for again
   const openings = new Map(); // uid → the times of the openings without a person within the last minute
   const standingBound = (uid, entryId, rev, sites) => ["standing", uid, entryId, rev, [...sites].sort()];
   const ask = (uid, port, route, requestId, body) => askBackend(port, route.method, route.path.replace(":requestId", requestId), body, { user: uid });
@@ -198,7 +203,8 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     const first = permitted(uid, request);
     if (!first) return;
     // The last use may have been refused by the website and the news of it got lost: asked before the same password goes out again.
-    await fetchOutcomes(uid, store.openFills(uid, first.entry.id));
+    // Without an answer to that it may still be so: then the person decides.
+    if (!await settle(uid, store.openFills(uid, first.entry.id))) return;
     // Started anew meanwhile, the container has another port and no key for this opening; the old port may be another user's by now.
     if (await running(uid) !== port) return;
     const use = isActive(uid) ? permitted(uid, request) : null;
@@ -213,13 +219,30 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
   }
 
   // ── What became of a fill ──
-  // The backend announces it, the gateway fetches it — after a reconnect for whatever is still open (`requestIds`).
+  // The backend announces it once, the gateway fetches it — after a reconnect for whatever is still open (`requestIds`), and again where
+  // it got no answer. true = every question was answered.
+  async function settle(uid, requestIds) {
+    const left = await fetchOutcomes(uid, requestIds);
+    const u = unsettled.get(uid) ?? { ids: new Set(), times: 0, callOff: null };
+    for (const id of requestIds) if (!left.includes(id)) u.ids.delete(id);
+    for (const id of left) u.ids.add(id);
+    if (!u.ids.size || u.times >= AGAIN_TIMES) { u.callOff?.(); unsettled.delete(uid); return !left.length; }
+    unsettled.set(uid, u);
+    u.callOff ??= after(AGAIN_MS * 2 ** u.times, () => {
+      u.callOff = null;
+      u.times += 1;
+      return enqueue(uid, (w) => { for (const id of u.ids) w.outcomes.add(id); });
+    });
+    return !left.length;
+  }
+  const callOff = (uid) => { unsettled.get(uid)?.callOff?.(); unsettled.delete(uid); };
+  /** Returns the ids that got no answer. */
   async function fetchOutcomes(uid, requestIds) {
-    for (const requestId of requestIds) {
+    for (const [i, requestId] of requestIds.entries()) {
       const port = await running(uid);
-      if (port === null) return; // the next connection asks again
+      if (port === null) return []; // the next connection asks again
       const r = await ask(uid, port, BACKEND_ROUTES.outcomes, requestId, null);
-      if (r.error) return;
+      if (r.error || r.status >= 500) return requestIds.slice(i);
       if (r.status === 404 || r.status === 410) { store.closeFills(uid, requestId); continue; } // it no longer knows this request
       for (const o of Array.isArray(r.json?.outcomes) ? r.json.outcomes.slice(0, 20) : []) {
         if (!o || OUTCOME_FIELDS.some((f) => !Object.hasOwn(o, f)) || !OUTCOMES.includes(o.status) || typeof o.grantId !== "string" || !Array.isArray(o.domains)) continue;
@@ -229,6 +252,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
         if (grant) grant.detail = detailOf(o.status, o.detail);
       }
     }
+    return [];
   }
   const validDomainForm = (d) => d.length <= 253 && /^(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(d);
 
@@ -252,12 +276,12 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
         try {
           if (w.reconnected) {
             w.reconnected = false;
-            await fetchOutcomes(uid, store.openFills(uid));
+            await settle(uid, store.openFills(uid));
             for (const id of await stillWaiting(uid)) announce(w, id);
           } else if (w.outcomes.size) {
             const ids = [...w.outcomes];
             w.outcomes.clear();
-            await fetchOutcomes(uid, ids);
+            await settle(uid, ids);
           } else await answerStanding(uid, w.ids.shift());
         } catch (e) { console.error(`[gateway] Vault of ${uid}: ${e?.message || e}`); }
       }
@@ -280,7 +304,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     /** The event stream stands (again): what was reported and announced meanwhile is fetched. */
     connected(uid) { return store.openFills(uid).length || store.hasStanding(uid) ? enqueue(uid, (w) => { w.reconnected = true; }) : undefined; },
     /** The container is stopped, or nobody listens to it any more: what it announced is off. */
-    disconnected(uid) { const w = waiting.get(uid); if (w) { w.ids.length = 0; w.outcomes.clear(); w.reconnected = false; } },
+    disconnected(uid) { callOff(uid); const w = waiting.get(uid); if (w) { w.ids.length = 0; w.outcomes.clear(); w.reconnected = false; } },
 
     // ── A person ──
     async openFor(uid, session, requestId) {
@@ -333,7 +357,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       return { ok: true };
     },
     /** The vault or the user is gone: nothing given out before may still be used. */
-    forget(uid) { for (const [id, g] of grants) if (g.uid === uid) grants.delete(id); },
+    forget(uid) { callOff(uid); for (const [id, g] of grants) if (g.uid === uid) grants.delete(id); },
     sweep() {
       for (const [id, g] of grants) if (g.expires + 10 * LIMITS.grantMs <= clock()) grants.delete(id);
       for (const [uid, at] of openings) if (at.every((t) => t <= clock() - 60_000)) openings.delete(uid);

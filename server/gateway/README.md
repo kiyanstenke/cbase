@@ -183,7 +183,7 @@ value leaves, the gateway looks up the port of this user's container; an answer 
 4. The device checks `origin` against the websites **it decrypted**, seals the value and approves. `POST /api/login-gate/:requestId/deliver` brings `grantId`, `nonce`, `origin`, `entryId`,
    `sealed` and `standing` (true: nobody was asked) to the backend, which answers `accepted` at once (200) and fills afterwards; 409 or 410 = too late.
 5. When the form is through, the backend writes `{ type: "login-outcome", id }`; the gateway fetches `GET /api/login-gate/:requestId/outcomes`: `outcomes` as `{ grantId, status, domains }`, one per
-   delivery, with `detail` where there is something to say beside the status (below). It also asks after every connection of the event stream, and before it uses the same entry again without a person. 404 = the request is unknown, the fill becomes `unknown`.
+   delivery, with `detail` where there is something to say beside the status (below). It also asks after every connection of the event stream, a few times more where it got no answer, and before it uses the same entry again without a person. 404 = the request is unknown, the fill becomes `unknown`.
 6. `POST /api/login-gate/:requestId/decline`: a person said no. The answer names `origin` and `chatId` for the log; refusals as in 2.
 
 **What is sealed.** Exactly the `fields` that were asked for, without the empty ones: a login without a user name gives `{ password }`, and `{}` for a form that asks for the name alone. Never `""`. If the page has filled a name in

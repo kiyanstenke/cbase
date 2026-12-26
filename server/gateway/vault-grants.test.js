@@ -13,6 +13,8 @@
 //   (6a) a refused CODE leaves the permission of the password; what a person confirms by hand is free again, nothing else
 //   (6b) what belongs to an outcome: a number or a host in the form, beside its own status, for the device that follows the grant and only as long
 //       as the grant is there; anything else is left out and the outcome counts all the same. It never stands in the log or the database
+//   (6c) a question for an outcome that got no answer is asked again, ever more rarely, up to a limit, and not once nobody listens any more;
+//       while it is open the same password does not go out again without a person
 //   (7) a hostile backend: every malformed answer gets nothing; one that asks for everything gets one sealed value per approval
 //   (7a) the port may be another user's by now: it is looked up before every question and before the value leaves, and an answer that names
 //       somebody else is none
@@ -30,7 +32,8 @@
 // `disconnected` empty, the list of what waits not read ⇒ (6); fillOf for any user ⇒ (1); the route bound to a vault ⇒ (8); a reason of any type, cut in the middle of a
 // one of the two refusals not passed on, or with what is not in the form; `origin` of a no not asked; the name not asked in permitted; rejectedPurpose not asked, `clearRejected` for either purpose, a code in the place of a password ⇒ (1), (2), (4), (6a);
 // character, or with half of one; `code` beside other fields ⇒ (7); candidates by purpose instead of fields ⇒ (3); the port of the opening kept
-// for the delivery, or for all outcomes; the name of the container not asked ⇒ (7a); `running` in index.js without a look at docker ⇒ (8).
+// for the delivery, or for all outcomes; the name of the container not asked ⇒ (7a); `running` in index.js without a look at docker ⇒ (8);
+// no second question, one for the first id alone, none after a 500, no limit, the timer not called off, the open outcome ignored in answerStanding ⇒ (6c).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -103,8 +106,9 @@ async function bench(t) {
   const srv = http.createServer((req, res) => { if (b.names) res.setHeader("x-cbase-user", b.names); gate.answer(req, res); });
   const port = await new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
   t.after(() => { srv.closeAllConnections(); srv.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  const b = { uid, key, gate, port, at: port, names: null, data: path.join(root, "data"), notices: [], now: 1_800_000_000_000, reachable: true, started: 0 };
-  b.grants = vaultGrants({ key, isActive: users.isActive, clock: () => b.now, notice: (_u, use) => b.notices.push(use), running: async () => (b.reachable ? b.port : null), backend: async () => { b.started++; if (!b.reachable) throw new Error("asleep"); return { port: b.port }; } });
+  const b = { uid, key, gate, timers: [], port, at: port, names: null, data: path.join(root, "data"), notices: [], now: 1_800_000_000_000, reachable: true, started: 0 };
+  const after = (ms, fn) => { const timer = { ms, fn }; b.timers.push(timer); return () => { b.timers = b.timers.filter((x) => x !== timer); }; };
+  b.grants = vaultGrants({ after, key, isActive: users.isActive, clock: () => b.now, notice: (_u, use) => b.notices.push(use), running: async () => (b.reachable ? b.port : null), backend: async () => { b.started++; if (!b.reachable) throw new Error("asleep"); return { port: b.port }; } });
   b.entry = (id, { sites = [SITE], scopes = [{ kind: "all", id: "" }], username = id, hasPassword = true, totp = null, standing = false, password = `placeholder-${id}`, rev = 0 } = {}) => {
     const sealed = standing ? key.seal(Buffer.from(JSON.stringify({ password, totp })), b.grants.standingBound(uid, id, rev + 1, sites)) : null;
     const r = store.putEntries(uid, [{ id, rev, accessRev: store.entryOf(uid, id)?.accessRev, keyGen: 1, sites, username, hasPassword, hasTotp: !!totp, hasNote: false, cipher: "v1.", scopes, standing: sealed && { ...sealed, withTotp: !!totp } }], "entry", b.now);
@@ -542,6 +546,55 @@ test("(6) what was announced and reported while nobody listened is fetched after
   b.reachable = false;
   await b.ask(requestId(101)); await b.grants.connected(b.uid);
   assert.deepEqual([b.gate.asked.length - asked, b.started], [1, 0]);
+});
+
+test("(6c) an outcome nobody answered for is asked for again, and holds the permission back until then", async (t) => {
+  const b = await bench(t);
+  b.entry("shop", { standing: true });
+  b.entry("bank", { sites: ["https://bank.example.com"], standing: true });
+  const bank = { origin: "https://bank.example.com", topOrigin: "https://bank.example.com" };
+  const fire = async () => { const { ms, fn } = b.timers.shift(); await fn(); return ms; };
+  const outcomes = () => b.gate.asked.splice(0).filter((a) => a.startsWith("outcomes")).map((a) => a.split(" ")[1]);
+  await b.ask(b.gate.wait(requestId(1)));
+  await b.ask(b.gate.wait(requestId(2), bank));
+  const [shop, other] = b.gate.got;
+  outcomes();
+  // Both are announced while the backend is too busy to answer; the round of the second question brings both.
+  b.gate.spoil = (kind, answer) => (kind === "outcomes" ? null : answer);
+  b.gate.outcomes.set(other.id, [{ grantId: other.grantId, status: "signed_in", domains: [] }]);
+  await Promise.all([b.outcome(shop, "rejected"), b.grants.event(b.uid, { type: "login-outcome", id: other.id })]);
+  assert.equal(b.timers.length, 1);
+  outcomes();
+  // The website may have refused it: nobody knows, so a person decides.
+  b.minute();
+  const given = b.gate.got.length;
+  await b.ask(b.gate.wait(requestId(3)));
+  assert.equal(b.gate.got.length, given, "the same password went out while its last outcome was unknown");
+  assert.equal(b.timers.length, 1, "one question at a time");
+  outcomes();
+  b.gate.spoil = (kind, answer) => (kind === "outcomes" ? { status: 500, json: {} } : answer);
+  const first = await fire();
+  assert.deepEqual(outcomes(), [requestId(1)]);
+  b.gate.spoil = (_k, answer) => answer;
+  const second = await fire();
+  assert.ok(second > first, "the gap does not grow");
+  assert.deepEqual(outcomes(), [requestId(1), requestId(2)]);
+  assert.deepEqual([b.fills().map((f) => f.outcome).sort(), store.entryOf(b.uid, "shop").rejectedAt, b.timers.length], [["rejected", "signed_in"], b.now, 0]);
+  // Up to a limit; called off with the connection and with the user.
+  const once = async (n) => { b.now += 2 * 3600_000; b.gate.spoil = (kind, answer) => (kind === "outcomes" ? null : answer); await b.ask(b.gate.wait(requestId(n), bank)); await b.grants.event(b.uid, { type: "login-outcome", id: requestId(n) }); assert.equal(b.timers.length, 1); };
+  await once(4);
+  let rounds = 0;
+  while (b.timers.length) { await fire(); rounds++; assert.ok(rounds < 50, "asked for ever"); }
+  b.gate.spoil = (_k, answer) => answer;
+  await b.grants.connected(b.uid);
+  for (const [n, end] of [[5, () => b.grants.disconnected(b.uid)], [6, () => b.grants.forget(b.uid)]]) {
+    await once(n);
+    end();
+    assert.equal(b.timers.length, 0);
+    b.gate.outcomes.set(requestId(n), [{ grantId: b.gate.got.at(-1).grantId, status: "signed_in", domains: [] }]);
+    b.gate.spoil = (_k, answer) => answer;
+    await b.grants.connected(b.uid);
+  }
 });
 
 test("(7) a hostile backend gets nothing for a malformed answer, and one value per approval for a good one", async (t) => {
