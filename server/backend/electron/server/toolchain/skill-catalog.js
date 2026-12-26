@@ -163,13 +163,17 @@ function skillCatalog(skills) {
 //
 // ONLY skills are resolved. A `/word` without a match passes on unchanged — the list above the input field shows while
 // typing that the name does not exist.
-const SKILL_SLASH_RE = /^\/([a-z0-9][a-z0-9-]*)(?:[ \t]+([\s\S]*))?$/;
+//
+// The same line the input field marks as a skill (web/src/lib/slash.ts slashMarkerLength): any whitespace ends the name, a line break
+// too, and upper case does not matter — a phone keyboard writes "/Deploy". The sentence carries the STORED name, cbase_skill looks it up.
+const SKILL_SLASH_RE = /^\/([a-z0-9][a-z0-9-]*)(?:\s+([\s\S]*))?$/i;
 function resolveSkillSlash(chat, text) {
   const m = SKILL_SLASH_RE.exec(String(text || "").trim());
   if (!m) return null;
-  if (!chatSkills(chat).some((s) => s.name === m[1])) return null;
+  const name = m[1].toLowerCase();
+  if (!chatSkills(chat).some((s) => s.name === name)) return null;
   const rest = (m[2] || "").trim();
-  return [`Use the skill \`${m[1]}\` — load it with cbase_skill and work according to it.`, rest]
+  return [`Use the skill \`${name}\` — load it with cbase_skill and work according to it.`, rest]
     .filter(Boolean).join("\n\n");
 }
 // Changeable fields of a skill — only texts, only as strings. The department is not one (checked beforehand via

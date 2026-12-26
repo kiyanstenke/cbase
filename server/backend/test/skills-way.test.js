@@ -368,6 +368,23 @@ test("slash: the server resolves /skillname, the display stays the typed line", 
   });
 });
 
+// The input field marks both lines as a skill (web/src/lib/slash.ts). Seen red with `[ \t]+` instead of `\s+` and without the flag `i`
+// in SKILL_SLASH_RE: the raw line went to the CLI, which swallows a message that begins with an unknown command.
+test("slash: a line break right after the name and a capital letter are the skill too", async () => {
+  await withServer(async ({ base, ws, turns }) => {
+    await skill(base, "workspaces", ws.id, "grill", "Puts a plan to the test.");
+    const chat = await ok(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id }) });
+    for (const [row, hit] of [["/grill\nthe plan", true], ["/Grill the plan", true], ["/Grille the plan", false], ["/grill/the plan", false]]) {
+      const prior = turns().length;
+      await ok(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: row }) });
+      const turn = (await waitFor(() => { const t = turns(); return t.length > prior ? t : null; }, "the turn reaches the CLI")).at(-1);
+      await waitForQuiet(base);
+      if (hit) assert.match(turn.text, /Use the skill `grill`[\s\S]*the plan/, row);
+      else assert.equal(turn.text, row);
+    }
+  });
+});
+
 test("slash: a name without a hit passes through unchanged", async () => {
   await withServer(async ({ base, ws, turns }) => {
     await skill(base, "workspaces", ws.id, "grill", "Coding.");
