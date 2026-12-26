@@ -1232,7 +1232,8 @@ export async function messageChatRoutes(ctx) {
           if (dismissed.status === 409) {
             return send(res, 409, { error: T("A system message cannot be discarded — the main agent receives it with the next turn."), queue: publicPendingInputs(id) });
           }
-          return send(res, 200, { ok: true, queue: publicPendingInputs(id) });
+          // What was written, for the field: `text` of the queue's rows may be the names of the attachments (publicPendingInputs).
+          return send(res, 200, { ok: true, queue: publicPendingInputs(id), text: dismissed.entry.display || "", attachments: dismissed.entry.attachments || [] });
         }
   return NEXT;
 }

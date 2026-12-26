@@ -1548,7 +1548,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         const said = turnActive || currentTurn(chat.id) !== turnDone ? "" : resultError.replace(/\s+/g, " "); // a turn begun since then died of something else
         const reason = said || String(res.stderr || "").trim().split("\n").filter(Boolean).pop() || "(no stderr)";
         scheduleError = `Exit ${res.code}: ${reason}`.slice(0, 300);
-        sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || said).slice(-2000) || "(no stderr)" });
+        const row = rowOfFailure(chat.id, T`The turn failed (exit ${String(res.code)}): ${reason.slice(0, 300)}`);
+        sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || said).slice(-2000) || "(no stderr)", ...row });
         fireHooks("afterRunFailed", { chat, code: res.code, aborted: false });
       }
     }
@@ -1902,6 +1903,13 @@ function agentContextWithoutTurn(chatId, { identifier } = {}) {
   });
 }
 
+// Why a turn ended without an answer, as a row of the history: the event reaches only the clients that have the chat open, and after a
+// reload the question stood there without an answer and without a reason. The row itself is not sent live — `run_error` names it (`rowId`),
+// and a client keeps its own error only as long as it does not show the row. No row (the database does not answer): the event alone, as before.
+function rowOfFailure(chatId, text) {
+  try { return { rowId: store.addUnreportedRow(chatId, "hint", text) }; } catch (e) { console.error("[run] reason of the failure:", chatId, e?.message || e); return {}; }
+}
+
 // Start a run WITHOUT waiting for it — the one form for all places doing that (queue, steering, follow-up run,
 // restart, waiting row). `doRun` is a promise, and a rejected promise without a catch ends the PROCESS: a preparation
 // that throws would take the whole server down and every OTHER chat's running turn with it.
@@ -1913,7 +1921,8 @@ function startRun(chat, text, opts = {}) {
   return doRun(chat, text, opts).catch((e) => {
     const reason = String(e?.message || e || "").trim().slice(0, 2000) || "(no message)";
     console.error("[run] run", chat?.id, "failed:", reason);
-    try { sse(chat.id, { type: "harness", subtype: "run_error", stderr: reason }); } catch {}
+    const row = rowOfFailure(chat?.id, T`The turn failed: ${reason.replace(/\s+/g, " ").slice(0, 300)}`);
+    try { sse(chat.id, { type: "harness", subtype: "run_error", stderr: reason, ...row }); } catch {}
     // Surviving background agents: the finally reported them again BEFORE this error, and `run_error` empties the
     // whole background state in both clients — without the second report HERE live agents would be invisible until
     // their end. The same order as for exit ≠ 0 in the try: first the error, then the survivors.

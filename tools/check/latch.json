@@ -195,6 +195,7 @@
     "mid-turn-compaction.test.js",
     "model-language.test.js",
     "repeated-input.test.js",
+    "failed-turn-row.test.js",
     "session-lost.test.js",
     "first-set.test.js",
     "file-download.test.js",

@@ -10,9 +10,10 @@
 // above `lastId` is NOT taken along, its event is on the way. While the rows are being fetched the events wait (chatCache.ts `inOrder`).
 // Folding rows and live bubbles into one another by their content was tried: every order of blocks it did not know doubled text.
 
-/** What the rules read on a bubble. `rowId`: the row of a `row` event, otherwise the field is missing. */
+/** What the rules read on a bubble. `rowId`: the row of a `row` event or of a `run_error`, otherwise the field is missing. */
 export interface HistoryBubble {
   role?: string;
+  rowId?: number;
   blocks?: ReadonlyArray<{ kind?: string }>;
 }
 
@@ -21,11 +22,12 @@ const isError = (b: HistoryBubble): boolean => b.role === "assistant" && !!b.blo
 /**
  * The rows as the history, with what only THIS client knows behind them: an error (`addError`, `run_error`) and the answer of a local
  * command (`info`) stand in no row. They stay until the user writes the next message; before it they belong to a turn that is over.
+ * An error whose reason the server has stored (`rowId`) is among the rows.
  * → `prev` itself if nothing changes (then nothing renders).
  */
 export function rowsAsHistory<B extends HistoryBubble>(prev: B[], fresh: B[]): B[] {
   const lastUser = prev.findLastIndex((b) => b.role === "user");
-  const own = prev.slice(lastUser + 1).filter((b) => isError(b) || b.role === "info");
+  const own = prev.slice(lastUser + 1).filter((b) => (isError(b) && b.rowId === undefined) || b.role === "info");
   const next = own.length ? [...fresh, ...own] : fresh;
   return next.length === prev.length && next.every((b, i) => b === prev[i]) ? prev : next;
 }

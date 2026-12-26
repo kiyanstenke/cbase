@@ -319,6 +319,9 @@ export function addMessage(chatId, role, text, ts = Date.now(), attachments = nu
 // An observer that throws does not abort the write — the row is in the DB, the event is only the fast path.
 const ROWS_IN_STREAM = new Set(["hint"]);
 let rowsObserver = null;
+/** A row of such a role whose own event the caller sends (it names the row): not reported here a second time. */
+const addUnreportedRow = (chatId, role, text) =>
+  Number(db.prepare("INSERT INTO messages (chat_id, role, text, created_at) VALUES (?, ?, ?, ?)").run(chatId, role, text, Date.now()).lastInsertRowid);
 function setRowsObserver(fn) { rowsObserver = typeof fn === "function" ? fn : null; }
 function reportRow(chatId, row) {
   if (!rowsObserver) return;
@@ -782,7 +785,7 @@ export { firstUserMessages };
 export { initArchiveReasonSchema, autoArchiveCandidates, autoArchiveCandidate };
 
 // The rows observer (see addMessage): connected in server.js.
-export { setRowsObserver };
+export { setRowsObserver, addUnreportedRow };
 
 // The role `input` (see listMessages): the look-back of the loop engine and the retry in runs/do-run.js — wrapper.
 export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter, recordCompaction };

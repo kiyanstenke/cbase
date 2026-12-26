@@ -8,6 +8,7 @@
 //   (5) the run clock counts from the server's start of the turn, by the server's clock, and its tokens are the running turn's
 //   (6) a history that cannot be read is a state of its own with "Try again", never the greeting of an empty chat
 //   (7) an error of a send stays when the rows are reconciled behind it
+//       (one whose reason the server has stored stands there once: the row)
 //   (8) a goal set, changed or reached in the gap
 //   (9) a long approval comes shortened: the card says so and allows nothing before the whole call is there
 // Counter-tests: each sabotage (in memory) is caught by its check. Never hand a DOM element to `assert.equal`: its diff walks the page.
@@ -92,10 +93,8 @@ const stopping = run(async (s, b) => {
   await s.go("A", RUNNING);
   b.click(await b.until(() => b.doc.querySelector('form button[title="Stop generation"]'), "the stop button"));
   await b.until(() => b.doc.querySelector('form button[title="Stopping…"]'), "stopping");
-  s.connected("A"); // run_aborted fell into the gap
+  s.connected("A", RUNNING); // run_aborted fell into the gap, and the next turn began in it
   await b.settle();
-  s.harness("A", "run_started");
-  await b.until(() => b.doc.querySelector('form button[title="Stop generation"]') || b.doc.querySelector('form button[title="Stopping…"]'), "the next turn");
   assert.ok(b.doc.querySelector('form button[title="Stop generation"]'), "the next turn cannot be stopped");
 });
 
@@ -206,6 +205,19 @@ const errorStays = run(async (s, b) => {
   assert.match(s.column(), /an answer from elsewhere.*container is starting/s, "the error is in no row, the reconcile must keep it");
 });
 
+// The server keeps the reason of a failed turn as a row and names it in the event (server/backend/test/failed-turn-row.test.js).
+const reasonOnce = run(async (s, b) => {
+  await s.go("A", RUNNING);
+  s.harness("A", "run_started");
+  const { id } = s.add("A", "hint", "The turn failed (exit 1): no network");
+  s.harness("A", "run_error", { code: 1, stderr: "no network", rowId: id });
+  await b.until(() => /Error \(exit 1\)/.test(s.column()), "the error");
+  s.connected("A");
+  await b.until(() => /The turn failed \(exit 1\)/.test(s.column()), "the row");
+  await b.settle();
+  assert.equal(s.column().split("no network").length, 2, "the reason stands there twice");
+});
+
 // The decision arrived, its answer did not: what the server says about the request counts, not the failed call.
 const ruled = { requestId: "r1", behavior: "allow", reason: "", origin: "user", at: 6 };
 const askedRow = JSON.stringify({ requestId: "r1", toolName: "Bash", server: "", tool: "Bash", input: { command: "ls first" }, at: 5, coding: true });
@@ -256,6 +268,7 @@ const CASES = {
   "(5) … and the tokens are the running turn's": [tokens, { [PANE]: [["if (evt.running && evt.runTokens !== undefined) takeTokens(evt.runTokens);", ""]] }],
   "(6) a history that could not be read says so and offers \"Try again\"": [unread, { [CACHE]: [["loadWindow(id).catch((e) => ({ error: String((e as Error)?.message || e) }))", "loadWindow(id).catch(() => ({ total: 0, lastId: 0, older: false, rows: [] as LogEntry[] }) as never)"]] }],
   "(7) an error only this client knows survives the reconcile": [errorStays, { "lib/history-reconcile.ts": [["const next = own.length ? [...fresh, ...own] : fresh;", "const next = fresh;"]] }],
+  "(7) … and one the server has stored stands there once": [reasonOnce, { "lib/history-reconcile.ts": [["(isError(b) && b.rowId === undefined)", "isError(b)"]] }],
   "(8) the goal comes with the \"connected\"": [target, { [PANE]: [["if (typeof evt.goal === \"string\" && activeIdRef.current) takeOverTarget(", "if (evt === null) takeOverTarget("]] }],
   "(9) a shortened approval is allowed only after a look at all of it": [shortened, { "components/PermissionPrompt.tsx": [["const shortened = !!req.inputTruncated;", "const shortened = false;"]] }],
   "(9) … and a long change is shown to its last line": [wholeDiff, { "components/PermissionPrompt.tsx": [["<DiffView lines={diff} whole />", "<DiffView lines={diff} />"]] }],

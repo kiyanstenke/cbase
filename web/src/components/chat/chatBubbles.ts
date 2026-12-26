@@ -96,7 +96,7 @@ interface Bubble {
   status?: string; // role "monitor" (done/fired): task status (completed/failed/…); role "goal": "failed" = the check could not run
   dimmed?: boolean; // everything before the last /clear stays visible but recedes visually
   clearedAt?: number; // dedupes the HTTP response and the parallel SSE event
-  rowId?: number; // only from the event `row`: the log row, against duplicates and for the reconcile
+  rowId?: number; // only from the events `row` and `run_error`: the log row, against duplicates and for the reconcile
   // Only on a reply the stream continues that did not begin live (`openResponse`, `seedStreamedText`): this many blocks were already
   // there. A delta never continues a stored block, it begins the next one (`liveBlocks`).
   liveFrom?: number;
@@ -744,6 +744,8 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
     } else if (evt.subtype === "run_error") {
       bubbles = finish(bubbles, st);
       bubbles = addError(bubbles, ctx.t("Error (exit {code}):\n{stderr}", { code: evt.code ?? "?", stderr: String(evt.stderr) }));
+      // The server has stored the reason (runs/do-run.js `rowOfFailure`): the bubble stands for that row until the rows come (`rowsAsHistory`).
+      if (Number(evt.rowId) > 0) bubbles = [...bubbles.slice(0, -1), { ...bubbles[bubbles.length - 1], rowId: Number(evt.rowId) }];
     } else if (evt.subtype === "compact_failed") {
       // `switch`: a provider change was refused; the server's sentence is complete.
       if (ctx.compactPending && evt.error) bubbles = addError(closeOpen(bubbles, st), evt.switch ? String(evt.error) : ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
