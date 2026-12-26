@@ -374,6 +374,8 @@ struct AppShell: View {
         .onChange(of: state.scopeKey) {
             services?.start(workspaceId: state.activeWorkspaceId, projectId: state.enteredProject?.id)
         }
+        // Whichever way the chat comes back on screen: what was answered meanwhile is read.
+        .onChange(of: state.chatOnScreen) { _, id in state.sawChat(id) }
         .onDisappear { services?.stop() }
         .onAppear {
             // The visible position is the only geometry source of the drawers. On first build it adopts an already set app state without an
@@ -440,23 +442,11 @@ struct AppShell: View {
     /// An open CONVERSATION manages its keyboard padding itself (the stage hangs the composer by constraint on the
     /// `keyboardLayoutGuide`, see `ChatStageController`); only then do card and drawers NOT evade the keyboard (`underPadding` stays
     /// the resting value).
-    private var chatManagesKeyboard: Bool {
-        state.tab == .workspaces
-            && state.activeWorkspaceId != nil
-            && state.category == .chats
-            && !state.showingChatOverview
-            && !state.showingCodingOverview
-    }
+    private var chatManagesKeyboard: Bool { state.conversationOnScreen }
 
     /// Is a conversation's header DIRECTLY under the TopBar? Then both are ONE header zone: the TopBar drops its edge, and the
     /// header draws the one edge under the whole zone (`ChatHeaderGlass`).
-    private var chatHeaderBelow: Bool {
-        state.tab == .workspaces
-            && state.activeWorkspaceId != nil
-            && state.category == .chats
-            && !state.showingChatOverview
-            && !state.showingCodingOverview
-    }
+    private var chatHeaderBelow: Bool { state.conversationOnScreen }
 
     // ── Drawer geometry ──
     private func visible(for side: DrawerSide, width: CGFloat) -> CGFloat {

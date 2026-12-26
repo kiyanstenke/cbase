@@ -322,11 +322,8 @@ final class AppState: ObservableObject {
     @Published var projectsSelected: String?
 
     // ── Chat selection ──
-    @Published var selectedChatId: String? {
-        // The UIKit delegate of the notifications cannot reach any EnvironmentObject; it reads the open chat through this narrow
-        // path to suppress, in the foreground, only THE banner whose card is already on screen.
-        didSet { PushNotifications.openChat = selectedChatId }
-    }
+    /// The chosen chat. It stays chosen while the person is elsewhere in the app; whether they see it is `chatOnScreen`.
+    @Published var selectedChatId: String?
     /// Overview page instead of an open chat (when entering a workspace).
     @Published var showingChatOverview = true
 
@@ -501,6 +498,21 @@ final class AppState: ObservableObject {
         category == .projects && enteredProject != nil ? "Services, outline and instances of this project" : category.clause
     }
 
+    /// Does the shell show a conversation (or the draft of one)? A sheet over it changes nothing.
+    var conversationOnScreen: Bool {
+        tab == .workspaces && activeWorkspaceId != nil && category == .chats && !showingChatOverview && !showingCodingOverview
+    }
+
+    /// The chat the person has in front of them. Only for this one a notification stays silent and an answer is read at once.
+    var chatOnScreen: String? {
+        conversationOnScreen ? selectedChatId : nil
+    }
+
+    /// The chat came on screen (`AppShell`), also by way of a tab or a category, without anybody opening it anew.
+    func sawChat(_ id: String?) {
+        if let id, unreadChats.contains(id) { unreadChats.remove(id) }
+    }
+
     // There is no count behind each coding category any more; `overview.contextCount` is still read, in the left drawer
     // (see LeftDrawerBody).
 
@@ -512,6 +524,8 @@ final class AppState: ObservableObject {
         if self.client != nil { detach() }
         self.client = client
         self.account = account
+        // The UIKit delegate of the notifications cannot reach any EnvironmentObject: this narrow path tells it whose card is on screen.
+        PushNotifications.chatOnScreen = { [weak self] in self?.chatOnScreen }
         restorePersisted()
         start = Task {
             await loadWorkspaces(initial: true)
@@ -1170,7 +1184,7 @@ final class AppState: ObservableObject {
                 runningChats.insert(id)
             } else {
                 runningChats.remove(id)
-                if event["answered"]?.boolValue == true, id != selectedChatId {
+                if event["answered"]?.boolValue == true, id != chatOnScreen {
                     unreadChats.insert(id)
                 }
                 Task { await chatList?.load() }

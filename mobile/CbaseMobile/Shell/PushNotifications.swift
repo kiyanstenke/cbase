@@ -43,13 +43,13 @@ final class CbaseAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        // In the foreground SSE and the bell update the UI — but ONLY for the chat that is open. A question from
+        // In the foreground SSE and the bell update the UI — but ONLY for the chat that is on screen. A question from
         // another conversation must still reach the user, so the banner is not suppressed wholesale; the comparison
-        // with the open chat decides. Every push carries `chatId`.
+        // with that chat decides. Every push carries `chatId`.
         let info = notification.request.content.userInfo
         let chatId = (info["chatId"] as? String) ?? ""
         Task { @MainActor in
-            let ownChat = !chatId.isEmpty && chatId == PushNotifications.openChat
+            let ownChat = !chatId.isEmpty && chatId == PushNotifications.chatOnScreen()
             completionHandler(ownChat ? [] : [.banner, .sound])
         }
     }
@@ -97,9 +97,9 @@ enum PushNotifications {
         #endif
     }
 
-    /// Which chat is currently on screen — set by AppState. The UIKit delegate cannot reach any
-    /// EnvironmentObject, hence this one narrow pass-through.
-    @MainActor static var openChat: String?
+    /// Which chat is on screen right now — answered by AppState (`chatOnScreen`), asked when a notification arrives: a value kept here
+    /// went on naming the chat after the person had left it for another tab.
+    @MainActor static var chatOnScreen: () -> String? = { nil }
 
     @MainActor
     static func activate() async {
