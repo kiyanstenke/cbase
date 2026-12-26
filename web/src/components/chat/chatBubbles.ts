@@ -93,7 +93,7 @@ interface Bubble {
   turns?: number; // only role "goal" (achieved): how many runs the goal took
   continuing?: string; // only role "goal" (open): "1/3": the harness continues automatically
   event?: string; // only role "monitor": started | fired | done
-  status?: string; // only role "monitor" (done/fired): task status (completed/failed/…)
+  status?: string; // role "monitor" (done/fired): task status (completed/failed/…); role "goal": "failed" = the check could not run
   dimmed?: boolean; // everything before the last /clear stays visible but recedes visually
   clearedAt?: number; // dedupes the HTTP response and the parallel SSE event
   rowId?: number; // only from the event `row`: the log row, against duplicates and for the reconcile
@@ -305,6 +305,7 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
           role: "goal", blocks: [], achieved: g.achieved === true, label: String(g.note || ""),
           turns: typeof g.turns === "number" ? g.turns : undefined,
           continuing: g.continuing && g.attempt != null ? `${g.attempt}/${g.max}` : undefined,
+          status: g.failed === true ? "failed" : undefined,
         });
       } catch {}
     } else if (e.role === "monitor") {
@@ -807,6 +808,7 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
         role: "goal", blocks: [], achieved: evt.achieved === true, label: String(evt.note || ""),
         turns: typeof evt.turns === "number" ? evt.turns : undefined,
         continuing: evt.continuing && evt.attempt != null ? `${evt.attempt}/${evt.max}` : undefined,
+        status: evt.failed === true ? "failed" : undefined,
       }];
     } else if (evt.subtype === "monitor") {
       // Monitor lifecycle row (started/fired/ended), in the goal UI style.

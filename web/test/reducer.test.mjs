@@ -560,3 +560,24 @@ test("compact_failed: the reason becomes an error row only after a pending answe
     "an event without a reason writes no empty error",
   );
 });
+
+// A goal check that could not run (runs/post-run.js, `failed`): its reason is what the row is there for, so it wraps instead of ending
+// in "…" — from the log and live, on the web and in the app. Counter-tests (red, reverted): `status` dropped in buildBubbles, in the
+// reducer, `wrap` dropped in ChatBubbleRow.tsx, `rows` dropped in ChatTimelineRow.swift.
+test("a goal check that could not run is read in full, from the log and live", (t) => {
+  if (!mod) { t.skip("node_modules missing (tsc)"); return; }
+  const row = { achieved: false, failed: true, note: "The goal check failed: Not logged in" };
+  const seen = (b) => b.map((x) => [x.role, x.achieved, x.status, x.label]);
+  const failed = [["goal", false, "failed", row.note]];
+  assert.deepEqual(seen(mod.buildBubbles([{ id: 1, role: "goal", ts: T0, text: JSON.stringify(row) }])), failed);
+  assert.deepEqual(seen(mod.reduceChatEvent([], { type: "harness", subtype: "goal_check", ...row }, new Wrapper().ctx())), failed);
+  const open = { achieved: false, note: "tests are red" };
+  assert.deepEqual(seen(mod.reduceChatEvent([], { type: "harness", subtype: "goal_check", ...open }, new Wrapper().ctx())), [["goal", false, undefined, open.note]]);
+
+  const source = (...p) => fs.readFileSync(path.join(webDir, ...p), "utf8");
+  assert.match(source("src", "components", "chat", "ChatBubbleRow.tsx"), /data-event="target"[\s\S]{0,500}rest=\{b\.label\} wrap=\{b\.status === "failed"\}/);
+  const ios = (f) => source("..", "mobile", "CbaseMobile", "Chat", f);
+  assert.match(ios("ChatTimelineRow.swift"), /rows: item\.status == "failed" \? nil : 2/);
+  assert.match(ios("ChatViewModel+Stream.swift"), /case "goal_check":[\s\S]{0,700}event\["failed"\]\?\.boolValue == true \? "failed" : nil/);
+  assert.match(ios("ChatViewModel+Timeline.swift"), /case "goal":[\s\S]{0,900}object\["failed"\]\?\.boolValue == true \? "failed" : nil/);
+});

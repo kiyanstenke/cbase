@@ -230,7 +230,8 @@ extension ChatViewModel {
                     turns: object["turns"]?.intValue,
                     continuing: object["continuing"]?.boolValue == true
                         ? "\(object["attempt"]?.intValue ?? 0)/\(object["max"]?.intValue ?? 0)"
-                        : nil
+                        : nil,
+                    status: object["failed"]?.boolValue == true ? "failed" : nil
                 ))
             case "monitor":
                 guard let object = parseJSON(entry.text) else { continue }

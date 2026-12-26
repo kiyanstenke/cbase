@@ -336,7 +336,8 @@ private struct GoalEventView: View {
     let item: TimelineItem
 
     var body: some View {
-        StatusRow(symbol: item.achieved == true ? "checkmark.circle" : "circle", header: header, rest: item.label)
+        StatusRow(symbol: item.achieved == true ? "checkmark.circle" : "circle", header: header, rest: item.label,
+                  rows: item.status == "failed" ? nil : 2) // why the check could not run is read in full
     }
 
     private var header: String {

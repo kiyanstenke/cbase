@@ -211,7 +211,7 @@ const BubbleRow = memo(function BubbleRow({
                 header={b.achieved
                   ? t("Goal achieved") + ((b.turns ?? 0) > 0 ? ` (${b.turns} ${t((b.turns ?? 0) === 1 ? "Run" : "runs")})` : "")
                   : t("Goal still open") + (b.continuing ? ` · ${t("harness continuing")} (${b.continuing})` : "")}
-                rest={b.label} />
+                rest={b.label} wrap={b.status === "failed"} />
             ) : b.role === "workflow" ? (
               /* Workflow driver: step header, branch verdict, question, end — status lines, so the flow stays readable in
                  the history. The state is in the word and the symbol, not in a colour. */

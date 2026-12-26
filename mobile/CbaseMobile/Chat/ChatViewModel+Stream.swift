@@ -398,7 +398,8 @@ extension ChatViewModel {
                 turns: event["turns"]?.intValue,
                 continuing: event["continuing"]?.boolValue == true
                     ? "\(event["attempt"]?.intValue ?? 0)/\(event["max"]?.intValue ?? 0)"
-                    : nil
+                    : nil,
+                status: event["failed"]?.boolValue == true ? "failed" : nil
             ))
             if achieved {
                 chat.goal = ""
