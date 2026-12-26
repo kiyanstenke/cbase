@@ -124,6 +124,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Removing a project or workspace stops the services cbase started for it, so their ports are free again.
 - Starting, stopping or relocating a service or an instance yourself no longer reports it as unreachable. A service's start command may have up to
   2,000 characters.
+- Workflows: every step, condition, loop list and completion check knows what the workflow was started with, and your answers up to the next
+  step. A workflow that asks two questions in a row passes on both answers.
+- Workflows: a step that waits with a wakeup or a monitor is finished only when the result has come; before, the next step began at once.
+  "continue" at the completion check of a parallel step goes on behind its branches, and skipping one whose branches do not merge ends the
+  workflow as failed with the reason instead of as done.
+- A scheduled run that sets a wakeup to look again later stays open until then, also over a server restart, and reports the real result.
+- A message waiting for the usage limit is no longer lost when a workflow that waited for its lock starts in the same chat.
 
 ### Security
 
