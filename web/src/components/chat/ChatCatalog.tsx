@@ -55,7 +55,8 @@ const PROVIDER_SWITCH_NOWARN = "cbase-provider-switch-nowarn";
 
 // Known slash commands — derived, not copied (see SLASH_COMMANDS).
 const SLASH_COMMANDSValue = SLASH_COMMANDS.map((b) => b.name);
-const SLASH_RE = new RegExp(`^/(${SLASH_COMMANDSValue.join("|")})\\b\\s*([\\s\\S]*)$`, "i");
+// The name ends at white space or at the end of the text, never at "-", ".", "/" or ":": `/clear-cache` is a skill, not /clear.
+const SLASH_RE = new RegExp(`^/(${SLASH_COMMANDSValue.join("|")})(?=\\s|$)\\s*([\\s\\S]*)$`, "i");
 // Length of the leading "/command" token if the text (at the very start) looks like a command: exact match OR prefix
 // of a known command (live glow already while typing "/go"). Paths like "/Users/…" do NOT glow (no command starts with
 // "users") — 0 = no highlight. Hyphens may belong to future command names.
@@ -67,7 +68,7 @@ function slashCommandLen(text: string): number {
 }
 // Stricter than slashCommandLen: only EXACT commands (for persisted user bubbles, e.g. "/goal …").
 function slashExactLen(text: string): number {
-  const m = /^\/([a-zA-Z][a-zA-Z-]*)/.exec(text);
+  const m = /^\/([a-zA-Z][a-zA-Z-]*)(?=\s|$)/.exec(text);
   return m && SLASH_COMMANDSValue.includes(m[1].toLowerCase()) ? m[0].length : 0;
 }
 // Render the leading "/command" glowing in accent blue (same look as the composer overlay).

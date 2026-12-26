@@ -7,6 +7,8 @@
 // Loading as in reducer.test.mjs (tsc --noCheck into a folder under web/node_modules so react/jsx-runtime resolves for
 // ChatCatalog/ChatIcons); `@/` imports are rewritten to relative paths, `@/lib/api` to a stub. `src/lib/effort.ts` runs
 // along: `/effort` checks against the levels of the CURRENT model.
+// Sabotage of the name's end: `(?=\s|$)` in SLASH_RE back to `\b` runs /clear for the skill `/clear-cache`; the same in
+// `slashExactLen` lets the bubble glow for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 const out = fs.mkdtempSync(path.join(webDir, "node_modules", ".slash-test-"));
-let mod;
+let mod, catalog;
 try {
   execFileSync(process.execPath, [
     tsc,
@@ -42,10 +44,12 @@ try {
   };
   for (const f of ["chatSlash.js", "ChatCatalog.js", "ChatIcons.js", "chatPatch.js"]) rewrite(path.join(out, "components", "chat", f), "../../");
   mod = await import(pathToFileURL(path.join(out, "components", "chat", "chatSlash.js")).href);
+  catalog = await import(pathToFileURL(path.join(out, "components", "chat", "ChatCatalog.js")).href);
 } finally {
   try { fs.rmSync(out, { recursive: true, force: true }); } catch (e) { console.warn("cleanup:", e.message); }
 }
 const { runSlash } = mod;
+const { SLASH_COMMANDS, withSlashGlow } = catalog;
 
 // The models of both providers. `efforts` (the MEASURED levels) stand ONLY in this list — it is `allProviders`, the catalogue
 // of ALL providers. `pickerProviders` (only the connected ones, source of /model) gets the same models WITHOUT `efforts`: if the
@@ -376,8 +380,7 @@ test("runSlash: /effort with a short form sets the level locally — also with a
 });
 
 // `/workflow:<shortName>` is NOT a command of the switch — it returns `false`, calls no handler and writes nothing; the line
-// goes as an ordinary message to the server (which reads the mention, the model starts the workflow). A name like "/goal-x -y"
-// is `/goal` with the argument "-x -y". Counter-test: `workflow` in SLASH_COMMANDS => red (the switch would have a branch, or
+// goes as an ordinary message to the server (which reads the mention, the model starts the workflow). Counter-test: `workflow` in SLASH_COMMANDS => red (the switch would have a branch, or
 // "panel command without branch" in the contract test).
 test("runSlash: `/workflow:<shortName>` is no command — false, no handler, no writing; also with job and in every spelling", async () => {
   for (const text of ["/workflow:job-ship", "/workflow:job-ship please with tests", "/Workflow:Release-2", "/workflow:x", "/workflows", "/workflow"]) {
@@ -387,8 +390,20 @@ test("runSlash: `/workflow:<shortName>` is no command — false, no handler, no 
     assert.deepEqual(calls, [], `"${text}" calls no handler`);
     assert.deepEqual(apiCalls, [], `"${text}" writes nothing`);
   }
-  // Intercepting dynamic workflows is gone: the switch reads "/goal-x -y" as /goal again.
-  const { h, calls } = fake();
-  assert.deepEqual(await runSlash("/goal-x -y", [], h), { send: "-x -y", display: "/goal-x -y" });
-  assert.equal(calls[0][0], "setGoal");
+});
+
+// A skill or a path may begin like a command: `/clear-cache` ran /clear and the conversation was gone from the model's context. The name
+// ends at white space or at the end of the text, as on iOS (ChatViewModel+Slash.swift splits there).
+test("a name that only begins like a command is no command", async (t) => {
+  assert.ok(SLASH_COMMANDS.length > 0);
+  for (const { name } of SLASH_COMMANDS) {
+    for (const rest of ["-x", ".x", "/x", ":x", "-x for the web app"]) {
+      const { h, names } = fake({ goal: "a goal" });
+      assert.equal(await runSlash(`/${name}${rest}`, [], h), false, `"/${name}${rest}" goes to the agent`);
+      assert.deepEqual(names(), [], `"/${name}${rest}" calls nothing`);
+      assert.equal(withSlashGlow(`/${name}${rest}`), `/${name}${rest}`, `"/${name}${rest}" does not glow`);
+    }
+    assert.notEqual(withSlashGlow(`/${name}\nx`), `/${name}\nx`, `"/${name}" in front of a line break glows`);
+  }
+  t.diagnostic(`${SLASH_COMMANDS.length} commands`);
 });
