@@ -3,7 +3,7 @@
 import { vaultLib } from "./vault-lib.mjs";
 import { sabotageList } from "./sabotage-parts.mjs";
 import {
-  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, noQuestion, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, waiting, words,
+  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, nowhere, noQuestion, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, waiting, words,
 } from "./login-card-works.mjs";
 
 const { add, part, everyPart } = sabotageList("login-card", 3);
@@ -57,6 +57,7 @@ for (const [file, change, work] of [
   [flow, ["if (through && !this.followed) return", "if (false) return"], otherSuccess],
   [sheet, ["const [meant, setMeant] = useState(origin), other = typed && meant !== origin;", "const [meant, setMeant] = useState(origin), other = false;"], shownOnly],
   [flow, ["const here = all.find((e) => e.scopes.some(", "const here = all.find((e) => e.scopes.length || e.scopes.some("], twoPlaces], [flow, ["if (this.stillNamed(named) === null) return;", ""], twoPlaces], [flow, ["if (this.stillNamed(named) === null) return;", ""], named],
+  [flow, ["scopes: twin.scopes.length ? twin.scopes : t.scopes", "scopes: twin.scopes"], nowhere], [sheet, ["{elsewhere.scopes.length\n", "{true\n"], nowhere],
   [flow, ['} else if (how === "replace") {', '} else if (how === "replace" || this.twinsOfTyped().here) {'], named], [flow, ["    this.discard(); // with its offer", "    this.drop(); // with its offer"], named],
   [flow, ["({ ended: ends } = await", "(void await"], named], [sheet, ["{request.fields.includes(\"password\") && (offer", "{false && (offer"], named],
   [sheet, ["{!elsewhere && <AgentWords card={card} />}", ""], stored],

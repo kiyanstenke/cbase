@@ -79,6 +79,14 @@ export function rememberStartWorkspace(id: string | null | undefined) {
   try { localStorage.setItem(WS_KEY, id); } catch { /* no storage — then just no start value */ }
 }
 
+/** A workspace that no longer exists is neither shown nor the start value of the next page. Another one stays untouched. */
+export function forgetWorkspace(id: string) {
+  if (!id) return;
+  initialize();
+  try { if (localStorage.getItem(WS_KEY) === id) localStorage.removeItem(WS_KEY); } catch { /* no storage: nothing remembered */ }
+  if (state.workspaceId === id) set({ workspaceId: null, projectId: null, loaded: true });
+}
+
 /**
  * Publish the entered project (only Coding knows one). `null` means "whole workspace" — the Coding
  * page sets it on leaving, otherwise the header would keep filtering on other pages by a project

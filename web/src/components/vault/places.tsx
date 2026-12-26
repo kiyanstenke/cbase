@@ -14,9 +14,10 @@ const isAll = (s: Scope[]) => s.some((x) => x.kind === "all");
 const has = (s: Scope[], kind: Scope["kind"], id: string) => s.some((x) => x.kind === kind && x.id === id);
 export const sameScopes = (a: Scope[], b: Scope[]): boolean => a.length === b.length && a.every((x) => has(b, x.kind, x.id));
 
-/** In words: "Everywhere", the names, or how many there are. */
+/** In words: "Everywhere", "Nowhere", the names, or how many there are. */
 export function placesText(scopes: Scope[], places: Workspace[] | null, t: ReturnType<typeof useT>): string {
   if (isAll(scopes)) return t("Everywhere");
+  if (!scopes.length) return t("Nowhere"); // its workspaces and projects were deleted
   const names = scopes.flatMap((s) => {
     const w = places?.find((x) => x.id === s.id && s.kind === "workspace") ?? places?.flatMap((x) => x.projects).find((x) => x.id === s.id && s.kind === "project");
     return w ? [w.name] : [];

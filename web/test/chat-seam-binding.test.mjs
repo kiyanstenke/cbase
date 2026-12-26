@@ -253,7 +253,7 @@ test("iOS: a failed send, decision or removal gives back what it took", () => {
   assert.ok(send.includes("failedSends.removeValue(forKey: sent) ?? UUID()") && send.includes("Self.failedSends[sent] = sendId") && send.includes("response.repeated == true"), "a message whose answer was lost goes out as a second one");
   const back = branch("ChatViewModel+Draft.swift", "func giveBack(", "\n    }\n\n");
   assert.ok(back.includes("field.input = Self.joinedDraft(") && back.includes("field.quotes = back + field.quotes") && back.includes("field.attachments = files + field.attachments"), "a failed send overwrites what was typed since");
-  assert.ok(back.includes("let field = openField") && back.includes("Self.deleted.contains(draftKey) { return }"), "it goes into a view nobody sees, or to a chat that is gone");
+  assert.ok(back.includes("let field = openField") && back.includes("if Self.isDeleted(draftKey) { return }"), "it goes into a view nobody sees, or to a chat that is gone");
   const decide = branch("ChatViewModel+Questions.swift", "func decidePermission(", "\n    }\n}");
   assert.ok(decide.includes("defer { decidingRequests.remove(request.requestId) }") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
   const cancel = branch("ChatViewModel+Assignments.swift", "func cancelQueued(", "\n    }\n\n");

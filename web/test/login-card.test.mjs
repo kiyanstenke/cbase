@@ -43,7 +43,7 @@ import assert from "node:assert/strict";
 import { AROUND, cases } from "./fixtures/chat-bench.mjs";
 import { everyPart } from "./fixtures/login-card-sabotages.mjs";
 import {
-  M, R1, R2, SITE, WIRE, answers, bell, cannot, cards, codes, declines, deletedMeanwhile, details, embedded, everyWay, firstVault, foreign, inTheApp, late, lateList, later, lists, missing, named, nameless, noQuestion, older, oneEach, otherSuccess, outside, played, refused, refusedWhat, rowsOf, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, unclear, waiting, words,
+  M, R1, R2, SITE, WIRE, answers, bell, cannot, cards, codes, declines, deletedMeanwhile, details, embedded, everyWay, firstVault, foreign, inTheApp, late, lateList, later, lists, missing, named, nameless, noQuestion, nowhere, older, oneEach, otherSuccess, outside, played, refused, refusedWhat, rowsOf, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, unclear, waiting, words,
 } from "./fixtures/login-card-works.mjs";
 
 test("(1) every case and every story: rows, events and any mixture show the same cards in the same places", () => everyWay(M));
@@ -93,6 +93,7 @@ test("(16) a list that comes later than the page", () => later());
 test("(17) a typed login that waits: not lost by a reload, over with the next sign-in", () => waiting());
 test("(18) a typed login is not offered to the next account", () => foreign());
 test("(19) the same name allowed somewhere else is asked about, not replaced", () => twoPlaces());
+test("(19) the same user name, allowed nowhere since its workspace was deleted: the question names the place it gets", () => nowhere());
 test("(21) an answer belongs to the login that was named, and an offer to what was typed last", () => named());
 test("(20) a typed login is gone after its time, by the clock", () => slept());
 test("(15) a chat deleted while somebody types a login into its sheet", () => deletedMeanwhile());

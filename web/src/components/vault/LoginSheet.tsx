@@ -247,7 +247,9 @@ export function SaveLogin({ flow }: { flow: LoginFlow }) {
       <span className="min-w-0 flex-1 basis-60 leading-snug text-dim">
         <Sited sites={[offerSite]} say={(site) => (offer !== "sure" ? t("It is not clear whether the login for {site} is right. Save it in the vault anyway?", { site })
           : here ? t("Replace the password for {site} in the vault?", { site }) : t("Save the login for {site} in the vault?", { site }))} />
-        {elsewhere && <span className="mt-1 block" data-login-elsewhere>{t("The vault already has this user name for this website, allowed in: {places}. Replace its password, or keep both?", { places: placesText(elsewhere.scopes, places.value, t) })}</span>}
+        {elsewhere && <span className="mt-1 block" data-login-elsewhere>{elsewhere.scopes.length
+          ? t("The vault already has this user name for this website, allowed in: {places}. Replace its password, or keep both?", { places: placesText(elsewhere.scopes, places.value, t) })
+          : t("The vault already has this user name for this website, allowed nowhere. Replace its password and allow it in: {places}, or keep both?", { places: placesText(flow.scopesOfTyped(), places.value, t) })}</span>}
         {ends && <span className="mt-1 block">{elsewhere && `${t("If you replace it:")} `}{ends === "all" ? t("Its standing permission ends with that: this browser does not know it from you.") : t("Its standing permission no longer covers the one-time code after that: this browser does not know that from you.")}</span>}
         {cannot && <span className="mt-1 block">{supportText(support, t)}</span>}
         {(work.error || !!failure) && <span className="mt-1 block text-danger" role="alert">{work.error || faultText(failure, t)}</span>}

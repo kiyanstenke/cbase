@@ -17,6 +17,9 @@ import { createPortal } from "react-dom";
 // every DOM child (web/test/drag-region.test.mjs), and a rail inside would swallow every click. The tooltip hangs on the
 // body via portal — the column scrolls on its own (short windows), and a tooltip inside would be clipped at its edge.
 //
+// `foot`: ONE button that is no tab (Coding: the gear of the workspace settings). It stands at the bottom end and stays there while the
+// column scrolls.
+//
 // Accessibility: every entry is a button with `aria-label` (name) and `aria-current="page"` for the active one; Tab
 // reaches each, ↑/↓ (and Home/End) move within the rail. The tooltip appears on hover and keyboard focus, not on mouse click.
 
@@ -38,13 +41,15 @@ export type RailEntry = {
 type Tap = { label: string; hint?: string; x: number; y: number };
 
 export function SymbolRail({
-  entries, active, onSelect, label,
+  entries, active, onSelect, label, foot,
 }: {
   entries: RailEntry[];
   active: string;
   onSelect: (key: string) => void;
   /** Name of the navigation for screen readers ("Areas", "Categories"). */
   label: string;
+  /** The button at the bottom end; it opens a dialog and is never the active tab. */
+  foot?: { label: string; icon: React.ReactNode; onClick: () => void; data?: Record<string, string> };
 }) {
   // The slot lives in the layout and already exists in the DOM at this page's first render — read BEFORE the first
   // paint, otherwise the rail would stand empty for a blink.
@@ -92,6 +97,11 @@ export function SymbolRail({
               </Fragment>
             );
           })}
+          {foot && (
+            <div className="sticky bottom-0 -mb-3 mt-auto bg-frame pb-3 pt-1">
+              <RailButton label={foot.label} dialog data={foot.data} onClick={() => { tap.close(); foot.onClick(); }} k={tap}>{foot.icon}</RailButton>
+            </div>
+          )}
         </nav>,
         slot,
       )}
@@ -102,10 +112,12 @@ export function SymbolRail({
 
 /** One button of the rail: 36 × 36, radius 10, the active one on `frame-active`. It shares the rail's tooltip (`k`). */
 function RailButton({
-  label, active = false, onClick, children, data, tooltip, k,
+  label, active = false, dialog = false, onClick, children, data, tooltip, k,
 }: {
   label: string;
   active?: boolean;
+  /** Opens a dialog instead of a page. */
+  dialog?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   data?: Record<string, string>;
@@ -125,6 +137,7 @@ function RailButton({
         {...data}
         aria-label={label}
         aria-current={active ? "page" : undefined}
+        aria-haspopup={dialog ? "dialog" : undefined}
         onClick={onClick}
         onMouseEnter={(e) => show(e.currentTarget, false)}
         onMouseLeave={k.leave}

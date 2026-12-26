@@ -776,6 +776,31 @@ export const twoPlaces = within(async (w) => {
   assert.deepEqual([place("w2", null), place("w2", "p9"), place("w1", "p1"), place(null, null)], [[true, false], [true, false], [false, true], [false, true]]);
 });
 
+/** Its workspace was deleted, so it is allowed nowhere: the question says where it will be, and there it is. */
+export const nowhere = within(async (w) => {
+  const { v, b, gate, gw } = w, gone = "22222222-2222-4222-8222-222222222222", mine = () => b.M.vault.snapshot().state.entries.filter((e) => e.username === "lab");
+  await b.M.vault.openWithPasskey();
+  await b.M.vault.save({ id: ID(7), rev: 0, sites: [SITE], username: "lab", secret: { password: `${SECRET}-lab`, note: "kept", totp: null }, scopes: [{ kind: "workspace", id: gone }], standing: null });
+  await v.pass("DELETE", `/api/workspaces/${gone}`, { name: "Lab" });
+  gw.echo.event({ type: "workspace_deleted", workspaceId: gone, projectIds: [], chatIds: [], folderIds: [] });
+  await b.until(() => { void b.M.vault.load(); return mine()[0].scopes.length === 0; }, "allowed nowhere");
+  // What it lacks comes to it without a place (an import completes a login like this).
+  await b.M.vault.complete(ID(7), { sites: [`${SITE}:8443`] });
+  assert.deepEqual([mine()[0].rev, mine()[0].scopes], [2, []]);
+  b.M.vault.lock();
+  const r = gate.wait(REQUEST("e1"));
+  await w.card({ requestId: r });
+  await typeLogin(w, { name: "lab" });
+  gate.said(r, "signed_in");
+  await b.until(() => { b.M.put([{ ...w.last, updatedAt: ++nth + 1_800_000_000_000 }]); return w.offer() === "sure"; }, "offered");
+  assert.match((await b.until(() => b.doc.querySelector("[data-login-elsewhere]"), "the question")).textContent, /allowed nowhere\. Replace its password and allow it in: front, or keep both\?/);
+  await v.press("[data-login-replace]");
+  await b.until(() => w.offer() === "saved", "replaced");
+  await b.M.vault.openWithPasskey();
+  const { password, note } = await b.M.vault.read(mine()[0]);
+  assert.deepEqual([mine().map((e) => [e.id, e.rev, e.scopes]), password, note], [[[ID(7), 3, [{ kind: "project", id: "p1" }]]], TYPED, "kept"]);
+});
+
 /** The answer belongs to the login the person has read, whatever the list says by the time it is carried out. */
 export const named = within(async (w) => {
   const { v, b, gate } = w, OLD = "placeholder-old-6", everywhere = [{ kind: "all", id: "" }];

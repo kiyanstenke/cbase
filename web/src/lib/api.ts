@@ -6,6 +6,7 @@ export * from "./api/core.js";
 export * from "./api/events.js";
 export * from "./api/workflows.js";
 export * from "./api/workspace.js";
+export * from "./api/workspace-deletion.js";
 export * from "./api/git.js";
 export * from "./api/devtools.js";
 export * from "./api/archive.js";

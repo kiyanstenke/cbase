@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NoticeMark } from "@/components/NoticeMark";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, subscribeGlobalEvents } from "@/lib/api";
 import { openCodingChat } from "@/lib/chat-jump";
 import { boardEntryOf } from "@/lib/chat-tabs";
 import { useT, dateLocale } from "@/lib/i18n";
+import { readActiveScope } from "@/lib/active-scope";
+import { WORKSPACE_GONE_EVENT, deletedHere, forgetPlaces, workspaceGoneOf, type WorkspaceGone } from "@/lib/workspace-gone";
 
 // Status-change event of a service (from the background monitor), or a notice of a chat (`chatId`): the same list as the bell's.
 interface ServiceEvent {
@@ -22,6 +24,7 @@ interface ServiceEvent {
   title: string;
   body: string;
   boardEntry?: string | null; // the entry of that chat's board it is about ("b3"), as in the bell
+  left?: boolean; // something of a deleted workspace is still on the server: read to its end, it is said only here
   native: boolean; // true = already delivered as a native macOS push, so no in-app toast
 }
 
@@ -91,6 +94,35 @@ export function ServiceToasts() {
     };
   }, [dismiss]);
 
+  // A workspace was deleted: whoever had it open is told, once, however this window found out (lib/workspace-gone.ts). The notice stays until
+  // it is closed — on another device nobody may be looking — except in the window it was deleted from. What stayed on the server is said
+  // everywhere and stays; the event that names it may come after the list.
+  const said = useRef(new Map<string, number>());
+  useEffect(() => {
+    const tell = (gone: WorkspaceGone, open: boolean) => {
+      forgetPlaces(gone);
+      // Notices that lead into it lead nowhere any more.
+      setToasts((prev) => prev.filter((e) => e.workspaceId !== gone.workspaceId));
+      const left = gone.leftBehind ?? [], before = said.current.get(gone.workspaceId);
+      if (!open || (before !== undefined && !left.length)) return;
+      const id = before ?? -(said.current.size + 1); // the server's notices count up from 1
+      said.current.set(gone.workspaceId, id);
+      clearTimeout(timersRef.current.get(id));
+      setToasts((prev) => [...prev.filter((e) => e.id !== id), {
+        id, at: Date.now(), kind: "workspace", projectId: null, projectName: null, workspaceId: null, port: null, native: false, left: left.length > 0,
+        title: gone.name || t("Workspace"), body: left.length ? t("The workspace was deleted. Left on the server: {names}", { names: left.join(", ") }) : t("The workspace was deleted."),
+      }].slice(-4));
+      if (deletedHere.has(gone.workspaceId) && !left.length) timersRef.current.set(id, setTimeout(() => dismiss(id), AUTO_DISMISS_MS));
+    };
+    const off = subscribeGlobalEvents((evt) => {
+      const gone = workspaceGoneOf(evt);
+      if (gone) tell(gone, readActiveScope().workspaceId === gone.workspaceId || deletedHere.has(gone.workspaceId));
+    });
+    const fromPage = (e: Event) => tell((e as CustomEvent<WorkspaceGone>).detail, true);
+    window.addEventListener(WORKSPACE_GONE_EVENT, fromPage);
+    return () => { off(); window.removeEventListener(WORKSPACE_GONE_EVENT, fromPage); };
+  }, [dismiss, t]);
+
   function openNotice(e: ServiceEvent) {
     dismiss(e.id);
     // The chat it is about, the way of the bell; the page is only left where the chat belongs to another workspace.
@@ -118,7 +150,7 @@ export function ServiceToasts() {
                 <span className="truncate text-[13px] font-semibold">{e.title}</span>
                 <span className="ml-auto shrink-0 text-[10px] tabular-nums text-dim">{fmtTime(e.at)}</span>
               </div>
-              <div className="mt-0.5 truncate text-[12.5px] text-dim">{e.body}</div>
+              <div data-toast-body className={`mt-0.5 text-[12.5px] text-dim ${e.left ? "[overflow-wrap:anywhere]" : "truncate"}`}>{e.body}</div>
             </div>
             <button
               onClick={(ev) => {

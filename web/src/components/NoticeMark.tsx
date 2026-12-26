@@ -1,7 +1,7 @@
-// The sign of a notice, the same in the bell (NotificationBell) and in the toast at the top right (ServiceToasts): red for an outage, the accent for
-// what waits for a person or was set off by a workflow, a green tick only for what is well.
+// The sign of a notice, the same in the bell (NotificationBell) and in the toast at the top right (ServiceToasts): red for an outage, a warning for
+// a deletion that left something behind, the accent for what waits for a person or was set off by a workflow, a green tick only for what is well.
 
-type Notice = { kind: string; resolved?: boolean };
+type Notice = { kind: string; resolved?: boolean; left?: boolean };
 
 /** A question, a review or a sign-in that was answered or withdrawn: it stays in the bell and asks for nothing any more. */
 export const noticeAnswered = (e: Notice): boolean => (e.kind === "question" || e.kind === "review" || e.kind === "login") && !!e.resolved;
@@ -10,10 +10,10 @@ export function NoticeMark({ notice, className }: { notice: Notice; className: s
   const { kind } = notice, answered = noticeAnswered(notice);
   const accent = ["question", "review", "login", "trigger", "workflow"].includes(kind);
   return (
-    <span data-notice-mark={answered ? "answered" : kind} className={`mt-0.5 grid shrink-0 place-items-center rounded-full ${className} ${
-      kind === "down" ? "bg-danger/12 text-danger" : answered ? "bg-edge text-dim" : accent ? "bg-accent/15 text-accent" : "bg-ok/15 text-ok"
+    <span data-notice-mark={answered ? "answered" : notice.left ? "left" : kind} className={`mt-0.5 grid shrink-0 place-items-center rounded-full ${className} ${
+      kind === "down" ? "bg-danger/12 text-danger" : notice.left ? "bg-warn/15 text-warn" : answered ? "bg-edge text-dim" : accent ? "bg-accent/15 text-accent" : "bg-ok/15 text-ok"
     }`}>
-      {kind === "down" ? <AlertIcon /> : answered ? <CheckIcon /> : kind === "review" ? <ReviewIcon /> : kind === "login" ? <KeyIcon />
+      {kind === "down" || notice.left ? <AlertIcon /> : answered ? <CheckIcon /> : kind === "review" ? <ReviewIcon /> : kind === "login" ? <KeyIcon />
         : kind === "trigger" || kind === "workflow" ? <BoltIcon /> : kind === "question" ? <AskIcon /> : <CheckIcon />}
     </span>
   );

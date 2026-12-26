@@ -199,6 +199,8 @@ export class LoginFlow {
     const t = this.typed;
     return !t || this.vault.entry(t.id) ? {} : this.twins(t.username, t.origin, t.place);
   };
+  /** The places chosen for the login that waits to be saved. */
+  readonly scopesOfTyped = (): Scope[] => this.typed?.scopes ?? [];
   /** The login that was named, undefined = none was and none is there, null = it is another one now than the person has read. */
   private stillNamed(named: string | null): Entry | null | undefined {
     const { here, elsewhere } = this.twinsOfTyped(), now = here ?? elsewhere;
@@ -212,7 +214,8 @@ export class LoginFlow {
     return !known ? "all" : e.standingTotp && !known.totp ? "code" : null;
   };
   /** Only after the person's yes; the vault is open. If another login than the named one has this user name by now, or that one is gone, nothing
-   *  is written, and the offer stands on with its new question. The places of a login that is replaced stay as they are. */
+   *  is written, and the offer stands on with its new question. The places of a login that is replaced stay as they are; one without any (its
+   *  workspace was deleted) gets the chosen one, as the question says. */
   readonly save = async ({ how, named }: Answer): Promise<void> => {
     if (this.stale()) return;
     const t = this.typed;
@@ -222,7 +225,7 @@ export class LoginFlow {
       const twin = this.stillNamed(named);
       if (!twin) return;
       const secret = await this.vault.read(twin);
-      ({ ended: ends } = await this.vault.save({ id: twin.id, rev: twin.rev, accessRev: twin.accessRev, sites: twin.sites, username: twin.username, secret: { ...secret, password: t.password }, scopes: twin.scopes, standing: this.vault.standingByHand(twin) }));
+      ({ ended: ends } = await this.vault.save({ id: twin.id, rev: twin.rev, accessRev: twin.accessRev, sites: twin.sites, username: twin.username, secret: { ...secret, password: t.password }, scopes: twin.scopes.length ? twin.scopes : t.scopes, standing: this.vault.standingByHand(twin) }));
     } else {
       if (this.stillNamed(named) === null) return;
       try { await this.vault.save({ id: t.id, rev: 0, sites: [t.origin], username: t.username, secret: { password: t.password, note: "", totp: null }, scopes: t.scopes, standing: null }); } catch (e) {

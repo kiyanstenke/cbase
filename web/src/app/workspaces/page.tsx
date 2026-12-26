@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, type Category, type ContextItem, type Overview, type Workspace } from "@/lib/api";
+import { api, subscribeGlobalEvents, type Category, type ContextItem, type Overview, type Workspace } from "@/lib/api";
 import { AgentsTab } from "@/components/outerloop/AgentsTab";
 import { OriginNames } from "@/components/Origin";
 import { WorkflowsTab } from "@/components/workflow/WorkflowsTab";
@@ -29,6 +29,8 @@ import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { TabFade } from "@/components/TabFade";
 import { CaretMini, WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 import { SymbolRail } from "@/components/SymbolRail";
+import { WorkspaceSettings } from "@/components/WorkspaceSettings";
+import { forgetAllGone, forgetPlaces, sayWorkspaceGone, workspaceGoneOf } from "@/lib/workspace-gone";
 import { HeadersMiddle } from "@/components/HeadersMiddle";
 import {
   Chevron, FACTS, Fact, SELECTED, Hint, Tile, LIST_ROW, EmptySentence, Menu, MenuEntry, MenuSeparator,
@@ -118,6 +120,8 @@ export default function WorkspacesPage() {
   // The open menu of the header: workspaces, projects, or none. Never both.
   const [headerMenu, setHeaderMenu] = useState<"workspace" | "project" | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState(false);
+  // The settings of a workspace (the gear of the rail): they keep THEIR workspace, also while it goes and another one opens behind them.
+  const [settingsOf, setSettingsOf] = useState<Workspace | null>(null);
   // The project menu in the header: on narrow windows the correction pushes it back into view (via the translate property).
   const projSwitchRef = useEdgeClamp<HTMLDivElement>(headerMenu === "project");
   // Escape and a pointer press outside close the open menu; a click catcher over the page would no longer work: the content area is
@@ -193,6 +197,35 @@ export default function WorkspacesPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Renamed or deleted somewhere: the list follows at once. After a break of the stream (`init`) it is read again, what was missed is in it.
+  const changeList = listRead.change;
+  useEffect(() => subscribeGlobalEvents((evt) => {
+    const gone = workspaceGoneOf(evt);
+    if (gone) changeList((l) => l.filter((w) => w.id !== gone.workspaceId));
+    else if (evt.type === "workspace_renamed") changeList((l) => l.map((w) => (w.id === evt.workspaceId && typeof evt.name === "string" ? { ...w, name: evt.name } : w)));
+    else if (evt.type === "init") void load();
+  }), [changeList, load]);
+  // The open workspace is no longer in the list: it was deleted. The page leaves it by itself for another one (or for the invitation to
+  // create one) and says so. An id this page never saw in the list came from an old address or a remembered place: only forgotten.
+  const seen = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!listRead.value) return;
+    for (const w of listRead.value) seen.current.set(w.id, w.name);
+    if (!activeId || listRead.value.some((w) => w.id === activeId)) return;
+    const name = seen.current.get(activeId);
+    if (name === undefined) { forgetPlaces({ workspaceId: activeId, name: "" }); return; }
+    sayWorkspaceGone({ workspaceId: activeId, name });
+    const u = new URL(window.location.href);
+    if (u.searchParams.get("ws") === activeId) {
+      for (const k of ["ws", "chat", "board"]) u.searchParams.delete(k);
+      window.history.replaceState({}, "", u.toString());
+    }
+    if (listRead.value.length) open(listRead.value[0].id); else { setActiveId(null); setEnteredProject(null); setOpenProject(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listRead.value, activeId]);
+  // What the panes of a deleted workspace still wrote on leaving (a draft, a layout) goes too.
+  useEffect(() => { forgetAllGone(); }, [activeId]);
 
   // Remember state for restoration (localStorage survives an app restart): last workspace globally, tab + open project view per
   // workspace. Workspace AND entered project go to the header's active scope in ONE step: `rememberWorkspace` forgets the project when
@@ -483,7 +516,8 @@ export default function WorkspacesPage() {
     if (await told(() => api(`/api/workspaces/${activeId}/context/${id}`, { method: "DELETE" }), (msg) => alert(t("Error: {msg}", { msg })))()) await refreshDetail();
   }
 
-  const o = overview;
+  // Of a workspace that is no longer in the list nothing is shown any more.
+  const o = !activeId || (loaded && !activeWs) ? null : overview;
 
   // Level 1 of the navigation: the ICON RAIL on the left (`SymbolRail`): one icon per tab, the name in the tooltip and in the
   // `aria-label`, `title` as a half sentence below it. The separator before "Files" stays the list's statement, as a short hairline in
@@ -553,10 +587,12 @@ export default function WorkspacesPage() {
       {/* The overview of a workspace that is in the list: why it is not there. An address with an unknown workspace is no failure to tell. */}
       {!o && activeWs && <Unread of={overviewRead} name="overview" className="m-auto max-w-[520px]" />}
       {!o && loaded && !activeWs && (
+        <div className="cb-kit cb-kit-stage flex min-h-0 flex-1 overflow-y-auto bg-panel">
         <div className="m-auto max-w-[420px] p-8 text-center">
-          <div className="text-[14px] font-semibold">{list.length ? t("No workspace open") : t("No workspace yet")}</div>
+          <div className="text-[14px] font-semibold">{!list.length ? t("No workspace yet") : activeId ? t("This workspace no longer exists") : t("No workspace open")}</div>
           <p className="mb-4 mt-1 text-[12.5px] text-dim">{list.length ? t("Choose one at the top, or create a new one.") : t("A workspace is a folder that holds your projects and chats.")}</p>
           <button type="button" className={primary} onClick={() => setWorkspaceDialog(true)}>{t("New workspace")}</button>
+        </div>
         </div>
       )}
       {/* Workspace › Project in the MIDDLE of the header (`HeadersMiddle`), each half a button with its menu. `no-drag` is carried by the
@@ -636,19 +672,23 @@ export default function WorkspacesPage() {
           )}
         </HeadersMiddle>
       )}
+      {/* The tabs as an icon rail on the left: the same list, the same choice as before in the tab row: the choice goes through only if it is a
+          coding tab. Without numbers (see above); `data-tab` holds the identifier for the probes. At its bottom end the gear: always there
+          with an open workspace, also where its overview cannot be read. */}
+      {(o || activeWs) && (
+        <SymbolRail
+          label={t("Sections")}
+          entries={tabItems.map((r) => ({
+            key: r.key, label: r.label, icon: r.icon, hint: r.title, separatorBeforehand: r.separatorBeforehand,
+            data: { "data-tab": r.key },
+          }))}
+          active={tab}
+          onSelect={(k) => { if (isCodingTab(k)) setTab(k); }}
+          foot={activeWs && { label: t("Workspace settings"), icon: SYM.gear(20), onClick: () => setSettingsOf(activeWs), data: { "data-workspace-settings": "" } }}
+        />
+      )}
       {o && (
         <>
-          {/* The tabs as an icon rail on the left: the same list, the same choice as before in the tab row: the choice goes through only if it is a
-              coding tab. Without numbers (see above); `data-tab` holds the identifier for the probes. */}
-          <SymbolRail
-            label={t("Sections")}
-            entries={tabItems.map((r) => ({
-              key: r.key, label: r.label, icon: r.icon, hint: r.title, separatorBeforehand: r.separatorBeforehand,
-              data: { "data-tab": r.key },
-            }))}
-            active={tab}
-            onSelect={(k) => { if (isCodingTab(k)) setTab(k); }}
-          />
           {/* The stage: `cb-kit` colours the colour roles cool in the light design (see globals.css), `cb-kit-stage bg-panel` marks
               the opaque stage surface (the class carries no rule of its own any more; the app is flat).
               `@container/kit` is the reference for every two-column rule of the pages below. */}
@@ -1047,6 +1087,16 @@ export default function WorkspacesPage() {
           submitLabel={t("Add")}
           onCreate={createWorkspace}
           onClose={() => setWorkspaceDialog(false)}
+        />
+      )}
+      {settingsOf && (
+        <WorkspaceSettings
+          key={settingsOf.id}
+          workspace={list.find((w) => w.id === settingsOf.id) ?? settingsOf}
+          gone={loaded && !list.some((w) => w.id === settingsOf.id)}
+          onClose={() => setSettingsOf(null)}
+          onRenamed={(name) => changeList((l) => l.map((w) => (w.id === settingsOf.id ? { ...w, name } : w)))}
+          onDeleted={() => { changeList((l) => l.filter((w) => w.id !== settingsOf.id)); setSettingsOf(null); }}
         />
       )}
     </main>
