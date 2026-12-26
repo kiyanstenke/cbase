@@ -120,9 +120,9 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
     return { claudeSessionId: null, contextSummary, forkPending: true };
   };
   // Does the end write this session's id — unless the chat has another provider by now (then it is a foreign one)?
-  const standing = (res) => {
+  const stands = (res) => {
     const now = store.getChat(chat.id);
-    return res.sessionId && now && providerForChat(now) === providerId ? { claudeSessionId: res.sessionId, forkPending: 0 } : {};
+    return Boolean(res.sessionId && now && providerForChat(now) === providerId);
   };
   return {
     get live() { return live; },
@@ -254,12 +254,12 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
      */
     aborted(res) {
       if (trying) return void store.updateChat(chat.id, { updatedAt: Date.now() });
-      if (!chat.forkPending || kept) store.updateChat(chat.id, { ...standing(res), ...(injectSummary && kept ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+      if (!chat.forkPending || kept) store.updateChat(chat.id, { ...(stands(res) ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(injectSummary && kept ? { contextSummary: "" } : {}), updatedAt: Date.now() });
     },
     /** The turn ended cleanly, its context `contextTokens` large (0 = unknown). */
     ended(res, contextTokens) {
       if (trying) this.answered();
-      store.updateChat(chat.id, { ...standing(res), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(contextTokens ? { contextTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+      store.updateChat(chat.id, { ...(stands(res) ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(contextTokens ? { contextTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
     },
     /**
      * The CLI does not know the session it was to resume (RunResult `sessionMissing`).

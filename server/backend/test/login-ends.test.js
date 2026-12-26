@@ -43,7 +43,7 @@ test("(1) whoever is stopped waits for no sign-in, in a turn or at rest", () => 
   const busy = await child(b, `{TAG:k1} ${DO(LOGIN("k1"), { gate: "k1" })}`);
   await b.hold.reached("k1");
   let r = await stopped(busy.id, byParent(busy.id));
-  assert.deepEqual([r.answer.stopped, store.loginRequest(r.row.id).ended, r.answer.note], [true, "withdrawn", T("The sign-in it waited for was withdrawn.")]);
+  assert.deepEqual([r.answer.stopped, store.loginRequest(r.row.id).ended, r.answer.note], [true, "withdrawn", "The sign-in it waited for was withdrawn."], "the agent that stopped it reads English");
   const idle = await child(b, `{TAG:k2} ${DO(LOGIN("k2"))}`);
   await openIn(b, idle.id);
   await b.turnsOver();
