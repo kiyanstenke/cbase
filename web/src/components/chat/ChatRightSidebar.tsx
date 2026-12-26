@@ -10,7 +10,7 @@ import { Chevron, field, Hint, Menu, MenuEntry, Unread } from "@/components/CbKi
 import { type Block } from "@/components/AssistantBlocks";
 import { AgentBar } from "@/components/AgentBar";
 import { type Agent, type BackgroundItem } from "@/lib/agents";
-import { filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
+import { eachFile, filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
 import type { WorkflowChoice } from "@/lib/agent-jump";
 import type { DynTreeStatus } from "@/lib/dyn-tree";
 import type { GraphRequest, GraphRunsStatus } from "@/lib/graph-runs";
@@ -562,7 +562,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     setArtifactUploading(true);
     let lastPath = "", stored = true;
     try {
-      for (const d of await pending) {
+      const failed = await eachFile(await pending, async (d) => {
         const name = d.rel;
         const file = await readableFile(d, (rel) => t("\"{name}\" could not be read on this computer. If it is a cloud-only file (OneDrive, iCloud Drive, Dropbox), make it available offline and try again.", { name: rel }));
         const put = (overwrite: boolean) =>
@@ -575,10 +575,11 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         } catch (e) {
           const conflict = e as Error & { exists?: boolean; path?: string };
           if (!conflict.exists) throw e;
-          if (!(await question(t("\"{name}\" already exists in this chat. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) { stored = false; continue; }
+          if (!(await question(t("\"{name}\" already exists in this chat. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) { stored = false; return; }
           lastPath = (await put(true)).path;
         }
-      }
+      }, (n) => t("and {n} more", { n }));
+      if (failed) throw new Error(failed);
     } catch (e) {
       stored = false;
       addError(t("Upload failed: {msg}", { msg: String((e as Error).message) }));

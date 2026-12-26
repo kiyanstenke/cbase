@@ -6,7 +6,7 @@
 import { useCallback, useRef, useState } from "react";
 import { api, type Attachment } from "@/lib/api";
 import { type Place } from "@/components/chat/chatPlaces";
-import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
+import { eachFile, filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
 import { useT } from "@/lib/i18n";
 import { PASTE_PREVIEW_CHARS, pastedFileName, pastedPreviews } from "@/components/chat/ChatBubbleRow";
 
@@ -70,11 +70,12 @@ export function useAttachments({ filesChat, place, ensureChat, addErrorTo }: Att
     catch (e) { return addErrorTo(from, t("Upload failed: {msg}", { msg: String((e as Error).message) })); }
     if (!list.length) return;
     await upload(from, async (chatId) => {
-      for (const d of list) {
+      const failed = await eachFile(list, async (d) => {
         const f = await readableFile(d, (rel) => t("\"{name}\" could not be read on this computer. If it is a cloud-only file (OneDrive, iCloud Drive, Dropbox), make it available offline and try again.", { name: rel }));
         const att = await post(chatId, `name=${encodeURIComponent(f.name || "image.png")}`, f);
         setFilesOf(chatId, (prev) => [...prev, att]);
-      }
+      }, (n) => t("and {n} more", { n }));
+      if (failed) throw new Error(failed);
     });
   }
 

@@ -114,3 +114,27 @@ export async function readableFile(d: DroppedFile, describe: (rel: string) => st
   }
   return d.file;
 }
+
+/** What concerns every file, not this one: no answer, signed out, the chat gone or archived, the server not there. */
+const endsAll = (e: { noAnswer?: boolean; httpStatus?: number }) => !!e?.noAnswer || [401, 404, 409].includes(e?.httpStatus ?? 0) || (e?.httpStatus ?? 0) >= 502;
+
+/**
+ * Upload one file after the other, each for itself: one that fails does not keep back those after it. → which ones are missing now, and why, for
+ * ONE message ("" = none); `more(n)`: the words for those that are not named any more.
+ */
+export async function eachFile(list: DroppedFile[], put: (d: DroppedFile) => Promise<void>, more: (n: number) => string): Promise<string> {
+  const failed: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    try {
+      await put(list[i]);
+    } catch (e) {
+      const why = String((e as Error)?.message ?? e);
+      failed.push(e instanceof UnreadableFile ? why : `${list[i].rel} (${why})`);
+      if (!endsAll(e as object)) continue;
+      failed.push(...list.slice(i + 1).map((d) => d.rel));
+      break;
+    }
+  }
+  const named = failed.slice(0, 8).join(", ");
+  return failed.length > 8 ? `${named} ${more(failed.length - 8)}` : named;
+}

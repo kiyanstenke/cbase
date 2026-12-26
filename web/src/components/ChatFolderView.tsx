@@ -14,7 +14,7 @@ import { ArtifactModal, ArtifactTree, FULL_MAX, type ChatArtifact, type ChatArti
 import { UnsavedArtifacts } from "@/components/UnsavedArtifacts";
 import { useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
-import { filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
+import { eachFile, filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
 import { ghost, Unread } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 
@@ -140,7 +140,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     setUploading(true);
     setError("");
     try {
-      for (const d of await pending) {
+      const failed = await eachFile(await pending, async (d) => {
         const name = d.rel;
         const file = await readableFile(d, (rel) => t("\"{name}\" could not be read on this computer. If it is a cloud-only file (OneDrive, iCloud Drive, Dropbox), make it available offline and try again.", { name: rel }));
         const put = (overwrite: boolean) =>
@@ -153,10 +153,11 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
         } catch (e) {
           const conflict = e as Error & { exists?: boolean; path?: string };
           if (!conflict.exists) throw e;
-          if (!(await question(t("\"{name}\" already exists in this folder. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) continue;
+          if (!(await question(t("\"{name}\" already exists in this folder. Overwrite?", { name: conflict.path || name }), { ok: t("Overwrite") }))) return;
           await put(true);
         }
-      }
+      }, (n) => t("and {n} more", { n }));
+      if (failed) throw new Error(failed);
     } catch (e) {
       setError(t("Upload failed: {msg}", { msg: String((e as Error).message) }));
     } finally {

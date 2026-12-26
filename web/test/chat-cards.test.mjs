@@ -78,7 +78,7 @@ const menuLetters = run(async (s, b) => {
 cases(test, assert, {
   "(1) the card a workflow waits for can be answered after a reload": [openCard, { [BUBBLES]: [["if (typeof evt.openAsk === \"string\")", "if (evt === null)"]] }],
   "(2) a text that was not stored stays in the form": [pastedText, { [SIDEBAR]: [["      stored = false;\n      addError(", "      addError("]] }],
-  "(2) … also after a \"no\" to overwriting": [pastedText, { [SIDEBAR]: [["{ stored = false; continue; }", "continue;"]] }],
+  "(2) … also after a \"no\" to overwriting": [pastedText, { [SIDEBAR]: [["{ stored = false; return; }", "return;"]] }],
   "(3) a menu's letters are its own only without a modifier": [menuLetters, { [ROWS]: [["e.metaKey || e.ctrlKey || e.altKey ? undefined : ", ""]] }],
   "(3) … and are used up": [menuLetters, { [ROWS]: [["  e.preventDefault();\n  action();", "  action();"]] }],
 });

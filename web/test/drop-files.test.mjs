@@ -21,6 +21,8 @@
 //   3. PICKED IN A FIELD: a field is emptied after every choice, and in Chromium its `files` is a live list that empties with it. The folder
 //      view and the chat's artifacts, on the real components with a field that behaves like that; no other place empties a field itself.
 //      Red with the list copied only after emptying, and with a hand-written `value = ""`.
+//   4. ONE FILE THAT FAILS: the others arrive all the same, and one message names what is missing and why; what concerns all of them ends the round.
+//      The composer, the artifacts and the folder context, on the real components. Red with a loop that ends at the first failure.
 //
 // Run:  node --test web/test/drop-files.test.mjs
 import { test } from "node:test";
@@ -43,7 +45,7 @@ execFileSync(process.execPath, [
   tsc, path.join(webDir, "src", "lib", "drop-files.ts"),
   "--outDir", out, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler", "--lib", "es2022,dom",
 ], { stdio: "pipe" });
-const { droppedFiles, filesOf, filesOfList, readableFile, UnreadableFile } = await import(pathToFileURL(path.join(out, "drop-files.js")).href);
+const { droppedFiles, eachFile, filesOf, filesOfList, readableFile, UnreadableFile } = await import(pathToFileURL(path.join(out, "drop-files.js")).href);
 try { fs.rmSync(out, { recursive: true, force: true }); }
 catch (e) { console.warn("[test] temp directory left behind:", String(e?.message || e).slice(0, 120)); }
 
@@ -217,3 +219,42 @@ test("no place empties a file field by hand", () => {
   }
   assert.deepEqual(wrong, [], "use takePicked (lib/drop-files.ts): the list is empty as soon as the field is");
 });
+
+// ── 4 ──
+test("eachFile: a failure is one file's, unless it concerns all of them", async () => {
+  const list = ["a", "b", "c", "d"].map((n) => ({ rel: `${n}.txt`, file: new File([n], `${n}.txt`) })), more = (n) => `and ${n} more`;
+  const go = async (failing, e, files = list) => { const sent = []; return [await eachFile(files, async (d) => { if (failing.test(d.rel)) throw e; sent.push(d.rel); }, more), sent.join()]; };
+  assert.deepEqual(await go(/^$/), ["", "a.txt,b.txt,c.txt,d.txt"]);
+  assert.deepEqual(await go(/b|c/, Object.assign(new Error("empty file"), { httpStatus: 400 })), ["b.txt (empty file), c.txt (empty file)", "a.txt,d.txt"]);
+  assert.deepEqual(await go(/b/, new UnreadableFile("b.txt", "cannot read b.txt")), ["cannot read b.txt", "a.txt,c.txt,d.txt"]);
+  for (const over of [{ noAnswer: true }, { httpStatus: 401 }, { httpStatus: 404 }, { httpStatus: 409 }, { httpStatus: 502 }]) {
+    assert.deepEqual(await go(/b/, Object.assign(new Error("over"), over)), ["b.txt (over), c.txt, d.txt", "a.txt"], JSON.stringify(over));
+  }
+  const many = Array.from({ length: 12 }, (_, i) => ({ rel: `${i}`, file: new File(["x"], `${i}`) }));
+  assert.match((await go(/./, new Error("no"), many))[0], /^0 \(no\), .*7 \(no\) and 4 more$/);
+});
+const FOUR = ["a.txt", "b.txt", "empty.txt", "z.txt"];
+/** The server takes all but the empty one; `names` are those that arrived. */
+const takes = (b, route, names) => b.on("POST", route, (m) => {
+  const name = decodeURIComponent(m[1]);
+  if (name === "empty.txt") return { status: 400, json: { error: "empty file" } };
+  names.push(name);
+  return { name, path: name, file: `1-${name}`, mime: "text/plain", size: 1 };
+});
+const spots = {
+  composer: ['[data-composer-attachment] input', /\/api\/chats\/A\/attachments\?name=([^&]+)/],
+  artifacts: ['label[aria-label="Upload files as artifacts"] input[type="file"]', /\/artifacts\/upload\?path=([^&]+)/],
+  folder: ['input[type="file"]:not([disabled])', /\/context\/upload\?path=([^&]+)/],
+};
+const oneFails = (spot) => run(async (s, b) => {
+  const [field, route] = spots[spot], names = [];
+  takes(b, route, names);
+  if (spot === "folder") s.folder(); else await s.mount();
+  choose(b, await b.until(() => b.doc.querySelector(field), `the field: ${spot}`), FOUR);
+  await b.until(() => /Upload failed/.test(s.text()), "the failure is said");
+  await b.settle();
+  assert.deepEqual(names, ["a.txt", "b.txt", "z.txt"], `${spot}: a file after the failed one is missing`);
+  assert.ok(s.text().includes("Upload failed: empty.txt (empty file)"), `${spot}: which one, and why`);
+});
+for (const spot of Object.keys(spots)) test(`one file that fails does not keep the others back: ${spot}`, () => oneFails(spot)());
+test("counter-test: the round ends at the first failure", () => assert.rejects(() => oneFails("folder")({ "lib/drop-files.ts": [["if (!endsAll(e as object)) continue;", ""]] }), /a file after the failed one is missing/));
