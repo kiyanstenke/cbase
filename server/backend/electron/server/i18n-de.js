@@ -874,7 +874,7 @@ export const DE = {
   "Services not read: {}": "Dienste nicht gelesen: {0}",
   "Session not found": "Sitzung nicht gefunden",
   "Session {} ({}) not fetched to B: {}": "Sitzung {0} ({1}) nicht nach B geholt: {2}",
-  "Session {} not found, the chat starts without memory.": "Sitzung {0} nicht gefunden, der Chat beginnt ohne Gedächtnis.",
+  "Session {} not found — the agent goes on with the history of this chat as text; the oldest part may be missing.": "Sitzung {0} nicht gefunden — der Agent arbeitet mit dem Verlauf dieses Chats als Text weiter; der älteste Teil kann fehlen.",
   "Sign-in not completed (code expired?)": "Anmeldung nicht abgeschlossen (Code abgelaufen?)",
   "Size": "Größe",
   "Skill name must be lower-kebab-case (a-z, 0-9, -)": "Skill-Name muss klein-kebab-case sein (a-z, 0-9, -)",

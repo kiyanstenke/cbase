@@ -50,7 +50,7 @@ import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsCons
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
-import { forkHistoryText } from "./fork-history.js";
+import { forkHistoryText, summaryBefore } from "./fork-history.js";
 import { digestSeen, familyPrompt, reportsToParent, treeDigest, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
@@ -1397,13 +1397,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // once without resume. Every other end without a result — a limit, a crash, the network — keeps the session and goes the
     // normal error or limit way below: the next turn continues where this one broke off.
     if (!aborted && useResume && res.sessionMissing) {
-      store.updateChat(chat.id, { claudeSessionId: null, forkPending: 0 });
+      // The memory goes on without the session, like in a fork whose session cannot be branched off (chats/fork.js): the marker stays on
+      // the chat until the model has answered, and until then every start carries the conversation as text, with the last summary.
+      const contextSummary = chat.contextSummary || summaryBefore(chat.id);
+      store.updateChat(chat.id, { claudeSessionId: null, forkPending: 1, contextSummary });
       // The failed attempt's input goes out once more — the lookback then has it once, not twice.
       if (inputIds.length) { try { store.deleteInputs(chat.id, inputIds); } catch { /* the lookback then shows it twice */ } }
       sse(chat.id, { type: "harness", subtype: "resume_failed_retrying" });
       turnEvent(chat.id, "fails", { text: "" }); // the same turn once more
-      // In the project container: the loss is visible, as a hint row in the history — the turn continues.
-      if (inContainer) store.addMessage(chat.id, "hint", sessionLostText(chat.claudeSessionId));
+      store.addMessage(chat.id, "hint", sessionLostText(chat.claudeSessionId)); // the person sees why the agent may ask again
       running.delete(chat.id);
       // The recursive call sends its own run-true/false broadcasts and from here owns `running` and `runOverruled`
       // (it enters both itself, the finally here leaves both). It does not ask its gate again (`noResume`): a retry
@@ -1411,7 +1413,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       handedOff = true;
       // The preamble goes along — unless it was computed for the resumed session, which no longer exists: then the
       // retry computes it anew (without a session, hence with the full ultracode reminder; the counter starts anew anyway).
-      return doRun({ ...chat, claudeSessionId: null, forkPending: false }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince });
+      return doRun({ ...chat, claudeSessionId: null, contextSummary, forkPending: true }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince });
     }
     // Does the end write this session's id — unless the chat has another provider by now (then it is a foreign one)?
     const sessionStands = () => {

@@ -66,7 +66,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `session-wait.js` | Whoever forks a chat whose turn is running waits here for that turn's session (by event, bounded). |
 | `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
-| `fork-history.js` | The conversation as fenced, capped text for a run that inherits it but cannot branch the session off: the first turn of a fork (`do-run.js`) and a subagent of the type "fork" (`agents.js`). |
+| `fork-history.js` | The conversation as fenced, capped text for a run that inherits it but cannot branch the session off: the first turn of a fork, a turn whose session the provider no longer has (`do-run.js`) and a subagent of the type "fork" (`agents.js`). |
 | `history-boundary.js` | Where a chat's conversation begins (newest /clear or compaction), read without the history before it. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |
 | `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, worktree section — `worktreeSection`, `worktreeAsCwd` —, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |
@@ -153,7 +153,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 - What happens to a run parked at the old provider's limit after a provider switch? → `auto-continue.js:parkedAfterSwitch`: it
   continues at once with the new provider, the queue behind it follows; what waits for a container keeps waiting.
 - When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,
-  `providers/contract.js`): then `do-run.js` starts the turn once more without it. Every other failure keeps it — except a session
+  `providers/contract.js`): then `do-run.js` starts the turn once more without it, with the conversation as text like a fork
+  (`fork-history.js`), and a hint row tells the person. Every other failure keeps it — except a session
   nobody ever answered in, opened by a turn that failed (`do-run.js:withdrawSession`): it holds only an input the provider rejected.
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`
   (owner per chat) and `completionNotice.js` through `queue.js:deliverUserPrompt` (cause `agent`).

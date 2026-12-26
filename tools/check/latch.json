@@ -190,6 +190,7 @@
     "engine-task-core.test.js",
     "engine-transcript.test.js",
     "repeated-input.test.js",
+    "session-lost.test.js",
     "first-set.test.js",
     "file-download.test.js",
     "files-base.test.js",

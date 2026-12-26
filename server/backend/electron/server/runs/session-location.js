@@ -80,9 +80,9 @@ export function sessionConfirmed(turn, sidAfter) {
   return removeCopies(turn.old);
 }
 
-/** The wording of the hint line when a resume in the project container found nothing. */
+/** The wording of the hint line when a resume found nothing: the turn carries the conversation as text instead (runs/do-run.js). */
 export const sessionLostText = (sid) =>
-  T`Session ${sid || "?"} not found, the chat starts without memory.`;
+  T`Session ${sid || "?"} not found — the agent goes on with the history of this chat as text; the oldest part may be missing.`;
 
 /**
  * The silent hint after a transfer WITH `<sid>/`: the CLI stores large tool results under

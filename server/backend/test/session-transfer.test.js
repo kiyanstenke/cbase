@@ -298,7 +298,7 @@ test("(2) main seam Claude: session in B, project moved => resume from the proje
         const log = await json(`${base}/api/chats/${chat.id}/log`);
         assert.ok(!log.some((m) => m.role === "hint"), "no hint — nothing was lost");
 
-        // Both copies gone (like a rollback without a way back): the turn runs anyway, visibly without memory.
+        // Both copies gone (like a rollback without a way back): the turn runs anyway, visibly without its session.
         fs.rmSync(pFile);
         await send(base, chat.id, "THREE");
         await waitForTruthy(() => mainWith(root, "THREE").length >= 1 && mainWith(root, "THREE").some((z) => !z.resume), "turn THREE without resume");
@@ -310,7 +310,8 @@ test("(2) main seam Claude: session in B, project moved => resume from the proje
         assert.equal(log3.filter((m) => m.role === "meta").length, 3, "each of the three turns ends cleanly, the retry too");
         const hint = log3.filter((m) => m.role === "hint");
         assert.equal(hint.length, 1, "exactly one hint row");
-        assert.match(hint[0].text, new RegExp(`Sitzung ${SID} nicht gefunden, der Chat beginnt ohne Gedächtnis`));
+        assert.match(hint[0].text, new RegExp(`Sitzung ${SID} nicht gefunden`));
+        assert.ok(mainWith(root, "THREE").at(-1).text.includes("<cbase-history>"), "the turn carries the history as text");
       });
     }, { claude });
   } finally {
