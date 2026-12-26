@@ -168,8 +168,9 @@ export function modelShort(full: string): string {
   return `${header}::${tail.startsWith(`${header}-`) ? tail.slice(header.length + 1) : tail}`;
 }
 
-/** The agent a call block belongs to, as its result names it. A shortened result is no JSON any more; its id stands near the beginning. */
-const agentIdOf = (result?: string): string => text(parseReport(result)?.agentId) || (/"agentId"\s*:\s*"([^"]+)"/.exec(result ?? "")?.[1] ?? "");
+/** The agent a call block belongs to, as its result names it. Read, not parsed: every row of the history asks at every token (`bubblesKey`),
+ *  a shortened result is no JSON any more, and inside a report's text the quotes are escaped. */
+const agentIdOf = (result?: string): string => /"agentId"\s*:\s*"([^"]+)"/.exec(result ?? "")?.[1] ?? "";
 
 const olderKey = (block: { id?: string; result?: string }) => { const agent = agentIdOf(block.result); return agent && `${block.id}/${agent}`; };
 
