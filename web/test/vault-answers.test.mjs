@@ -8,9 +8,9 @@
 //   (4) a key that arrives after the vault got another one opens nothing
 //   (5) a browser that has seen a vault keeps its rule for passwords, also when the server says there is none
 //   (6) after an admin's reset it is said that the vault stays with the former password, and nobody promises otherwise before; a vault that no password
-//       opens says so, and gets one
+//       opens says so, and gets one. A passkey still opens it, too, and the way to bring both together is named
 //   (7) a lost answer to deleting vault or account: looked up, and then what this browser remembers of the vault goes too, but not how the name signs
-//       in; a lost answer to a change of the password that nobody can look up is said as what it is
+//       in; before that it is said that the vault goes with the account; a lost answer to a change of the password that nobody can look up is said as what it is
 // Sabotages (in memory, each red): the last test names them.
 //
 // Run:  node --test web/test/vault-answers.test.mjs
@@ -156,7 +156,7 @@ const reset = within(async (w) => {
   await v.press('[role="switch"][title="I no longer know it. The vault stays as it is."]');
   await b.until(() => !b.doc.body.textContent.includes(TOO), "no promise that is not kept");
   await v.submit();
-  await b.until(() => b.doc.querySelector("[data-vault-stays]")?.textContent.includes("still opens with your former password only"), "said");
+  await b.until(() => b.doc.querySelector("[data-vault-stays]")?.textContent.includes("Your former password, your passkeys and apps still do. Open the vault in Settings → Logins"), "what still opens it, and the way to bring both together");
   await v.press("[data-vault-close]");
   // No password at all.
   v.between = async (m, p) => { if (!isList(m, p)) return null; const j = await (await v.pass(m, "/gw/vault")).json(); return json({ ...j, password: { state: "none" } }); };
@@ -182,6 +182,7 @@ const deleted = within(async (w) => {
   b.render(b.h(b.M.GatewayGate, null, b.h(b.M.EnvironmentSettings)));
   await v.press('[data-account-action="delete"]');
   b.type(await b.until(() => b.doc.querySelector('[data-account-action="delete-password"]'), "the password"), GOOD);
+  await v.see("and your vault with all its logins");
   // It did not arrive: the account is there, and so is what is known.
   v.between = (_m, p) => (p === "/gw/account/delete" ? lost() : null);
   await v.press('[data-account-action="delete-confirm"]');
@@ -229,6 +230,7 @@ test("sabotages: each wrong page or client is noticed", async () => {
     [password, ['const strict = there || (state?.is === "none" && state.gone);', "const strict = there;"], rule],
     [password, ['carries = there && (open || by === "current" || (asksFormer && !lost));', "carries = there;"], reset], [password, ["if (r.opensVault) onClose(); else setDone(r);", "onClose();"], reset],
     [page, ['none = !inApp && password.state === "none"', "none = false"], reset], [page, ['none={known.current?.password.state === "none"}', "none={false}"], reset],
+    [password, ['state?.is === "there" && state.waysIn.length ?', "false ?"], reset], ["components/settings/EnvironmentSettings.tsx", ["are deleted, and your vault with all its logins. This", "are deleted. This"], deleted],
     [accounts, ["const now = unanswered(e) ?", "const now = false ?"], deleted], [accounts, ["now.authenticated !== false", "false"], deleted], [accounts, ["  vault.forgetAccount(username);\n", ""], deleted],
     [vault, ["this.lock(); this.forgetIts(this.owner, username); };", "this.lock(); this.known.forgetServer(); };"], deleted],
     [vault, ['if (unanswered(e) || codeOf(e) === "NO_VAULT") await', 'if (codeOf(e) === "NO_VAULT") await'], emptied],

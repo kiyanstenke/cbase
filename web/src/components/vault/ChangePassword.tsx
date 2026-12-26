@@ -61,7 +61,7 @@ function InThePage({ username, given = false, onClose }: Props) {
     setCurrent(""); setFormer(""); setFresh(NO_FRESH);
     if (r.opensVault) onClose(); else setDone(r);
   });
-  if (done) return <Sheet title={t("Password changed")} onClose={onClose}><Say><span data-vault-stays>{by === "none" ? t("No password opens your vault, only a passkey or an app. Open it with one of them, then it can open with your password again.") : t("The vault still opens with your former password only.")}</span></Say></Sheet>;
+  if (done) return <Sheet title={t("Password changed")} onClose={onClose}><Say><span data-vault-stays>{by === "none" ? t("No password opens your vault, only a passkey or an app. Open it with one of them, then it can open with your password again.") : `${state?.is === "there" && state.waysIn.length ? t("The new password does not open your vault yet. Your former password, your passkeys and apps still do.") : t("The new password does not open your vault yet. Your former password still does.")} ${t("Open the vault in Settings → Logins, then choose “Bring together…” there.")}`}</span></Say></Sheet>;
   if (!state) {
     return (
       <Sheet title={t("Change password")} onClose={onClose} left={failure ? <button type="button" className={ghost} onClick={() => void vault.load()}>{t("Try again")}</button> : undefined}>

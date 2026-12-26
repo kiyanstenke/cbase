@@ -171,7 +171,7 @@ function DeleteAccountSheet({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} width={460} label={t("Delete account")} z="z-[70]">
       <form onSubmit={(e) => { e.preventDefault(); void run(); }}>
-      <ModalTitle hint={t("All your workspaces, chats, projects and provider logins stored on this server are deleted. This cannot be undone.")}>
+      <ModalTitle hint={t("All your workspaces, chats, projects and provider logins stored on this server are deleted, and your vault with all its logins. This cannot be undone.")}>
         {t("Delete your account?")}
       </ModalTitle>
       <Fields sending={running}><label className="block text-[12px] text-dim">
