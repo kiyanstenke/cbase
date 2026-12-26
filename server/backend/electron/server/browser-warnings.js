@@ -31,13 +31,16 @@ export const warnedHosts = (answer, now = Date.now()) => [...new Set(answer.filt
  * after the cut (measured: the exception was there four seconds into the lock). So every such page is left before the question is asked; what it had already done is
  * in the answer then, for Chromium notes it before it loads the page. `gate`: browser-gate.js, over B's own line. → did all of them go, in time?
  */
-const LEAVE_MS = 10_000;
+const LEAVE_MS = 10_000, AGAIN_MS = 50;
+// What Chromium says while a tab is just changing from one page to the next (measured in 151): no answer about either, so it is asked again.
+const CHANGING = /Not attached to an active page/;
 export async function leaveWarnings(gate) {
   const own = gate.inside(), states = new Map();
   const hear = (m) => { if (m.method === "Security.visibleSecurityStateChanged") states.set(m.sessionId, m.params.visibleSecurityState); };
   gate.onEvent(hear);
   const { targetInfos } = await own.send("Target.getTargets");
-  const all = Promise.all(targetInfos.filter((t) => t.type === "page").map(async ({ targetId }) => {
+  let over = false;
+  const gone = async ({ targetId }) => {
     let sessionId = "";
     try {
       ({ sessionId } = await own.send("Target.attachToTarget", { targetId, flatten: true }));
@@ -49,12 +52,18 @@ export async function leaveWarnings(gate) {
       return !frameTree.frame.unreachableUrl || !(await own.send("Page.navigate", { url: "about:blank" }, sessionId)).errorText;
     } catch (e) {
       if (gate.ended) throw e;
+      if (CHANGING.test(e?.message) && !over) return null;
       return !(await own.send("Target.getTargets")).targetInfos.some((t) => t.targetId === targetId); // closed meanwhile
     } finally { if (sessionId) await own.send("Target.detachFromTarget", { sessionId }).catch(() => {}); }
-  })).then((gone) => gone.every(Boolean));
+  };
+  const all = Promise.all(targetInfos.filter((t) => t.type === "page").map(async (target) => {
+    let answer = await gone(target);
+    while (answer === null) { await new Promise((r) => { setTimeout(r, AGAIN_MS); }); answer = await gone(target); }
+    return answer;
+  })).then((answers) => answers.every(Boolean));
   all.catch(() => {}); // after the deadline nobody waits for it
   let late = null;
-  try { return await Promise.race([all, new Promise((r) => { late = setTimeout(r, LEAVE_MS, false); })]); } finally { clearTimeout(late); gate.own.handlers.delete(hear); }
+  try { return await Promise.race([all, new Promise((r) => { late = setTimeout(r, LEAVE_MS, false); })]); } finally { over = true; clearTimeout(late); gate.own.handlers.delete(hear); }
 }
 
 /** The preferences of a profile without them; the same object back if there are none. */

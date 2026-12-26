@@ -3,10 +3,12 @@
 //
 //   (1) From the answer to the hosts: one that has run out and this machine itself do not count; what cannot be read counts without a name.
 //   (2) A profile loses them when it is prepared for a browser, keeps those of this machine and everything else, and nothing is written when there are none.
-//   (3) Before a lock asks for them, the page of a warning is left; whoever does not say how it stands counts as one that did not go.
+//   (3) Before a lock asks for them, the page of a warning is left; whoever does not say how it stands counts as one that did not go. Only a tab that is
+//       just changing from one page to the next is asked again.
 //
 // Sabotages, each red in the test of its number: `overAt` not asked, LOOPBACK matching nothing or everything (1); `withoutWarnings` returning `prefs`, or without `kept`; not called in
-// browser-profiles.js (2); no state taken for a good one, `errorText`, `unreachableUrl` or a closed tab not asked, `hear` not taken away again (3).
+// browser-profiles.js (2); no state taken for a good one, `errorText`, `unreachableUrl` or a closed tab not asked, `hear` not taken away again, a page that is just changing not
+// asked again, or taken for one that went (3).
 //
 // Run:  node --test --test-reporter=tap server/backend/test/browser-warnings.test.js
 import assert from "node:assert/strict";
@@ -49,14 +51,14 @@ test("(2) a browser that is started anew has forgotten them", (t) => {
 test("(3) the page of a warning is left, any other stays, and whoever does not say how it stands counts as one that did not go", async () => {
   const bad = { securityState: "insecure-broken", certificateSecurityState: { certificateNetworkError: "net::ERR_CERT_AUTHORITY_INVALID" } }, fine = { securityState: "secure", certificateSecurityState: { certificateNetworkError: "" } };
   const warning = { unreachableUrl: "https://bad.example.org/" };
-  const ask = async ({ state = null, frame = null, errorText, closed = false }) => {
+  const ask = async ({ state = null, frame = null, errorText, closed = false, changing = 0 }) => {
     const handlers = new Set(), went = [];
     let asked = 0;
     const send = async (method, params, sessionId) => {
       if (method === "Target.getTargets") return { targetInfos: closed && asked++ ? [] : [{ type: "page", targetId: "a" }, { type: "service_worker", targetId: "w" }] };
       if (method === "Target.attachToTarget") { assert.equal(params.targetId, "a"); return { sessionId: "s" }; }
       if (method === "Security.enable" && state) for (const h of handlers) h({ method: "Security.visibleSecurityStateChanged", sessionId, params: { visibleSecurityState: state } });
-      if (method === "Page.getFrameTree") { if (!frame) throw new Error("no answer"); return { frameTree: { frame } }; }
+      if (method === "Page.getFrameTree") { if (changing-- > 0) throw new Error("Not attached to an active page"); if (!frame) throw new Error("no answer"); return { frameTree: { frame } }; }
       if (method === "Page.navigate") { went.push(params.url); return { errorText }; }
       return {};
     };
@@ -71,4 +73,7 @@ test("(3) the page of a warning is left, any other stays, and whoever does not s
   assert.deepEqual(await ask({}), [false], "it says nothing");
   assert.deepEqual(await ask({ frame: warning }), [true, "about:blank"], "its state is not known, its page is");
   assert.deepEqual(await ask({ closed: true }), [true], "closed meanwhile");
+  assert.deepEqual(await ask({ frame: {}, changing: 2 }), [true], "asked while it changed to its next page, and asked again");
+  assert.deepEqual(await ask({ state: bad, frame: warning, changing: 1 }), [true, "about:blank"], "it changed to a warning");
+  assert.deepEqual(await ask({ frame: warning, errorText: "net::ERR_ABORTED", changing: 1 }), [false, "about:blank"], "asked again is not let through");
 });
