@@ -87,6 +87,7 @@ test("(3) the human ends the wait", () => withProviders(async (ctx) => {
     if (status !== "done") await post("/message", { text: "AND-NOW" }); // stopped: a job for the same step; cancelled: the chat goes on
     await waitForTruthy(() => ctx.turns().at(-1).text.includes(status === "done" ? "DEPLOY" : "AND-NOW"), "the turn after it");
     assert.match(ctx.turns().at(-1).text, /was ended or stopped before it came: your wakeup, the monitor "ci" \(monitor_\w+\)\. Nothing of it will wake you/, path_);
+    await turnsOver(ctx); // the next workflow needs the chat free
   }
 }));
 
