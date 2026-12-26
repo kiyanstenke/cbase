@@ -1,11 +1,13 @@
 // JSON-RPC 2.0 over stdio with a language server (LSP "Base Protocol": `Content-Length: n\r\n\r\n` + n bytes of UTF-8). A leaf
 // over node:* and the contract. The child process comes from outside (lsp/sessions.js starts it through runtime/inProject.js).
 //
-//   request(method, params, { deadline, signal })
+//   request(method, params, { deadline, signal, answered })
 //                                          → promise of the result; a server error throws (`code`, `data`), the deadline
 //                                          (REQUEST_DEADLINE_MS) throws `EDEADLINE` and sends `$/cancelRequest` — never a hang. An
 //                                          aborted `signal` (the client left) throws `EABORT` and also sends `$/cancelRequest`
 //                                          (as VS Code does: the server does not finish computing a superseded request).
+//                                          `answered` is called as soon as the answer is read: before the next message, which can
+//                                          come in the same piece of the stream (the promise is told only after that piece).
 //   note(method, params)                   a notification to the server.
 //   atRequest(method, fn)                  answers a request FROM THE SERVER (`workspace/configuration`, `workspace/applyEdit`, …);
 //                                          without a handler "MethodNotFound" (-32601) goes back, never silence.
@@ -52,7 +54,7 @@ export class Connection {
 
   get alive() { return !this.closed; }
 
-  request(method, params, { deadline = REQUEST_DEADLINE_MS, signal = null } = {}) {
+  request(method, params, { deadline = REQUEST_DEADLINE_MS, signal = null, answered = null } = {}) {
     if (this.closed) return Promise.reject(this.#endError());
     if (this.farewellReason) return Promise.reject(this.#farewellError());
     const abort = () => Object.assign(new Error(`Aborted (${method})`), { code: "EABORT" });
@@ -68,7 +70,7 @@ export class Connection {
       const atAbort = () => { if (!this.open.has(id)) return; settle(); this.note("$/cancelRequest", { id }); reject(abort()); };
       signal?.addEventListener("abort", atAbort, { once: true });
       // The deadline timer keeps the event loop alive while the request is open (the process itself does not, lsp/sessions.js).
-      this.open.set(id, { resolve: (x) => { signal?.removeEventListener("abort", atAbort); resolve(x); }, reject: (e) => { signal?.removeEventListener("abort", atAbort); reject(e); }, method, tick });
+      this.open.set(id, { resolve: (x) => { signal?.removeEventListener("abort", atAbort); resolve(x); }, reject: (e) => { signal?.removeEventListener("abort", atAbort); reject(e); }, method, tick, answered });
       this.#write({ jsonrpc: "2.0", id, method: method, ...(params === undefined ? {} : { params }) });
     });
   }
@@ -145,6 +147,7 @@ export class Connection {
       if (!o) return;
       this.open.delete(n.id);
       clearTimeout(o.tick);
+      o.answered?.();
       if (n.error) o.reject(Object.assign(new Error(String(n.error.message || T("Language server error"))), { code: n.error.code, data: n.error.data }));
       else o.resolve(n.result === undefined ? null : n.result);
       return;

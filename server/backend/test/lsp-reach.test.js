@@ -37,6 +37,7 @@
 //   unknownTo always "every file"; `seen` left out                     => (10) (12) red
 //   staysInFile always false; each of its exceptions left out          => (11) red
 //   scanned without waiting; scanNoted without `heard`; fresh kept; the first answer
+//   disk.js tell: `heard` told by the promise instead of `answered`     => (12) red (the line in the same piece is lost, 10 s are waited)
 //   kept although a listing came meanwhile                             => (12) red
 //   without the sort in carrying; without `s.cold = false` after a rename; `held` with the guests; receiveDiagnostic without the look at
 //   the documents                                                      => (13) red

@@ -93,7 +93,10 @@ function list() {
 }
 let nextId = 1;
 const open = new Map();
-function write(n) { const t = JSON.stringify(n); process.stdout.write(`Content-Length: ${Buffer.byteLength(t)}\r\n\r\n${t}`); }
+let joined = null;
+function write(n) { const t = JSON.stringify(n), m = `Content-Length: ${Buffer.byteLength(t)}\r\n\r\n${t}`; if (joined === null) process.stdout.write(m); else joined += m; }
+/** What `fn` writes goes out in ONE piece, as a server under load does it. */
+function inOnePiece(fn) { joined = ""; fn(); const all = joined; joined = null; process.stdout.write(all); }
 const request = (method, params) => new Promise((resolve) => { const id = `s${nextId++}`; open.set(id, resolve); write({ jsonrpc: "2.0", id, method, params }); });
 const note = (method, params) => write({ jsonrpc: "2.0", method, params });
 
@@ -314,7 +317,7 @@ function distribute(n) {
   if (scenario().crashAt === n.method) { process.stderr.write(`crash at ${n.method}\n`); process.exit(3); }
   if (n.id === undefined) { noteReceived(n.method, n.params); return; }
   (n.method === "initialize" || n.method === "shutdown" ? Promise.resolve() : ready).then(() => answer(n.method, n.params)).then(
-    (result) => { write({ jsonrpc: "2.0", id: n.id, result: result ?? null }); if (toList && n.method === "workspace/symbol" && !n.params?.query) list(); },
+    (result) => inOnePiece(() => { write({ jsonrpc: "2.0", id: n.id, result: result ?? null }); if (toList && n.method === "workspace/symbol" && !n.params?.query) list(); }),
     (e) => write({ jsonrpc: "2.0", id: n.id, error: { code: Number.isInteger(e?.code) ? e.code : -32603, message: String(e?.message || e) } }),
   );
 }

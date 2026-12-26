@@ -70,7 +70,8 @@ export function tell(s, changes) {
   if (s.language !== "python" || !changes.some((c) => c.type === 1)) return;
   const n = ++s.scan.told;
   const heard = () => { s.scan.heard = n; };
-  s.v.request("workspace/symbol", { query: "" }).then(heard, heard);
+  // `answered`: the line about the listing can follow the answer in the same piece of the stream, and it counts only behind it.
+  s.v.request("workspace/symbol", { query: "" }, { answered: heard }).catch(heard);
 }
 
 const scanPending = (s) => s.language === "python" && s.scan.done !== s.scan.told;
