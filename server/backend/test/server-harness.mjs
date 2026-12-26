@@ -70,7 +70,7 @@ if (!isChat) {
     const c = msg.message && msg.message.content;
     const text = typeof c === "string" ? c : (Array.isArray(c) ? c.map((b) => b.text || "").join("") : "");
     fs.appendFileSync(process.env.CBASE_TEST_TURNS, JSON.stringify({ argv, text }) + "\\n");
-    if (text.includes("STAY-OPEN")) return;
+    if (text.slice(text.lastIndexOf("</cbase-history>") + 1).includes("STAY-OPEN")) return; // the conversation as text in front may name it
     // Immediately, no delay: a delay orders nothing — whoever needs the run open says STAY-OPEN — and under load it was no promise anyway.
     say({ type: "assistant", message: { content: [{ type: "text", text: "OK" }] } });
     say({ type: "result", result: "OK", session_id: "server-fake" });
