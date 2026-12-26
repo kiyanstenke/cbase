@@ -94,6 +94,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the chat tree is told again after a compaction.
 - A child chat of Claude that failed tells the parent chat why instead of "Exit 1: (no stderr)"; the same holds for scheduled jobs.
 - iOS: a refusal from the account's container no longer signs you out.
+- A click on a notice of a chat at the top right opens that chat instead of reloading the page, and a question or a review no longer carries
+  a green tick there.
 - A request to the gateway with a body that is no valid JSON is answered with 400.
 
 ### Security

@@ -3,7 +3,7 @@
 import { vaultLib } from "./vault-lib.mjs";
 import { sabotageList } from "./sabotage-parts.mjs";
 import {
-  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, twoPlaces, typed, waiting, words,
+  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, waiting, words,
 } from "./login-card-works.mjs";
 
 const { add, part, everyPart } = sabotageList("login-card", 3);
@@ -22,7 +22,9 @@ for (const [file, change, work] of [
   [card, ["busy = card.actions.length === 0;", "busy = false;"], sentences],
   [STAGE, ["chatId !== activeId && !chats.some((c) => c.id === chatId)", "false"], deletedMeanwhile],
   ["lib/vault/texts.ts", ['case "ambiguous": return t("There is more', 'case "ambiguous": return null; case "x": return t("There is more'], sentences],
-  ["components/NotificationBell.tsx", ['|| e.kind === "login") && !!e.resolved', ") && !!e.resolved"], bell],
+  ["components/NoticeMark.tsx", ['|| e.kind === "login") && !!e.resolved', ") && !!e.resolved"], bell],
+  ["components/NoticeMark.tsx", ['"review", "login", "trigger"', '"review", "trigger"'], toast],
+  ["components/ServiceToasts.tsx", ["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n    else if (e.chatId)", "if (false)"], toast],
 ]) add(change[0], () => work({ [file]: [change] }));
 // Two hold the cursor in a sheet: the field that does not take it, and the sheet that takes it back.
 add("the cursor in the new chat", () => deletedMeanwhile({ [COMPOSER]: [["if (hero) takeFocus(ta, { yields: true });", "ta?.focus();"]], "lib/modal-room.ts": [['document.addEventListener("focusin", focused, true); }', "}"]] }));

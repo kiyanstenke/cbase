@@ -31,6 +31,7 @@
 //  (20) a typed login that waits is gone after its time by the clock, also when the timer stood still while the machine slept
 //  (24) the list names a passkey of this address that this browser does not have: after the question for it failed, the way to one of its own is there,
 //       in the sheet and under the card
+//  (25) the notice at the top right has the sign of the bell and leads to the chat with the card
 // In (3) to (8) every request of the page is kept: no value stands in readable form in any, none at all goes to `/api/*` but the empty
 // "Done"; and no attribute and no storage of the page holds one.
 // The works stand in fixtures/login-card-works.mjs. Sabotages (in memory, each red): fixtures/login-card-sabotages.mjs, run by three files beside this one.
@@ -41,7 +42,7 @@ import assert from "node:assert/strict";
 import { AROUND, cases } from "./fixtures/chat-bench.mjs";
 import { everyPart } from "./fixtures/login-card-sabotages.mjs";
 import {
-  M, R1, R2, SITE, WIRE, answers, bell, cannot, cards, codes, declines, deletedMeanwhile, details, embedded, everyWay, firstVault, foreign, inTheApp, late, lateList, later, lists, missing, named, nameless, older, oneEach, otherSuccess, outside, played, refused, refusedWhat, rowsOf, secondStep, sentences, shownOnly, slept, stored, swapped, twoPlaces, typed, unclear, waiting, words,
+  M, R1, R2, SITE, WIRE, answers, bell, cannot, cards, codes, declines, deletedMeanwhile, details, embedded, everyWay, firstVault, foreign, inTheApp, late, lateList, later, lists, missing, named, nameless, older, oneEach, otherSuccess, outside, played, refused, refusedWhat, rowsOf, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, unclear, waiting, words,
 } from "./fixtures/login-card-works.mjs";
 
 test("(1) every case and every story: rows, events and any mixture show the same cards in the same places", () => everyWay(M));
@@ -99,6 +100,7 @@ test("(22) no form there, or somebody else at it: the reason, not \"did not answ
 test("(23) a login without a user name: what is empty is left out", () => nameless());
 test("(23) a refused code says nothing against the password", () => refusedWhat());
 test("(24) a passkey this browser does not have is no dead end", () => missing());
+test("(25) the notice at the top right: the sign of the bell, and its chat", () => toast());
 test("(9) in the Mac app its own window confirms", () => inTheApp());
 cases(test, assert, {
   "(10) an open sign-in before the loaded window stands above the field, once": [outside, { "components/chat/ChatStage.tsx": [["openLogins.filter((c) => !bubbles.some((b) => b.login?.id === c.id))", "openLogins"]] }],

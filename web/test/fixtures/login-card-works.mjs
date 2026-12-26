@@ -972,6 +972,28 @@ export const missing = within(async (w) => {
   await b.until(() => w.offer() === "saved", "saved with the new passkey");
 });
 
+// ── (25) ──
+/** A notice of a chat at the top right: the sign of the bell, and the chat it is about. */
+export const toast = async (replace) => {
+  const b = await bench({ replace, url: "http://localhost/workspaces/", entry: 'export { ServiceToasts } from "@/components/ServiceToasts"; export { useDisplayedWorkspace } from "@/lib/active-scope";' });
+  try {
+    let events = [{ id: 1, at: 1, kind: "up", title: "old", body: "", workspaceId: "w1" }];
+    b.on("GET", /^\/api\/services\/events/, () => ({ events }));
+    // The page shows the workspace of the chat, so it stays.
+    b.render(b.h(function Page() { b.M.useDisplayedWorkspace("w1", [{ id: "w1" }]); return b.h(b.M.ServiceToasts); }));
+    await b.until(() => b.calls.some((c) => c.path.startsWith("/api/services/events")), "the first look");
+    await b.settle();
+    events = [["login", "Sign-in: Invoices", "c1", "w1"], ["up", "Shop is back", null, "w1"]].map(([kind, title, chatId, workspaceId], i) => ({ id: i + 2, at: 1, kind, title, body: "", chatId, workspaceId }));
+    b.doc.dispatchEvent(new b.w.Event("visibilitychange"));
+    const marks = await b.until(() => { const l = [...b.doc.querySelectorAll("[data-toast]")]; return l.length === 2 && l; }, "both notices");
+    assert.deepEqual(marks.map((x) => { const m = x.querySelector("[data-notice-mark]"); return [m.getAttribute("data-notice-mark"), m.className.includes("text-ok")]; }), [["login", false], ["up", true]], "a green tick for a sign-in nobody knows the end of");
+    let opened = null;
+    b.w.addEventListener("cbase-open-chat", (e) => { opened = e.detail; });
+    b.click(marks[0]);
+    assert.equal(opened, "c1", "the chat with the card");
+  } finally { await b.close(); }
+};
+
 // ── (11) ──
 export const bell = async (replace) => {
   const b = await bench({ replace, entry: 'export { NotificationBell } from "@/components/NotificationBell";' });

@@ -1,19 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NoticeMark } from "@/components/NoticeMark";
 import { API_BASE } from "@/lib/api";
+import { openCodingChat } from "@/lib/chat-jump";
 import { useT, dateLocale } from "@/lib/i18n";
 
-// Status-change event of a service (from the background monitor).
+// Status-change event of a service (from the background monitor), or a notice of a chat (`chatId`): the same list as the bell's.
 interface ServiceEvent {
   id: number;
   at: number;
-  kind: "down" | "up";
-  key: string;
-  name: string;
+  kind: "down" | "up" | "question" | "login" | "trigger" | "review" | "workflow" | string;
+  key?: string;
+  name?: string;
   projectId: string | null;
   projectName: string | null;
   workspaceId: string | null;
+  chatId?: string | null;
   port: number | null;
   title: string;
   body: string;
@@ -86,9 +89,12 @@ export function ServiceToasts() {
     };
   }, [dismiss]);
 
-  function openService(e: ServiceEvent) {
+  function openNotice(e: ServiceEvent) {
     dismiss(e.id);
-    if (e.workspaceId) window.location.href = `/workspaces?ws=${encodeURIComponent(e.workspaceId)}`;
+    // The chat it is about, the way of the bell; the page is only left where the chat belongs to another workspace.
+    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);
+    else if (e.chatId) window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
+    else if (e.workspaceId) window.location.href = `/workspaces?ws=${encodeURIComponent(e.workspaceId)}`;
   }
 
   if (!toasts.length) return null;
@@ -96,21 +102,15 @@ export function ServiceToasts() {
   return (
     <div data-overlay data-over-modal className="pointer-events-none fixed right-4 top-24 z-[80] flex w-[min(340px,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-2">
       {toasts.map((e) => {
-        const down = e.kind === "down";
         return (
           <div
             key={e.id}
-            onClick={() => openService(e)}
+            onClick={() => openNotice(e)}
+            data-toast={e.kind}
             className="cb-pop pointer-events-auto flex cursor-pointer items-start gap-3 rounded-2xl p-3.5"
             style={{ animation: "cb-toast-in 220ms ease-out" }}
           >
-            <span
-              className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${
-                down ? "bg-danger/12 text-danger" : "bg-ok/15 text-ok"
-              }`}
-            >
-              {down ? <AlertIcon /> : <CheckIcon />}
-            </span>
+            <NoticeMark notice={e} className="h-8 w-8" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-[13px] font-semibold">{e.title}</span>
@@ -144,6 +144,4 @@ const svg = (children: React.ReactNode, size = 16) => (
     {children}
   </svg>
 );
-const AlertIcon = () => svg(<><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></>);
-const CheckIcon = () => svg(<path d="M20 6 9 17l-5-5" />);
 const XIcon = () => svg(<><path d="M18 6 6 18" /><path d="M6 6l12 12" /></>, 13);
