@@ -2,7 +2,7 @@
 // over real HTTP:
 //   (1) the source rules are the web viewer's (web/src/lib/viewer/source.ts `checkSource`, imported as TypeScript);
 //   (2) a link serves the file itself and the images its Markdown draws — no other file, nothing outside the root, at a bounded cost;
-//   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds;
+//   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds; the pictures of a link that is open have their own;
 //   (4) answers are no-store, files carry a sandbox CSP and nosniff;
 //   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own;
 //   (8)–(13) a password on a link and the open page's question for news — described at their checks below, with their own sabotages;
@@ -156,7 +156,7 @@ function fakeBackend(files) {
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
-async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null, awake = async () => true, secure = false, mod = real, images } = {}) {
+async function slice({ files, rows = [], active = () => true, perMinute = 1000, filesPerMinute, clock = () => 1_000, reach = null, awake = async () => true, secure = false, mod = real, images } = {}) {
   const backend = await fakeBackend(files);
   const store = {
     rows: [...rows],
@@ -175,7 +175,7 @@ async function slice({ files, rows = [], active = () => true, perMinute = 1000, 
     isAwake: awake, fromElsewhere: (req) => !sameOriginRequest(req), readBody: read, secure,
     store, isActive: active, backend: reach ?? (async () => ({ port: backend.address().port })),
     fetchJson: fetchJsonFromBackend, fetchRaw: fetchFromBackend, sharePage: () => Buffer.from("<!DOCTYPE html><!--cbase-share-->"),
-    brake: mod.brake({ perMinute, clock }), clock, images,
+    brake: mod.brake({ perMinute, clock }), fileBrake: filesPerMinute ? mod.brake({ perMinute: filesPerMinute, clock }) : undefined, clock, images,
   });
   const gw = http.createServer(async (req, res) => {
     const p = new URL(req.url, "http://x").pathname;
@@ -236,6 +236,38 @@ test("(3)(4) the current text, the referenced image, the headers — and the dea
     await braked.call(`/gw/public/${TOKEN}`); await braked.call(`/gw/public/${TOKEN}`);
     assert.equal((await braked.call(`/gw/public/${TOKEN}`)).status, 429, "the brake");
   } finally { braked.close(); }
+});
+
+test("(3) the pictures of an open link have a brake of their own: many of them, or an office behind one address, come through", async () => {
+  const names = Array.from({ length: 150 }, (_, i) => `docs/i${i}.png`);
+  const files = { "docs/report.md": names.map((n) => `![x](${n.slice(5)})`).join("\n"), "docs/other.png": "SECRET", ...Object.fromEntries(names.map((n) => [n, "PNG"])) };
+  const { hash, salt } = await newPassword(PW);
+  const locked = "L".repeat(32);
+  const s = await slice({ files, rows: [row(), row({ id: "l2", token: locked, pass_hash: hash, pass_salt: salt })], perMinute: 120 });
+  const fetchFile = (token, path, more = "") => s.call(`/gw/public/${token}/file?path=${encodeURIComponent(path)}${more}`).then((r) => r.status);
+  const statuses = async (n, ask) => { const all = []; for (let i = 0; i < n; i++) all.push(await ask(i)); return [...new Set(all)]; };
+  try {
+    assert.deepEqual(await statuses(150, (i) => fetchFile(TOKEN, names[i])), [200]);
+    assert.equal((await s.call(`/s/${TOKEN}`)).status, 200, "the pictures took the page's turns");
+    // Whoever tries addresses, or has not got the password, stays with the narrow one: 119 more, then no further.
+    assert.deepEqual(await statuses(60, () => fetchFile("U".repeat(32), names[0])), [404]);
+    assert.deepEqual(await statuses(59, () => fetchFile(locked, names[0], "&k=9999999.x")), [401]);
+    assert.deepEqual([await fetchFile("U".repeat(32), names[0]), await fetchFile(locked, names[0]), (await s.call(`/gw/public/${TOKEN}`)).status], [429, 429, 429]);
+    assert.equal(await fetchFile(TOKEN, names[1]), 200);
+  } finally { s.close(); }
+  // And it is one.
+  const few = await slice({ files, rows: [row()], filesPerMinute: 3 });
+  try {
+    for (const status of [200, 200, 200, 429]) assert.equal((await few.call(`/gw/public/${TOKEN}/file?path=docs%2Fi1.png`)).status, status);
+    assert.equal((await few.call(`/gw/public/${TOKEN}`)).status, 200);
+  } finally { few.close(); }
+  let now = 0;
+  const own = real.fileBrake({ clock: () => now });
+  let served = 0;
+  while (served < 100_000 && own("a")) served++;
+  assert.ok(served >= 15 * 12 && served <= 5_000, `${served} a minute`);
+  now = 60_000;
+  assert.equal(own("a"), true);
 });
 
 test("(5) create, list, revoke — only one's own, only existing files, only known expiries", async () => {
@@ -611,8 +643,8 @@ test("(12) an open page asks for news without the file being sent or the contain
 test("counter-tests of the password and the news: each sabotage is caught", async () => {
   const passes = (check) => async (mod) => { try { await check(mod); return true; } catch { return false; } };
   await sabotaged(passes(lockCheck), {
-    "the data address forgets the password": ['if (row.pass_hash && !grantedUntil(row, "file"', 'if (data[2] && row.pass_hash && !grantedUntil(row, "file"'],
-    "the file address forgets the password": ['if (row.pass_hash && !grantedUntil(row, "file"', 'if (!data[2] && row.pass_hash && !grantedUntil(row, "file"'],
+    "the data address forgets the password": ["(!locked || grantedUntil(found.row, ", "(!locked || !data[2] || grantedUntil(found.row, "],
+    "the file address forgets the password": ["(!locked || grantedUntil(found.row, ", "(!locked || data[2] || grantedUntil(found.row, "],
     "the page forgets the password": ["const open = found && (!locked || until);", "const open = !!found;"],
     "an unsigned end": ["return got.length === want.length && crypto.timingSafeEqual(got, want) ? until : 0;", "return until;"],
     "one grant for page and addresses": ["update(`${use}\\n${row.token}\\n${until}`)", "update(`${row.token}\\n${until}`)"],
@@ -651,7 +683,7 @@ test("counter-tests: each sabotage is caught", () => sabotaged(stillGreen, {
     "no expiry check": ["if (row.expires_at != null && row.expires_at <= clock()) return null;", ""],
     "a locked owner's link lives": ["if (!deps.isActive(row.user_id)) return null;", ""],
     "no sandbox on files": ['"content-security-policy": FILE_CSP,', ""],
-    "no brake": ["if (!allow(addressKey(address))) { json(res, 429, { error: \"too many requests\" }); return true; }", ""],
+    "no brake": ["if (!(file ? allowFile : allow)(addressKey(address))) {", "if (false) {"],
     "links without a file": ["if (status !== 200) { json(res, 404, { error: \"file not found\" }); return true; }", ""],
     "raw file names in the header": ["\"content-disposition\": disposition(filename, how),", "\"content-disposition\": `inline; filename=\"${filename}\"`,"],
     "the share page on the app's origin": ["export const PAGE_CSP = \"sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; ", "export const PAGE_CSP = \""],

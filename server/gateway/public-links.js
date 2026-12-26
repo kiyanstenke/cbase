@@ -165,7 +165,8 @@ export function grantedUntil(row, use, value, now) {
 /** Why a password for a link is refused — null when it is fine, or none is wanted (null, missing). */
 const passwordProblem = (p) => (p == null || (typeof p === "string" && p.length >= PASSWORD_MIN) ? null : `Password: at least ${PASSWORD_MIN} characters`);
 
-/** Requests per address and minute — a public page cannot be made to hammer a container. */
+/** Requests per address and minute — a public page cannot be made to hammer a container. Pages, news, passwords, and whatever does not
+ *  open a link; the files of an open one: `fileBrake`. */
 export function brake({ perMinute = 120, maxEntries = 10_000, clock = Date.now } = {}) {
   const seen = new Map();
   return (address) => {
@@ -178,6 +179,9 @@ export function brake({ perMinute = 120, maxEntries = 10_000, clock = Date.now }
     return true;
   };
 }
+/** The pictures and media of a page that was opened: a document may have hundreds, and a whole office may stand behind one address. Fewer
+ *  addresses are remembered, each with more. */
+export const fileBrake = ({ clock = Date.now } = {}) => brake({ perMinute: 1_500, maxEntries: 1_000, clock });
 
 const PUBLIC_HEADERS = {
   "cache-control": "no-store",
@@ -274,11 +278,12 @@ const digest = (s) => crypto.createHash("sha256").update(s).digest("base64url").
 /**
  * Binds the routes. deps: { store: { create, list, get, byToken, remove }, isActive(userId), backend(userId) → { port }, fetchJson(port, path, opts),
  * fetchRaw(port, path, opts) → { status, body } | { error }, sharePage() → Buffer|null, isAwake(userId) → whether the owner's container
- * runs, fromElsewhere(req) → whether another page asks, readBody(req), secure (the cookie only over https), clock?, brake?, images? }
+ * runs, fromElsewhere(req) → whether another page asks, readBody(req), secure (the cookie only over https), clock?, brake?, fileBrake?, images? }
  */
 export function publicLinks(deps) {
   const clock = deps.clock ?? Date.now;
   const allow = deps.brake ?? brake();
+  const allowFile = deps.fileBrake ?? fileBrake();
   const imagesOf = deps.images ?? shownImages;
   // Guesses at a password: the rules of the sign-in's brake (outerShell.js) with its own counts — per address, and per link over all
   // addresses except those that already opened it. One check at a time: the count is exact however many attempts arrive at once, and
@@ -396,14 +401,17 @@ export function publicLinks(deps) {
       return true;
     }
     if (door || m !== "GET" && m !== "HEAD") { json(res, 405, { error: "method not allowed" }); return true; }
-    if (!allow(addressKey(address))) { json(res, 429, { error: "too many requests" }); return true; }
+    const url = new URL(req.url, "http://x");
+    const found = live((page ?? data)[1]);
+    const locked = !!found?.row.pass_hash;
+    const shown = found && data && (!locked || grantedUntil(found.row, "file", url.searchParams.get("k"), clock()));
+    const file = shown && data[2];
+    if (!(file ? allowFile : allow)(addressKey(address))) { json(res, 429, { error: "too many requests" }); return true; }
     if (page) {
       // The file's data goes INTO the page (`<!--cbase-share-->`): the first view needs no further request; the page asks only for the
       // images its document shows and, while it is open, for news.
       const html = deps.sharePage();
       if (!html) { json(res, 404, { error: "not found" }); return true; }
-      const found = live(page[1]);
-      const locked = !!found?.row.pass_hash;
       const until = locked ? grantedUntil(found.row, "page", parseCookies(req.headers.cookie)[COOKIE], clock()) : 0;
       const open = found && (!locked || until);
       const { code, body } = open ? await pageData(found) : refusal(page[1]);
@@ -414,11 +422,9 @@ export function publicLinks(deps) {
       res.end(m === "HEAD" ? undefined : out);
       return true;
     }
-    const url = new URL(req.url, "http://x");
-    const found = live(data[1]);
     if (!found) { json(res, 404, { error: "gone" }); return true; }
     const { row, source } = found;
-    if (row.pass_hash && !grantedUntil(row, "file", url.searchParams.get("k"), clock())) { json(res, 401, { error: "password" }); return true; }
+    if (!shown) { json(res, 401, { error: "password" }); return true; }
     if (!data[2]) {
       const { code, body } = await pageData(found, url.searchParams.get("have"));
       json(res, code, body);

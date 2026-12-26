@@ -34,6 +34,9 @@ A signed-in user can share one file of a chat under `/s/<token>`, without a sign
 in an opaque origin and always shows the current state: while it is open and visible it asks every 30 seconds, and when it comes back
 into view, whether the file changed. Such a question never wakes a sleeping container.
 
+Per address and minute 120 requests are answered; the pictures and media of a link that is open have a brake of their own (1,500), because
+one document may show hundreds and a whole office may stand behind one address.
+
 With a password (set when creating the link or later; the address stays) every address of the link answers 401 without a word about the
 file. The password is stored as a salted scrypt hash and never returned. The right one opens the link in that browser for 12 hours, at
 most until the link ends; a changed or removed password and a revoked link end that at once. Ten wrong attempts within five minutes lock
