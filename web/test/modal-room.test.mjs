@@ -71,9 +71,14 @@ async function world(work, replace) {
     toasts.setAttribute("data-over-modal", ""); b.doc.body.append(toasts);
     b.render(b.h(b.M.Page));
     await b.until(() => q("[data-open-a]"), "the page");
+    /** A press counts until the next timer (`pressed`), and `settle` can be over before that. Timers of one length fire in their order: this one
+     *  after that of the press, an order and no waiting time. */
+    const pressOver = () => new Promise((r) => { setTimeout(r, 0); });
     /** By itself: an answer of the server, a timer. */
-    const byItself = async (name) => { await b.settle(); globalThis.set(name); await b.settle(); };
-    await work({ b, q, press, tab, toasts, byItself, root: q("#root"), at: () => b.doc.activeElement, dialog: (l) => q(`[aria-modal="true"][aria-label="${l}"]`) });
+    const byItself = async (name) => { await b.settle(); await pressOver(); globalThis.set(name); await b.settle(); };
+    /** The server answers what was asked with "ask later", `times` times at once. */
+    const answered = async (times = 1) => { await pressOver(); for (let i = 0; i < times; i++) void globalThis.answer(); await b.settle(); };
+    await work({ b, q, press, tab, toasts, byItself, answered, root: q("#root"), at: () => b.doc.activeElement, dialog: (l) => q(`[aria-modal="true"][aria-label="${l}"]`) });
   } finally { await b.close(); }
 }
 
@@ -175,7 +180,7 @@ const TESTS = {
     await press('[data-close="inner"]');
   },
 
-  "a question asked in a sheet stands over it, one from elsewhere waits": async ({ b, q, press, dialog, at }) => {
+  "a question asked in a sheet stands over it, one from elsewhere waits": async ({ answered, b, q, press, dialog, at }) => {
     await press("[data-open-a]");
     await press('[data-ask="sheet"]');
     const over = q('[role="alertdialog"]');
@@ -189,7 +194,7 @@ const TESTS = {
     assert.ok(dialog("a"), "one press of Escape closed both");
     // After an answer of the server: still from this sheet.
     await press('[data-ask-late="sheet"]');
-    void globalThis.answer(); await b.settle();
+    await answered();
     assert.ok(q('[role="alertdialog"]'));
     b.click(b.button("OK")); await b.settle();
     assert.equal(q('[data-said="sheet"]').textContent, "true");
@@ -201,7 +206,7 @@ const TESTS = {
     // From the page, and by then a sheet is in use.
     await press('[data-ask-late="page"]');
     await press("[data-open-a]");
-    void globalThis.answer(); void globalThis.answer(); await b.settle();
+    await answered(2);
     assert.ok(!q('[role="alertdialog"]'), "the question lies over a sheet it has nothing to do with");
     await press("[data-a4]");
     assert.equal(b.doc.querySelectorAll('[role="alertdialog"]').length, 1, "one after the other");
@@ -224,10 +229,10 @@ const TESTS = {
     assert.ok(!dialog("draws") && !q('[role="alertdialog"]'), "asked about a sheet that is gone");
   },
 
-  "a component that draws its own sheet asks from that one, also after an answer of the server": async ({ b, q, press, byItself, dialog }) => {
+  "a component that draws its own sheet asks from that one, also after an answer of the server": async ({ answered, b, q, press, byItself, dialog }) => {
     await byItself("knows");
     await press('[data-later="knows"]');
-    void globalThis.answer(); await b.settle();
+    await answered();
     assert.ok(q('[role="alertdialog"]') && dialog("knows").hasAttribute("inert"), "it waits for its own sheet");
     b.click(b.button("OK")); await b.settle();
     assert.ok(!dialog("knows") && !q('[role="alertdialog"]'));
