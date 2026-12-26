@@ -1,7 +1,7 @@
 // Project context (knowledge per project): categories and slugs, OKF status/confidence, validateOkf, resolveContextLinks,
 // FILE_CATEGORY_MAP, firstHeading, lastContextWrite/markContextWrite, curateAfterRun (curator after the run), dumpIntoProject.
 
-import { classifyProjectDump, curateContext, mergeProjectContext } from "../claude.js";
+import { classifyProjectDump, curateContext, mergeFits, mergeProjectContext } from "../claude.js";
 import { DUP_BLOCK, findSimilarContext } from "../dedup.js";
 import { missingCodePaths } from "../okf.js";
 import * as store from "../store.js";
@@ -146,7 +146,8 @@ function curateHook({ chat, text, resultText, runStart, approval }) {
 // Fully autonomous project dump: classifies the text and creates it as a new entry OR merges it into an existing one
 // (semantic dedup, conservative threshold). Returns {status:"created"|"updated", item, mergedInto?, mergedTitle?}. Used by
 // the project dump route AND by workspace routing (explicit/detected project). Without `cwd`: classification and merging
-// run sandboxed (../claude.js).
+// run sandboxed (../claude.js). An entry or a text too long for the merge prompt (mergeFits) is not merged: the text becomes an
+// entry of its own, linked to the one it belongs to.
 async function dumpIntoProject(pid, text, source = "dumpster") {
   const cls = await classifyProjectDump({ text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator") });
   let target = null;
@@ -158,7 +159,8 @@ async function dumpIntoProject(pid, text, source = "dumpster") {
     if (candidates[0]?.blocking) target = existing.find((e) => e.id === candidates[0].id) || null;
   } catch {}
   markContextWrite(pid);
-  if (target) {
+  const related = target && !mergeFits(target.body, text) ? target : null;
+  if (target && !related) {
     try {
       const merged = await mergeProjectContext({ existing: target, incomingText: text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator") });
       const item = store.updateProjectContext(pid, target.id, { ...merged, source: target.source || source });
@@ -171,7 +173,7 @@ async function dumpIntoProject(pid, text, source = "dumpster") {
   }
   const item = store.createProjectContext(pid, {
     category: cls.category, title: cls.title, body: cls.body, summary: cls.summary,
-    tags: cls.tags, source, validAsOf: "", pinned: false,
+    tags: cls.tags, source, validAsOf: "", pinned: false, ...(related?.slug ? { links: { related: [related.slug] } } : {}),
   });
   const { formHints } = checkContextForm({ title: cls.title, summary: cls.summary, body: cls.body, category: cls.category });
   return withFormHints({ status: "created", item }, formHints);

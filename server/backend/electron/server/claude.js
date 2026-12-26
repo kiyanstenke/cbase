@@ -82,22 +82,42 @@ export async function compactConversation({ messages = null, transcript = "", in
   }
 }
 
-function extractJson(text) {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const raw = fenced ? fenced[1] : text;
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end < 0) throw new Error("no JSON found");
-  return JSON.parse(raw.slice(start, end + 1));
+// The JSON value (`{}` or `[]`) in a model's answer. The WHOLE span from the first opening to the last closing bracket first: a code
+// fence around the answer lies outside it, and one INSIDE a "body" string belongs to the text — a search for the first fence took
+// that code for the answer. Only then prose with brackets of its own: the first balanced value that parses and that `fits`. One
+// that is balanced but does not parse is skipped as a whole; a `{}` inside it is a piece of its text, not the answer.
+function jsonIn(text, open, close, fits = () => true) {
+  const t = String(text ?? "");
+  const start = t.indexOf(open);
+  const end = t.lastIndexOf(close);
+  if (start < 0 || end < start) return undefined;
+  let broken;
+  try { return JSON.parse(t.slice(start, end + 1)); } catch (e) { broken = e; }
+  for (let i = start; i >= 0 && i <= end; i = t.indexOf(open, i)) {
+    let depth = 0, inString = false, k = i;
+    for (; k <= end; k++) {
+      const c = t[k];
+      if (inString) { if (c === "\\") k++; else if (c === '"') inString = false; }
+      else if (c === '"') inString = true;
+      else if (c === open) depth++;
+      else if (c === close && --depth === 0) break;
+    }
+    if (depth !== 0) break;
+    try { const v = JSON.parse(t.slice(i, k + 1)); if (fits(v)) return v; } catch { /* not this one */ }
+    i = k + 1;
+  }
+  throw broken;
 }
 
+function extractJson(text) {
+  const v = jsonIn(text, "{", "}");
+  if (v === undefined) throw new Error("no JSON found");
+  return v;
+}
+
+// Every list asked for here is one of objects: a "[1]" in the prose before it is not the answer.
 function extractJsonArray(text) {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const raw = fenced ? fenced[1] : text;
-  const start = raw.indexOf("[");
-  const end = raw.lastIndexOf("]");
-  if (start < 0 || end < 0) return [];
-  return JSON.parse(raw.slice(start, end + 1));
+  return jsonIn(text, "[", "]", (v) => v.every((x) => x && typeof x === "object")) ?? [];
 }
 
 // Classifies a text draft -> {category, title, summary, tags[]}. Sandboxed (see above).
@@ -138,9 +158,18 @@ export async function classifyContext(text, existingCategories = [], { model = "
   }
 }
 
+// How much of a text the prompts below carry. What is cut off the model never saw, so its "body" must not take the place of the text
+// it was made from: a longer paste is stored as it was pasted, and a longer entry is not merged into.
+export const DUMP_TEXT_MAX = 12000;
+export const MERGE_ENTRY_MAX = 12000;
+export const MERGE_TEXT_MAX = 8000;
+/** Do the entry and the new text stand completely in the merge prompt? Otherwise the merged entry would lose the rest. */
+export const mergeFits = (entryBody, incomingText) =>
+  String(entryBody || "").length <= MERGE_ENTRY_MAX && String(incomingText || "").length <= MERGE_TEXT_MAX;
+
 // Project dumpster: sorts a pasted free text into the STRUCTURED project context. Chooses EXACTLY ONE fixed category slug and
 // prepares title/summary/body (markdown)/tags. Unlike classifyContext (free workspace categories) restricted to the 10 project
-// slugs. Sandboxed (see above).
+// slugs. A text longer than the prompt carries (DUMP_TEXT_MAX) keeps its own words as the body. Sandboxed (see above).
 export async function classifyProjectDump({ text, categories, model, effort = "" } = {}) {
   const cats = Array.isArray(categories) ? categories : [];
   const catList = cats.map((c) => `${c.slug} (${c.label})`).join(", ");
@@ -157,17 +186,19 @@ export async function classifyProjectDump({ text, categories, model, effort = ""
     "",
     "Pasted text:",
     '"""',
-    String(text || "").slice(0, 12000),
+    String(text || "").slice(0, DUMP_TEXT_MAX),
     '"""',
   ].join("\n");
   try {
     const result = await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("project_categorize") });
     const obj = extractJson(result);
+    if (!obj.title && !obj.body) throw new Error("no usable answer");
+    const seenWhole = String(text || "").length <= DUMP_TEXT_MAX;
     return {
       category: slugs.has(obj.category) ? obj.category : fallbackSlug,
       title: String(obj.title || "").slice(0, 200).trim(),
       summary: String(obj.summary || "").slice(0, 600).trim(),
-      body: String(obj.body || text || "").slice(0, 20000),
+      body: String((seenWhole && obj.body) || text || ""),
       tags: Array.isArray(obj.tags) ? obj.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12) : [],
     };
   } catch {
@@ -177,8 +208,10 @@ export async function classifyProjectDump({ text, categories, model, effort = ""
 }
 
 // Dumpster (fully autonomous): merges NEWLY pasted knowledge into an EXISTING context entry (merge/update) instead of duplicating.
-// The result is ONE coherent, current entry. Sandboxed (see above): stock and new text stand completely in the prompt.
+// The result is ONE coherent, current entry. Sandboxed (see above): stock and new text stand completely in the prompt — if they do
+// not fit (mergeFits) or the answer carries no body, it throws, and the caller files the text as an entry of its own.
 export async function mergeProjectContext({ existing, incomingText, categories, model, effort = "" } = {}) {
+  if (!mergeFits(existing?.body, incomingText)) throw new Error("too long to merge without a loss");
   const cats = Array.isArray(categories) ? categories : [];
   const catList = cats.map((c) => `${c.slug} (${c.label})`).join(", ");
   const slugs = new Set(cats.map((c) => c.slug));
@@ -192,11 +225,11 @@ export async function mergeProjectContext({ existing, incomingText, categories, 
     `Category: ${existing?.category || ""}`,
     `Title: ${existing?.title || ""}`,
     "Content:",
-    String(existing?.body || "").slice(0, 12000),
+    String(existing?.body || ""),
     "",
     "NEWLY pasted (raw; the update is in here):",
     '"""',
-    String(incomingText || "").slice(0, 8000),
+    String(incomingText || ""),
     '"""',
     "",
     "Answer with NOTHING but ONE JSON object in exactly this form:",
@@ -204,11 +237,12 @@ export async function mergeProjectContext({ existing, incomingText, categories, 
     "No prose, no markdown around it.",
   ].join("\n");
   const obj = extractJson(await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("project_merge") }));
+  if (!obj.body) throw new Error("no merged body");
   return {
     category: slugs.has(obj.category) ? obj.category : (existing?.category || cats[0]?.slug || "overview"),
     title: String(obj.title || existing?.title || "").slice(0, 200).trim(),
     summary: String(obj.summary || existing?.summary || "").slice(0, 600).trim(),
-    body: String(obj.body || existing?.body || "").slice(0, 20000),
+    body: String(obj.body),
     tags: Array.isArray(obj.tags) ? obj.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12) : [],
   };
 }

@@ -140,6 +140,7 @@
     "build-context.test.js",
     "connector-wire.test.js",
     "context-dedup.test.js",
+    "context-dump.test.js",
     "context-import-folders.test.js",
     "bounded-work.test.js",
     "engine-search-scope.test.js",
