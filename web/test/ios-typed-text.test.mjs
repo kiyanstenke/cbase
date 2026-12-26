@@ -79,7 +79,7 @@ test("counter-tests (1): the comparison with the chat's error is caught", () => 
   caught(ARTIFACT_RULES, ARTIFACTS, artifacts, [
     ["            let result = await model.uploadArtifacts([pending], overwrite: overwrite)\n            error = result.failure",
       "            let errorBefore = model.error; let result = await model.uploadArtifacts([pending], overwrite: overwrite); if !result.failure.isEmpty { model.error = result.failure }\n            error = model.error == errorBefore ? \"\" : model.error"],
-    ["failure = error.localizedDescription", "_ = error"],
+    ["failed.append(files.count == 1", "_ = (files.count == 1"],
     ["else if error.isEmpty { dismiss() }", "else { dismiss() }"],
   ]);
 });
