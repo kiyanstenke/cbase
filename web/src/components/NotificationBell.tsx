@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, API_BASE } from "@/lib/api";
 import { openCodingChat } from "@/lib/chat-jump";
+import { useGateway } from "@/lib/gateway-user";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
 import { Unread } from "@/components/CbKit";
@@ -24,7 +25,8 @@ interface ServiceEvent {
   resolved?: boolean; // question/review/login: the card is closed (answered or dismissed)
 }
 
-const SEEN_KEY = "cbase-notif-seen"; // highest event id already seen (localStorage)
+// Highest event id already seen (localStorage). Behind the gateway every account has its own backend, which counts for itself: one key per account.
+const SEEN_KEY = "cbase-notif-seen";
 
 // Bell at the top right with a notification centre: shows the status-change history of the
 // services (from the background monitor), unread ones as a badge. A click opens the list and
@@ -33,12 +35,14 @@ export function NotificationBell() {
   const t = useT();
   const [seenId, setSeenId] = useState(0);
   const seenRef = useRef(0);
+  const account = useGateway()?.user.username;
+  const seenKey = account ? `${SEEN_KEY}:${account}` : SEEN_KEY;
   const read = useRead("events", async () => {
     const r = await fetch(`${API_BASE}/api/services/events?since=0`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d: { events: ServiceEvent[]; seq?: number } = await r.json();
-    // `seq` is the highest number this backend ever gave. Below the one seen it is another backend's (another account in this browser, a new data
-    // folder): none of its entries was seen, and without this the badge stayed away until it had passed the old number.
+    // `seq` is the highest number this backend ever gave. Below the one seen it counts anew (a new data folder): none of its entries was
+    // seen, and without this the badge stayed away until it had passed the old number.
     if (typeof d.seq === "number" && d.seq < seenRef.current) { seenRef.current = 0; setSeenId(0); }
     return (d.events ?? []).slice().reverse(); // newest first
   });
@@ -51,10 +55,16 @@ export function NotificationBell() {
   const popRef = useEdgeClamp<HTMLDivElement>(open);
 
   useEffect(() => {
-    const v = Number(localStorage.getItem(SEEN_KEY) || 0) || 0;
+    // The one number for all accounts from before goes to the account that is there first.
+    const old = seenKey === SEEN_KEY ? null : localStorage.getItem(SEEN_KEY);
+    if (old !== null) {
+      if (localStorage.getItem(seenKey) === null) localStorage.setItem(seenKey, old);
+      localStorage.removeItem(SEEN_KEY);
+    }
+    const v = Number(localStorage.getItem(seenKey) || 0) || 0;
     seenRef.current = v;
     setSeenId(v);
-  }, []);
+  }, [seenKey]);
 
   useEffect(() => {
     const t = setInterval(load, 15000);
@@ -76,7 +86,7 @@ export function NotificationBell() {
       // Opening marks everything as read.
       seenRef.current = maxId;
       setSeenId(maxId);
-      localStorage.setItem(SEEN_KEY, String(maxId));
+      localStorage.setItem(seenKey, String(maxId));
     }
   }
 

@@ -1133,7 +1133,7 @@ final class AppState: ObservableObject {
                 if let response: ServiceEventsResponse = try? await client.get(
                     "/api/services/events",
                     query: [URLQueryItem(name: "since", value: "0")]
-                ) {
+                ), !Task.isCancelled { // else it is the answer to the account that went
                     self?.applyNotifications(response)
                 }
                 try? await Task.sleep(nanoseconds: 30_000_000_000)

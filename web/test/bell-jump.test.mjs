@@ -4,7 +4,8 @@
 //   (2) in Coding with ANOTHER workspace open too: the chat never opens inside the wrong one
 //   (3) in its own workspace the page stays, the event opens the chat; a notice of old that names no workspace takes the event too
 //   (4) the app: a tap in its notification center opens the chat in the chat's own workspace too (by source)
-//   (5) the badge counts what is newer than the number seen, unless that number is another backend's (`seq` below it)
+//   (5) the badge counts what is newer than the number seen, unless the backend counts anew (`seq` below it); behind the gateway each account
+//       has its own number, and the one for all from before goes to the first
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/bell-jump.test.mjs
@@ -16,7 +17,8 @@ import { bench } from "./fixtures/component-bench.mjs";
 
 const BELL = "components/NotificationBell.tsx", JUMP = "lib/chat-jump.ts";
 const ENTRY = `export { NotificationBell } from "@/components/NotificationBell";
-export { useDisplayedWorkspace } from "@/lib/active-scope";`;
+export { useDisplayedWorkspace } from "@/lib/active-scope";
+export { GatewayContext } from "@/lib/gateway-user";`;
 
 /** `shown`: the workspace the page shows. → where the click went: an address, or the event. */
 const click = async (replace, { page, shown, notice }) => {
@@ -58,6 +60,29 @@ const badge = (seen, seq, expected) => async (replace) => {
   } finally { await b.close(); }
 };
 
+/** Two accounts take turns in one browser, each with its own backend: ada's entries stand at 901, bob's at 2. */
+const accounts = async (replace) => {
+  const b = await bench({ entry: ENTRY, url: "http://localhost/workspaces/", replace });
+  try {
+    b.w.localStorage.setItem("cbase-notif-seen", "900"); // from before, ada's
+    let top = 0, asked = 0;
+    b.on("GET", /^\/api\/services\/events/, () => { asked++; return { events: [top - 1, top].map((id) => ({ id, at: 1, kind: "up", title: `Entry ${id}`, body: "" })), seq: top }; });
+    const signedIn = async (username, highest) => {
+      const before = asked;
+      top = highest;
+      b.render(b.h(b.M.GatewayContext.Provider, { key: username, value: { user: { username, role: "user" }, logout() {}, info: {} } }, b.h(b.M.NotificationBell)));
+      await b.until(() => asked > before, "the first look");
+      await b.settle();
+      const bell = b.doc.querySelector("button"), badge = bell.textContent;
+      b.click(bell);
+      await b.settle();
+      return badge;
+    };
+    assert.deepEqual([await signedIn("ada", 901), await signedIn("bob", 2), await signedIn("ada", 902), await signedIn("bob", 2)], ["1", "2", "1", ""]);
+    assert.equal(b.w.localStorage.getItem("cbase-notif-seen"), null);
+  } finally { await b.close(); }
+};
+
 const onlyTheEvent = { [BELL]: [["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n                    else if", "if"]] };
 cases(test, assert, {
   "(1) from another page": [elsewhere, onlyTheEvent],
@@ -66,6 +91,8 @@ cases(test, assert, {
   "(5) another account's number hides nothing": [badge(900, 2, "2"), { [BELL]: [["d.seq < seenRef.current", "d.seq < 0"]] }],
   "(5) … the own number still counts": [badge(1, 2, "1"), { [BELL]: [["d.seq < seenRef.current", "d.seq > seenRef.current"]] }],
   "(5) … and an older server that names none says nothing": [badge(900, null, ""), { [BELL]: [['typeof d.seq === "number" && d.seq < seenRef.current', "(d.seq ?? 0) < seenRef.current"]] }],
+  "(5) … and each account keeps its own": [accounts, { [BELL]: [["account ? `${SEEN_KEY}:${account}` : SEEN_KEY", "SEEN_KEY"]] }],
+  "(5) … the old number goes to the first alone": [accounts, { [BELL]: [["      localStorage.removeItem(SEEN_KEY);\n", ""]] }],
   "(3) a notice without a workspace": [ofOld, { [BELL]: [["else if (e.chatId) window.dispatchEvent", "else if (false) window.dispatchEvent"]] }],
 });
 
