@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, type Attachment, type Chat, type ChatFolder, subscribeGlobalEvents, type Workspace,
+  api, type Attachment, type Chat, type ChatFolder, boardEventOf, subscribeGlobalEvents, type Workspace,
 } from "@/lib/api";
 import { useConfirm, usePrompt } from "@/components/Prompts";
 import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, unsavedArtifact, failedReading, type ArtifactReading, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
-import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
+import { ARTIFACTS, boardEntryOf, openBoardTab, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type AskAnswer } from "@/components/AskCard";
 import { draftKeyNew, readDraft, deleteDraft, useDraft } from "@/lib/draft";
@@ -44,6 +44,8 @@ import { useArchive } from "@/components/chat/chatArchive";
 import { useChatLists } from "@/components/chat/chatLists";
 import { useChatInstance } from "@/components/chat/chatInstance";
 import { chatDeleted, rememberCreationFromDraft, useChatTabs } from "@/components/chat/chatTabs";
+import { useChatBoard } from "@/components/chat/chatBoard";
+import { useBoardFate, type FateChat } from "@/components/chat/BoardFate";
 import { useAgentJump } from "@/components/chat/chatAgentJump";
 import { useAgendaJump } from "@/components/chat/chatAgendaJump";
 import { useNewChat } from "@/components/chat/chatDraft";
@@ -79,6 +81,7 @@ export function ChatPane({
 }) {
   const ask = usePrompt();
   const question = useConfirm();
+  const fate = useBoardFate();
   const t = useT();
   const wsId = workspace.id;
   // Remember the last open chat per scope (workspace level vs. entered project kept apart).
@@ -457,8 +460,11 @@ export function ChatPane({
           // A link to a file and a heading in it (lib/viewer/source.ts `viewLink`): the chat opens it as a tab "View".
           const view = viewFromAddress(params);
           if (view) openViewTab(wanted, view.source, view.anchor);
+          const entry = boardEntryOf(params.get("board")); // lib/chat-jump.ts
+          if (entry) openBoardTab(wanted, entry);
           const u = new URL(window.location.href);
           u.searchParams.delete("chat");
+          u.searchParams.delete("board");
           u.searchParams.delete(VIEW_PARAMETER);
           u.searchParams.delete(AT_PARAMETER);
           return window.history.replaceState({}, "", u.toString());
@@ -540,6 +546,10 @@ export function ChatPane({
       } else if (msg.type === "scheduled" && !onlyChat) {
         // An occurrence of a scheduled job: the clock and next occurrence on the row come from `job` of the list, and a freshly
         // created job chat only appears in it after reloading; batched like the run end above.
+        clearTimeout(afterRunTimer.current);
+        afterRunTimer.current = setTimeout(() => { loadListRef.current().catch(console.error); }, 300);
+      } else if (!onlyChat && boardEventOf(msg)?.chatIds.some((id) => chatsRef.current.some((c) => c.id === id && !c.board))) {
+        // The first entry on the board of a tree: from now on its chats carry `board`.
         clearTimeout(afterRunTimer.current);
         afterRunTimer.current = setTimeout(() => { loadListRef.current().catch(console.error); }, 300);
       }
@@ -1434,6 +1444,7 @@ export function ChatPane({
   }
 
   async function moveToProject(chat: Chat, projectId: string | null) {
+    if (!(await fate.mayMove(chat, { projectId }))) return;
     await changeChat(chat.id, { projectId });
   }
 
@@ -1444,8 +1455,9 @@ export function ChatPane({
   }
 
   // A chat with child chats asks whether they go too (the box) or move up one level (lib/chat-tree.ts `chatDeleteProcedure`).
-  async function deleteChat(chat: Chat) {
+  async function deleteChat(chat: FateChat) {
     const below = chatDescendants(chats, chat.id);
+    const board = await fate.onDelete(chat);
     let r;
     try {
       r = await chatDeleteProcedure(chat.id, {
@@ -1453,7 +1465,7 @@ export function ChatPane({
         ask: (text, box) => {
           let ticked = false;
           const checkMark = box ? { text: box, onConfirm: (v: boolean) => { ticked = v; } } : undefined;
-          return question(text, { ok: t("Delete"), danger: true, checkMark }).then((yes) => (yes ? { box: ticked } : null));
+          return question([text, board.text].filter(Boolean).join("\n\n"), { ok: t("Delete"), danger: true, checkMark, extra: board.extra }).then((yes) => (yes ? { box: ticked } : null));
         },
         erase: (path) => api(path, { method: "DELETE" }),
         t,
@@ -1505,6 +1517,7 @@ export function ChatPane({
   // Code tabs in the chat (chat/chatTabs.ts): tab bar, code area, shortcuts; the stage gets the state as ONE prop.
   const chatTabs = useChatTabs({ activeId, activeChat, workspaceId: wsId, projectId: activeChat ? focusProjectId ?? activeChat.projectId : newChatProjectId(), activeInstance, busy, bubbles, openLogins, permReqs, chats, taRef });
   const { tabView } = chatTabs;
+  const board = useChatBoard(activeId, activeChat, chats, chatTabs);
   // New chat = draft (chat/chatDraft.ts): the entries only set the preselection and show the empty view.
   const { newChat, draftFolder } = useNewChat({ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, mayLeave: () => leaveArtifact(question, t), taRef });
   // Model choice sets model AND provider (without a settings switch). Persist directly for the open chat. Special case provider
@@ -1793,6 +1806,7 @@ export function ChatPane({
         restore={restore}
         draftFolder={draftFolder}
         chatTabs={chatTabs}
+        board={board}
       >
         {archived ? <ArchiveBar archivedAt={archivedAt} onRestore={restore} /> : (
         <ChatComposer
@@ -1853,6 +1867,7 @@ export function ChatPane({
         t={t}
         activeId={activeId}
         chats={chats}
+        board={board}
         activeChat={activeChat}
         chatInstance={chatInstance}
         wsId={wsId}

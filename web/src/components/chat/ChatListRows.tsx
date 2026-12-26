@@ -4,7 +4,7 @@ import { type Chat, type ChatFolder, type Project, normChatJob } from "@/lib/api
 import { useT } from "@/lib/i18n";
 import { NotifyMarker } from "@/components/NotifySheet";
 import { chatMarker } from "@/lib/notify";
-import { BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, FolderSolidIcon, ForkIcon, CbIcon, KebabIcon, PencilIcon, PinIcon, TrashIcon } from "@/components/chat/ChatIcons";
+import { BoardIcon, BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, FolderSolidIcon, ForkIcon, CbIcon, KebabIcon, PencilIcon, PinIcon, TrashIcon } from "@/components/chat/ChatIcons";
 import { ArchiveEntry } from "@/components/ArchiveEntry";
 import { MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
 import type { TooltipHandles, TooltipButtonHandles } from "@/components/chat/ChatTooltip";
@@ -191,6 +191,12 @@ function ChatRow({
       </span>
       {/* What a child chat reported, on the right like the other marks: the title starts where it always does. */}
       {report && <ReportSign report={report} t={t} className="group-hover:opacity-0" />}
+      {/* The tree under this chat has a board with something on it (`board` of the chat object; its children would only repeat it). */}
+      {chat.board && !chat.parentChatId && (
+        <span role="img" aria-label={t("Board")} data-row-board className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-dim transition-opacity group-hover:opacity-0">
+          <BoardIcon size={13} />
+        </span>
+      )}
       {/* Pinned → pin, on the right; on hover it yields to the ⋯. */}
       {chat.pinned && (
         <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-dim transition-opacity group-hover:opacity-0">
@@ -535,7 +541,7 @@ function ChatMenu({
           </div>
         </div>
         {/* Archive: pre-check on display, reasons in grey below, only an open question allows it. */}
-        <ArchiveEntry target={{ kind: "chat", id: chat.id }} icon prior={onClose} after={onArchived} />
+        <ArchiveEntry target={{ kind: "chat", id: chat.id, parentChatId: chat.parentChatId, board: chat.board }} icon prior={onClose} after={onArchived} />
         <MenuSeparator />
         <MenuItem
           icon={<TrashIcon />}

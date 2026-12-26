@@ -6,6 +6,11 @@ import { bench, held } from "./component-bench.mjs";
 // The guard for input methods comes first, as in the layout: it stands on the window when this module loads.
 const ENTRY = `export { ComposingGuard } from "@/components/ComposingGuard";
 export { PromptProvider } from "@/components/Prompts";
+export { openBoardTab } from "@/lib/chat-tabs";
+export { NotificationBell } from "@/components/NotificationBell";
+export { ServiceToasts } from "@/components/ServiceToasts";
+export { rememberWorkspace } from "@/lib/active-scope";
+export { codingChatAddress } from "@/lib/chat-jump";
 export { ChatPane } from "@/components/chat/ChatPane";`;
 export const PANE = "components/chat/ChatPane.tsx", AROUND = "components/chat/chatAround.ts", CACHE = "components/chat/chatCache.ts",
   BUBBLES = "components/chat/chatBubbles.ts", FILES = "components/chat/chatAttachments.ts", PLACES = "components/chat/chatPlaces.ts", TOLD = "lib/told.ts";

@@ -83,7 +83,7 @@ const go = (rules) => runSwift({ "JSONValue.swift": read("Models", "JSONValue.sw
 test("(1), (2) only the chat in front of the person is silent and read at once, and the bell counts per account", () => {
   assert.deepEqual(go(RULES), EXPECTED);
   const push = read("Shell", "PushNotifications.swift"), shell = read("Shell", "AppShell.swift");
-  assert.match(cut(push, "willPresent notification", "didReceive response"), /chatId == PushNotifications\.chatOnScreen\(\)\n\s*completionHandler\(ownChat \? \[\] : \[\.banner, \.sound\]\)/, "the banner asks another question");
+  assert.match(cut(push, "willPresent notification", "didReceive response"), /completionHandler\(BoardJump\.banner\(chatId: chatId, openChat: PushNotifications\.chatOnScreen\(\), boardEntry: boardEntry\) \? \[\.banner, \.sound\] : \[\]\)/, "the banner asks another question");
   assert.match(cut(state, "func attach(", "startEventStream()"), /PushNotifications\.chatOnScreen = \{ \[weak self\] in self\?\.chatOnScreen \}/, "nobody answers it");
   assert.match(cut(state, "func attach(", "startNotificationPolling()"), /readSeenNotifications\(server: client\.baseURL\.absoluteString\)/, "read before the first look");
   assert.match(cut(state, "func detach()", "private func restorePersisted"), /unreadNotifications = 0/, "the number of the account that goes stays");

@@ -779,11 +779,11 @@ const SOURCE_CHECKS = {
     has(w, "components/chat/ChatTabBar.tsx", "a === CODEMAP ? t(\"Code map\")", "the view's name");
   },
   stage(w) {
-    has(w, "components/chat/chatTabs.ts", "const codeVisible = chatObscured && viewFront === null && !mapVisible;", "the code area is not shown under the map");
+    has(w, "components/chat/chatTabs.ts", "const codeVisible = chatObscured && viewFront === null && !mapVisible && !boardVisible;", "the code area is not shown under the map");
     has(w, "components/chat/ChatStage.tsx", "{chatTabs.mapMounted && (", "the stage mounts the map");
-    has(w, "components/chat/ChatStage.tsx", "    if (el) setHeaderH(el.getBoundingClientRect().height);\n  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);", "switching to or from the map measures the header before paint (no jump)");
+    has(w, "components/chat/ChatStage.tsx", "    if (el) setHeaderH(el.getBoundingClientRect().height);\n  }, [codeFront, chatTabs.mapVisible, chatTabs.boardVisible, chatTabs.tabView.kind]);", "switching to or from the map measures the header before paint (no jump)");
     has(w, "components/chat/ChatStage.tsx", "<CodemapView key={targetKey(chatTabs.chatTarget)}", "the map per target");
-    has(w, "components/chat/ChatStage.tsx", "chatTabs.tabView.kind || chatTabs.mapVisible ? null", "no title row over the map (it brings its own head)");
+    has(w, "components/chat/ChatStage.tsx", "chatTabs.tabView.kind || chatTabs.mapVisible || chatTabs.boardVisible ? null", "no title row over the map (it brings its own head)");
   },
   jump(w) {
     has(w, "components/chat/ChatCodeArea.tsx", "jump: tabs.jump && targetEqual(tabs.jump.target, z) ? tabs.jump : null,", "only the jump's target opens");
@@ -1175,13 +1175,13 @@ const SOURCE_SABOTAGES = {
   "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2", fresh: "viewRect(tf, pane.w, pane.h), CULL_MARGIN / 2", catches: "perf" },
   "rows at every zoom": { file: "components/codemap/CodemapCanvas.tsx", old: "{!compact && n.rows.map((id) => {", fresh: "{n.rows.map((id) => {", catches: "perf" },
   "a compact box says nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "{compact && n.kind === \"file\" && n.functions > 0 && <div", fresh: "{false && <div", catches: "perf" },
-  "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL, ARTIFACTS] as const;", catches: "view" },
+  "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS, BOARD] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL, ARTIFACTS, BOARD] as const;", catches: "view" },
   "no icon": { file: "components/chat/ChatTabBar.tsx", old: "[CODEMAP]: CodemapIcon", fresh: "[CODEMAP]: FolderIcon", catches: "view" },
   "no German-named view": { file: "components/chat/ChatTabBar.tsx", old: "a === CODEMAP ? t(\"Code map\")", fresh: "a === CODEMAP ? \"Code map\"", catches: "view" },
-  "code area under the map": { file: "components/chat/chatTabs.ts", old: " && !mapVisible;", fresh: ";", catches: "stage" },
-  "header measured after paint on a tab switch": { file: "components/chat/ChatStage.tsx", old: "  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);", fresh: "  }, [codeFront, chatTabs.tabView.kind]);", catches: "stage" },
+  "code area under the map": { file: "components/chat/chatTabs.ts", old: " && !mapVisible && !boardVisible;", fresh: " && !boardVisible;", catches: "stage" },
+  "header measured after paint on a tab switch": { file: "components/chat/ChatStage.tsx", old: "  }, [codeFront, chatTabs.mapVisible, chatTabs.boardVisible, chatTabs.tabView.kind]);", fresh: "  }, [codeFront, chatTabs.boardVisible, chatTabs.tabView.kind]);", catches: "stage" },
   "stage without the map": { file: "components/chat/ChatStage.tsx", old: "{chatTabs.mapMounted && (", fresh: "{false && (", catches: "stage" },
-  "title row over the map": { file: "components/chat/ChatStage.tsx", old: "chatTabs.tabView.kind || chatTabs.mapVisible ? null", fresh: "chatTabs.tabView.kind ? null", catches: "stage" },
+  "title row over the map": { file: "components/chat/ChatStage.tsx", old: "chatTabs.tabView.kind || chatTabs.mapVisible || chatTabs.boardVisible ? null", fresh: "chatTabs.tabView.kind || chatTabs.boardVisible ? null", catches: "stage" },
   "jump to every target": { file: "components/chat/ChatCodeArea.tsx", old: "jump: tabs.jump && targetEqual(tabs.jump.target, z) ? tabs.jump : null,", fresh: "jump: tabs.jump,", catches: "jump" },
   "CodePane ignores the jump": { file: "components/CodePane.tsx", old: "void openFile(j.path, { from: { line: j.line, character: j.character } }, true);", fresh: "void openFile(j.path, undefined, true);", catches: "jump" },
   "command also outside the chat": { file: "components/code/codemap-command.ts", old: " && Boolean(k.view.dom.closest(\"[data-chat-code]\"))", fresh: "", catches: "command" },

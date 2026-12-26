@@ -662,7 +662,8 @@ textarea {
    palette paints the chosen row itself. */
 /* The code map: the pane and its boxes take focus on every click (so its keys work), which Chromium paints as `:focus-visible`;
    the map shows where you are by its own selection, so neither the pane nor what is clicked in it gets a ring. Unlayered, like
-   the global ring it switches off. */
+   the global ring it switches off. A page of the board takes the focus when it opens, for the keys and for a screen reader: no ring either. */
+[data-board-page]:focus-visible,
 [data-codemap-canvas]:focus-visible,
 [data-codemap-canvas] :focus-visible,
 [data-codemap]:focus-visible {

@@ -179,7 +179,7 @@ const WIRING = {
     has(t.rows, "{childCount > 0 ? (", "only a parent has the chevron");
   },
   delete(t) {
-    const at = t.chat.indexOf("async function deleteChat(chat: Chat) {");
+    const at = t.chat.indexOf("async function deleteChat(chat: FateChat) {");
     assert.ok(at >= 0, "ChatPane lost deleteChat");
     const body = t.chat.slice(at, t.chat.indexOf("\n  }\n", at));
     has(body, "const below = chatDescendants(chats, chat.id);", "the list's descendants");
@@ -227,7 +227,7 @@ const SABOTAGES = {
   "box inverted": { mod: "tree", old: "a.box ? \"delete\" : \"detach\"", fresh: "a.box ? \"detach\" : \"delete\"", catches: "deleting" },
   "409 HAS_CHILDREN shown as an error": { mod: "tree", old: "if (n === undefined)\n            throw e;", fresh: "throw e;", catches: "deleting" },
   "unreadable number becomes 0": { mod: "tree", old: "n >= 0 ? n : null;", fresh: "n >= 0 ? n : 0;", catches: "deleting" },
-  "archive: child chats ask nothing": { mod: "archive", old: ": children ? `${t(\"Archive?\")} ${children}` : null;", fresh: ": null;", catches: "archiving" },
+  "archive: child chats ask nothing": { mod: "archive", old: ": also ? `${t(\"Archive?\")} ${also}` : null;", fresh: ": null;", catches: "archiving" },
   "archive: failed precheck silent about children": { mod: "archive", old: "if (v == null)\n        return t(\"Child chats, if any, go to the archive with it.\");", fresh: "if (v == null)\n        return \"\";", catches: "archiving" },
 };
 const SOURCE_SABOTAGES = {

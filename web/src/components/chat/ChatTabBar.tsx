@@ -21,12 +21,12 @@
 // own tabs before the page sees the key; there Left/Right in the bar is the way, in the desktop client both work.
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "@/lib/api";
-import { FolderIcon, CbIcon, MessageIcon, svg } from "@/components/chat/ChatIcons";
+import { BoardIcon, FolderIcon, CbIcon, MessageIcon, svg } from "@/components/chat/ChatIcons";
 import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
-  VIEWS, ARTIFACTS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
+  VIEWS, ARTIFACTS, BOARD, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
   type View, type CodeTab, type DiffSource, type TabTarget,
 } from "@/lib/chat-tabs";
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
@@ -100,11 +100,11 @@ const BrowserIcon = () => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5
 const CodemapIcon = () => svg(<><rect x="2.5" y="9" width="7" height="6" rx="1.5" /><rect x="14.5" y="3.5" width="7" height="6" rx="1.5" /><rect x="14.5" y="14.5" width="7" height="6" rx="1.5" /><path d="M9.5 12h2.5v-5.5h2.5M12 12v5.5h2.5" /></>, 14);
 // The artifacts: a sheet with a folded corner.
 const ArtifactsIcon = () => svg(<><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z" /><path d="M14 3v5h5" /><path d="M8.5 13h7M8.5 17h5" /></>, 14);
-const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon, [CODEMAP]: CodemapIcon, [ARTIFACTS]: ArtifactsIcon };
+const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon, [CODEMAP]: CodemapIcon, [ARTIFACTS]: ArtifactsIcon, [BOARD]: BoardIcon };
 
 /** The name of a view: the same in tab and menu. */
 export function viewName(a: View, t: T): string {
-  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : a === CODEMAP ? t("Code map") : a === ARTIFACTS ? t("Artifacts") : t("Terminal");
+  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : a === CODEMAP ? t("Code map") : a === ARTIFACTS ? t("Artifacts") : a === BOARD ? t("Board") : t("Terminal");
 }
 
 // The chat tab in the form of the tiles (components/code/TabBar.tsx): 35 px, hairline on the right, active with surface and accent line on top.
@@ -113,7 +113,8 @@ const tabClass = (active: boolean, width = "max-w-[280px]") =>
     active ? "bg-panel text-fg before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-accent" : "text-dim hover:text-fg"
   }`;
 
-export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; chatName: string }) {
+/** `noBoard`: this chat cannot have a board (an older server): the menu does not offer it. */
+export function ChatTabBar({ t, tabs, chatName, noBoard = false }: { t: T; tabs: ChatTabsState; chatName: string; noBoard?: boolean }) {
   const { status: state, character, signIn } = tabs;
   useDiagnosticTick();
   useRootsUpfront(state.tabs.filter(inTarget).map((x) => x.target.apiBase)); // "Copy path" writes without await
@@ -182,7 +183,8 @@ export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; c
     // px-1 + px-2 on the tab = 12 px: the chat tab's icon aligns with the title below (px-3). The ... menu
     // sits NEXT TO the tab list, not in it (a tablist holds only tabs); the list takes only its own width (scrolls
     // in itself if it does not fit) so the ... sits directly behind the last tab.
-    <div className={`relative flex h-[35px] items-stretch ${chatActive ? "" : "bg-bg shadow-[inset_0_-1px_0_var(--color-edge)]"}`} data-chat-tabs>
+    // `@container/tabs`: in a narrow bar the chat tab gives way first (its name shortens), so that the open views keep theirs.
+    <div className={`@container/tabs relative flex h-[35px] items-stretch ${chatActive ? "" : "bg-bg shadow-[inset_0_-1px_0_var(--color-edge)]"}`} data-chat-tabs>
       <div
         ref={tabs.setBar}
         role="tablist"
@@ -196,7 +198,7 @@ export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; c
           aria-selected={chatActive}
           onClick={() => tabs.activate(CHAT)}
           title={character === "question" ? (signIn ? t("Waiting for your sign-in") : t("Waiting for your answer")) : character === "running" ? t("Generating reply…") : character === "fresh" ? t("New reply") : t("Chat (⌘1)")}
-          className={tabClass(chatActive, "max-w-[280px]")}
+          className={tabClass(chatActive, "max-w-[280px] @max-[560px]/tabs:min-w-[112px] @max-[560px]/tabs:shrink-[999]")}
           data-chat-tab="chat"
           data-chat-character={character ?? ""}
         >
@@ -304,7 +306,7 @@ export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; c
           data: { "data-chat-tab-more": "" },
         }}
       >
-        {VIEWS.map((a) => (
+        {VIEWS.filter((a) => a !== BOARD || !noBoard).map((a) => (
           <MenuEntry key={a} icon={VIEW_ICON[a]()} label={viewName(a, t)} onClick={() => tabs.openView(a)} data={{ "data-chat-view-open": a }} />
         ))}
       </Menu>

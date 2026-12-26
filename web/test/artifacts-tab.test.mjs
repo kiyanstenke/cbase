@@ -76,7 +76,7 @@ test("the artifacts open in the middle, in the tab Artifacts", () => check(FILES
 
 test("counter-tests: each sabotage is caught", () => {
   const sabotages = {
-    "no view": ["model", "TERMINAL, CODEMAP, ARTIFACTS]", "TERMINAL, CODEMAP]"],
+    "no view": ["model", "TERMINAL, CODEMAP, ARTIFACTS, BOARD]", "TERMINAL, CODEMAP, BOARD]"],
     "no place": ["tabs", " || state.active === ARTIFACTS ? state.active", " ? state.active"],
     "a reload pulls the tab forward": ["pane", "if (!reload) chatTabs.openView(ARTIFACTS);", "chatTabs.openView(ARTIFACTS);"],
     "always a window": ["pane", "slot={tabView.kind === ARTIFACTS ? tabView.slot : null}", ""],

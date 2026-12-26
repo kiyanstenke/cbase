@@ -357,6 +357,8 @@ export interface Chat {
   role?: string;
   /** When this child's reports wake its parent; `null` = no child. */
   wakeMode?: ChatWakeMode | null;
+  /** The board of its tree has an entry (lib/api/board.ts); absent on an older server: then nobody knows until the board is asked for. */
+  board?: boolean;
   /** True only on a graph run's child chat (`GET /api/chats/:id`): it works fixed in its run's instance, the chat header offers no
    *  instance choice. An agent's child chat switches like any chat. */
   instancePinned?: boolean;

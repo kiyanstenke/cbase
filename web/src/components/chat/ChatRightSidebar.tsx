@@ -29,6 +29,7 @@ import { ownCopySaid } from "@/lib/chat-instance";
 import type { InstanceField, ListSituation } from "@/lib/code-instance";
 import type { ProjectWithInstance } from "@/lib/services-status";
 import { barGitChoice, barHintBySituation, afterErrorBar, selectInBar, type BarHint, type BarChoice } from "@/lib/bar-instance";
+import { boardSummary } from "@/lib/board";
 import { stateWord } from "@/lib/instance-state";
 import {
   BAR_SECTIONS, BAR_ACTION_CLASS, BAR_WIDTH_KEY, BAR_WIDTH_MIN, BAR_WIDTH_DEFAULT, widthMax,
@@ -40,6 +41,8 @@ import type { RightSidebarTab } from "@/lib/chat-bar";
 import type { TabView } from "@/components/chat/chatTabs";
 import { svg } from "@/components/chat/ChatIcons";
 import { AgendaPanel } from "@/components/chat/AgendaPanel";
+import { BoardSummary } from "@/components/chat/BoardSummary";
+import type { ChatBoard } from "@/components/chat/chatBoard";
 import { ChatTreePanel } from "@/components/chat/ChatTreePanel";
 import { showsFamily, useChatFamily } from "@/components/chat/chatFamily";
 import { Timeline } from "@/components/timeline/Timeline";
@@ -112,6 +115,7 @@ export type ChatRightSidebarProps = {
   t: (key: string, params?: Record<string, string | number>) => string;
   activeId: string | null;
   chats: Chat[]; // the workspace's chat list; whenever it changed, the tree of the open chat is read again (chat/chatFamily.ts)
+  board: ChatBoard; // the board of the open chat's tree, read once in ChatPane (chat/chatBoard.ts), with the reason if it could not be read
   activeChat: Chat | null | undefined; // the row of the open chat, also one the list does not carry (archived)
   chatInstance: string | null; // binding of the open chat (`chats.instance`, null = main); the git choice's signature carries it (lib/bar-instance.ts)
   wsId: string; // workspace: terminal and browser without a project
@@ -195,7 +199,7 @@ const CARDS_EDGE = 2;
 
 export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const {
-    t, activeId, chats, activeChat, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
+    t, activeId, chats, board, activeChat, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
     rightSidebarOpen, rightSidebarTab, setRightSidebarTab, setRightSidebarOpen, openRightSidebar,
     artifacts, artifactsUnread, artifactSelected, selectArtifact, loadArtifacts, addError,
     agents, dynTree, agentSelected, setAgentSelected, workflowChoice, taskSequence, graphRuns, stopGraphStart, respondGraph, waitTasks, waitMonitors, archived,
@@ -675,6 +679,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   // `undefined.label` in render. A foreign choice also shows on the rail: badge and name then count the changes of the CHOSEN
   // instance (`git` is the chosen tree); with the panel closed one would otherwise take the number for this chat's instance.
   // The name names the instance (tooltip and `aria-label`), the badge is in the warning colour like the choice in the head.
+  const forYou = board.value ? boardSummary(board.value).forYou : 0;
   const sections: Record<RightSidebarTab, { label: string; icon: React.ReactNode; badge: number; foreign?: boolean }> = {
     gitlab: {
       label: gitChoice.foreign ? t("{title} · {instance} (not this chat)", { title: gitTitle, instance: shownLabel }) : gitTitle,
@@ -682,8 +687,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       badge: git.changes,
       foreign: gitChoice.foreign,
     },
-    // The agenda without a badge: it counts no cause, it is a state (Coding tabs without numbers).
-    agenda: { label: t("Agenda"), icon: AgendaIcon, badge: 0 },
+    // The agenda itself counts nothing, it is a state (Coding tabs without numbers). What waits for the person on the board of the tree
+    // is a cause: its line stands in this section (chat/BoardSummary.tsx), and the name says whose number it is.
+    agenda: { label: forYou > 0 ? `${t("Agenda")} · ${t("Board: for you")}` : t("Agenda"), icon: AgendaIcon, badge: forYou },
     // The tree of the open chat, without a badge for the same reason.
     children: { label: t("Child chats"), icon: ChildrenIcon, badge: 0 },
     // The project's timeline, without a badge (a state, no cause).
@@ -781,6 +787,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
             // switch: no state of the old chat, no expanded "done".
             <>
               <Header title={t("Agenda")} />
+              {activeId && <BoardSummary chatId={activeId} board={board} has={activeChat?.board === true} />}
               {activeId
                 ? <AgendaPanel key={`agenda:${activeId}`} t={t} chatId={activeId} projectId={activeProject?.id ?? null} />
                 : <EmptyHint>{t("Open a chat to see its agenda.")}</EmptyHint>}
@@ -790,6 +797,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
             // rail has no button; a remembered section shows the sentence.
             <>
               <Header title={t("Child chats")} />
+              {activeId && <BoardSummary chatId={activeId} board={board} has={activeChat?.board === true} />}
               {activeId
                 ? <ChatTreePanel key={`children:${activeId}`} t={t} chatId={activeId} tree={family} archived={archived} />
                 : <EmptyHint>{t("Open a chat to see its child chats.")}</EmptyHint>}

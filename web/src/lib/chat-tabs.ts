@@ -14,7 +14,7 @@
 //     `short`) do not belong to it.
 //   - The VIEWS (a tab in the main area instead of a folder button: a small menu opens Explorer/Browser/Terminal): `FILES` (explorer:
 //     the code area without a file: tree on the left, empty editor), `TERMINAL` and `BROWSER` (the chat's terminal and browser, the
-//     same as in the right bar) and `CODEMAP` (the code map of the chat's instance). An open view stands as a tab right after the chat (`views`, opening order), before the code tabs; it
+//     same as in the right bar), `CODEMAP` (the code map of the chat's instance), `ARTIFACTS` and `BOARD` (the board of the chat's tree). An open view stands as a tab right after the chat (`views`, opening order), before the code tabs; it
 //     carries no target and no draft. Its key is its name; no code-tab key starts like that (`file:`/`diff:`).
 //   - The diff sources have the forms of today's calls: `change` = GitSidebar `openFileDiff(repo, file, staged)` (POST /git/diff
 //     `{repo, file, staged}`), `commit` = GitGraph `openFile` (POST /git/show `{repo, hash, file, old?}`), `commit-whole` = GitGraph
@@ -43,8 +43,10 @@ export const BROWSER = "browser";
 export const CODEMAP = "codemap";
 /** The chat's artifacts in the middle (ops spec 2026-12-20 A1): the file chosen in the right bar's tree, with editing and saving. */
 export const ARTIFACTS = "artifacts";
+/** The board all chats of the tree and the person share: drawn by the stage itself (chat/BoardView.tsx). */
+export const BOARD = "board";
 /** The views without a file, in the order of the ⋯ menu. */
-export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS] as const;
+export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS, BOARD] as const;
 export type View = (typeof VIEWS)[number];
 export const isView = (k: unknown): k is View => typeof k === "string" && (VIEWS as readonly string[]).includes(k);
 
@@ -591,6 +593,8 @@ export const STORAGE_PREFIX = "cbase-chat-tabs:";
 export const DRAFT_PREFIX = "cbase-chat-tab-draft:";
 /** The unsaved text of an artifact: `<chat>:<path>`, or `folder/<id>:<path>` for a chat folder's context (lib/artifact-draft.ts). */
 export const ARTIFACT_DRAFT_PREFIX = "cbase-artifact-draft:";
+/** What was typed for a board and not sent: `<root chat>|<place>` (lib/board-draft.ts). */
+export const BOARD_DRAFT_PREFIX = "cbase-board-draft:";
 /** The collapse state of the file tree: ONCE for all chats. */
 export const TREE_TO_KEY = "cbase-chat-code-tree-closed";
 /** The state key of a draft (new chat before the first send): `@` appears in no chat id. */
@@ -722,6 +726,7 @@ export function cleanupCandidates(keys: readonly string[], known: ReadonlySet<st
     if (k.startsWith(STORAGE_PREFIX)) chat = k.slice(STORAGE_PREFIX.length);
     else if (k.startsWith(DRAFT_PREFIX)) chat = k.slice(DRAFT_PREFIX.length).split("|")[0];
     else if (k.startsWith(ARTIFACT_DRAFT_PREFIX)) chat = k.slice(ARTIFACT_DRAFT_PREFIX.length).split(":")[0];
+    else if (k.startsWith(BOARD_DRAFT_PREFIX)) chat = k.slice(BOARD_DRAFT_PREFIX.length).split("|")[0];
     if (!chat || chat.includes("@") || chat.includes("/") || known.has(chat)) continue;
     out.set(chat, [...(out.get(chat) ?? []), k]);
   }
@@ -938,6 +943,24 @@ export function takeViewAnchor(keyName: string): string | null {
   const a = viewAnchors.get(keyName) ?? null;
   viewAnchors.delete(keyName);
   return a;
+}
+
+/** The board of chat `chatId` in the middle, at the entry `entry` ("b3"; null = the list). Like a view it also waits until that chat's bar
+ *  stands: whoever calls this may open the chat only now (`cbase-open-chat`). */
+export const BOARD_OPEN_EVENT = "cbase-board-tab";
+const waitingBoards = new Map<string, string | null>();
+export function openBoardTab(chatId: string, entry: string | null = null): void {
+  if (!chatId) return;
+  waitingBoards.set(chatId, entry);
+  window.dispatchEvent(new CustomEvent<string>(BOARD_OPEN_EVENT, { detail: chatId }));
+}
+/** The id of an entry as it came from outside (a notice, an address): `null` = none. */
+export const boardEntryOf = (raw: unknown): string | null => (typeof raw === "string" && /^b[1-9]\d*$/.test(raw) ? raw : null);
+/** The entry waiting for chat `chatId` (taken once); undefined: nobody asked for its board. */
+export function takeWaitingBoard(chatId: string): string | null | undefined {
+  const entry = waitingBoards.get(chatId);
+  waitingBoards.delete(chatId);
+  return entry;
 }
 
 /** The detail checked: a body without a chat, with an invalid path, target or source is no jump. */

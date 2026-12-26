@@ -32,7 +32,11 @@ export interface ArchivePrecheckFolder {
   contextFiles: number | null;
   open: { chatId: string; title: string; open: ArchiveReasonDoc[] }[];
   terminals: number;
+  /** The boards that can then only be read, or are deleted with the folder; missing on a server without boards. */
+  boards?: FolderBoard[];
 }
+/** The topmost chat of a tree with a board, and where it works: enough to save that board as a file (chat/BoardSave.tsx). */
+export interface FolderBoard { chatId: string; title: string; projectId: string | null; instance: string | null }
 
 const chatPath = (id: string) => `/api/chats/${encodeURIComponent(id)}/archive`;
 const folderPath = (id: string) => `/api/chat-folders/${encodeURIComponent(id)}/archive`;
@@ -72,6 +76,11 @@ export interface ArchiveChatEntry {
   archivedAt: number | null;
   /** "auto": the tick archived it (label "archived automatically"); "user" or unknown (null): by hand. */
   archiveReason: "user" | "auto" | null;
+  /** What the question before deleting it asks for (chat/BoardFate.tsx). */
+  parentChatId: string | null;
+  board: boolean;
+  /** The instance it works in, for the file of its board. */
+  instance: string | null;
 }
 
 /**
@@ -92,6 +101,9 @@ export async function loadArchive(workspaceId: string, _kind: "normal"): Promise
     projectId: c.projectId ?? null,
     archivedAt: c.archivedAt ?? null,
     archiveReason: c.archiveReason === "auto" || c.archiveReason === "user" ? c.archiveReason : null,
+    parentChatId: c.parentChatId ?? null,
+    board: c.board === true,
+    instance: c.instance ?? null,
   }));
   return { chats, folder };
 }

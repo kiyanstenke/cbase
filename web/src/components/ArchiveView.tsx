@@ -26,6 +26,8 @@ import { CHATS_DELETED, archiveEventImmediately, archiveGroups, archiveSearch, a
 import { forgetArtifactDrafts } from "@/lib/artifact-draft";
 import { dateLocale, useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
+import { SaveBoardsFirst } from "@/components/chat/BoardSave";
+import { folderDeleteSentence } from "@/lib/board-fate";
 import { BackButton, Chevron, DotsIcon, Menu, MenuEntry, MenuSeparator, Search, Unread } from "@/components/CbKit";
 
 export function ArchiveView({
@@ -100,17 +102,20 @@ export function ArchiveView({
     }
     await after();
   }
-  // The confirmation's numbers come from the SERVER — `chats` is the same set the DELETE deletes, the context files
-  // that go along. NEVER from this view's group: it is filtered by search (for "invoice" the confirmation named 1 chat, 3 were
-  // deleted). Without a number no delete — retry. `r.ids` is what stood in the folder before and is no longer in the archive
-  // after reload (a foreign chat is only detached by the server). Reported BEFORE `onChanged` — the list then reloads
-  // without the open conversation.
+  // The confirmation's numbers come from the SERVER — `chats` is the same set the DELETE deletes, the context files and the boards
+  // that go along (each board can be saved from the question). NEVER from this view's group: it is filtered by search (for "invoice" the
+  // confirmation named 1 chat, 3 were deleted). Without a number no delete — retry. `r.ids` is what stood in the folder before and is no
+  // longer in the archive after reload (a foreign chat is only detached by the server). Reported BEFORE `onChanged` — the list then
+  // reloads without the open conversation.
   async function deleteFolder(o: ChatFolder) {
     let r;
     try {
       r = await folderPermanentlyProcedure(o, {
         counts: folderArchivePrecheck,
-        question: (text) => question(text, { ok: t("Delete permanently"), danger: true }),
+        question: (text, { boards = [] }) => question([text, folderDeleteSentence(boards, t)].filter(Boolean).join("\n\n"), {
+          ok: t("Delete permanently"), danger: true,
+          extra: boards.length ? (hold) => <SaveBoardsFirst boards={boards} workspaceId={workspaceId} hold={hold} /> : undefined,
+        }),
         erase: deleteFolderPermanently,
         prior: () => (raw.current?.chats ?? []).filter((c) => c.folderId === o.id).map((c) => c.id),
         loadAgain: load,

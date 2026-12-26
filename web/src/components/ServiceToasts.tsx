@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { NoticeMark } from "@/components/NoticeMark";
 import { API_BASE } from "@/lib/api";
 import { openCodingChat } from "@/lib/chat-jump";
+import { boardEntryOf } from "@/lib/chat-tabs";
 import { useT, dateLocale } from "@/lib/i18n";
 
 // Status-change event of a service (from the background monitor), or a notice of a chat (`chatId`): the same list as the bell's.
@@ -20,6 +21,7 @@ interface ServiceEvent {
   port: number | null;
   title: string;
   body: string;
+  boardEntry?: string | null; // the entry of that chat's board it is about ("b3"), as in the bell
   native: boolean; // true = already delivered as a native macOS push, so no in-app toast
 }
 
@@ -92,7 +94,7 @@ export function ServiceToasts() {
   function openNotice(e: ServiceEvent) {
     dismiss(e.id);
     // The chat it is about, the way of the bell; the page is only left where the chat belongs to another workspace.
-    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);
+    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId, { board: boardEntryOf(e.boardEntry) });
     else if (e.chatId) window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
     else if (e.workspaceId) window.location.href = `/workspaces?ws=${encodeURIComponent(e.workspaceId)}`;
   }

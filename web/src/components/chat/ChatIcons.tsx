@@ -10,6 +10,8 @@ const SearchIcon = () => svg(<><circle cx="11" cy="11" r="6.5" /><path d="m20 20
 const PanelCloseIcon = () => svg(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /><path d="m15.5 9.5-2.5 2.5 2.5 2.5" /></>, 16);
 const PanelOpenIcon = () => svg(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /><path d="m13 9.5 2.5 2.5-2.5 2.5" /></>, 16);
 const KebabIcon = () => svg(<><circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" /></>, 16);
+// The board: a sheet on the wall, three notes on it.
+const BoardIcon = ({ size = 14 }: { size?: number } = {}) => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M7 8.5h4M7 12h4M7 15.5h2.5" /><rect x="14" y="8.5" width="3.5" height="3.5" rx="0.8" /></>, size);
 const PinIcon = () => svg(<><path d="M12 17v5" /><path d="M9 3h6l-1 6 3 3H7l3-3-1-6z" /></>, 14);
 const PencilIcon = () => svg(<><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" /></>);
 const ForkIcon = () => svg(<><circle cx="6" cy="4" r="2" /><circle cx="6" cy="20" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 6v12" /><path d="M18 9a6 6 0 0 1-6 6H6" /></>, 14);
@@ -78,4 +80,4 @@ const SpinnerIcon = ({ size = 13 }: { size?: number }) => (
     <path d="M21 12a9 9 0 0 0-9-9" />
   </svg>
 );
-export { BubblePlusIcon, CaretDown, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleSkipIcon, CircleStopIcon, CircleXIcon, CompressIcon, FileIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSolidIcon, ForkIcon, GaugeIcon, CbIcon, HistoryIcon, KebabIcon, MessageIcon, PanelCloseIcon, PanelOpenIcon, PencilIcon, PinIcon, PlusIcon, PulseIcon, RestartIcon, SearchIcon, ShieldIcon, SkipForwardIcon, SpinnerIcon, StopSquareIcon, TrashIcon, WindowIcon, XIcon, svg };
+export { BoardIcon, BubblePlusIcon, CaretDown, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleSkipIcon, CircleStopIcon, CircleXIcon, CompressIcon, FileIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSolidIcon, ForkIcon, GaugeIcon, CbIcon, HistoryIcon, KebabIcon, MessageIcon, PanelCloseIcon, PanelOpenIcon, PencilIcon, PinIcon, PlusIcon, PulseIcon, RestartIcon, SearchIcon, ShieldIcon, SkipForwardIcon, SpinnerIcon, StopSquareIcon, TrashIcon, WindowIcon, XIcon, svg };

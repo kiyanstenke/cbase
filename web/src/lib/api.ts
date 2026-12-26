@@ -18,6 +18,7 @@ export * from "./api/skills.js";
 export * from "./api/skill-history.js";
 export * from "./api/agenda.js";
 export * from "./api/chat-tree.js";
+export * from "./api/board.js";
 export * from "./api/scheduled.js";
 export * from "./api/administration.js";
 export * from "./api/usage.js";

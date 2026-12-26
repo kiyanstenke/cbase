@@ -33,7 +33,7 @@ import type { ActiveRun } from "@/lib/api";
 import { useFlat } from "@/components/CbKit";
 import { subscribeActiveRuns, activeRunsStatus, runsOfTheChat, loadActiveRuns } from "@/lib/active-runs-status";
 import { ProviderMark } from "@/components/ProviderMarks";
-import { FolderIcon } from "@/components/chat/ChatIcons";
+import { BoardIcon, FolderIcon } from "@/components/chat/ChatIcons";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import type { StateSet } from "@/lib/chat-tooltip";
 import { ReportIcon } from "@/components/chat/ReportSign";
@@ -219,6 +219,8 @@ export type TooltipContent = {
   state?: StateSet | null;
   /** What a child chat reported (the sign on its row): word and text. */
   report?: SignReport | null;
+  /** The tree has a board with something on it (the sign on its row). */
+  board?: boolean;
   target?: string | null;
   ticking?: boolean;
 };
@@ -338,6 +340,9 @@ export function ChatTooltipCard<F>({ storage, content, loadFresh, remeasureAt }:
             <span className={`${symbol} ${REPORT_WORD[data.report.state].tone}`}><ReportIcon state={data.report.state} /></span>
             <span data-tooltip-report className="line-clamp-6 min-w-0 flex-1 break-words">{t(REPORT_WORD[data.report.state].word)}{data.report.text && `: ${data.report.text}`}</span>
           </div>
+        )}
+        {data.board && (
+          <div className={row}><span className={symbol}><BoardIcon size={13} /></span><span data-tooltip-board className="min-w-0 flex-1 truncate">{t("Has a board")}</span></div>
         )}
         {data.target && (
           <div className={row}><span className={symbol}><TargetIcon /></span><span className="min-w-0 flex-1 truncate">{data.target}</span></div>

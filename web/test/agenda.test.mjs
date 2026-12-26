@@ -252,7 +252,9 @@ test("(f) wiring: section after Git, branch with AgendaPanel, the shell passes e
   const sidebar = withoutComments(read("components/chat/ChatRightSidebar.tsx"));
   assert.match(sidebar, /rightSidebarTab === "agenda" \? \(/);
   assert.match(sidebar, /<AgendaPanel key=\{`agenda:\$\{activeId\}`\} t=\{t\} chatId=\{activeId\} projectId=\{activeProject\?\.id \?\? null\} \/>/); // with project (timeline evidence)
-  assert.match(sidebar, /agenda: \{ label: t\("Agenda"\), icon: AgendaIcon, badge: 0 \}/, "without badge");
+  // The agenda counts nothing of its own; the number is what waits for the person on the board, and its name says so.
+  assert.match(sidebar, /const forYou = board\.value \? boardSummary\(board\.value\)\.forYou : 0;/, "nothing read, no number");
+  assert.match(sidebar, /agenda: \{ label: forYou > 0 \? `\$\{t\("Agenda"\)\} · \$\{t\("Board: for you"\)\}` : t\("Agenda"\), icon: AgendaIcon, badge: forYou \}/, "without a badge of its own");
   const pane = withoutComments(read("components/chat/ChatPane.tsx"));
   const onEvent = pane.slice(pane.indexOf("function onEvent("), pane.indexOf('if (evt.type === "harness")', pane.indexOf("function onEvent(")));
   assert.ok(onEvent.includes("agendaEvent(evt);"), "onEvent does not pass the events on to chat/chatAgenda.ts");

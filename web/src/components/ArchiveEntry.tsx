@@ -20,8 +20,11 @@ import { archiveHint, archiveProcedure, loadPrecheck } from "@/lib/archive";
 import { useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
 import { menuSymbol, menuRow } from "@/components/CbKit";
+import { useArchiveFate } from "@/components/chat/BoardFate";
+import { folderArchiveSentence } from "@/lib/board-fate";
 
-export type ArchiveTarget = { kind: "chat" | "folder"; id: string };
+/** `parentChatId`, `board` of the chat: what archiving means for the board of its tree is said before it (chat/BoardFate.tsx). */
+export type ArchiveTarget = { kind: "chat"; id: string; parentChatId?: string | null; board?: boolean } | { kind: "folder"; id: string };
 type Precheck = ArchivePrecheckChat | ArchivePrecheckFolder;
 
 /** The archive icon: a box with a lid — same stroke as the other menu icons. */
@@ -59,6 +62,7 @@ export function ArchiveEntry({ target, execute, after, prior, icon = false }: {
 }) {
   const t = useT();
   const question = useConfirm();
+  const boardFate = useArchiveFate();
   const [vp, setVp] = useState<Precheck | null>(null);
   const load = useRef<Promise<Precheck | null> | null>(null);
   useEffect(() => {
@@ -87,6 +91,10 @@ export function ArchiveEntry({ target, execute, after, prior, icon = false }: {
           : target.kind === "chat"
             ? setArchive(target.id, true, dismissQuestion ? { dismissQuestion: true } : undefined)
             : setFolderArchive(target.id, true)),
+        more: target.kind === "chat" ? () => boardFate(target) : async () => {
+          const v = await load.current as ArchivePrecheckFolder | null;
+          return folderArchiveSentence(v && (v.boards ?? []), t);
+        },
         t,
       });
     } catch (e) {

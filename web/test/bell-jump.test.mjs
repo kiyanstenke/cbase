@@ -3,6 +3,7 @@
 //   (1) on a page outside Coding the address of the chat is loaded, with its workspace
 //   (2) in Coding with ANOTHER workspace open too: the chat never opens inside the wrong one
 //   (3) in its own workspace the page stays, the event opens the chat; a notice of old that names no workspace takes the event too
+//   (1) (2) (3) a notice about an entry of the board leads to the chat in the same way, and names the entry
 //   (4) the app: a tap in its notification center opens the chat in the chat's own workspace too (by source)
 //   (5) the badge counts what is newer than the number seen, unless the backend counts anew (`seq` below it); behind the gateway each account
 //       has its own number, and the one for all from before goes to the first
@@ -22,12 +23,12 @@ export { GatewayContext } from "@/lib/gateway-user";`;
 
 /** `shown`: the workspace the page shows. → where the click went: an address, or the event. */
 const click = async (replace, { page, shown, notice }) => {
-  const b = await bench({ entry: ENTRY, url: `http://localhost${page}`, replace: { ...replace, [JUMP]: [["window.location.href = `", "(window as unknown as { went: string }).went = `"]] } });
+  const b = await bench({ entry: ENTRY, url: `http://localhost${page}`, replace: { ...replace, [JUMP]: [["window.location.href = codingChatAddress(", "(window as unknown as { went: string }).went = codingChatAddress("]] } });
   try {
     b.on("GET", /^\/api\/services\/events/, () => ({ events: [{ id: 1, at: 1, kind: "question", title: "A question", body: "Which one?", chatId: "c1", ...notice }] }));
     b.render(b.h(function Page() { b.M.useDisplayedWorkspace(shown, [{ id: "w1" }, { id: "w2" }]); return b.h(b.M.NotificationBell); }));
     b.click(await b.until(() => b.doc.querySelector("button"), "the bell"));
-    const row = await b.until(() => [...b.doc.querySelectorAll("div")].reverse().find((x) => x.textContent === "Open chat →"), "the notice");
+    const row = await b.until(() => [...b.doc.querySelectorAll("div")].reverse().find((x) => ["Open chat →", "Open on the board →"].includes(x.textContent)), "the notice");
     let event = null;
     b.w.addEventListener("cbase-open-chat", (e) => { event = e.detail; });
     b.click(row);
@@ -39,6 +40,11 @@ const click = async (replace, { page, shown, notice }) => {
 const elsewhere = async (r) => assert.deepEqual(await click(r, { page: "/apps/", shown: "w2", notice: { workspaceId: "w2" } }), { went: "/workspaces/?ws=w2&chat=c1", event: null });
 const wrongOne = async (r) => assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w1", notice: { workspaceId: "w2" } }), { went: "/workspaces/?ws=w2&chat=c1", event: null });
 const sameOne = async (r) => assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w2", notice: { workspaceId: "w2" } }), { went: null, event: "c1" });
+const entry = { workspaceId: "w2", boardEntry: "b3" };
+const toEntry = async (r) => {
+  for (const [page, shown] of [["/apps/", "w2"], ["/workspaces/", "w1"]]) assert.deepEqual(await click(r, { page, shown, notice: entry }), { went: "/workspaces/?ws=w2&chat=c1&board=b3", event: null });
+  assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w2", notice: entry }), { went: null, event: "c1" });
+};
 const ofOld = async (r) => assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w2", notice: {} }), { went: null, event: "c1" });
 
 /** The badge with entries 1–2 of a backend that gave `seq` numbers, after entry `seen` was seen in this browser. */
@@ -83,17 +89,18 @@ const accounts = async (replace) => {
   } finally { await b.close(); }
 };
 
-const onlyTheEvent = { [BELL]: [["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n                    else if", "if"]] };
+const onlyTheEvent = { [BELL]: [["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId, { board: entry });\n                    else if", "if"]] };
 cases(test, assert, {
   "(1) from another page": [elsewhere, onlyTheEvent],
   "(2) never inside another workspace": [wrongOne, onlyTheEvent],
-  "(3) in its own workspace the page stays": [sameOne, { [BELL]: [["openCodingChat(e.chatId, e.workspaceId);", "openCodingChat(e.chatId, `${e.workspaceId}x`);"]] }],
+  "(3) in its own workspace the page stays": [sameOne, { [BELL]: [["openCodingChat(e.chatId, e.workspaceId, {", "openCodingChat(e.chatId, `${e.workspaceId}x`, {"]] }],
+  "(3) a notice without a workspace": [ofOld, { [BELL]: [["else if (e.chatId) {", "else if (false) {"]] }],
+  "(1) (2) (3) a notice about an entry of the board": [toEntry, { [BELL]: [[", { board: entry }", ""]] }],
   "(5) another account's number hides nothing": [badge(900, 2, "2"), { [BELL]: [["d.seq < seenRef.current", "d.seq < 0"]] }],
   "(5) … the own number still counts": [badge(1, 2, "1"), { [BELL]: [["d.seq < seenRef.current", "d.seq > seenRef.current"]] }],
   "(5) … and an older server that names none says nothing": [badge(900, null, ""), { [BELL]: [['typeof d.seq === "number" && d.seq < seenRef.current', "(d.seq ?? 0) < seenRef.current"]] }],
   "(5) … and each account keeps its own": [accounts, { [BELL]: [["account ? `${SEEN_KEY}:${account}` : SEEN_KEY", "SEEN_KEY"]] }],
   "(5) … the old number goes to the first alone": [accounts, { [BELL]: [["      localStorage.removeItem(SEEN_KEY);\n", ""]] }],
-  "(3) a notice without a workspace": [ofOld, { [BELL]: [["else if (e.chatId) window.dispatchEvent", "else if (false) window.dispatchEvent"]] }],
 });
 
 test("(4) the app opens the chat of a notice in its own workspace", () => {

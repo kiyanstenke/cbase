@@ -7,7 +7,7 @@
 // wrote anything). It is built in ONE place on the server (server/backend/electron/server/runs/message-marker.js,
 // `buildMessage`), in this form:
 //
-//   <cbase-message from="<display name>" kind="agent|outer_loop|report" address="<chat:<id>|graph:<startId>|…>">
+//   <cbase-message from="<display name>" kind="agent|outer_loop|report|board" address="<chat:<id>|graph:<startId>|…>">
 //   <text, XML-escaped (&amp; &lt; &gt; &quot;)>
 //   </cbase-message>
 //
@@ -19,6 +19,7 @@
 //   4. Body: after the head up to the LAST `</cbase-message>` (if missing: `null`); one line break directly at the start
 //      and one directly at the end are dropped; unescaped.
 //      A delivered report of ONE child chat (`kind="report"`) also says its `state`; only then the message carries one.
+//      What a message of the board (`kind="board"`) says stands in its lines (`boardLines`).
 //   5. Unescaping: `&lt;` `&gt;` `&quot;` first, `&amp;` last (otherwise `&amp;lt;` would become a `<`).
 //
 // A leaf module without imports (reducer.test.mjs compiles chatBubbles.ts with its relative imports without tsconfig).
@@ -27,11 +28,13 @@ export const MESSAGE_MARKER = "<cbase-message";
 const END = "</cbase-message>";
 /** The kind of a delivered report: what child chats reported to their parent. */
 export const REPORT_KIND = "report";
+/** The kind of what the board of the tree has to say to this chat, reports of its child chats among it. */
+export const BOARD_KIND = "board";
 
 export interface InboundAgentMessage {
   /** Display name of the sender (chat title, agent name …) — data, not translated. */
   from: string;
-  /** `agent` | `outer_loop` | `report` — an unknown value stays as it came (the card then calls it "Message from …"). */
+  /** `agent` | `outer_loop` | `report` | `board` — an unknown value stays as it came (the card then calls it "Message from …"). */
   kind: string;
   /** The sender's reply address (`chat:<id>`, `graph:<startId>`, …). */
   address: string;
@@ -112,19 +115,120 @@ export function reportLines(n: InboundAgentMessage): ReportLine[] | null {
   if (n.kind !== REPORT_KIND || chatOfAddress(n.address)) return null;
   const lines: ReportLine[] = [];
   for (const line of n.text.split("\n")) {
-    // `- "<title>" (chat:<id>) — <state>: <text>`: the address in its brackets first, a title or a text may name another one.
-    const at = /\s*\(chat:([A-Za-z0-9_-]+)\)/.exec(line) ?? /\s*\bchat:([A-Za-z0-9_-]+)/.exec(line);
-    const last = lines.at(-1);
-    if (at) {
-      const title = line.slice(0, at.index).replace(/^\s*[-*]\s+/, "").trimStart(), rest = line.slice(at.index + at[0].length).trimEnd();
-      const word = /^(\s*—\s*)([a-z_]+)(?=:)/.exec(rest);
-      const text = word ? rest.slice(word[0].length) : rest;
-      lines.push({ chatId: at[1], before: `${title}${word?.[1] ?? ""}`, state: word?.[2] ?? "", text: title || text.trim() ? text : at[1] });
-    }
+    const last = lines.at(-1), one = reportLine(line);
+    if (one) lines.push(one);
     else if (last && last.chatId === null) last.text += `\n${line}`;
     else if (line.trim()) lines.push({ chatId: null, before: "", state: "", text: line });
   }
   return lines.some((l) => l.chatId) ? lines : null;
+}
+/** `- "<title>" (chat:<id>) — <state>: <text>`: the address in its brackets first, a title or a text may name another one. */
+function reportLine(line: string): ReportLine | null {
+  const at = /\s*\(chat:([A-Za-z0-9_-]+)\)/.exec(line) ?? /\s*\bchat:([A-Za-z0-9_-]+)/.exec(line);
+  if (!at) return null;
+  const title = line.slice(0, at.index).replace(/^\s*[-*]\s+/, "").trimStart(), rest = line.slice(at.index + at[0].length).trimEnd();
+  const word = /^(\s*—\s*)([a-z_]+)(?=:)/.exec(rest);
+  const text = word ? rest.slice(word[0].length) : rest;
+  return { chatId: at[1], before: `${title}${word?.[1] ?? ""}`, state: word?.[2] ?? "", text: title || text.trim() ? text : at[1] };
+}
+
+// ── What the board says ─────────────────────────────────────────────────────────────────────────────────────────
+// Written by server/backend/electron/server/board/board-message.js; the form of every line stands at its head. What a line IS, only its
+// beginning says, and only the server writes that. So nothing here guesses from the middle of a line, and a line in a form this client
+// does not know is shown as it came: it claims neither a reason nor an author. Bound to the server in web/test/board-message.test.mjs.
+
+/** Why the chat was woken; the order of the server's `REASONS`. */
+export const BOARD_REASONS = ["answer", "assigned", "mentioned", "free", "followed"] as const;
+/** Who a line names: the person, a chat (without its id where the line gives no address), or cbase itself. */
+export interface BoardNamed { kind: "human" | "chat" | "system"; chatId: string | null; title: string }
+export type BoardLine =
+  | {
+    kind: "entry";
+    /** Its id, `b3`. */
+    entry: string;
+    /** `null`: a line in a form this client does not know; `text` is then all of it behind the id. */
+    reason: (typeof BOARD_REASONS)[number] | null;
+    by: BoardNamed | null;
+    /** Only `followed`: how many; `others`: not all of them are of `by`, who made the newest; of an answer: more chats had asked than `alsoAsked` names. */
+    changes: number;
+    others: boolean;
+    title: string;
+    /** Whose the title or the text is, where it is not `by` who wrote it. */
+    of: { what: "text" | "title"; who: BoardNamed } | null;
+    /** Only `answer`: the questions it was given to. `name`: the chat in the archive that had asked, `null` = the reader's own; `text` "" = the title is the question. */
+    asked: { name: string | null; text: string }[];
+    /** Who else had asked there. */
+    alsoAsked: string[];
+    text: string;
+    /** What the person said, in their own words; `null` = nothing. */
+    said: string | null;
+  }
+  | { kind: "report"; line: ReportLine }
+  /** So many more stand on the board; the message had no room for them. */
+  | { kind: "more"; count: number }
+  | { kind: "text"; text: string };
+
+const NAMED = String.raw`the person|cbase|"[^"]*"(?: \(chat:[A-Za-z0-9_-]+\))?`;
+const BOARD_ENTRY = /^- \[(b[1-9]\d*)\] (.*)$/;
+const QUOTED = String.raw`(?: "[^"]*"(?: and "[^"]*")*)?`;
+const ASKED = String.raw`(, to your questions?${QUOTED})?((?:, to the questions? of "[^"]*", who is in the archive${QUOTED})*)(?:; (?:also )?asked there: ("[^"]*"(?:, "[^"]*")*)( and others)?)?`;
+const BOARD_HEAD = new RegExp(String.raw`^(?:(answer) from the person|(assigned|mentioned) by (${NAMED})|(free), by (${NAMED})|(followed), (\d+) changes? by (${NAMED})( and others)?) — "([^"]*)"(?: \((text|title) by (${NAMED})\))?${ASKED}(?:: (.*))?$`);
+const quotes = (s: string) => [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+/** The two parts of a head that say what an answer was given to: the reader's own questions, and those of chats in the archive. */
+const askedIn = (own: string | undefined, instead: string) => {
+  const each = (name: string | null, texts: string[]) => (texts.length ? texts : [""]).map((text) => ({ name, text }));
+  return [...(own === undefined ? [] : each(null, quotes(own))),
+    ...[...instead.matchAll(/ of "([^"]*)", who is in the archive((?: (?:and )?"[^"]*")*)/g)].flatMap((m) => each(m[1], quotes(m[2])))];
+};
+const named = (s: string): BoardNamed => {
+  const chat = /^"([^"]*)"(?: \(chat:([A-Za-z0-9_-]+)\))?$/.exec(s);
+  return chat ? { kind: "chat", chatId: chat[2] ?? null, title: chat[1] } : { kind: s === "cbase" ? "system" : "human", chatId: null, title: "" };
+};
+
+/** The lines of a message of the board; `null` for every other kind. Nothing of the text is lost. */
+export function boardLines(n: Pick<InboundAgentMessage, "kind" | "text">): BoardLine[] | null {
+  if (n.kind !== BOARD_KIND) return null;
+  const lines: BoardLine[] = [];
+  for (const line of n.text.split("\n")) {
+    const last = lines.at(-1), entry = BOARD_ENTRY.exec(line), more = /^- (\d+) more — read the board$/.exec(line);
+    if (entry) {
+      const h = BOARD_HEAD.exec(entry[2]);
+      const reason = h ? BOARD_REASONS.find((r) => r === (h[1] ?? h[2] ?? h[4] ?? h[6])) ?? null : null;
+      lines.push(h && reason ? {
+        kind: "entry", entry: entry[1], reason, by: named(h[1] ? "the person" : h[3] ?? h[5] ?? h[8]), changes: Number(h[7] ?? 0), others: Boolean(h[9] ?? h[16]), title: h[10],
+        of: h[11] ? { what: h[11] as "text" | "title", who: named(h[12]) } : null, asked: askedIn(h[13], h[14]), alsoAsked: quotes(h[15] ?? ""), text: h[17] ?? "", said: null,
+      } : { kind: "entry", entry: entry[1], reason: null, by: null, changes: 0, others: false, title: "", of: null, asked: [], alsoAsked: [], text: entry[2], said: null });
+    } else if (last?.kind === "entry" && /^>(?: |$)/.test(line)) {
+      const words = line.slice(2);
+      last.said = last.said === null ? words : `${last.said}\n${words}`;
+    } else if (more) lines.push({ kind: "more", count: Number(more[1]) });
+    else {
+      const report = line.startsWith('- "') ? reportLine(line) : null;
+      if (report) lines.push({ kind: "report", line: report });
+      else if (last?.kind === "text") last.text += `\n${line}`;
+      else if (line.trim()) lines.push({ kind: "text", text: line });
+    }
+  }
+  return lines;
+}
+
+// How a report names entries: as a reference, and in the two sentences of the server about what a silent child left and what it waits for
+// (child-reports.js silentPart), which come in the language of its interface.
+const REFERENCE = String.raw`(?<![\w:/.-])board:(b[1-9]\d*)(?![\w-])`;
+const UNFINISHED = /(?<=(?:Unfinished on the board|Unfertig auf dem Board|It waits on the board for|Er wartet auf dem Board auf): (?:b[1-9]\d*, )*)(b[1-9]\d*)(?=(?:, b[1-9]\d*)*\.)/;
+const ENTRY_NAMED = new RegExp(`${REFERENCE}|${UNFINISHED.source}`, "g");
+/** A text of a child chat in pieces, those that name an entry of the board (`board:b3`, or what lies unfinished or is waited for) with its id; `null` = it names none. */
+export function entriesNamed(text: string): { text: string; entry?: string }[] | null {
+  const parts: { text: string; entry?: string }[] = [];
+  let end = 0;
+  for (const m of text.matchAll(ENTRY_NAMED)) {
+    if (m.index > end) parts.push({ text: text.slice(end, m.index) });
+    parts.push({ text: m[0], entry: m[1] ?? m[2] });
+    end = m.index + m[0].length;
+  }
+  if (!parts.length) return null;
+  if (end < text.length) parts.push({ text: text.slice(end) });
+  return parts;
 }
 
 // ── The other direction: the SENDER's card ──────────────────────────────────────────────────────────────────────

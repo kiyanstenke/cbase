@@ -215,31 +215,32 @@ const WIRING = {
     has(t.lists, "return .askChildren(n)", "409 HAS_CHILDREN becomes the question");
     has(t.lists, "if children == .delete { below.forEach { list?.remove($0) } }", "deleted children leave the list");
     has(t.lists, "if children != nil { await list?.load() }", "after a choice the list reloads");
-    has(t.lists, "perform(current, .delete)", "the delete choice");
-    has(t.lists, "perform(current, .detach)", "the keep choice");
+    has(t.lists, "static func all(_ ask: ChildDeleteAsk) -> [ChildDeleteWay] { ask.children ? [.with, .keep] : [.plain] }", "both ways are offered, one without child chats");
+    has(t.lists, "var choice: ChildrenChoice? { self == .with ? .delete : self == .keep ? .detach : nil }", "each way sends its choice");
+    assert.equal(count(t.lists, "perform(current, way.choice)"), 2, "the dialog and the sheet do what was chosen");
     // The overview and drawer menu.
     has(t.lists, "askDelete(chat)", "the menu asks through askDelete");
     has(t.lists, "if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {", "the overview deletes through the flow");
-    has(t.lists, ".childDeleteQuestion($childDelete) { ask, choice in\n            Task { await delete(ask.id, children: choice) }", "the overview asks and retries");
+    has(t.lists, ".childDeleteQuestion($childDelete) { ask, choice in\n            Task { await delete(ask.id, children: choice, asked: ask) }", "the overview asks and retries");
     has(t.lists, "await ChatDelete.settle(id, below: below, children: children, list: model, state: state)", "the overview settles its list");
   },
   chatScreen(t) {
     has(t.chatActions, "let outcome = try await ChatDelete.send(client, chat: chat.id, children: children)", "the chat screen deletes through the flow");
     assert.ok(!/delete\("\/api\/chats\//.test(t.chatActions) && !/send\("\/api\/chats\/[^"]*", method: \.delete/.test(t.chatActions), "the chat screen sends a plain DELETE of its own");
     has(t.chatView, "if case .askChildren(let n) = try await model.delete(children: children) {", "the chat screen asks on 409 HAS_CHILDREN");
-    has(t.chatView, ".childDeleteQuestion($childDelete) { _, choice in\n            Task { await deleteChat(children: choice) }", "the chat screen asks and retries");
+    has(t.chatView, ".childDeleteQuestion($childDelete) { ask, choice in\n            Task { await deleteChat(children: choice, asked: ask) }", "the chat screen asks and retries");
     has(t.chatView, "if let list = state.chatList, !ChatTree.descendants(list.chats, of: model.chat.id).isEmpty {", "known children ask at once");
     has(t.chatView, "await ChatDelete.settle(id, below: below, children: children, list: state.chatList, state: state)", "the chat screen settles the list");
   },
   archiveDelete(t) {
     has(t.archiveList, "if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {", "the archive deletes through the flow");
     assert.ok(!/send\("\/api\/chats\/[^"]*", method: \.delete/.test(t.archiveList), "the archive sends a plain DELETE of its own");
-    has(t.archiveList, ".childDeleteQuestion($childDelete) { ask, choice in\n            Task { await deleteChat(ask.id, title: ask.title, children: choice) }", "the archive asks and retries");
+    has(t.archiveList, ".childDeleteQuestion($childDelete) { ask, choice in\n            Task { await deleteChat(ask.id, title: ask.title, children: choice, asked: ask) }", "the archive asks and retries");
     has(t.archiveList, "closeDeleted(children == .delete ? [id] + below : [id])\n        await after()", "the archive reloads both lists");
   },
   archive(t) {
     has(t.archiveModels, "children = c.int(.children)", "the precheck reads `children`");
-    has(t.archiveList, "if h.terminals > 0 || h.children > 0 {", "child chats that go along ask");
+    has(t.archiveList, "if h.terminals > 0 || h.children > 0 || !h.board.isEmpty {", "child chats that go along ask");
     has(t.archiveList, "L(\"Its {n} child chats go to the archive with it.\", [\"n\": k])", "the confirmation names them");
   },
 };
@@ -258,10 +259,10 @@ const SOURCE_SABOTAGES = {
   "deleted children stay in the list": { file: "lists", old: "if children == .delete { below.forEach { list?.remove($0) } }", fresh: "", catches: "delete" },
   "overview deletes plainly": { file: "lists", old: "if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {", fresh: "_ = try await client.send(\"/api/chats/\\(id)\", method: .delete); if case .askChildren(let n) = Optional<ChatDelete.Outcome>.none {", catches: "delete" },
   "chat screen deletes plainly": { file: "chatActions", old: "let outcome = try await ChatDelete.send(client, chat: chat.id, children: children)", fresh: "let _: OKResponse = try await client.delete(\"/api/chats/\\(chat.id)\"); let outcome = ChatDelete.Outcome.deleted", catches: "chatScreen" },
-  "chat screen without the child question": { file: "chatView", old: ".childDeleteQuestion($childDelete) { _, choice in", fresh: ".onChange(of: childDelete?.id) { _, choice in", catches: "chatScreen" },
+  "chat screen without the child question": { file: "chatView", old: ".childDeleteQuestion($childDelete) { ask, choice in", fresh: ".onChange(of: childDelete?.id) { ask, choice in", catches: "chatScreen" },
   "archive deletes plainly": { file: "archiveList", old: "if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {", fresh: "_ = try await client.send(\"/api/chats/\\(id)\", method: .delete); if case .askChildren(let n) = Optional<ChatDelete.Outcome>.none {", catches: "archiveDelete" },
   "archive without the child question": { file: "archiveList", old: ".childDeleteQuestion($childDelete) { ask, choice in", fresh: ".onChange(of: childDelete?.id) { ask, choice in", catches: "archiveDelete" },
-  "archive silent about child chats": { file: "archiveList", old: "if h.terminals > 0 || h.children > 0 {", fresh: "if h.terminals > 0 {", catches: "archive" },
+  "archive silent about child chats": { file: "archiveList", old: "if h.terminals > 0 || h.children > 0 || !h.board.isEmpty {", fresh: "if h.terminals > 0 || !h.board.isEmpty {", catches: "archive" },
   "precheck without children": { file: "archiveModels", old: "children = c.int(.children)", fresh: "children = 0", catches: "archive" },
 };
 

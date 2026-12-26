@@ -13,7 +13,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { caught, cut, read, replaced, runSwift, SHIMS } from "./lib/swift-run.mjs";
 
-const PATHS = read("Chat", "AnswerPaths.swift"), OUTPUTS = read("Chat", "OutputPaths.swift"), FILES = read("Chat", "AnswerFiles.swift");
+const PATHS = read("Chat", "AnswerPaths.swift"), BOARD = read("Chat", "BoardLinks.swift"), OUTPUTS = read("Chat", "OutputPaths.swift"), FILES = read("Chat", "AnswerFiles.swift");
 const PRINT = "print(String(data: try JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)";
 
 // ── (1) What is meant ──
@@ -39,7 +39,7 @@ const NAMED = {
 };
 const RULES_EXPECTED = { mentions: MENTIONS, links: LINKS, candidates: CANDIDATES, named: NAMED, kept: true, many: 200, brackets: 1 };
 const json = (x) => JSON.stringify(JSON.stringify(x)).replace(/\\u([0-9a-f]{4})/gi, "\\u{$1}");
-const rulesRun = (paths) => runSwift({ "AnswerPaths.swift": paths, "OutputPaths.swift": OUTPUTS }, `import Foundation
+const rulesRun = (paths) => runSwift({ "AnswerPaths.swift": paths, "OutputPaths.swift": OUTPUTS, "BoardLinks.swift": BOARD }, `import Foundation
 func list(_ s: String) -> [String] { try! JSONDecoder().decode([String].self, from: Data(s.utf8)) }
 var out: [String: Any] = [:]
 out["mentions"] = Dictionary(uniqueKeysWithValues: list(${json(Object.keys(MENTIONS))}).map { t in (t, (AnswerPaths.mentions(t) ?? []).filter { $0.file != nil }.map { [$0.text, $0.file!.path, $0.file!.row ?? 0] as [Any] } as [Any]) })
@@ -69,9 +69,9 @@ const MESSAGE = `Fixed in \`src/app.ts:2\`, see src/app.ts:3 and [the entry](/w/
 const LINKED_EXPECTED = {
   links: [["src/app.ts:2", "file src/app.ts 2"], ["src/app.ts:3", "file src/app.ts 3"], ["the entry", "file src/app.ts 4"], ["readme", "file README.md 0"], ["site", "https://example.com/a"], [`${OUT}/a.md:7`, "output a.md:7"]],
   text: MESSAGE.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`/g, ""),
-  code: ["src/app.ts:2", "src/app.ts"], round: "a b/\u00e9&=?#%+.ts 9", narrowed: "README.md src/app.ts|nil", foreign: true,
+  code: ["src/app.ts:2", "src/app.ts"], round: "a b/\u00e9&=?#%+.ts 9", narrowed: "README.md src/app.ts|nil", foreign: true, board: ["b1"], boardKeys: 3,
 };
-const linkedRun = (paths) => runSwift({ "AnswerPaths.swift": paths, "OutputPaths.swift": OUTPUTS }, `import Foundation
+const linkedRun = (paths) => runSwift({ "AnswerPaths.swift": paths, "OutputPaths.swift": OUTPUTS, "BoardLinks.swift": BOARD }, `import Foundation
 var out: [String: Any] = [:]
 let message = ${JSON.stringify(MESSAGE)}
 let all = ChatPaths(outputs: OutputPaths(roots: ["${OUT}"], files: ["a.md"]), files: AnswerPaths(root: "/w/p", cwd: "/w", files: ["README.md", "src/app.ts", "src/other.ts"]))
@@ -81,6 +81,8 @@ out["text"] = String(drawn.characters)
 out["code"] = drawn.runs.filter { $0.inlinePresentationIntent == .code }.map { String(drawn[$0.range].characters) }
 out["round"] = AnswerPaths.file(of: AnswerPaths.url(.init(path: "a b/\\u{e9}&=?#%+.ts", row: 9))!).map { "\\($0.path) \\($0.row ?? 0)" } ?? "nil"
 out["narrowed"] = all.narrowed(to: "src/app.ts:1 [x](README.md)")!.files!.files.sorted().joined(separator: " ") + "|" + (all.narrowed(to: "nothing") == nil ? "nil" : "some")
+out["board"] = ChatPaths(onBoard: ["b1"]).linked(AttributedString("b1 and b2")).runs.compactMap { $0.link }.compactMap { BoardLinks.entry(of: $0) }
+out["boardKeys"] = Set([ChatPaths(), ChatPaths(onBoard: ["b1"]), ChatPaths(onBoard: ["b1", "b2"])].map(\\.key)).count // drawn again when an entry comes
 out["foreign"] = AnswerPaths.file(of: URL(string: "https://open?path=x")!) == nil
 ${PRINT}
 `);
@@ -90,11 +92,13 @@ test("(2) counter-tests: each sabotage is caught", () => caught(PATHS, LINKED_EX
   [" else if f.path.hasPrefix(\"/\") { piece.link = nil }", ""],
   ["return files?.linked(out) ?? out", "return files?.linked(source) ?? out"],
   ["files: files.intersection(named)", "files: files"],
+  ["onBoard.map { BoardLinks.linked(source, onBoard: $0) } ?? ", ""],
+  [" + (onBoard.map { \"\\non \" + $0.sorted().joined(separator: \" \") } ?? \"\")", ""],
 ]));
 
 // Every listing that arrives asks for the links of each row, before and after it, on the main thread.
 const READ_EXPECTED = { read: 40, right: "a7.ts" };
-const readRun = (paths) => runSwift({ "AnswerPaths.swift": replaced(paths, ["        let links = message.contains(\"](\")\n", "        Count.read += 1\n        let links = message.contains(\"](\")\n"]) + "\nenum Count { nonisolated(unsafe) static var read = 0 }\n", "OutputPaths.swift": OUTPUTS }, `import Foundation
+const readRun = (paths) => runSwift({ "AnswerPaths.swift": replaced(paths, ["        let links = message.contains(\"](\")\n", "        Count.read += 1\n        let links = message.contains(\"](\")\n"]) + "\nenum Count { nonisolated(unsafe) static var read = 0 }\n", "OutputPaths.swift": OUTPUTS, "BoardLinks.swift": BOARD }, `import Foundation
 var out: [String: Any] = [:]
 let messages = (0..<40).map { "Row \\($0): a\\($0).ts:1" }
 for listing in 0..<25 { for m in messages {
@@ -118,7 +122,7 @@ const STORE = cut(FILES, "@MainActor\nfinal class AnswerFiles", "\n/// A tapped 
 const STORE_EXPECTED = {
   first: "3|", next: "4", each: "d0/a.ts d1/a.ts|4", known: "4", noFolder: "", again: "5|d1/new.ts", unread: "6|", unreadLater: "7", other: "8|copy|",
 };
-const storeRun = (store) => runSwift({ "Shims.swift": SHIMS, "AnswerPaths.swift": PATHS, "OutputPaths.swift": OUTPUTS, "Store.swift": `import Foundation
+const storeRun = (store) => runSwift({ "Shims.swift": SHIMS, "AnswerPaths.swift": PATHS, "OutputPaths.swift": OUTPUTS, "BoardLinks.swift": BOARD, "Store.swift": `import Foundation
 struct FileEntry { let path: String; var isDirectory = false }
 struct DirListing { let entries: [FileEntry] }
 struct APIError: Error { let status: Int }

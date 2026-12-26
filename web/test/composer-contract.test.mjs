@@ -289,7 +289,7 @@ test("ChatListPane: the list lives only in ChatListPane.tsx — no identifier, n
   for (const stays of ["const { chats, setChats, folders, listsRead, loadFolders, loadList } = useChatLists(wsId);",
     "const scopedChats = useMemo(() => {", "const folderChats = useMemo(() => {",
     "const [listSearch, setListSearch] = useState(\"\");", "async function createChat(from?: \"sheet\") {", "async function createChatInFolder(folder: ChatFolder) {",
-    "async function renameChat(chat: Chat) {", "async function togglePin(chat: Chat) {", "async function deleteChat(chat: Chat) {",
+    "async function renameChat(chat: Chat) {", "async function togglePin(chat: Chat) {", "async function deleteChat(chat: FateChat) {",
     "async function moveToProject(chat: Chat, projectId: string | null) {", "const revealFolder = (id: string) =>",
     "useAutoCollapse(1250, rightSidebarOpen, setRightSidebarOpenState)"]) {
     assert.ok(pane.includes(stays), `missing in ChatPane (belongs there): ${stays}`);

@@ -11,7 +11,9 @@ import { field, ghostSm, Hint, pillSm, Unread } from "@/components/CbKit";
 import { patchChat } from "@/components/chat/chatPatch";
 import type { ChatFamily } from "@/components/chat/chatFamily";
 import { CHAT_ROLE_MAX, type ChatReport, type ChatTreeMember } from "@/lib/api";
+import { entriesNamed } from "@/lib/agents-message";
 import { memberWord } from "@/lib/chat-report";
+import { openBoardTab } from "@/lib/chat-tabs";
 import { CHAT_TREE_INDENT, chatTree } from "@/lib/chat-tree";
 import { told } from "@/lib/told";
 
@@ -21,8 +23,9 @@ const Sentence = ({ children }: { children: React.ReactNode }) => (
   <div className="grid min-h-0 flex-1 place-items-center px-7 text-center text-[12px] leading-relaxed text-dim">{children}</div>
 );
 
-/** A text of two lines; "Show more" only where something is hidden (measured, not counted: the bar has any width). */
-function ReportText({ report, t }: { report: ChatReport; t: T }) {
+/** A text of two lines; "Show more" only where something is hidden (measured, not counted: the bar has any width).
+ *  `chatId`: the open chat, on whose board an entry among the references (`board:b3`) opens. */
+function ReportText({ report, chatId, t }: { report: ChatReport; chatId: string; t: T }) {
   const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
   const el = useRef<HTMLParagraphElement>(null);
@@ -46,7 +49,7 @@ function ReportText({ report, t }: { report: ChatReport; t: T }) {
       )}
       {open && report.refs.length > 0 && (
         <ul data-tree-refs onClick={(e) => e.stopPropagation()} className="mt-1 cursor-text font-mono text-[11px] leading-[1.5] text-dim [overflow-wrap:anywhere]">
-          {report.refs.map((r, i) => <li key={i}>{r}</li>)}
+          {report.refs.map((r, i) => { const entry = entriesNamed(r)?.[0].entry; return <li key={i}>{entry ? <button type="button" title={t("Open on the board")} data-board-jump={entry} onClick={() => openBoardTab(chatId, entry)} className="text-left text-accent hover:underline">{r}</button> : r}</li>; })}
         </ul>
       )}
       {(open || cut || report.refs.length > 0) && (
@@ -59,7 +62,8 @@ function ReportText({ report, t }: { report: ChatReport; t: T }) {
   );
 }
 
-function MemberRow({ member, depth, here, t }: { member: ChatTreeMember; depth: number; here: boolean; t: T }) {
+function MemberRow({ member, depth, chatId, t }: { member: ChatTreeMember; depth: number; chatId: string; t: T }) {
+  const here = member.id === chatId;
   const { word, tone } = memberWord(member);
   return (
     // The whole row is the target of the pointer; the button inside is that of the keyboard (its click arrives here too).
@@ -70,7 +74,7 @@ function MemberRow({ member, depth, here, t }: { member: ChatTreeMember; depth: 
         <span className="min-w-0 flex-1 truncate text-[13px] leading-snug text-fg">{member.title || t("Untitled")}</span>
         <span data-tree-state className={`shrink-0 text-[11.5px] ${tone}`}>{t(word)}</span>
       </button>
-      {member.report && <ReportText key={member.report.at} report={member.report} t={t} />}
+      {member.report && <ReportText key={member.report.at} report={member.report} chatId={chatId} t={t} />}
     </li>
   );
 }
@@ -129,7 +133,7 @@ export function ChatTreePanel({ t, chatId, tree, archived }: { t: T; chatId: str
     <div data-chat-tree className="cb-scroll min-h-0 flex-1 overflow-y-auto px-1.5 pb-5">
       <Unread of={tree} name="chat-tree" />
       <ul className="flex flex-col gap-px">
-        {chatTree(members).map(({ chat, depth }) => <MemberRow key={chat.id} member={chat} depth={depth} here={chat.id === chatId} t={t} />)}
+        {chatTree(members).map(({ chat, depth }) => <MemberRow key={chat.id} member={chat} depth={depth} chatId={chatId} t={t} />)}
       </ul>
       {own && <Role chatId={chatId} role={own.role} locked={archived} onSaved={saved} t={t} />}
     </div>

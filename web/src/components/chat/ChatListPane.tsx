@@ -21,6 +21,7 @@ import { patchChat } from "@/components/chat/chatPatch";
 import { told } from "@/lib/told";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import { copyText, lastActivity, stateSet } from "@/lib/chat-tooltip";
+import { useBoardFate, type FateChat } from "@/components/chat/BoardFate";
 import { rowReport } from "@/lib/chat-report";
 import { chatCopyLocation } from "@/lib/chat-location";
 import { normChatJob } from "@/lib/api";
@@ -103,7 +104,7 @@ export type ChatListPaneProps = {
   renameChat: (chat: Chat) => Promise<void>; // the header's ⋯ menu too
   togglePin: (chat: Chat) => Promise<void>;
   moveToProject: (chat: Chat, projectId: string | null) => Promise<void>; // pickHeroProject too
-  deleteChat: (chat: Chat) => Promise<void>;
+  deleteChat: (chat: FateChat) => Promise<void>;
   loadList: () => Promise<Chat[]>; // chats + folders (event stream, focus, open: ChatPane)
   loadFolders: () => Promise<ChatFolder[]>;
   listsRead: Record<"chats" | "folders", { value: true | null; reason: string }>; // whether each was ever read; without it no "No chats yet."
@@ -128,6 +129,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   } = props;
   const ask = usePrompt();
   const question = useConfirm();
+  const { mayMove } = useBoardFate();
   const wsId = workspace.id;
   const [sortMode, setSortMode] = useState<"recent" | "project">("recent");
   const [menu, setMenu] = useState<{ chat: Chat; x: number; y: number } | null>(null);
@@ -307,6 +309,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   }
 
   async function moveToFolder(chat: Chat, folderId: string | null) {
+    if (!(await mayMove(chat, { folderId }))) return;
     try {
       await patchChat(chat.id, { folderId });
     } catch (e) {
@@ -374,6 +377,7 @@ export function ChatListPane(props: ChatListPaneProps) {
       location: [project, copyText(chatCopyLocation(c), t)].filter(Boolean).join(" · ") || null,
       state: stateSet({ live, unread: unreadChats.has(id), runs, now, t }),
       report: rowReport(c, chatWorking(id, runningChats, workflowChats)),
+      board: c.board === true && !c.parentChatId,
       // A resting goal says so, like the goal line in the base ("Goal paused").
       target: !newer.goal ? null : newer.goalPaused ? t("Goal (paused): {text}", { text: newer.goal }) : t("Goal: {text}", { text: newer.goal }),
       schedule: clock && job ? t(clock.key, clock.withWhen ? { when: relative(job.nextAt, now, t) } : undefined) : null,
@@ -426,7 +430,7 @@ export function ChatListPane(props: ChatListPaneProps) {
           onOpen={(id) => { window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: id })); }}
           onBack={() => setArchiveOpen(false)}
           onChanged={() => { loadList().catch(console.error); }}
-          deleteChat={(c) => deleteChat({ id: c.id, title: c.title } as Chat)}
+          deleteChat={(c) => deleteChat({ ...c, workspaceId: wsId })}
         />
       ) : null;
     }

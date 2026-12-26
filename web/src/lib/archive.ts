@@ -325,17 +325,19 @@ export function loadPrecheck<V>(load: () => Promise<V>): Promise<V | null> {
 
 /**
  * The "Archive" flow: await the precheck (a still-running fetch is awaited, a failed one is `null`), then `archiveShellQuestion` with
- * `archiveChildrenSentence` (child chats that go along also ask, without open shells), then the PUT. `false` = aborted. No substitute
+ * `archiveChildrenSentence` (child chats that go along also ask, without open shells) and what `more` has to say (the board of a chat's
+ * tree, the boards of a folder), then the PUT. `false` = aborted. No substitute
  * value for the state: `null` asks without a number.
  */
 export async function archiveProcedure(
   state: Promise<{ terminals?: unknown; children?: unknown } | null> | { terminals?: unknown; children?: unknown } | null | undefined,
-  { question, execute, t = fill }: { question: (text: string) => Promise<boolean>; execute: () => Promise<unknown>; t?: Translator },
+  { question, execute, more, t = fill }: { question: (text: string) => Promise<boolean>; execute: () => Promise<unknown>; more?: () => Promise<string>; t?: Translator },
 ): Promise<boolean> {
-  const v = await state;
+  const [v, rest] = await Promise.all([state, more?.() ?? ""]);
   const shells = archiveShellQuestion(v, t);
   const children = archiveChildrenSentence(v, t);
-  const text = shells ? [shells, children].filter(Boolean).join(" ") : children ? `${t("Archive?")} ${children}` : null;
+  const also = [children, rest].filter(Boolean).join(" ");
+  const text = shells ? [shells, also].filter(Boolean).join(" ") : also ? `${t("Archive?")} ${also}` : null;
   if (text && !(await question(text))) return false;
   await execute();
   return true;
@@ -360,13 +362,13 @@ export type FolderDeleteResult =
  * The "Delete permanently" flow on an archived folder. The numbers come from the SERVER (`counts` = the folder archive precheck, the same
  * set as the DELETE); if the fetch fails, there is NO confirmation and no deleting (`without-counts`): a guessed number would mean "0
  * chats will be lost" while the DELETE deleted all. If `erase` throws, the flow throws (the view shows the error). `ids` are the ids
- * that are really gone (`deletedIds`).
+ * that are really gone (`deletedIds`). `question` gets the numbers too, for what else the view has to say of them (the boards).
  */
-export async function folderPermanentlyProcedure(
+export async function folderPermanentlyProcedure<Z extends FolderCounts>(
   o: { id: string; name: string },
   { counts, question, erase, prior, loadAgain, t = fill }: {
-    counts: (id: string) => Promise<FolderCounts>;
-    question: (text: string) => Promise<boolean>;
+    counts: (id: string) => Promise<Z>;
+    question: (text: string, counts: Z) => Promise<boolean>;
     erase: (id: string) => Promise<unknown>;
     /** The ids of the chats that stood in the folder before deleting (from the UNFILTERED archive). */
     prior: () => string[];
@@ -377,8 +379,8 @@ export async function folderPermanentlyProcedure(
 ): Promise<FolderDeleteResult> {
   const z = await loadPrecheck(() => counts(o.id));
   const text = folderDeleteQuestion(z, o.name, t);
-  if (text === null) return { status: "without-counts", ids: [] };
-  if (!(await question(text))) return { status: "aborted", ids: [] };
+  if (!z || text === null) return { status: "without-counts", ids: [] };
+  if (!(await question(text, z))) return { status: "aborted", ids: [] };
   const ids = prior();
   await erase(o.id);
   return { status: "deleted", ids: deletedIds(ids, await loadAgain()) };

@@ -7,6 +7,7 @@ import { useGateway } from "@/lib/gateway-user";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
 import { Unread } from "@/components/CbKit";
+import { boardEntryOf, openBoardTab } from "@/lib/chat-tabs";
 import { NoticeMark, noticeAnswered } from "@/components/NoticeMark";
 import { useT, tr, dateLocale } from "@/lib/i18n";
 import { useEdgeClamp } from "@/lib/viewport";
@@ -22,6 +23,7 @@ interface ServiceEvent {
   title: string;
   body: string;
   chatId?: string | null;      // if set: a click opens this regular chat (workflow trigger)
+  boardEntry?: string | null;  // with a chat: the entry of its board the notice is about ("b3"); a click opens it there
   resolved?: boolean; // question/review/login: the card is closed (answered or dismissed)
 }
 
@@ -142,11 +144,15 @@ export function NotificationBell() {
                   // that page would land nowhere. The same holds for an old notification of the context
                   // agent (`agentChatId`, its chat in the orb dock): its jump target is in no list any more.
                   const clickable = !!e.chatId;
+                  const entry = boardEntryOf(e.boardEntry);
                   const openChat = () => {
                     setOpen(false);
-                    // As the notice that slides in (ServiceToasts): another page, or another workspace, loads the chat's own.
-                    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);
-                    else if (e.chatId) window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
+                    // As the notice that slides in (ServiceToasts): another page, or another workspace, loads the chat's own — a notice of the board at its entry.
+                    if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId, { board: entry });
+                    else if (e.chatId) {
+                      window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: e.chatId }));
+                      if (entry) openBoardTab(e.chatId, entry);
+                    }
                   };
                   return (
                     <div
@@ -164,7 +170,7 @@ export function NotificationBell() {
                         <div className="line-clamp-2 text-[12px] text-dim">{e.body}</div>
                         {answered ? (
                           <div className="mt-0.5 text-[11px] font-medium text-dim">{e.kind === "login" ? t("Done") : t("Answered")}</div>
-                        ) : clickable && <div className="mt-0.5 text-[11px] font-medium text-accent">{review ? t("Answer review →") : login ? t("Sign in →") : t("Open chat →")}</div>}
+                        ) : clickable && <div className="mt-0.5 text-[11px] font-medium text-accent">{review ? t("Answer review →") : login ? t("Sign in →") : entry ? t("Open on the board →") : t("Open chat →")}</div>}
                       </div>
                     </div>
                   );

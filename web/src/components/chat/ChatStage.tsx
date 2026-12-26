@@ -39,6 +39,8 @@ import { BASE_VEIL_PX, lastResponseIdx, type AgentState } from "@/lib/history-st
 import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
 import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
 import { CodemapView } from "@/components/codemap/CodemapView";
+import { BoardView } from "@/components/chat/BoardView";
+import type { ChatBoard } from "@/components/chat/chatBoard";
 import { ARTIFACTS, CHAT, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
 import { FilesBeside } from "@/components/viewer/FilesBeside";
 import type { InstanceOption } from "@/lib/instances-tree";
@@ -205,6 +207,7 @@ export type ChatStageProps = {
   restore: () => Promise<void>; // ... of the header of an archived chat
   draftFolder: ChatFolder | null; // the draft's folder (chat/chatDraft.ts); the strip under the field names it
   chatTabs: ChatTabsState; // code tabs in the chat (chat/chatTabs.ts): tab bar and title row in the head, the code area above history and dock
+  board: ChatBoard; // the board of the chat's tree (chat/chatBoard.ts), shown in its tab
   children: React.ReactNode; // the composer, at its old place in the dock
 };
 
@@ -232,7 +235,7 @@ export function ChatStage(props: ChatStageProps) {
     copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
     control, dismissQueued, decidePermission, showRequest, answerAsk, renameChat, togglePin, deleteChat, activeChat,
     pickHeroProject, instanceOptions, activeInstance, pickInstance, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
-    archived, archive, restore, draftFolder, chatTabs, children,
+    archived, archive, restore, draftFolder, chatTabs, board, children,
   } = props;
   const flat = useFlat();
   // The Outer Loop's chat info: a sheet from the header's ... menu, open for THIS chat.
@@ -316,7 +319,7 @@ export function ChatStage(props: ChatStageProps) {
   useLayoutEffect(() => {
     const el = headerRef.current;
     if (el) setHeaderH(el.getBoundingClientRect().height);
-  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);
+  }, [codeFront, chatTabs.mapVisible, chatTabs.boardVisible, chatTabs.tabView.kind]);
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
   const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
   // A sign-in card may jump to the browser of its agent; the right bar shows it (ChatRightSidebar listens).
@@ -494,9 +497,10 @@ export function ChatStage(props: ChatStageProps) {
             t={t}
             tabs={chatTabs}
             chatName={activeChat?.title || t("New chat")}
+            noBoard={board.none}
           />
-          {/* Terminal and browser as a tab bring their own head (the right bar's): no second title row above. */}
-          {chatTabs.tabView.kind || chatTabs.mapVisible ? null : codeFront ? <ChatTabTitle t={t} tabs={chatTabs} workspace={workspace} /> : (
+          {/* Terminal and browser as a tab bring their own head (the right bar's), and so do map and board: no second title row above. */}
+          {chatTabs.tabView.kind || chatTabs.mapVisible || chatTabs.boardVisible ? null : codeFront ? <ChatTabTitle t={t} tabs={chatTabs} workspace={workspace} /> : (
           <div className="relative flex h-9 items-center gap-1 px-3">
             {activeChat?.pinned && <span className="shrink-0 text-dim"><PinIcon /></span>}
             <h2 className="min-w-0 truncate text-[13.5px] font-medium">
@@ -532,7 +536,7 @@ export function ChatStage(props: ChatStageProps) {
                     <button type="button" data-outerloop-open={activeChat.id} onClick={() => { setHeaderMenu(false); setOuterLoopChat(activeChat.id); }} className={`${menuRow} text-[12.5px]`}>
                       {t("Outer loop")}
                     </button>
-                    <ArchiveEntry target={{ kind: "chat", id: activeChat.id }} execute={archive} prior={() => setHeaderMenu(false)} />
+                    <ArchiveEntry target={{ kind: "chat", id: activeChat.id, parentChatId: activeChat.parentChatId, board: activeChat.board }} execute={archive} prior={() => setHeaderMenu(false)} />
                       </>
                     )}
                     {/* Branch, project and folder stay in the list's menu: that is where the targets to move to are. */}
@@ -655,6 +659,12 @@ export function ChatStage(props: ChatStageProps) {
             <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
               visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt}
               agentWrites={agentWrites} onShowInChat={showInChat} onDraft={archived ? undefined : draftToChat} />
+          </div>
+        )}
+        {/* The board of the chat's tree: like the map it brings its own head and stays mounted, per chat. */}
+        {chatTabs.boardMounted && (
+          <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.boardVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="board">
+            <FileTabContext.Provider value={fileTab}><BoardView key={chatTabs.chatKey} chatId={chatTabs.chatId} chatKey={chatTabs.chatKey} board={board} wish={chatTabs.boardWish} /></FileTabContext.Provider>
           </div>
         )}
         {/* Terminal or browser as a tab (the bar's ... menu): only the PLACE; the right bar draws the content into it via a portal

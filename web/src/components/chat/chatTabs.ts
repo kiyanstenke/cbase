@@ -41,6 +41,8 @@
 //     `mapMounted`); "Open in code" opens a file tab AT a position (`openAt` → `jump`, carried out by the target's CodePane); "Show on
 //     code map" from the editor (`CODEMAP_FOCUS_EVENT`, only the visible area of a chat with the same target) opens the view with a
 //     focus request (`mapFocus`).
+//   - The board (`BOARD`, chat/BoardView.tsx) likewise: drawn by the stage while it is in front (`boardVisible`), mounted once shown.
+//     `openBoardTab(chat, entry)` opens it at an entry (`boardWish`), also when it is called before this bar stands.
 //   - Cleanup: keys of chats the server no longer knows (404), once per session. The loaded list only says whom to ask: archived and
 //     empty chats appear in no list and keep their tabs; deletion happens only after the 404.
 
@@ -52,6 +54,7 @@ import { useT } from "@/lib/i18n";
 import { inShell } from "@/lib/shell-bridge";
 import { isMac } from "@/lib/chat-bar";
 import { forgetArtifactDrafts } from "@/lib/artifact-draft";
+import { forgetBoardDrafts } from "@/lib/board-draft";
 import type { PermReq } from "@/components/PermissionPrompt";
 import type { Bubble } from "@/components/chat/chatBubbles";
 import {
@@ -61,7 +64,7 @@ import {
   openPreview as previewOpen, toggleLock as lockToggle, toSource as sourceBack, switchPreview as previewSwitch,
   asPreview as asPreviewOpen,
   queue, writeDraft, writeStatus, storageKey, tabShortcut, tabOf, rename, dismissesDeletedChat, migrateDrafts, waitingForHuman, targetEqual, targetKey,
-  ARTIFACTS, CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
+  ARTIFACTS, BOARD, BOARD_OPEN_EVENT, takeWaitingBoard, CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
   type View, type ChatSign, type CodeTab, type FileDraft, type TabState, type TabTarget,
 } from "@/lib/chat-tabs";
 import { writeFile } from "@/lib/diff-tab";
@@ -91,6 +94,8 @@ export type TreeCommand = { seq: number; kind: "show" | "toggle"; at: number };
 export type TabJump = { seq: number; target: TabTarget; path: string; line: number; character: number; at: number };
 /** "Show on code map": the map focuses the function at `line` of `path` (`seq` grows per request). */
 export type MapFocusRequest = { seq: number; path: string; line: number };
+/** The board opened at an entry (null = its list); `seq` grows per wish. */
+export type BoardWish = { seq: number; entry: string | null };
 /** Terminal or browser as a tab: which view is in front and the slot the stage holds for it; the right bar draws into it. */
 export type TabView = { kind: typeof TERMINAL | typeof BROWSER | typeof ARTIFACTS | null; slot: HTMLElement | null };
 
@@ -114,6 +119,10 @@ export type ChatTabsState = {
   /** The code map in front; once shown in this chat it stays mounted (hidden) like the code area. */
   mapVisible: boolean;
   mapMounted: boolean;
+  /** The board in front; mounted like the map. */
+  boardVisible: boolean;
+  boardMounted: boolean;
+  boardWish: BoardWish | null;
   /** "Open in code": a file tab of the chat's target at the position (0-based). */
   openAt: (path: string, line: number, character: number) => void;
   jump: TabJump | null;
@@ -220,6 +229,7 @@ export const chatIsDeleted = (chatKey: string): boolean => deleted.has(chatKey);
 export function chatDeleted(chatId: string): void {
   deleted.add(chatId);
   forgetArtifactDrafts(chatId);
+  forgetBoardDrafts(chatId);
   for (const t of loadStatus(chatId).tabs) {
     const p = tabBuffer(t);
     if (dismissesDeletedChat(p, readDraft(read(draftKey(chatId, keyName(t)))))) p?.dismiss();
@@ -329,9 +339,12 @@ export function useChatTabs(e: {
   const viewFront = state.active === TERMINAL || state.active === BROWSER || state.active === ARTIFACTS ? state.active : null;
   const chatObscured = state.active !== CHAT;
   const mapVisible = state.active === CODEMAP;
-  const codeVisible = chatObscured && viewFront === null && !mapVisible;
+  const boardVisible = state.active === BOARD;
+  const codeVisible = chatObscured && viewFront === null && !mapVisible && !boardVisible;
   const [mapMounted, setMapMounted] = useState<string | null>(null);
   useEffect(() => { if (mapVisible) setMapMounted(chatKey); }, [mapVisible, chatKey]);
+  const [boardMounted, setBoardMounted] = useState<string | null>(null);
+  useEffect(() => { if (boardVisible) setBoardMounted(chatKey); }, [boardVisible, chatKey]);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const tabView = useMemo<TabView>(() => ({ kind: viewFront, slot: viewFront ? viewSlot : null }), [viewFront, viewSlot]);
   const [mounted, setMounted] = useState<string | null>(null);
@@ -532,6 +545,7 @@ export function useChatTabs(e: {
   const wasVisible = useRef<boolean | null>(null);
   const chatKeyRef = useRef(chatKey);
   chatKeyRef.current = chatKey;
+  const takeBoardRef = useRef(() => {});
   const setBar = useCallback((el: HTMLElement | null) => {
     observer.current?.disconnect();
     observer.current = null;
@@ -545,6 +559,7 @@ export function useChatTabs(e: {
       if (prior === false && now) {
         const k = chatKeyRef.current;
         setRaw((r) => (r.k === k ? { k, s: loadStatus(k), drafts: draftTabsWithStorage(k) } : r));
+        takeBoardRef.current(); // asked for while the page showed something else, and the chat was already the open one
       }
     });
     ro.observe(el);
@@ -652,7 +667,25 @@ export function useChatTabs(e: {
     window.addEventListener(CODEMAP_FOCUS_EVENT, on);
     return () => window.removeEventListener(CODEMAP_FOCUS_EVENT, on);
   }, [setStatus]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setJump(null); setMapFocus(null); }, [chatKey]);
+  // With the chat it is for: on a switch the next chat's board is drawn once before the reset below, and must not take it for its own.
+  const [boardWish, setBoardWish] = useState<{ k: string; wish: BoardWish } | null>(null);
+  const wishes = useRef(0);
+  useEffect(() => { setJump(null); setMapFocus(null); setBoardWish(null); }, [chatKey]);
+
+  // ── The board at an entry ──
+  useEffect(() => {
+    const take = () => {
+      const entry = takeWaitingBoard(chatKey);
+      if (entry === undefined) return;
+      setBoardWish({ k: chatKey, wish: { seq: ++wishes.current, entry } });
+      setStatus((x) => openView(x, BOARD));
+    };
+    const on = (ev: Event) => { if ((ev as CustomEvent<unknown>).detail === chatKey && visible()) take(); };
+    window.addEventListener(BOARD_OPEN_EVENT, on);
+    takeBoardRef.current = take;
+    take(); // asked for before this bar stood
+    return () => window.removeEventListener(BOARD_OPEN_EVENT, on);
+  }, [chatKey, setStatus]);
 
   // ── Cleanup (once per session, only with the list loaded) ──
   const chats = e.chats;
@@ -671,6 +704,7 @@ export function useChatTabs(e: {
   return {
     chatKey, chatId: activeId, status: state, chatTarget, treeTarget, activeTab, codeVisible, chatObscured, tabView, setViewSlot,
     codeMounted: codeVisible || finderOpen || mounted === chatKey,
+    boardVisible, boardMounted: boardVisible || boardMounted === chatKey, boardWish: boardWish?.k === chatKey ? boardWish.wish : null,
     mapVisible, mapMounted: mapVisible || mapMounted === chatKey, openAt, jump, mapFocus,
     openFile: lastFileTab(state, chatTarget)?.path ?? null,
     character, signIn, unsaved, foreignInstance,

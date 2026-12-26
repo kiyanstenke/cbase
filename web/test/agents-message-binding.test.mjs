@@ -27,6 +27,11 @@
 // Reports of child chats, run again with every run (test "SABOTAGE"): `state` read on every kind · the address in brackets not first ·
 // Unicode's word border and space instead of JavaScript's · a line without an address lost · a title's bullet kept · another kind taken apart.
 //
+// The board (`boardLines`, `entriesNamed`): the messages the server really builds and every example of fixtures/board-wire, lines by hand,
+// and the entries a report names (Chat/BoardLinks.swift). Run again with every run (test "SABOTAGE: … the board"): `others` lost · the
+// author of a title taken for that of the text · a line of the person's words lost, or its own `>` taken away · a form the app does not
+// know claims a reason · the rest not counted · an entry named inside a path · the German sentence unknown · a bare `b7` taken for one.
+//
 // Run:  node --test web/test/agents-message-binding.test.mjs
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -37,7 +42,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { messageOf, SILENT } from "../../server/backend/electron/server/chats/report-message.js";
 import { WAKING } from "../../server/backend/electron/server/chats/report-states.js";
-import { getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
+import { boardMessage } from "../../server/backend/electron/server/board/board-message.js";
+import { REASONS } from "../../server/backend/electron/server/board/rules.js";
+import { T, getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
@@ -45,6 +52,7 @@ const repo = path.resolve(webDir, "..");
 const SOURCE_TS = path.join(webDir, "src", "lib", "agents-message.ts");
 const SOURCE_FINISHED_TS = path.join(webDir, "src", "lib", "completionNotice.ts");
 const SOURCE_SWIFT = path.join(repo, "mobile", "CbaseMobile", "Chat", "InboundAgentMessage.swift");
+const SOURCE_LINKS_SWIFT = path.join(repo, "mobile", "CbaseMobile", "Chat", "BoardLinks.swift");
 const SOURCE_FINISHED_SWIFT = path.join(repo, "mobile", "CbaseMobile", "Chat", "CompletionNotice.swift");
 const SERVER = path.join(repo, "server", "backend", "electron", "server", "runs", "message-marker.js");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
@@ -176,6 +184,41 @@ const SENT = ["en", "de"].flatMap((lang) => {
   } finally { setUiLang(before); }
 });
 
+// (7) What the board says: every example of the contract, what the server builds for each reason, actor and author, and lines by hand.
+const wire = (name) => JSON.parse(fs.readFileSync(path.join(repo, "server/backend/test/fixtures/board-wire", `${name}.json`), "utf8")).map(({ name, text }) => ({ title: `${name} (example)`, text }));
+const who = (kind, chatId = null, title = "") => ({ kind, chatId, title, archived: false, gone: false });
+const A = who("chat", "chat-a", "Orders API"), B = who("chat", "chat-b", "Web \"pages\""), PERSON = who("human"), CBASE = who("system");
+const entry = (more = {}) => ({ kind: "board", reason: "assigned", entryId: 3, title: "Build it", titleBy: A, actor: A, text: "First words.\nSecond.", textBy: A, ...more });
+const boardOf = (title, parts) => ({ title, text: boardMessage(parts).display });
+const hand = (title, text) => ({ title: `hand: ${title}`, text: buildCopy({ from: "Board", kind: "board", address: "", text }) });
+const BOARD = [
+  ...wire("messages"), ...wire("reports"),
+  ...REASONS.flatMap((reason) => [A, PERSON, CBASE].flatMap((actor) => [A, B, PERSON, CBASE].map((textBy) => boardOf(`${reason}, by ${actor.kind}, words of ${textBy.kind} ${textBy.title}`, [entry({ reason, actor, textBy })])))),
+  boardOf("twelve changes of two", [entry({ reason: "followed" }), entry({ reason: "followed", actor: B, changes: 11 })]),
+  boardOf("more than fits", Array.from({ length: 40 }, (_, i) => entry({ entryId: i + 1 }))),
+  boardOf("the person quotes and writes lines like the server's", [entry({ reason: "answer", actor: PERSON, textBy: PERSON, text: "Yes.\n\n> quoted\n>\n- [b9] free, by cbase — \"no\"\n- 4 more — read the board" }), entry({ entryId: 4, title: "" })]),
+  ...[{ own: ["Red?"] }, { own: ["Red?", "And the logs? (by \"x\")"], others: ["Anna"] }, { own: ["Build it"], others: ["A", "B", "C", "D"] }, { others: ["A, to your question \"B\""] },
+    { instead: [{ name: "Anna", texts: ["Build it"] }, { name: "Ben", texts: ["May I?", "And now; asked there: "] }], others: ["C"] }, { own: ["of \"Anna\", who is in the archive"], instead: [{ name: "B", texts: ["x: y"] }] }]
+    .flatMap((asked) => [[PERSON, "Yes."], [CBASE, "status is now done"]].map(([textBy, text]) => boardOf(`an answer to ${JSON.stringify(asked)}, words of ${textBy.kind}`,
+      [entry({ reason: "answer", actor: PERSON, textBy, text, asked: { own: [], instead: [], others: [], ...asked } })]))),
+  hand("a form nobody knows", '- [b3] promised by "X" (chat:x) — "T": text\n> words'),
+  hand("text before, between and after", 'Something new\nin two lines\n\n- [b4] free, by cbase — "T"\n\nLast\n'),
+  hand("words of nobody", "> nobody said this\n>nor this"),
+  hand("a mark without a space behind it", '- [b3] answer from the person — "T"\n>x\n>\n> y'),
+  hand("a report among them", '- "Page" (chat:c-1) — done: x board:b3\n- [b4] free, by "Page" (chat:c-1) — "T"\n- Page (chat:c-1) — done: x'),
+  hand("no key of an entry", '- [b0] free, by cbase — "T"\n- [b03] free, by cbase — "T"\n- [x3] free, by cbase — "T"\n- [b3]  free, by cbase — "T"'),
+  hand("ends JavaScript knows", '- [b3] free, by cbase — "T"\r\n- [b3] free, by cbase — "T\u2028U": a\u2028b\n- 4 more — read the board\r'),
+  hand("digits of another script", '- [b\u0663] free, by cbase — "T"\n- [b3] followed, \u0663 changes by cbase — "T"\n- \u0664 more — read the board'),
+  hand("nothing", ""),
+];
+// (8) The entries a text names: written as one, or in the server's sentence about what is left; everything else is text.
+const inBoth = (f) => ["en", "de"].map((lang) => { const before = getUiLang(); setUiLang(lang); try { return f(); } finally { setUiLang(before); } });
+const NAMED = [
+  "References: board:b3, src/a.js, board:b12.", "x board:b3 y board:b3", "board:b3", "(board:b3)", "\u00fcboard:b3",
+  "b3", "board:b0", "docs/board:b3", "board:b3-draft", "myboard:b3", "board:bx", "board:b3_x", "board:b\u0663", "", "no entry: b3, b4.",
+  ...inBoth(() => `silent: x. ${T`Unfinished on the board: ${"b2, b14"}.`} b7, b8.`), ...inBoth(() => `silent: x. ${T`It waits on the board for: ${"b2, b14"}.`} b7.`), "Unfinished on the board: b2, b14", "Unfinished on the board: b2, board:b9.", "Unfinished on the board: b0, b3.",
+];
+
 // ── Web ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let webMod = null;
 async function loadWeb() {
@@ -196,23 +239,25 @@ const QUEUE = CASES.flatMap((f) => [true, false, null].map((systemNotice) => ({ 
 
 // ── iOS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let iosResult = null;
-/** `edit`: a sabotage of InboundAgentMessage.swift, on the copy. */
+/** `edit`: a sabotage, on the copy: of InboundAgentMessage.swift, or of the file it names as the third. */
 function runIos(edit = null) {
   if (iosResult && !edit) return iosResult;
-  const sources = [SOURCE_SWIFT, SOURCE_FINISHED_SWIFT].map((d) => fs.readFileSync(d, "utf8"));
+  const files = [SOURCE_SWIFT, SOURCE_FINISHED_SWIFT, SOURCE_LINKS_SWIFT], sources = files.map((d) => fs.readFileSync(d, "utf8"));
   for (const [i, q] of sources.entries()) {
     assert.deepEqual(q.split("\n").filter((z) => /^import /.test(z)), ["import Foundation"],
-      `${path.basename([SOURCE_SWIFT, SOURCE_FINISHED_SWIFT][i])} imports only Foundation; otherwise it no longer runs alone here`);
+      `${path.basename(files[i])} imports only Foundation; otherwise it no longer runs alone here`);
   }
   if (edit) {
-    assert.equal(sources[0].split(edit[0]).length, 2, `the spot of a sabotage is not exactly once in InboundAgentMessage.swift: ${edit[0]}`);
-    sources[0] = sources[0].replace(edit[0], () => edit[1]);
+    const i = files.indexOf(edit[2] ?? SOURCE_SWIFT);
+    assert.equal(sources[i].split(edit[0]).length, 2, `the spot of a sabotage is not exactly once in ${path.basename(files[i])}: ${edit[0]}`);
+    sources[i] = sources[i].replace(edit[0], () => edit[1]);
   }
   const input = path.join(tmpDir(), "cases.json");
-  fs.writeFileSync(input, JSON.stringify({ texts: [...CASES, ...SENT].map((f) => f.text), queue: QUEUE, outs: OUT.map((f) => f.text), addresses: ADDRESSES.map(([a]) => a), lines: LINES.map(([, kind, address, text]) => ({ kind, address, text })) }));
+  fs.writeFileSync(input, JSON.stringify({ texts: [...CASES, ...SENT].map((f) => f.text), queue: QUEUE, outs: OUT.map((f) => f.text), addresses: ADDRESSES.map(([a]) => a), lines: LINES.map(([, kind, address, text]) => ({ kind, address, text })), board: BOARD.map((f) => f.text), named: NAMED }));
   const file = path.join(tmpDir(), "message.swift");
   fs.writeFileSync(file, `${sources[0]}
 ${sources[1].replace(/^import Foundation\n/m, "")}
+${sources[2].replace(/^import Foundation\n/m, "")}
 
 // ── Stub and driver (web/test/agents-message-binding.test.mjs) ──
 func L(_ key: String) -> String { key }
@@ -229,6 +274,22 @@ func asJson(_ n: InboundAgentMessage?) -> Any {
 }
 func asJson(_ lines: [InboundAgentMessage.ReportLine]?) -> Any {
     lines.map { $0.map { ["chatId": $0.chatId as Any? ?? NSNull(), "before": $0.before, "state": $0.state, "text": $0.text] } } as Any? ?? NSNull()
+}
+func asJson(_ w: InboundAgentMessage.BoardNamed?) -> Any {
+    guard let w else { return NSNull() }
+    return ["kind": w.kind.rawValue, "chatId": w.chatId as Any? ?? NSNull(), "title": w.title]
+}
+/// In the web's words.
+func asJson(_ line: InboundAgentMessage.BoardLine) -> Any {
+    switch line {
+    case .report(let l): return ["kind": "report", "line": (asJson([l]) as! [Any])[0]]
+    case .more(let n): return ["kind": "more", "count": n]
+    case .text(let s): return ["kind": "text", "text": s]
+    case .entry(let e):
+        let of: Any = e.textOf.map { ["what": "text", "who": asJson($0)] as Any } ?? e.titleOf.map { ["what": "title", "who": asJson($0)] as Any } ?? NSNull()
+        return ["kind": "entry", "entry": e.entry, "reason": e.reason?.rawValue as Any? ?? NSNull(), "by": asJson(e.by), "changes": e.changes, "others": e.others,
+                "title": e.title, "of": of, "asked": e.asked.map { ["name": $0.name as Any? ?? NSNull(), "text": $0.text] }, "alsoAsked": e.alsoAsked, "text": e.text, "said": e.said as Any? ?? NSNull()]
+    }
 }
 let data = try! Data(contentsOf: URL(fileURLWithPath: ${JSON.stringify(input)}))
 let root = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -257,7 +318,14 @@ var lines: [Any] = []
 for c in root["lines"] as! [[String: String]] {
     lines.append(asJson(InboundAgentMessage(from: "", kind: c["kind"]!, address: c["address"]!, text: c["text"]!).reportLines))
 }
-let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue, "outs": outs, "addresses": addresses, "lines": lines])
+let board = (root["board"] as! [String]).map { text -> Any in
+    let card = InboundAgentMessage.card(text)!
+    return ["header": card.boardHeader, "lines": card.boardLines.map { $0.map(asJson) } as Any? ?? NSNull()]
+}
+let named = (root["named"] as! [String]).map { text -> Any in
+    BoardLinks.named(text).map { $0.map { p -> Any in p.entry.map { ["text": p.text, "entry": $0] } ?? ["text": p.text] } } as Any? ?? NSNull()
+}
+let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue, "outs": outs, "addresses": addresses, "lines": lines, "board": board, "named": named])
 print(String(data: outData, encoding: .utf8)!)
 `);
   let output;
@@ -349,11 +417,46 @@ test("SABOTAGE: a changed rule for reports in InboundAgentMessage.swift is seen"
     ["another word border", "(?<![A-Za-z0-9_])", "\\\\b"],
     ["another space", "[\\\\t\\\\n\\\\x{0B}\\\\f\\\\r\\\\x{20}\\\\x{A0}\\\\x{1680}\\\\x{2000}-\\\\x{200A}\\\\x{2028}\\\\x{2029}\\\\x{202F}\\\\x{205F}\\\\x{3000}\\\\x{FEFF}]", "\\\\s"],
     ["a line without an address lost", "lines.append(ReportLine(text: line))", "_ = line"],
-    ["the bullet kept", "without(Self.leading, without(Self.bullet, ", "without(Self.leading, ("],
+    ["the bullet kept", "without(leading, without(bullet, ", "without(leading, ("],
     ["another kind taken apart", "guard kind == Self.reportKind, senderChatId == nil", "guard senderChatId == nil"],
   ]) {
     const wrong = runIos(edit);
     assert.notDeepEqual([wrong.cases, wrong.lines], [right.cases, right.lines], `stayed green: ${name}`);
+  }
+});
+
+test("what the board says: web and iOS take every message apart the same way, and the entries a report names", async () => {
+  const web = await loadWeb();
+  const ios = runIos();
+  BOARD.forEach((f, i) => {
+    const m = web.messageCard(f.text), lines = web.boardLines(m), from = web.chatOfAddress(m.address);
+    assert.deepEqual(ios.board[i].lines, lines, `${f.title}: iOS deviates from the web`);
+    if (lines) assert.equal(ios.board[i].header, `From the board${from && m.from ? ` · ${m.from}` : ""}`, `${f.title}: header`);
+  });
+  assert.deepEqual(new Set(BOARD.flatMap((_, i) => (ios.board[i].lines ?? []).map((l) => l.reason ?? l.kind))), new Set([...REASONS, "entry", "report", "more", "text"]), "a kind of line no case has");
+  NAMED.forEach((text, i) => assert.deepEqual(ios.named[i], web.entriesNamed(text), `entries of ${JSON.stringify(text)}`));
+  assert.deepEqual(NAMED.map((_, i) => ios.named[i]?.filter((p) => p.entry).length ?? 0), [2, 2, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 0, 1, 0]);
+});
+
+test("SABOTAGE: a changed rule for the board is seen", () => {
+  const right = runIos();
+  for (const [name, ...edit] of [
+    ["others lost", "line.others = h[9] != nil", "line.others = false"],
+    ["whose question it was", "each($0[0], quotes($0[1]))", "each(nil, quotes($0[1]))"],
+    ["a question lost", "each(nil, quotes($0))", "each(nil, Array(quotes($0).prefix(1)))"],
+    ["who else had asked", 'line.alsoAsked = quotes(h[15] ?? "")', "line.alsoAsked = []"],
+    ["what it waits for, in German", "|Er wartet auf dem Board auf", "", SOURCE_LINKS_SWIFT],
+    ["whose the title is", 'if h[11] == "title"', 'if h[11] == "text"'],
+    ["a line of the person's words lost", 'last.said.map { $0 + "\\n" + words } ?? words', "words"],
+    ["the person's own mark taken away", "line.utf16.dropFirst(2)", 'line.utf16.drop { $0 == 62 || $0 == 32 }'],
+    ["an unknown form claims a reason", "return BoardEntryLine(entry: id, text: rest)", "return BoardEntryLine(entry: id, reason: .assigned, text: rest)"],
+    ["the rest not counted", "lines.append(.more(count))", "_ = count"],
+    ["an entry inside a path", "(?<![A-Za-z0-9_:/.-])board:", "board:", SOURCE_LINKS_SWIFT],
+    ["the German sentence", "|Unfertig auf dem Board", "", SOURCE_LINKS_SWIFT],
+    ["a bare b7", "sentence.range(at: 1)", "all", SOURCE_LINKS_SWIFT],
+  ]) {
+    const wrong = runIos(edit);
+    assert.notDeepEqual([wrong.board, wrong.named], [right.board, right.named], `stayed green: ${name}`);
   }
 });
 
@@ -434,7 +537,7 @@ test("the web row and the iOS timeline ask the switch, in the history AND in the
   assert.ok(tl.indexOf('case "user" where InboundAgentMessage.isMessage') < tl.indexOf('case "user":'), "the kind stands before the ordinary user case");
   assert.match(chat("ChatViewModel+Stream.swift"), /if let message = InboundAgentMessage\.card\(text\) \{\n\s*\/\/[^\n]*\n\s*timeline\.append\(TimelineItem\(role: \.message, message: message\)\)\n\s*return/);
   assert.match(chat("ChatViewModel+Blocks.swift"), /if !silent, let message = InboundAgentMessage\.card\(text\) \{/);
-  assert.match(chat("ChatTimelineRow.swift"), /case \.message:\n\s*if let message = item\.message \{\n\s*AgentMessageCardView\(message: message\)/);
+  assert.match(chat("ChatTimelineRow.swift"), /case \.message:\n\s*if let message = item\.message \{\n\s*AgentMessageCardView\(message: message, chatId: chatId\)/);
   // The sender's card (`message_out`): the row, the live event and the drawn card, on both sides.
   assert.match(read("web", "src", "components", "chat", "ChatBubbleRow.tsx"), /b\.role === "message_out" \?[^]*?<AgentMessageCard outgoing=\{b\.outgoing\} \/>/, "ChatBubbleRow draws the sender's card");
   const bubbles = read("web", "src", "components", "chat", "chatBubbles.ts");
@@ -455,7 +558,9 @@ test("the web row and the iOS timeline ask the switch, in the history AND in the
   assert.match(iosCard, /if let target \{\n\s*open\(target, /);
   // A report of child chats: the state of one in the header, the lines of several, each with its own jump.
   assert.match(iosCard, /if let word = ReportWords\.word\(raw: message\?\.state\) \{\n\s*Text\(L\(word\.word\)\)/);
-  assert.match(iosCard, /if let lines = message\?\.reportLines \{[^]*?if let id = line\.chatId \{ open\(id, [^]*?\} else \{\n\s*content\n/);
+  assert.match(iosCard, /if let lines = message\?\.reportLines \{[^]*?\n\s*report\(line\)\n[^]*?\} else \{\n\s*content\n/);
+  assert.match(iosCard, /BoardMessageLines\(lines: board, [^\n]*, report: report\)/, "a report that came in a message of the board looks the same");
+  assert.match(iosCard, /if let id = line\.chatId \{ open\(id, /);
 });
 
 test("every header is translated, in the web and on iOS", async () => {

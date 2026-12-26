@@ -6,8 +6,40 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A board for every tree of chats, shared by all chats of the tree and you: tasks with a status, somebody they belong to and prerequisites,
+  decisions, questions, and pinned rules that every chat of the tree is told in full. It is there in every coding chat, also without child chats:
+  in the `+` menu (web) and in the ⋯ menu (iOS). A chat is told the rules again when its context was compacted: with OpenRouter at once, with
+  Claude and Codex at the beginning of the next turn. Entries and replies keep their earlier wordings, and what is deleted lies in a trash first.
+- Agents use the board with `cbase_board`, in chats of Claude, Codex and OpenRouter and in trees that mix them. A chat is woken when a task is
+  given to it or can begin, when it is mentioned, when you answer it, and for entries it follows; what an agent does wakes others when its turn
+  ends, so several changes arrive as one message.
+- Agents can give you a task or ask you a question on the board. You get a notice that opens the entry, and your answer wakes who asked. Before
+  you send a reply, the entry says whom it reaches.
+- If a provider refuses messages because of the words of a board entry, the chat is from then on only told that the
+  entry is there, until its wording or the chat's model changes, so a rule the provider does not accept cannot block a chat. A line in the chat
+  names the entry. The same goes for the report of a child chat: the chat learns its state and how to read it.
+- A child chat can be started for a task of the board, and its report moves that task: one report for chat and board.
+- What you wrote is marked as yours. An agent that changes a text of yours makes it its own, and every change stands in the history by name.
+- The board can be saved as a Markdown file in the project. Before a chat is deleted, archived or moved out of its tree, the question says what
+  becomes of the board and of its unfinished tasks.
+
+### Changed
+
+- A chat with an unfinished task on a board, or with an open question to you there, is not archived automatically.
+- For the board, roll out with `--gateway`: with an older gateway a push notice about an entry opens only the chat. Older iOS apps show a message
+  from the board as a plain message card.
+
 ### Fixed
 
+- A chat could get stuck for good when the provider refused a message, or what a tool brought in (content filter, invalid content, too long): it was sent again with
+  every further message, so each of them failed too. The second message in a row that is refused is now sent once more without the refused one, and if need be without
+  the history, until it is answered. The agent is told what is missing, and a line in the chat says so. This works with Claude, Codex and OpenRouter. If nothing helps, for example because a
+  sign-in is over, the chat keeps its session and every message. The history goes last, only when the provider says that it refuses the input, and neither a stop, a usage limit, an
+  overload nor a restart of the server in between costs it.
+- `/compact`, the automatic compaction and the summary at a provider switch no longer fail because of a message the provider refused before: it is left out, and the
+  summary is told that something is missing there.
 - While the browser is locked for a one-time code, the sign-in card offers "Start anew in the browser" instead of a button that led to a browser
   nobody could use, and the browser itself says that cbase is signing in there (web and iOS).
 - A screenshot, a recording or a sign-in an agent asks for takes the tab the agent works in or has gone back to, not the one the person has
@@ -26,6 +58,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - The bell counts new entries correctly after switching accounts or servers, and keeps what was seen per account (web and iOS).
 - A chat no longer looks as if it were running when a limit or another gate holds the turn a message should begin (web and iOS).
 - Desktop app: the keys for back and forward in the browser go exactly one page.
+
+### Security
+
+- An agent inside a project container cannot write on the board in your name. One that works outside of a project container can, as with
+  everything else on the server of its user (README.md, "Security").
 
 ## [0.16.0] - 2026-12-26
 

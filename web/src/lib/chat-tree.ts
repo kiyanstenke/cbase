@@ -77,6 +77,13 @@ export function chatTree<C extends ChatTreeNode>(chats: readonly C[], collapsed:
 }
 
 /** The descendants of `id` the list knows (children, grandchildren, …). Archived descendants are not in it: the server counts. */
+/** The topmost chat above `id` as far as the list knows them: another one means that the chat is in another tree now. */
+export function chatTop(chats: readonly ChatTreeNode[], id: string): string {
+  const parents = new Map(chats.map((c) => [c.id, c.parentChatId ?? ""])), seen = new Set<string>();
+  let at = id;
+  for (let up = parents.get(at); up && !seen.has(at); up = parents.get(at)) { seen.add(at); at = up; }
+  return at;
+}
 export function chatDescendants(chats: readonly ChatTreeNode[], id: string): string[] {
   const kids = new Map<string, string[]>();
   for (const c of chats) {

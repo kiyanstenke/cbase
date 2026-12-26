@@ -31,7 +31,7 @@ for (const [file, change, work] of [
   ["lib/run-description.ts", ['run.workflow?.pending === "agent_login" || run.id', "run.id"], lists],
   ["components/workflow/WorkflowRunsPane.tsx", ['r.pending === "agent_login"', "false"], lists],
   ["components/NoticeMark.tsx", ['"review", "login", "trigger"', '"review", "trigger"'], toast],
-  ["components/ServiceToasts.tsx", ["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n    else if (e.chatId)", "if (false)"], toast],
+  ["components/ServiceToasts.tsx", ["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId, { board: boardEntryOf(e.boardEntry) });\n    else if (e.chatId)", "if (false)"], toast],
 ]) add(change[0], () => work({ [file]: [change] }));
 // Two hold the cursor in a sheet: the field that does not take it, and the sheet that takes it back.
 add("the cursor in the new chat", () => deletedMeanwhile({ [COMPOSER]: [["if (hero) takeFocus(ta, { yields: true });", "ta?.focus();"]], "lib/modal-room.ts": [['document.addEventListener("focusin", focused, true); }', "}"]] }));

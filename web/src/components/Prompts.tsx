@@ -12,6 +12,7 @@
 // other modal of the app (`cb-sheet`), and a destructive path carries its colour.
 // A question can carry a checkbox ("Don't ask again" as in VS Code `explorer.confirmDragAndDrop`):
 // `checkMark.onConfirm(checked)` runs only after "yes"; whoever cancels has changed nothing.
+// `extra(hold)` draws what can be done before the answer (save something that would be lost); while it says `hold(true)`, "yes" is off.
 //
 // The sheets are rooms like every other (lib/modal-room.ts): a question from a press opens at once over the sheet it was asked in; one that
 // comes from an answer of the server waits until the sheet in use is closed. Several stand in line, none takes the place of another.
@@ -23,7 +24,7 @@ import { sheetTakesEscape } from "@/lib/escape-level";
 import { RoomContext, isTopRoom, useModalRoom, type Room } from "@/lib/modal-room";
 
 type Ask = (label: string, initial?: string) => Promise<string | null>;
-type QuestionOpts = { ok?: string; danger?: boolean; title?: string; checkMark?: { text: string; onConfirm: (checked: boolean) => void } };
+type QuestionOpts = { ok?: string; danger?: boolean; title?: string; checkMark?: { text: string; onConfirm: (checked: boolean) => void }; extra?: (hold: (busy: boolean) => void) => React.ReactNode };
 type Question = (text: string, opts?: QuestionOpts) => Promise<boolean>;
 // The sheets stand here at the root of the app, not where the question is asked; whether they carry the flat form
 // of the Coding chat (CbKit `FlatContext`) only the caller knows. The hook reads the context at the
@@ -99,7 +100,9 @@ function Over({ role, label, flat, from, width, onCancel, children }: { role: "d
       className={`cb-overlay cb-overlay-in fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6${flat ? " cb-flat" : ""}`}
       onClick={(e) => { e.stopPropagation(); onCancel(); }}
     >
-      <div ref={panel} tabIndex={-1} className={`cb-sheet cb-pop-in ${width} rounded-3xl p-6`} onClick={(e) => e.stopPropagation()}>{children}</div>
+      <div ref={panel} tabIndex={-1} className={`cb-sheet cb-pop-in ${width} rounded-3xl p-6`} onClick={(e) => e.stopPropagation()}>
+        <RoomContext.Provider value={room}>{children}</RoomContext.Provider>
+      </div>
     </div>,
     document.body,
   );
@@ -130,6 +133,7 @@ function AskSheet({ req }: { req: Req }) {
 function QuestionSheet({ req }: { req: QuestionReq }) {
   const t = useT();
   const [checked, setChecked] = useState(false);
+  const [held, hold] = useState(false);
   const respond = (yes: boolean) => { if (yes) req.checkMark?.onConfirm(checked); req.resolve(yes); };
   return (
     <Over role="alertdialog" label={req.title ?? req.text} flat={req.flat} from={req.from} width="w-[min(440px,92vw)]" onCancel={() => respond(false)}>
@@ -141,9 +145,10 @@ function QuestionSheet({ req }: { req: QuestionReq }) {
           {req.checkMark.text}
         </label>
       )}
+      {req.extra?.(hold)}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" onClick={() => respond(false)} className={`${buttonEl} border border-edge text-dim hover:bg-hover hover:text-fg`}>{t("Cancel")}</button>
-        <button autoFocus type="button" onClick={() => respond(true)} className={`${buttonEl} ${req.danger ? "bg-danger text-white hover:opacity-90" : "bg-dark text-white hover:opacity-90"}`}>{req.ok || "OK"}</button>
+        <button autoFocus type="button" disabled={held} onClick={() => respond(true)} className={`${buttonEl} disabled:opacity-40 ${req.danger ? "bg-danger text-white hover:opacity-90" : "bg-dark text-white hover:opacity-90"}`}>{req.ok || "OK"}</button>
       </div>
     </Over>
   );

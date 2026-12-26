@@ -363,7 +363,7 @@ test("After the permanent deletion the view reports the ids (CHATS_DELETED) BEFO
   assert.match(code, /= useArchive\(\{[^}]*\bchatAway\b[^}]*\}\);/, "ChatPane passes chatAway to useArchive");
   const way = bodyOf(code, "function chatAway(id: string) {");
   assert.ok(/if \(activeIdRef\.current === id\) \{[^}]*\bleaveChat\(\);\s*\}/.test(way) && bodyOf(code, "function leaveChat() {").includes("setActiveId(null);") && way.includes("dropChatCache(id);"), "chatAway closes the open chat and clears the cache");
-  assert.ok(bodyOf(code, "async function deleteChat(chat: Chat) {").includes("gone.forEach(chatAway);"), "deleting ONE chat goes the same way");
+  assert.ok(bodyOf(code, "async function deleteChat(chat: FateChat) {").includes("gone.forEach(chatAway);"), "deleting ONE chat goes the same way");
 });
 
 test("ChatRightSidebar: in the archive no shell, no pasting, no uploading (button AND drag)", () => {
