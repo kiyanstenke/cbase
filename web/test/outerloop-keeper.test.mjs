@@ -202,7 +202,7 @@ test("(d) iOS: \"built in\" hangs on `fixed` (no delete in list and editor), mar
   assert.match(editor, /Text\(OuterLoopWord\.upkeepTally\(a\.upkeepTally\)\)/, "the tally without its own fallback — \"Track record unknown\" is said by OuterLoopWord");
   // The body itself: `markUpkeep` is optional, default nil, and goes out only if set (otherwise a 400 on every other agent).
   const models = withoutSwiftComments(readIos("Models/OuterLoopModels.swift"));
-  const bodyType = swiftBlock(models, "struct OuterLoopBody: Encodable, Sendable {", "}", "OuterLoopModels.swift");
+  const bodyType = swiftBlock(models, "struct OuterLoopBody: Encodable, Equatable, Sendable {", "}", "OuterLoopModels.swift");
   assert.match(bodyType, /\n {4}var markUpkeep: Bool\? = nil\n/);
   assert.match(bodyType, /\n {8}if let markUpkeep \{ try c\.encode\(markUpkeep, forKey: \.markUpkeep\) \}\n/);
   // Only the editor builds a body — a second place to build it would need the same rule.

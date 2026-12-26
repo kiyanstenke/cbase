@@ -115,8 +115,8 @@ struct AgentMessageSheet: View {
             }
             .navigationTitle(target.name)
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(accepted ? "" : text, identifier: "agent-message-close", label: L("Close"))
             .toolbar {
-                SheetClose(identifier: "agent-message-close") { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if sends {
                         ProgressView()

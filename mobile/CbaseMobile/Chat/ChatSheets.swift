@@ -420,9 +420,8 @@ struct GoalSheet: View {
             }
             .navigationTitle(L("Goal"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(goal, identifier: "goal-close", label: L("Close"))
             .toolbar {
-                // The same ✕ for reading and writing.
-                SheetClose(identifier: "goal-close") { dismiss() }
                 if !onlyRead {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(busy ? L("Saving…") : L("Save")) {

@@ -110,20 +110,26 @@ struct ArtifactBrowserSheet: View {
                     picked.append(PendingArtifactUpload(name: url.lastPathComponent, data: data))
                 }
                 guard !picked.isEmpty else { return }
-                Task { conflicts = await model.uploadArtifacts(picked).conflicts }
+                Task { await upload(picked) }
             }
             .alert(L("Overwrite files?"), isPresented: Binding(get: { !conflicts.isEmpty }, set: { if !$0 { conflicts = [] } })) {
                 Button(L("Cancel"), role: .cancel) { conflicts = [] }
                 Button(L("Overwrite"), role: .destructive) {
                     let pending = conflicts
                     conflicts = []
-                    Task { await model.uploadArtifacts(pending, overwrite: true) }
+                    Task { await upload(pending, overwrite: true) }
                 }
             } message: {
                 Text(L("These files already exist in this chat: {names}", ["names": conflicts.map(\.name).joined(separator: ", ")]))
             }
         }
         .task { await model.loadArtifacts() }
+    }
+
+    private func upload(_ files: [PendingArtifactUpload], overwrite: Bool = false) async {
+        let result = await model.uploadArtifacts(files, overwrite: overwrite)
+        conflicts = result.conflicts
+        if !result.failure.isEmpty { model.error = L("Upload failed: {msg}", ["msg": result.failure]) }
     }
 }
 
@@ -150,6 +156,7 @@ private struct ArtifactTextDraftSheet: View {
     @State private var title = ""
     @State private var text = ""
     @State private var conflict = false
+    @State private var error = ""
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var fileName: String { artifactFileName(fromTitle: title) }
@@ -164,6 +171,7 @@ private struct ArtifactTextDraftSheet: View {
             CbForm {
                 Section {
                     TextField(L("Title, e.g. meeting notes"), text: $title)
+                        .accessibilityIdentifier("chat-artifact-text-title")
                 } header: {
                     Text(L("Title"))
                 } footer: {
@@ -175,12 +183,14 @@ private struct ArtifactTextDraftSheet: View {
                     TextEditor(text: $text)
                         .font(.system(.footnote, design: .monospaced))
                         .frame(minHeight: 200)
+                        .accessibilityIdentifier("chat-artifact-text")
                 }
+                InlineError(message: error)
             }
             .navigationTitle(L("Text as an artifact"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([title, text], identifier: "chat-artifact-text-close", label: L("Close"))
             .toolbar {
-                SheetClose(identifier: "chat-artifact-text-close") { dismiss() }
                 ToolbarItem(placement: .topBarTrailing) {
                     if model.artifactUploading {
                         ProgressView()
@@ -202,11 +212,10 @@ private struct ArtifactTextDraftSheet: View {
     private func save(overwrite: Bool = false) {
         let pending = PendingArtifactUpload(name: fileName, data: Data(text.utf8))
         Task {
-            // An error (too large, network gone) must not throw away the typed text, the same one a second time neither —
-            // the sheet then stays open, the chat below shows the message.
-            let end = await model.uploadArtifacts([pending], overwrite: overwrite)
-            if !end.conflicts.isEmpty { conflict = true; return }
-            if end.stored { dismiss() }
+            // Only what is stored closes the sheet: an error (too large, network gone) stands above the typed text.
+            let result = await model.uploadArtifacts([pending], overwrite: overwrite)
+            error = result.failure
+            if !result.conflicts.isEmpty { conflict = true } else if error.isEmpty { dismiss() }
         }
     }
 }

@@ -541,7 +541,7 @@ private struct VarDetailSheet: View {
     }
 }
 
-struct VarDraft: Identifiable {
+struct VarDraft: Identifiable, Equatable {
     let id = UUID()
     var editing: Int?
     var key = ""
@@ -621,8 +621,8 @@ private struct VarEditor: View {
             }
             .navigationTitle(draft.editing == nil ? L("New entry") : L("Edit entry"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await commit() } }
                         .disabled(

@@ -53,6 +53,8 @@ struct OuterLoopEditor: View {
     @State private var error = ""
     /// The saved agent has been copied into the fields (once per sheet).
     @State private var takenOver = false
+    /// Counts these copies: the template that was put back is no change of the person.
+    @State private var loads = 0
     /// Fields copied AND provider list loaded: only then may a provider change clear the model.
     @State private var loaded = false
     @State private var resetQuestion = false
@@ -131,8 +133,8 @@ struct OuterLoopEditor: View {
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(requestBody(), ready: takenOver, loaded: loads)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await save() } }
                         .disabled(busy || lockReason != nil)
@@ -403,6 +405,7 @@ struct OuterLoopEditor: View {
     // ── Loading and saving ──
     private func takeOver(_ a: OuterLoopAgent) {
         base = a
+        loads += 1
         name = a.name
         job = a.job
         on = a.on

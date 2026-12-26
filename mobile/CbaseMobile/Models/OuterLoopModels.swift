@@ -662,7 +662,7 @@ struct OuterLoopChatState: Decodable, Sendable {
 /// The body of create and change. For a chat origin `defaultNew` and `projectId` stay `nil` and are then EXPLICITLY absent from
 /// the body (the server answers 400 otherwise); all other fields are always sent. `markUpkeep` is sent ONLY for the agenda
 /// keeper; on any other agent the server answers 400.
-struct OuterLoopBody: Encodable, Sendable {
+struct OuterLoopBody: Encodable, Equatable, Sendable {
     var name: String
     var job: String
     var trigger: [OuterLoopTrigger]

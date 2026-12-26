@@ -157,8 +157,8 @@ private struct QuoteEditSheet: View {
                 .accessibilityIdentifier("quote-edit-field")
                 .navigationTitle(L("Edit annotation"))
                 .navigationBarTitleDisplayMode(.inline)
+                .cbEditorClose(text)
                 .toolbar {
-                    SheetClose(label: L("Cancel")) { dismiss() }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(L("Done")) {
                             save(text)

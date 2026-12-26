@@ -603,7 +603,7 @@ struct McpHeaderNew: Identifiable, Hashable {
     var value = ""
 }
 
-struct McpDraft: Identifiable {
+struct McpDraft: Identifiable, Equatable {
     let id = UUID()
     var editing: String?
     var name = ""
@@ -751,8 +751,8 @@ private struct McpEditor: View {
                     : isProject ? L("New project MCP server") : L("New MCP server")
             )
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await commit() } }
                         .disabled(busy || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)

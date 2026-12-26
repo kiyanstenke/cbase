@@ -31,30 +31,25 @@ extension ChatViewModel {
 
     /// Upload artifacts by hand. The target is ALWAYS this chat — shared files from neighbouring chats of the same
     /// folder stay read-only. Paths that already exist are NOT silently overwritten but returned as conflicts; the
-    /// view asks and calls again with `overwrite: true`. A file that fails does not keep the others back; one message names all that are missing.
-    @discardableResult
-    func uploadArtifacts(_ files: [PendingArtifactUpload], overwrite: Bool = false) async -> (conflicts: [PendingArtifactUpload], stored: Bool) {
-        guard !isDraft else {
-            error = L("Artifacts exist only once the chat does — send a message first.")
-            return ([], false)
-        }
-        guard !files.isEmpty else { return ([], false) }
+    /// view asks and calls again with `overwrite: true`. A file that fails does not keep the others back. `failure` names all that are missing
+    /// and why, "" if none failed: the view says it where the person is. The chat's `error` is no answer, it may carry the same sentence from before.
+    func uploadArtifacts(_ files: [PendingArtifactUpload], overwrite: Bool = false) async -> (conflicts: [PendingArtifactUpload], failure: String) {
+        guard !isDraft else { return ([], L("Artifacts exist only once the chat does — send a message first.")) }
+        guard !files.isEmpty else { return ([], "") }
         artifactUploading = true
-        var conflicts: [PendingArtifactUpload] = []
-        var failed: [String] = []
+        var conflicts: [PendingArtifactUpload] = [], failed: [String] = []
         for file in files {
             do {
                 _ = try await client.uploadArtifact(chatId: chat.id, path: file.name, data: file.data, overwrite: overwrite)
             } catch let failure as APIError where failure.status == 409 && !overwrite {
                 conflicts.append(file)
             } catch {
-                failed.append("\(file.name) (\(error.localizedDescription))")
+                failed.append(files.count == 1 ? error.localizedDescription : "\(file.name) (\(error.localizedDescription))")
             }
         }
         artifactUploading = false
         await loadArtifacts()
-        if !failed.isEmpty { error = L("Upload failed: {msg}", ["msg": failed.joined(separator: ", ")]) }
-        return (conflicts, conflicts.isEmpty && failed.isEmpty)
+        return (conflicts, failed.joined(separator: ", "))
     }
 
     /// Shared artifacts (chat folder) belong to ANOTHER chat. They are still read through the own chat — the server

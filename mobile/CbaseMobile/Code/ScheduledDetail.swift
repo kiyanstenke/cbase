@@ -301,8 +301,15 @@ struct JobDialog: View {
     @State private var providers: [Provider] = []
     @State private var error = ""
     @State private var sends = false
+    /// The job's values stand in the fields.
+    @State private var prefilled = false
     /// Cadence and plan when opened (change); `save` compares against them to see whether the repeat was touched.
     @State private var outcome: (cadence: ScheduledCadence, plan: ScheduledPlan)?
+
+    /// What the person writes here; the settings of a new chat come late, and with a default.
+    private struct Written: Equatable {
+        let instructions: String, cadence: ScheduledCadence, plan: ScheduledPlan
+    }
 
     private var fresh: Bool { job == nil }
     /// A new time lies ahead. The one of a job that has run may be past: a later bound would show the present in its place.
@@ -372,8 +379,8 @@ struct JobDialog: View {
             }
             .navigationTitle(fresh ? L("New task") : L("Edit task"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(Written(instructions: instructions, cadence: cadence, plan: plan), ready: prefilled)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(fresh ? L("Create") : L("Save")) { Task { await save() } }
                         .disabled(!valid || sends)
@@ -468,8 +475,10 @@ struct JobDialog: View {
             if let t = a.plan.days, !t.isEmpty { days = Set(t) }
             if let t = a.plan.day { dayOfMonth = t }
             outcome = (cadence, plan)
+            prefilled = true
             return
         }
+        prefilled = true
         if let projectId { draft.projectId = projectId }
         do {
             let response: ProvidersResponse = try await client.get("/api/providers")

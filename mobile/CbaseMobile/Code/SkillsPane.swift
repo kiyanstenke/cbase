@@ -587,7 +587,7 @@ private struct SkillDetailSheet: View {
 
 // ── Editor (both areas) ─────────────────────────────────────────────────────
 
-struct SkillDraft: Identifiable {
+struct SkillDraft: Identifiable, Equatable {
     let id = UUID()
     /// The ID of the skill being edited; nil = new.
     var editing: String?
@@ -652,8 +652,8 @@ struct SkillEditor: View {
             }
             .navigationTitle(draft.editing == nil ? L("New skill") : L("Edit skill"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await commit() } }
                         .disabled(busy || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)

@@ -258,10 +258,8 @@ struct CodemapNoteEditor: View {
             .cbSheetBase()
             .navigationTitle({ if case .change = editing { return L("Edit note") }; return L("Add note") }())
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(text)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Cancel")) { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Save")) {
                         saving = true

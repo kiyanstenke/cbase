@@ -1328,7 +1328,7 @@ private struct ContextSuggestionSheet: View {
             .textSelection(.enabled)
     }
 }
-struct ProjectContextDraft: Identifiable {
+struct ProjectContextDraft: Identifiable, Equatable {
     let id = UUID()
     var editing: Int?
     var category: String
@@ -1398,8 +1398,8 @@ private struct ProjectContextEditor: View {
             }
             .navigationTitle(draft.editing == nil ? L("New context entry") : L("Edit context"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await commit() } }
                         .disabled(

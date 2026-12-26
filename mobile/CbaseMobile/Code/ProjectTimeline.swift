@@ -669,8 +669,8 @@ struct ProjectTimelineDismissSheet: View {
             .scrollContentBackground(.hidden)
             .navigationTitle(L("Discard event"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(reason, identifier: "timeline-dismiss-close", locked: running)
             .toolbar {
-                SheetClose(identifier: "timeline-dismiss-close", label: L("Cancel"), locked: running) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Dismiss")) {
                         running = true
@@ -750,8 +750,8 @@ struct ProjectTimelineRevisionSheet: View {
             .scrollContentBackground(.hidden)
             .navigationTitle(L("Edit event"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([title, text, reason], identifier: "timeline-revision-close", locked: running)
             .toolbar {
-                SheetClose(identifier: "timeline-revision-close", label: L("Cancel"), locked: running) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Save")) {
                         running = true

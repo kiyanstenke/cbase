@@ -530,7 +530,7 @@ private struct SubagentDetailSheet: View {
     }
 }
 
-struct AgentDraft: Identifiable {
+struct AgentDraft: Identifiable, Equatable {
     enum Scope { case workspace, project }
     let id = UUID()
     var editing: String?
@@ -620,8 +620,8 @@ private struct AgentEditor: View {
             }
             .navigationTitle(draft.editing == nil ? L("New subagent") : L("Edit subagent"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await commit() } }
                         .disabled(busy || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)

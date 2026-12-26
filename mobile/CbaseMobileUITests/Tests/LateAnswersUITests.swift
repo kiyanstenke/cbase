@@ -429,6 +429,54 @@ final class LateAnswersUITests: CbaseUITestBase {
         app.buttons["Artifacts"].tap()
     }
 
+    /// A text written as an artifact: refused twice with the same words it still stands there, with the reason above it; the sheet cannot be
+    /// pulled away, and its ✕ asks. Untouched it closes at once.
+    /// Counter-tests: `error.isEmpty` compared with the chat's error as before closes on the second try (red); without `.cbEditorClose` the
+    /// pull closes it (red).
+    func testATypedTextIsNotThrownAway() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            self.answer(server, ["path": "/api/chats/\(Self.fixtureChatId)/artifacts/upload", "method": "POST", "status": 503, "json": ["error": "The server is starting"]])
+        })
+        try openArtifacts(app)
+        let new = app.buttons["Paste text as an artifact"], close = app.buttons["chat-artifact-text-close"], text = app.textViews["chat-artifact-text"]
+        let name = app.textFields["chat-artifact-text-title"]
+        XCTAssertTrue(waitUntilHittable(new, timeout: 20))
+        new.tap()
+        XCTAssertTrue(waitUntilHittable(close, timeout: 10))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "An untouched sheet does not close at once")
+
+        new.tap()
+        XCTAssertTrue(waitUntilHittable(text, timeout: 10))
+        name.tap()
+        name.typeText("Notes")
+        text.tap()
+        text.typeText("Written on the way")
+        let save = app.buttons["Save"].firstMatch
+        for round in 1...2 {
+            XCTAssertTrue(waitUntilHittable(save, timeout: 10))
+            save.tap()
+            XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, "POST /api/chats/\(Self.fixtureChatId)/artifacts/upload") >= round })
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'The server is starting'")).firstMatch.waitForExistence(timeout: 10),
+                          "The refused text does not say why")
+        }
+        XCTAssertFalse(text.waitForNonExistence(timeout: 2), "The second refusal with the same words closed the sheet")
+        attach(app, "A text that could not be stored")
+        let title = app.navigationBars["Text as an artifact"]
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertFalse(text.waitForNonExistence(timeout: 2), "One pull threw the text away")
+        XCTAssertEqual(text.value as? String, "Written on the way")
+
+        close.tap()
+        let discard = app.buttons["Discard changes"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "The ✕ does not ask")
+        XCTAssertTrue(text.exists)
+        attach(app, "The question before a text goes")
+        discard.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The yes does not close")
+    }
+
     /// The preview stands, the download fails: the reason is said above it, and the button is the next try.
     /// Counter-test: without the line in `FileDownload` nothing happens on the tap (red).
     func testAFailedDownloadSaysSoBesideThePreview() throws {

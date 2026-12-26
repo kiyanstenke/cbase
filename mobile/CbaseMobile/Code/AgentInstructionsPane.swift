@@ -305,6 +305,8 @@ private struct InstructionEditor: View {
     @State private var error = ""
     @State private var deleteQuestion = false
     @State private var ready = false
+    /// Counts what was put into the fields: a newer state is no change of the person.
+    @State private var loads = 0
 
     private var fresh: Bool { target.section == nil }
     private var character: Int { draft.text.utf16.count }
@@ -364,8 +366,8 @@ private struct InstructionEditor: View {
             }
             .navigationTitle(fresh ? L("New section") : L("Edit section"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft, ready: ready, loaded: loads, identifier: "instruction-close")
             .toolbar {
-                SheetClose(identifier: "instruction-close", label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await save() } }
                         .disabled(busy || titleEmpty || tooLong)
@@ -388,6 +390,7 @@ private struct InstructionEditor: View {
 
     private func takeOver(_ a: AgentSection) {
         draft = InstructionDraft(a)
+        loads += 1
         version = a.version
         serverState = nil
         error = ""

@@ -1584,6 +1584,7 @@ struct AgentStartSheet: View {
     let initial: String
     let start: (String) async -> Void
     @State private var instructions = ""
+    @State private var prefilled = false
 
     var body: some View {
         NavigationStack {
@@ -1600,8 +1601,8 @@ struct AgentStartSheet: View {
             }
             .navigationTitle(serviceName)
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(instructions, ready: prefilled)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Start")) {
                         let text = instructions
@@ -1610,7 +1611,10 @@ struct AgentStartSheet: View {
                     }
                 }
             }
-            .onAppear { if instructions.isEmpty { instructions = initial } }
+            .onAppear {
+                if instructions.isEmpty { instructions = initial }
+                prefilled = true
+            }
         }
     }
 }

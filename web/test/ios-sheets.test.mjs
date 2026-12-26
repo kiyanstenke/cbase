@@ -4,7 +4,7 @@
 // height in ONE place. Without a guard the old variety would silently return with the next sheet: a `.sheet` without the block
 // compiles, looks "almost right" in the simulator and is again the opaque sheet among glass ones.
 //
-// Five checks, text reading only (also runs on Linux — NOT under `onlyMacOS`):
+// Six checks, text reading only (also runs on Linux — NOT under `onlyMacOS`):
 //   1. The closure of EVERY `.sheet(…) { … }` carries `.cbSheet(` — at the place that presents (the same type is partly
 //      embedded on a page). Exceptions only from `SHEET_EXCEPTIONS` (file + needle in the closure) and `FILE_EXCEPTIONS`
 //      (whole file), each with a reason. An exception that hits nothing any more is red — otherwise it would stay as a free pass.
@@ -16,6 +16,10 @@
 //      in the wrong place (doubled, or ineffective on an embedded view).
 //   5. Every `.popover(` carries `.presentationCompactAdaptation(.popover)` in its closure — without it the iPhone turns it into a
 //      sheet from below, which would slip past check 1.
+//   6. A type with a `TextEditor` closes through `.cbEditorClose(` (`Kit/EditorClose.swift`): with something typed the sheet cannot be
+//      pulled away and the ✕ asks. What is typed there lives nowhere else. Exceptions only from `EDITOR_EXCEPTIONS` (type name), each
+//      with a reason; `LONG_FIELDS` names the sheets whose long text stands in a growing `TextField`. In the app:
+//      `LateAnswersUITests/testATypedTextIsNotThrownAway`.
 //
 // What is read is the CODE: comments and strings are dropped first (the explanatory texts name `.sheet` and `.cbSheet` on purpose),
 // rows and columns stay so the message names the place. The reader is a copy of `onlyCode` from `tools/check/ios-font.test.mjs`
@@ -53,6 +57,16 @@ export const FULLSCREEN = [
   { needle: "VideoViewerScreen(", reason: "video player in full screen on black — not a sheet" },
   { needle: "FileViewerScreen(", reason: "a file in the viewer lifted out of its sheet (spec \"Datei-Viewer\" E6, full screen) — not a sheet" },
 ];
+
+/** Types with a `TextEditor` that close otherwise. */
+export const EDITOR_EXCEPTIONS = {
+  ApprovalCardView: "a card in the history, no sheet",
+  ArtifactTextBody: "`ArtifactEditing` holds its sheet and asks on the way back",
+  CodeTextEditor: "the page of the code category; its texts are kept on the device (`CodeDrafts`)",
+  ContextDropIn: "a field on a page, no sheet",
+};
+/** Sheets in which a long text is written without a `TextEditor`. */
+export const LONG_FIELDS = ["JobDialog", "ProjectTimelineDismissSheet", "ProjectTimelineRevisionSheet"];
 
 const PRESENTATION = /\.presentation(Detents|Background\w*|DragIndicator|CornerRadius)\b/g;
 
@@ -220,6 +234,32 @@ export function check(files, { file = FILE_EXCEPTIONS, sheet = SHEET_EXCEPTIONS,
   return { error, hits };
 }
 
+/** The types of a source at the left margin: `{ name: code }`. */
+function types(code) {
+  const out = {};
+  for (const m of code.matchAll(/^(?:(?:private|fileprivate|final) )*(?:struct|class) (\w+)[^\n]*\{/gm)) {
+    out[m[1]] = code.slice(m.index, matching(code, m.index + m[0].length - 1, "{", "}") + 1);
+  }
+  return out;
+}
+
+/** Check 6 over `{ rel: source }`. */
+export function editors(files, { exceptions = EDITOR_EXCEPTIONS, long = LONG_FIELDS } = {}) {
+  const error = [], used = new Set(), seen = new Set();
+  for (const [rel, src] of Object.entries(files).sort()) {
+    for (const [name, code] of Object.entries(types(onlyCode(src)))) {
+      if (long.includes(name)) seen.add(name);
+      else if (!/\bTextEditor\(/.test(code)) continue;
+      if (Object.hasOwn(exceptions, name)) { used.add(name); continue; }
+      if (!code.includes(".cbEditorClose(")) error.push(`(6) ${rel}: ${name} — a text is written here, and one pull throws it away (.cbEditorClose)`);
+      else if (/\bSheetClose\b/.test(code)) error.push(`(6) ${rel}: ${name} — a second ✕ beside .cbEditorClose, which does not ask`);
+    }
+  }
+  for (const name of Object.keys(exceptions)) if (!used.has(name)) error.push(`Editor exception without hit: ${name} — strike`);
+  for (const name of long) if (!seen.has(name)) error.push(`Sheet with a long field not found: ${name}`);
+  return error;
+}
+
 function swiftFiles(dir, base = dir) {
   const out = {};
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -242,6 +282,16 @@ test("every bottom sheet goes through .cbSheet — height and background only in
   console.log(`# ios-sheets: ${sheets} .sheet places, ${Object.keys(FILE_EXCEPTIONS).length} files and ${SHEET_EXCEPTIONS.length} places excepted, ${FULLSCREEN.length} full-screen kinds`);
   assert.ok(sheets > 60, `only ${sheets} .sheet places found — does the guard still read?`);
   assert.deepEqual(error, [], "Sheets outside the one form:\n" + error.join("\n"));
+});
+
+test("(6) a sheet in which somebody writes asks before it throws the text away", () => {
+  const files = swiftFiles(ROOT), error = editors(files);
+  assert.deepEqual(error, [], error.join("\n"));
+  const block = onlyCode(files["Kit/EditorClose.swift"]);
+  assert.match(block, /if typed \{ asks = true \} else \{ dismiss\(\) \}/, "the ✕ asks with something typed, only then");
+  assert.match(block, /\.interactiveDismissDisabled\(typed \|\| locked\)/, "the pull");
+  assert.match(block, /typed: Bool \{ before\.map \{ \$0 != draft \} \?\? false \}/, "nothing is typed before the stored state stands in the fields");
+  assert.match(block, /\.onChange\(of: opening, initial: true\) \{ before = opening == nil \? nil : draft \}/, "a newer state that was loaded is no change");
 });
 
 // ── Built-in sabotage ──────────────────────────────────────────────────────────────────────────
@@ -326,6 +376,15 @@ test("sabotage (5): a popover without compact adaptation is red", () => {
   const { error } = check(including("Shell/G.swift", "x.popover(isPresented: $o) { List() }"), CLEAN_EXCEPTIONS);
   assert.equal(error.length, 1);
   assert.match(error[0], /^\(5\) Shell\/G\.swift:1/);
+});
+
+test("sabotage (6): an editor with a bare ✕, one with both, and an exception without a hit are red", () => {
+  const none = { exceptions: {}, long: [] };
+  const sheet = (close) => ({ "Code/H.swift": `private struct H: View {\n    var body: some View { Form { TextEditor(text: $t) }${close} }\n}\nstruct Other: View { var body: some View { Text("") } }\n` });
+  assert.deepEqual(editors(sheet(".cbEditorClose(t)"), none), []);
+  assert.match(editors(sheet(".toolbar { SheetClose { dismiss() } } /* .cbEditorClose(t) */"), none).join(), /^\(6\) Code\/H\.swift: H — a text/);
+  assert.match(editors(sheet(".cbEditorClose(t).toolbar { SheetClose { dismiss() } }"), none).join(), /a second ✕/);
+  assert.match(editors(sheet(".cbEditorClose(t)"), { exceptions: { Gone: "x" }, long: ["Away"] }).join(), /without hit: Gone.*not found: Away/);
 });
 
 test("reader: strings with brackets, interpolation and raw strings do not shift a closure", () => {

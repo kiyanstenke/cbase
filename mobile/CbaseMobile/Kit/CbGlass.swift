@@ -274,7 +274,8 @@ extension ShapeStyle where Self == CbStage {
 //  – with a navigation bar it stands via `SheetClose` in the `toolbar`, the bar's own glass capsule is switched off there
 //    (`sharedBackgroundVisibility(.hidden)` — otherwise glass on glass);
 //  – without a bar (the git sheet is a `PaneScaffold`) it stands before the title.
-// A sheet with "Save" keeps it on the right; the ✕ then discards. The identifier stays the per-sheet one (`chat-agents-close`,
+// A sheet with "Save" keeps it on the right; the ✕ then discards, and asks first if something was typed (`cbEditorClose`,
+// EditorClose.swift). The identifier stays the per-sheet one (`chat-agents-close`,
 // `chat-tasks-close`, …) — the test rig finds the sheet by it.
 
 /// The ✕ at the top left of a sheet's navigation bar. `label` is what VoiceOver says (and what a test rig finds it by): "Close";
