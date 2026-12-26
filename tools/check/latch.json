@@ -290,6 +290,7 @@
     "workflow-gate-human-only.test.js",
     "workflow-gate-arrivals.test.js",
     "workflow-verdict-material.test.js",
+    "workflow-told.test.js",
     "communication-read.test.js",
     "communication-send.test.js",
     "communication-search.test.js",

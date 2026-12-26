@@ -40,6 +40,10 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   cursor, and `stepWithoutTurn` judges the step when the last one is through. `step-work.js` says what a step still has open; every
   stop, skip and end goes through `stopStep`, which also ends a dynamic workflow of the step whose agents all wait. If the server fell while
   such an agent worked, the step is not judged but runs again (`repeatStep`), with the hint about the agent, like a step whose turn held.
+- **What the run was told** stands in the cursor's `vars` (`../workflows.js:toldLines`), and every prompt of the run takes it from there: the
+  start input until a step that had it is over (`inputTold`, not the step number: a question reaches no agent), and every answer since the last
+  agent step with its question (`answers`; `{{answer}}` is the last one). The verdicts get the same as data. `gates.js:onward` is the ONE way on
+  from a step — after its turn, on "continue" at the completion check, on a skip — and clears the answers.
 - **What belongs to a step** is what was started, or continued after its end, since the step began (`../runs/background.js`, `step`);
   what waits for a sign-in belongs to it also while a restart has not brought it back. An agent at the usage limit whose step is repeated after a
   restart holds nobody (`left`). The step's row in the log carries the answer of its LAST turn, and that is what the next step is judged by.

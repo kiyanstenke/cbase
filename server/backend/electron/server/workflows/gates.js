@@ -311,25 +311,30 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
   // Review: the turn only produced the REQUEST — the run does NOT advance now but waits for the
   // human. What the agent wrote is the request.
   if (node?.type === "review") { requestHumanReview(chat, run, graph, cursor, node, lastOutput); return; }
-  // Parallel: after the turn we continue at the join point, not at one of the branches. If the
-  // branches do NOT join, the run would jump to "nothing" and report "done" — the join, the
-  // condition behind it and the end node would never run, and nobody would see it.
-  if (node?.type === "parallel") {
-    const open = wf.parallelJoinProblem(graph, node.id);
-    if (open) {
-      const openNode = wf.nodeById(graph, open);
-      finishWorkflow(chat.id, "failed", T`The branches of “${node.title || node.id}” do not merge (open at “${openNode?.title || open}”) — the rest of the workflow would have been skipped.`);
-      return;
-    }
-  }
-  let next = node?.type === "parallel"
-    ? wf.jumpTo(graph, cursor, wf.parallelBranches(graph, node.id).join)
-    : wf.advance(graph, cursor);
-  // The answer to a question applies only to the immediately following step.
-  if (next.vars?.answer) next.vars = { ...next.vars, answer: "" };
+  if (branchesStayOpen(chat.id, graph, node)) return;
+  let next = onward(graph, cursor);
   if (arrivalFromGate) next = { ...next, arrival: arrivalFromGate };
   store.updateWorkflowRun(chat.id, { cursor: next });
   await driveWorkflow(chat.id, lastOutput, { overruled });
+}
+// On from the step the run stands at: after its turn, on "continue" at the completion check, on a skip — ONE way for all three.
+// Parallel: on at the join point, not at one of the branches. The answer to a question applies only to the immediately following
+// step, so it goes with the agent step left behind; a skipped question or condition keeps it for the step it is meant for.
+function onward(graph, cursor, { branch = null, skipped = false } = {}) {
+  const node = wf.currentNode(graph, cursor);
+  const next = node?.type === "parallel"
+    ? wf.jumpTo(graph, cursor, wf.parallelBranches(graph, node.id).join)
+    : wf.advance(graph, cursor, branch);
+  return wf.countsAsStep(node) && node.type !== "ask" ? wf.stepLeft(next, { skipped }) : next;
+}
+// If the branches do NOT join, the run would jump to "nothing" and report "done" — the join, the condition behind it and the
+// end node would never run, and nobody would see it. → whether that ended the run
+function branchesStayOpen(chatId, graph, node) {
+  const open = node?.type === "parallel" ? wf.parallelJoinProblem(graph, node.id) : "";
+  if (!open) return false;
+  const openNode = wf.nodeById(graph, open);
+  finishWorkflow(chatId, "failed", T`The branches of “${node.title || node.id}” do not merge (open at “${openNode?.title || open}”) — the rest of the workflow would have been skipped.`);
+  return true;
 }
 // After a FAILED or aborted turn.
 // `aborted` comes from the caller: `abortedRuns` has already been cleared at this point (doRun
@@ -447,7 +452,7 @@ async function answerCap(chat, run, graph, pending, text, { logged = false, over
   // high cap of the neighbour asks, and the questions cascade once around the loop.
   const cursor = wf.grantCycle(
     graph,
-    wf.clearPending({ ...run.cursor, vars: { ...(run.cursor.vars || {}), answer } }),
+    wf.clearPending({ ...run.cursor, vars: wf.withAnswer(run.cursor.vars, run.question, answer) }),
     node,
     rounds,
   );
@@ -470,7 +475,7 @@ function requestHumanReview(chat, run, graph, cursor, node, lastOutput) {
   const question = wf.clipForVerdict(String(lastOutput || "").trim(), wf.RESULT_MAX)
     || T("Please check the current state and answer with \"looks good\" or with your findings.");
   const point = reviewPointCreate(chat, cursor, question);
-  const vars = { ...withoutReviewTodo(cursor.vars), answer: "", reviewLast: "", reviewPoint: point.id };
+  const vars = { ...wf.withoutAnswers(withoutReviewTodo(cursor.vars)), reviewLast: "", reviewPoint: point.id };
   const held = wf.withPending({ ...cursor, vars }, { kind: "review", node: node.id, round, point: point.id });
   store.updateWorkflowRun(chat.id, { status: "waiting", cursor: held, nodeId: node.id, nodeTitle: node.title || "", question });
   logRunStep(run, "review", { nodeId: node.id, nodeTitle: node.title || "", step: run.step, detail: { question, round, point: point.id, ...agendaErrorDetail(point) } });
@@ -619,7 +624,7 @@ async function answerReview(chat, run, graph, pending, text, { logged = false, o
   }
   // A run from before the agenda item carries `reviewTodo`/`todoId` instead of the item — it continues without an item (see reviewPointCreate).
   const pointId = String(run.cursor?.vars?.reviewPoint || pending.point || "");
-  const base = { ...withoutReviewTodo(run.cursor.vars), answer };
+  const base = wf.withAnswer(withoutReviewTodo(run.cursor.vars), run.question, answer);
   const name = node.title || node.id;
   if (intent === "ok") {
     const point = reviewPointWrite(chat, pointId);
@@ -708,7 +713,8 @@ async function answerWorkflow(chat, text) {
       detail: { question: run.question, answer: answer.slice(0, 2000), gate: true, go },
     });
     if (go) {
-      const next = wf.advance(graph, wf.clearDoneRound(cleared, pending.node));
+      if (branchesStayOpen(chat.id, graph, wf.currentNode(graph, cleared))) return true;
+      const next = onward(graph, wf.clearDoneRound(cleared, pending.node));
       store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "", note: "" });
       workflowNote(chat.id, { kind: "gate", title: run.nodeTitle || "", done: true, note: T("Released by the user.") });
       emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
@@ -765,7 +771,7 @@ async function answerWorkflow(chat, text) {
   }
   // Truncate WITH an announcement: otherwise neither the human nor the model could tell an
   // answer cut off at 4,000 characters in the follow-up prompt from a complete one.
-  const cursor = { ...run.cursor, vars: { ...(run.cursor.vars || {}), answer: wf.clipWithAnnouncement(text, 4000) } };
+  const cursor = { ...run.cursor, vars: wf.withAnswer(run.cursor.vars, run.question, wf.clipWithAnnouncement(text, 4000)) };
   const next = wf.advance(graph, cursor);
   store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "" });
   logRunStep(run, "answer", { nodeId: run.nodeId, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: String(text || "").slice(0, 2000) } });
@@ -881,9 +887,7 @@ async function skipWorkflowStepIntern(chat) {
       "Step skipped — the parked continuation of this step is dropped.") });
     emitAutoContinue(chat.id, null);
   }
-  const next = node?.type === "parallel"
-    ? wf.jumpTo(graph, cursor, wf.parallelBranches(graph, node.id).join)
-    : wf.advance(graph, cursor, skipBranch);
+  const next = onward(graph, cursor, { branch: skipBranch, skipped: true });
   store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "" });
   closeRunStep(run, { ok: false, error: "skipped" });
   logRunStep(run, "skip", { nodeId: node?.id || "", nodeTitle: node?.title || "", step: run.step, detail: { ...agendaErrorDetail(skipPoint) } });
@@ -960,7 +964,7 @@ function stepGoesOn(chatId) {
   }
   // What an agent reported while the step was held stands in the queue: the step answers it in a turn before it is judged.
   if (!logins.length && !alive && pendingRunInputs.get(chatId)?.length) { drainQueue(chatId); return; }
-  // Work of the step was lost with the server: it runs again and hears of it, and is never judged without it.
+  // Work of the step was lost with the server : it runs again and hears of it, and is never judged without it.
   if (!logins.length && !alive && stepWorkLost(chatId)) { repeatStep(chat, run); return; }
   workflowGateAfterRun(chat, lastOutputValue(run.id)).catch((e) => console.error("[workflow] gate:", e?.message || e));
 }

@@ -325,7 +325,7 @@
       "workflow_id": "<workflow-1>",
       "workflow_name": "Golden Graph",
       "status": "done",
-      "cursor": "{\"at\":\"e0\",\"frames\":[],\"visits\":{\"s0\":1,\"n1\":1},\"grants\":{},\"vars\":{\"input\":\"bitte los\"}}",
+      "cursor": "{\"at\":\"e0\",\"frames\":[],\"visits\":{\"s0\":1,\"n1\":1},\"grants\":{},\"vars\":{\"input\":\"bitte los\",\"inputTold\":true}}",
       "input": "bitte los",
       "step": 1,
       "total": 1,

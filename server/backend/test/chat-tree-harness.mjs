@@ -6,13 +6,14 @@
 //     gate name                stands there until the test opens it     background id  a command without an end
 //     say text                 the answer and the result (without one: "noted")
 //     tool name args           any other cbase tool
-//     fail text                the turn's result is an error, the process ends with exit 1
+//     fail text once           the turn's result is an error, the process ends with exit 1 (`once`, Claude only: not when it runs again)
 //     die                      the process ends with exit 1, without a result or a word
 //     failstay text            the turn's result is an error, the process stays (an open command in the background)
 //     compact                  the provider compacts the session here
 //   The same plan runs at every provider: `withProviders(fn)` starts the server with a Codex and an OpenRouter beside the Claude (a
 //   real process, a real endpoint; their cbase tools go through the real MCP server as well) and adds `chatAt(provider)`; a child gets its
 //   provider through `kid(…, { model: MODEL[provider] })`. Only Claude has `background` and `failstay`, OpenRouter no `die`.
+//   A verdict of a graph workflow is answered by the first [pattern, answer] of `verdicts([…])` its prompt matches, otherwise with "ok".
 //   A subagent or workflow agent answers FINDING, behind the gate {GATE:name} of its task; a compaction waits at the
 //   gate "summary" if the file hold-summary lies there.
 //   Every turn is written down in turns.jsonl: `{ p, text, system }` — the input as the model gets it and its instructions (Codex has
@@ -44,6 +45,7 @@ const CLAUDE = fakeClaude({ main: `
     else if (what === "background") backgroundBash(a, "npm run dev");
     else if (what === "compact") say({ type: "system", subtype: "compact_boundary", session_id: "s-" + process.pid });
     else if (what === "fail") {
+      if (b === "once") { const f = path.join(LOCATION, "failed-once"); if (fs.existsSync(f)) continue; fs.writeFileSync(f, ""); }
       console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors: [a] }));
       process.exit(1);
     } else if (what === "die") process.exit(1);
@@ -71,7 +73,11 @@ const CLAUDE = fakeClaude({ main: `
   finished();
   say({ type: "result", result: "FINDING", session_id: "sub-" + process.pid });
 `, oneshot: `
-  if (!prompt.includes("You are compacting")) respond("ok");
+  if (!prompt.includes("You are compacting")) {
+    let known = [];
+    try { known = JSON.parse(fs.readFileSync(path.join(LOCATION, "verdicts.json"), "utf8")); } catch {}
+    respond((known.find(([pattern]) => new RegExp(pattern).test(prompt)) || ["", "ok"])[1]);
+  }
   else Promise.resolve(fs.existsSync(path.join(LOCATION, "hold-summary")) ? gate("summary") : null).then(() => respond("SUMMARY"));
 ` });
 
@@ -243,6 +249,7 @@ export const withTree = (fn, opts = {}) => withAgentsServer(async (ctx) => {
     ...ctx, call, gate: ctx.gate, crash: ctx.crash, restart: ctx.restart, db: ctx.db,
     turns: () => lines("turns.jsonl"),
     calls: () => lines("calls.jsonl"),
+    verdicts: (list) => fs.writeFileSync(path.join(ctx.root, "verdicts.json"), JSON.stringify(list)),
     /** Start a child of `parentId` whose first turn follows `steps`. */
     kid: async (parentId, title, steps, body = {}) => {
       const r = await call("POST", `/api/chats/${parentId}/child-chats`, { task: plan(steps), title, ...body });
