@@ -58,7 +58,8 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
 - **Starts from the chat happen only on announcement.** The human names the workflow with `/workflow:<shortname>` in a message
   (never inside a quote line "> …"); the message route rewrites the prompt (`slash-workflow.js`), the model earmarks via
   `cbase_workflow_start`, and the END of the turn redeems the row into a run (`graph-start.js:graphTurnCompletion`). A stopped
-  or failed turn dismisses the earmark, a parked one keeps it. In the foreground at most one workflow is open per chat.
+  or failed turn dismisses the earmark, a parked one keeps it. In the foreground at most one workflow is open per chat, and none begins while a
+  message of the chat is parked at the usage limit (`startMayRun`): it waits behind it.
 - **Background runs** run in a child chat of their own (`kind = 'normal'`, linked only through `graph_starts.child_chat_id`, in
   no chat list, following the orchestrator into archive and deletion). One level only. The orchestrator never answers for the
   human: a wait is reported to it as a silent hint, the end as a `<task-notification>` (`graph-background.js`), each once, also

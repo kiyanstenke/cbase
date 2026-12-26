@@ -44,6 +44,8 @@ export async function workflowChatRoutes(ctx) {
             : false;
           if (!flow || !visible) return send(res, 404, { error: T("workflow not found") });
           if (running.has(id)) return send(res, 409, { error: T("The chat is already running.") });
+          // Parked is like running: the workflow's first step would clear the wait row, and the message in it would never run.
+          if (store.getPendingResume(id)?.kind === "run") return send(res, 409, { error: T("A message of this chat waits for the usage limit — start the workflow after it, or cancel the waiting first.") });
           const existing = store.getWorkflowRun(id);
           if (store.workflowOpen(existing)) {
             return send(res, 409, { error: T("A workflow is already running in this chat.") });

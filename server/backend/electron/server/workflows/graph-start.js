@@ -670,10 +670,7 @@ function worktreeCreateStart(z, runChat) {
       return;
     }
     const fresh = change(now, { worktreePath: info.dir, worktreeInfo: JSON.stringify(info), reason: "" });
-    const runChatId = fresh.background ? fresh.childChatId : fresh.chatId;
-    if (!chatFree(runChatId)) return;
-    if (!fresh.background && store.getPendingResume(fresh.chatId)?.kind === "run") return; // parked is like running
-    redeem(fresh);
+    if (startMayRun(fresh)) redeem(fresh);
   }).catch((e) => console.error("[graph-start] worktree creation:", z.id, e?.message || e))
     .finally(() => { worktreeCreate.delete(z.id); worktreeProject.delete(z.id); });
   worktreeCreate.set(z.id, p);
@@ -716,6 +713,11 @@ function graphLimitCancelHook({ chat, row, kind }) {
 
 // Free means: no turn, no compaction, no open run.
 const chatFree = (chatId) => !running.has(chatId) && !compacting.has(chatId) && !store.workflowOpen(store.getWorkflowRun(chatId));
+// Parked is like running: a turn that waits for the usage limit comes first, whatever the row waits for — the first step of a workflow
+// started before it would end with the chat's wait row cleared, and the message in it would never run. Its own end redeems the row
+// (graphTurnCompletion), or the next tick.
+const turnParked = (chatId) => store.getPendingResume(chatId)?.kind === "run";
+const startMayRun = (z) => (z.background ? chatFree(z.childChatId) : chatFree(z.chatId) && !turnParked(z.chatId));
 
 /**
  * The candidates of the wait queue for the shared arbiter (workflows/storage-queue.js; registered in server.js as
@@ -737,8 +739,11 @@ function graphCandidates() {
       storage: z.status === "waiting_storage",
       attempts: () => {
         try {
-          if (!chatFree(z.background ? z.childChatId : z.chatId)) return null;
-          if (z.status === "earmarked" && !z.background && store.getPendingResume(z.chatId)?.kind === "run") return null;
+          if (!startMayRun(z)) {
+            const reason = T("waiting until the message held at the usage limit has run");
+            if (z.status === "waiting_lock" && !z.background && turnParked(z.chatId) && z.reason !== reason) change(z, { reason });
+            return null;
+          }
           // A worktree being created is a start under way: it was let past the storage gate, the next one waits its turn.
           return redeem(z) || (worktreeCreate.has(z.id) ? { started: true } : null);
         } catch (e) { console.error("[graph-start] wake:", z.id, e?.message || e); return null; }
@@ -765,13 +770,13 @@ function graphStartsRestartGrace() {
     // queue below takes it.
     if (z.background) {
       if (!z.worktree || z.worktreePath) continue;
-      try { if (chatFree(z.childChatId)) redeem(z); } catch (e) { console.error("[graph-start] restart:", z.id, e?.message || e); }
+      try { if (startMayRun(z)) redeem(z); } catch (e) { console.error("[graph-start] restart:", z.id, e?.message || e); }
       continue;
     }
     try {
       // If the chat is running again (resumption), the end of that turn redeems. If a run wait row exists (parked at
       // the limit), that is the same — parked is like running, the continuation redeems.
-      if (!chatFree(z.chatId) || store.getPendingResume(z.chatId)?.kind === "run") continue;
+      if (!startMayRun(z)) continue;
       redeem(z);
     } catch (e) { console.error("[graph-start] restart:", z.id, e?.message || e); }
   }
