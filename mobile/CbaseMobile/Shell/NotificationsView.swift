@@ -33,7 +33,9 @@ struct NotificationsView: View {
                         // A requested review or a triggered run opens in the normal chat list.
                         if let chatId = event.chatId, !chatId.isEmpty {
                             dismiss()
-                            if event.kind == LoginCard.role { state.openChat(atLoginIn: chatId) } else { state.openChat(chatId) }
+                            // It may lie in another workspace than the one shown: like a push, into the chat's own.
+                            if event.kind == LoginCard.role { state.loginJump = LoginJump(chatId: chatId) }
+                            Task { await state.openOtherChat(chatId) }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {

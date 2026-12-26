@@ -1023,12 +1023,6 @@ final class AppState: ObservableObject {
         openChat(id)
     }
 
-    /// Open the chat at the sign-in that waits in it.
-    func openChat(atLoginIn id: String) {
-        loginJump = LoginJump(chatId: id)
-        openChat(id)
-    }
-
     /// The browser an agent of the chat works in, as the visible category. False only if the environment says that it has none (any more).
     func openBrowser(chatId: String, agentId: String) async throws -> Bool {
         guard let client, let browserModel else { throw CancellationError() }

@@ -103,7 +103,7 @@ struct AgentMessageCardView: View {
 
 extension AppState {
     /// Open another coding chat by id, in its own workspace and project (otherwise the chat list would not find it) — the jump of
-    /// the agent message card. Without an answer from the server the chat opens in the current scope.
+    /// the agent message card and of the notification center. Without an answer from the server the chat opens in the current scope.
     func openOtherChat(_ chatId: String) async {
         guard !chatId.isEmpty else { return }
         guard let client, let chat: Chat = try? await client.get("/api/chats/\(chatId)") else {

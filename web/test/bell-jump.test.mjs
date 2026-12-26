@@ -3,11 +3,13 @@
 //   (1) on a page outside Coding the address of the chat is loaded, with its workspace
 //   (2) in Coding with ANOTHER workspace open too: the chat never opens inside the wrong one
 //   (3) in its own workspace the page stays, the event opens the chat; a notice of old that names no workspace takes the event too
+//   (4) the app: a tap in its notification center opens the chat in the chat's own workspace too (by source)
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/bell-jump.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { cases } from "./fixtures/chat-bench.mjs";
 import { bench } from "./fixtures/component-bench.mjs";
 
@@ -42,4 +44,18 @@ cases(test, assert, {
   "(2) never inside another workspace": [wrongOne, onlyTheEvent],
   "(3) in its own workspace the page stays": [sameOne, { [BELL]: [["openCodingChat(e.chatId, e.workspaceId);", "openCodingChat(e.chatId, `${e.workspaceId}x`);"]] }],
   "(3) a notice without a workspace": [ofOld, { [BELL]: [["else if (e.chatId) window.dispatchEvent", "else if (false) window.dispatchEvent"]] }],
+});
+
+test("(4) the app opens the chat of a notice in its own workspace", () => {
+  const swift = (f) => fs.readFileSync(new URL(`../../mobile/CbaseMobile/${f}`, import.meta.url), "utf8");
+  const tap = (s) => {
+    const at = s.indexOf("if let chatId = event.chatId, !chatId.isEmpty {"), end = s.indexOf("} label:", at);
+    assert.ok(at > 0 && end > at, "the tap on a notice; adjust this anchor");
+    const body = s.slice(at, end);
+    return /await state\.openOtherChat\(chatId\)/.test(body) && !/state\.openChat\(/.test(body);
+  };
+  const view = swift("Shell/NotificationsView.swift");
+  assert.ok(tap(view));
+  assert.ok(!tap(view.replace("Task { await state.openOtherChat(chatId) }", "state.openChat(chatId)")), "the old form is seen");
+  assert.match(swift("Chat/AgentMessageCard.swift"), /func openOtherChat\([\s\S]*?await openCodingChat\(chatId, workspaceId: chat\.workspaceId, projectId: chat\.projectId \?\? ""\)/);
 });
