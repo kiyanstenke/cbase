@@ -7,9 +7,10 @@
 //   (3) an answer, also a refusal, is sent once and calls its deadline off
 //   (4) a connection that is refused at once: the second attempt waits a few seconds
 //   (5) the deadline runs out by itself (Node's own timer, its clock moved by the test); (6) a device Apple no longer knows goes
+//   (7) Apple is told to keep a notification for a device that is offline, the same time on the second attempt; the test one not
 // Counter-tests, each red: no deadline => (1) · without the second attempt => (1) · `session.destroy()` dropped => (1) · the
 // device row not written => (2) · a second attempt after every answer but 200 => (3) · no pause => (4) · the real deadline never fires => (5) · `removePushToken`
-// dropped => (6). What never comes fails after a number of turns, not by hanging.
+// dropped => (6) · `apns-expiration` "0" => (7). What never comes fails after a number of turns, not by hanging.
 //
 // Run:  node --test server/gateway/push-delivery.test.js
 import assert from "node:assert/strict";
@@ -29,7 +30,7 @@ const users = await import("./users.js");
 
 // Apple's side: `answer(connection, path)` → status, or null = takes the request and stays silent.
 let answer = () => 200, connected = 0;
-const got = []; // { connection, title }
+const got = []; // { connection, title, expiration }
 const apple = http2.createServer();
 const sessions = new Set();
 apple.on("session", (s) => { s.number = ++connected; sessions.add(s); s.on("error", () => {}); s.on("close", () => sessions.delete(s)); });
@@ -39,7 +40,7 @@ apple.on("stream", (stream, headers) => {
   stream.setEncoding("utf8");
   stream.on("data", (c) => { body += c; });
   stream.on("end", () => {
-    got.push({ connection: stream.session.number, title: JSON.parse(body).aps.alert.title });
+    got.push({ connection: stream.session.number, title: JSON.parse(body).aps.alert.title, expiration: Number(headers["apns-expiration"]) });
     const status = answer(stream.session.number, headers[":path"]);
     if (status) { stream.respond({ ":status": status }); stream.end(status === 200 ? "" : JSON.stringify({ reason: "BadCollapseId" })); }
   });
@@ -175,4 +176,22 @@ test("(6) a device Apple no longer knows is removed", async () => {
   answer = () => 410;
   assert.equal((await answered(run("gone"), "the answer"))[0].status, 410);
   assert.deepEqual(users.listPushDevices(user), []);
+});
+
+test("(7) a notification is kept for a device that is offline, the test notification is not", async () => {
+  users.upsertPushDevice(user, { installationId: "cccccccc-cccc-cccc-cccc-cccccccccccc", token: "c".repeat(64), environment: "production", locale: "en" });
+  got.length = 0;
+  answer = () => (got.length === 1 ? null : 200); // the first attempt stays without an answer
+  const from = Math.floor(Date.now() / 1000);
+  const sent = run("kept");
+  await arrived(1);
+  call();
+  assert.equal((await answered(sent, "the second attempt"))[0].ok, true);
+  assert.equal(got.length, 2);
+  assert.ok(got[0].expiration >= from + push.PUSH_KEEP_S, `expiration ${got[0].expiration} lies ahead`);
+  assert.equal(got[1].expiration, got[0].expiration);
+  got.length = 0;
+  answer = () => 200;
+  await answered(push.sendTestPush(user), "the test notification");
+  assert.deepEqual(got.map((g) => g.expiration), [0]);
 });

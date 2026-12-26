@@ -112,9 +112,15 @@ export function notificationForEvent(event) {
   return null;
 }
 
+// How long Apple keeps a notification for a device it cannot reach (flight mode, no network, switched off). "0" would be one attempt
+// and nothing after it, with a 200 all the same: a question would never be announced, while the agent waits. Only the test
+// notification asks for that — it checks the line now. Apple keeps the newest one per app, not all of them.
+export const PUSH_KEEP_S = 24 * 3600;
+
 async function sendOne(device, notification) {
   const config = apnsConfig(device.environment);
   if (!config) return { skipped: true };
+  const expiration = notification.data.kind === "test" ? "0" : String(Math.floor(Date.now() / 1000) + PUSH_KEEP_S);
   const payload = JSON.stringify({
     aps: {
       alert: {
@@ -129,13 +135,13 @@ async function sendOne(device, notification) {
     },
     ...notification.data,
   });
-  const first = await attempt(device, notification, config, payload);
+  const first = await attempt(device, notification, config, payload, expiration);
   if (first.status) return first;
   // Without an answer (deadline, connection gone) it is sent once more, over a new connection: the cursor already stands behind
   // this note, no catch-up brings it again. If Apple had taken the first one after all, `apns-collapse-id` replaces it.
   // One that failed at once (refused, no network) would only fail again a moment later: it waits before the second attempt.
   if (first.quick) await new Promise((resolve) => { deadline(PUSH_AGAIN_MS, resolve); });
-  const second = await attempt(device, notification, config, payload);
+  const second = await attempt(device, notification, config, payload, expiration);
   return second.status ? second : { status: 0, reason: `${second.reason} (sent twice)` };
 }
 
@@ -154,7 +160,7 @@ export function setPushDeadline(fn) { deadline = fn || realDeadline; }
 // One request → { status, reason }; status 0 = no answer, `quick` when that was clear before the deadline. The connection it
 // hung on is dropped then: whatever else waits on it is told at once and tries again itself, without a pause — its connection
 // had been silent, not refused.
-async function attempt(device, notification, config, payload) {
+async function attempt(device, notification, config, payload, expiration) {
   const authorization = `bearer ${providerToken(device.environment, config)}`;
   const session = connection(device.environment);
   return new Promise((resolve) => {
@@ -177,7 +183,7 @@ async function attempt(device, notification, config, payload) {
         "apns-topic": TOPIC,
         "apns-push-type": "alert",
         "apns-priority": "10",
-        "apns-expiration": "0",
+        "apns-expiration": expiration,
         "apns-collapse-id": notification.collapseId.slice(0, 64),
       });
     } catch (error) { finish({ status: 0, reason: error?.message || String(error) }); return; } // the connection is just closing
