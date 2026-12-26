@@ -6,7 +6,8 @@
 //   (2) the next time the vault has it: pressed, confirmed with the passkey
 //   (3) "Done" and "Decline": the card says so from the backend's own answer
 //
-// Sabotages, seen red: the card's `done` path without "/done" ⇒ (3); cardOf with a host for `origin` ⇒ (1), the reader draws no such card (waits until the brake).
+// Sabotages, seen red: the card's `done` path without "/done" ⇒ (3); cardOf with a host for `origin` ⇒ (1), the reader draws no such card (waits until the brake); without `forgetTyped` a
+// red (1) ends only ten minutes later.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,9 +26,10 @@ const claude = fakeClaude({ main: `
   finished();
   say({ type: "result", result: word, session_id: "main-session" });` });
 // The history as the chat keeps it: rows of role `login`, the latest state of a card in its first place.
-const PAGE = `import { useSyncExternalStore as useStore } from "react"; import { LoginCard, LoginCards } from "@/components/LoginCard"; import { laterCard, readLoginCard } from "@/lib/login-card";
+const PAGE = `import { useSyncExternalStore as useStore } from "react"; import { LoginCard, LoginCards } from "@/components/LoginCard"; import { laterCard, readLoginCard } from "@/lib/login-card"; import { flowOf } from "@/lib/vault/login-flow";
   const box = { cards: [], f: () => {} };
   export const row = (raw) => { const c = readLoginCard(typeof raw === "string" ? JSON.parse(raw) : raw); if (!c) return; const i = box.cards.findIndex((x) => x.id === c.id); box.cards = i < 0 ? [...box.cards, c] : box.cards.map((x) => (x.id === c.id ? laterCard(x, c) : x)); box.f(); };
+  export const forgetTyped = () => { for (const c of box.cards) flowOf(c.id).discard(); };
   const host = { take: row, showBrowser: () => {} };
   export function Cards() { const cards = useStore((f) => { box.f = f; return () => {}; }, () => box.cards); return <LoginCards host={host} cards={cards} gone={() => false}>{cards.map((c) => <LoginCard key={c.id} card={c} />)}</LoginCards>; }`;
 
@@ -71,7 +73,8 @@ test("the card of the web client in front of the real backend", async (t) => {
           assert.deepEqual(half.filled[0].value, { username: "ada@example.com", password: TYPED });
           await shown("result", "the result");
           await woken("signed_in");
-          await b.until(() => b.doc.querySelector('[data-login-offer="sure"]'), "offered");
+          // The card can be there before the gateway knows how it went: the page then asks once more, seconds later.
+          await waitForTruthy(async () => { await b.settle(); return b.doc.querySelector('[data-login-offer="sure"]'); }, "offered");
           await v.press("[data-login-save]");
           await b.until(() => b.doc.querySelector('[data-login-offer="saved"]'), "saved");
           assert.deepEqual(vault.snapshot().state.entries.map((e) => [e.username, e.sites, e.scopes[0].kind]), [["ada@example.com", [SHOP], "workspace"]]);
@@ -100,7 +103,7 @@ test("the card of the web client in front of the real backend", async (t) => {
         });
         const toBackend = v.log.filter((l) => /^\w+ \/api\//.test(l));
         for (const value of [TYPED, PASSWORD]) assert.deepEqual([v.sent(value), toBackend.filter((l) => l.includes(value))], [0, []]);
-      } finally { await v.end(); }
+      } finally { b.M.forgetTyped(); await v.end(); } // a typed login nobody saved would keep this process for its ten minutes
     }, { claude }));
   } finally {
     delete process.env.CBASE_LOGIN_GRACE_MS;
