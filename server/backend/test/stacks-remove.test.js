@@ -115,7 +115,7 @@ async function response(url, init = {}) {
   const r = await fetch(url, { ...init, headers: { "Content-Type": "application/json", Connection: "close", ...(init.headers || {}) } });
   return { status: r.status, body: await r.json() };
 }
-const erase = (base, what, id, { purge = false } = {}) => response(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE" });
+const erase = (base, what, id, { purge = false } = {}) => response(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE", ...(what === "workspaces" ? { body: JSON.stringify({ name: store.getWorkspace(id).name }) } : {}) });
 
 // A coding chat with a title (no title oneshot) in workspace and project.
 async function chatIn(ctx, { wsId = ctx.ws.id, pid = null, folderId = null } = {}) {
