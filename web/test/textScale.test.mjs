@@ -176,7 +176,7 @@ const EXCEPTIONS = [
     reason: "SVG <text> in the 24 viewBox of an icon; icons stay" },
   { file: "lib/code-settings.ts", value: "EDITOR_FONT_SIZE",
     reason: "Default of the code setting \"font size\" (12 as VS Code on the Mac, lib/editor-defaults.ts; size at 100 %); the style computes `textPx(px)` (codeTheme.ts fontSize)" },
-  { file: "components/CodePane.tsx", value: "Math.max(9, Math.min(28, Number(e.target.value) || EDITOR_FONT_SIZE))",
+  { file: "components/CodePane.tsx", value: "settingPx",
     reason: "Value range of the code setting (9…28 px at 100 %), not a style" },
   { file: "components/code/codeTheme.ts", value: "\"var(--cb-line-height, 1.5)\"",
     reason: "Line factor of the editor WITHOUT unit (1.5 as VS Code, lib/editor-defaults.ts), set as a variable on the editor; grows with the font" },

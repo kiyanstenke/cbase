@@ -1774,7 +1774,7 @@ function SettingsModal({ settings, onChange, onClose }: { settings: CodeSettings
     <Modal onClose={onClose} width={380} z="z-[60]" label={t("Editor settings")}>
       <ModalTitle>{t("Editor settings")}</ModalTitle>
       <div className="divide-y divide-edge">
-        <label className={row}><span>{t("Font size")}</span><NumberField min={9} max={28} value={settings.fontSize} onChange={(fontSize) => onChange({ fontSize })} className={num} /></label>
+        <label className={row}><span>{t("Font size")}</span><NumberField min={9} max={28} value={settings.fontSize} onChange={(settingPx) => onChange({ fontSize: settingPx })} className={num} /></label>
         <label className={row}><span>{t("Tab size")}</span><NumberField min={1} max={8} value={settings.tabSize} onChange={(tabSize) => onChange({ tabSize })} className={num} /></label>
         <label className={row}><span>{t("Word wrap")}</span><input type="checkbox" checked={settings.wordWrap} onChange={(e) => onChange({ wordWrap: e.target.checked })} className="h-4 w-4 accent-accent" /></label>
         <label className={row}><span>{t("Enable Preview Editors")}</span><input type="checkbox" checked={settings.preview} onChange={(e) => onChange({ preview: e.target.checked })} className="h-4 w-4 accent-accent" /></label>
