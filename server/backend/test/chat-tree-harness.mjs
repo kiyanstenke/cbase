@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import * as store from "../electron/server/store.js";
+import { MID_TURN } from "../electron/server/runs/compaction-baseline.js";
 import { isMessage, readMessage } from "../electron/server/runs/message-marker.js";
 import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { RIPCORD } from "./ripcord.mjs";
@@ -175,13 +176,15 @@ function openRouter(spot) {
   };
   let n = 0;
   return async (body) => {
-    if (!body.tools?.length) return { text: "SUMMARY" }; // the engine compacts
     const messages = body.messages;
+    if (!body.tools?.length) { note("compactions.jsonl", { text: messages.map(seenOf).join("\n") }); return { text: "<summary>SUMMARY</summary>" }; } // the engine compacts
     const last = messages.findLastIndex((m) => m.role === "user");
     const text = flat(messages[last].content), system = flat(messages[0].content);
     const results = messages.slice(last + 1).filter((m) => m.role === "tool");
     const sub = /SUBAGENT of cbase|WORKFLOW AGENT of cbase/.test(system);
-    if (!results.length) note("turns.jsonl", { ...(sub ? { sub } : {}), text, system, sees: messages.map(seenOf).join("\n"), tools: body.tools.map((t) => t.function?.name) });
+    const mid = text.startsWith(MID_TURN); // the turn goes on behind a compaction: its plan stands there again
+    if (mid && !results.length) note("mid-turn.jsonl", { text, sees: messages.map(seenOf).join("\n") });
+    else if (!results.length) note("turns.jsonl", { ...(sub ? { sub } : {}), text, system, sees: messages.map(seenOf).join("\n"), tools: body.tools.map((t) => t.function?.name) });
     if (sub) {
       const at = text.match(/\{GATE:(\w+)\}/);
       if (at) await gate(at[1]);
@@ -189,7 +192,8 @@ function openRouter(spot) {
     }
     const found = [...(text.includes("PLAN=") ? text : system).matchAll(/PLAN=([A-Za-z0-9+/=]+);/g)];
     let done = 0;
-    for (const [what, a, b, c] of found.length ? JSON.parse(Buffer.from(found.at(-1)[1], "base64").toString("utf8")) : []) {
+    const steps = found.length ? JSON.parse(Buffer.from(found.at(-1)[1], "base64").toString("utf8")) : [];
+    for (const [what, a, b, c] of mid ? steps.slice(steps.findIndex((s) => s[0] === "compact") + 1) : steps) {
       if (what === "report" || what === "send" || what === "tool" || what === "compact") {
         if (done < results.length) {
           done += 1;
@@ -198,7 +202,7 @@ function openRouter(spot) {
         }
         const [name, args] = what === "tool" ? [a, b] : what === "report" ? ["cbase_child_chat", { action: "report", state: a, text: b, ...(c ? { refs: c } : {}) }]
           : what === "send" ? ["cbase_agent_send", { to: a, message: b }] : ["cbase_agenda", {}];
-        // A full window: before the next round the engine compacts (the plan is gone with it, the turn ends "noted").
+        // A full window: before the next round the engine compacts.
         return { toolCalls: [{ id: `call-${n += 1}`, name: `mcp__cbase__${name}`, arguments: args }], ...(what === "compact" ? { usage: { prompt_tokens: 99_000 } } : {}) };
       }
       if (what === "gate") await gate(a);

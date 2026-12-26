@@ -32,7 +32,7 @@ const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === 
 
 const SHORTENED_MIN = 200; // characters a shortened text keeps in any case
 const shortenedNote = (n) => `\n… [shortened for lack of space: ${n} characters left out here] …\n`;
-function shortenText(text, cap) {
+export function shortenText(text, cap) {
   if (text.length <= cap) return text;
   const keep = Math.max(SHORTENED_MIN, cap - shortenedNote(text.length).length);
   if (keep >= text.length) return text;
@@ -66,6 +66,18 @@ function shorten(entries, max) {
     it.chars = it.blocks.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length + 64 : JSON.stringify(b).length), 0);
     it.beginning = false; // what stood at its beginning may be cut: the run sends it again
   }
+}
+
+/** Messages for a request ABOUT them (the engine's compaction): text, calls and results only, together at most about `max` characters. */
+export function fitMessages(messages, max) {
+  const text = (c) => (typeof c === "string" ? c : (Array.isArray(c) ? c : []).map((b) => (b?.type === "text" ? b.text : `[${b?.type || "block"}]`)).join("\n"));
+  const entries = messages.map((m) => ({
+    role: m.role,
+    blocks: typeof m.content === "string" ? [{ type: "text", text: m.content }]
+      : (m.content || []).filter((b) => ["text", "tool_use", "tool_result"].includes(b?.type)).map((b) => (b.type === "tool_result" ? { ...b, content: text(b.content) } : b)),
+  }));
+  if (entries.reduce((n, e) => n + JSON.stringify(e.blocks).length, 0) > max) shorten(entries, max);
+  return entries.map(({ role, blocks }) => ({ role, content: blocks }));
 }
 
 // Roles without a word for the model that background work writes, at any time.

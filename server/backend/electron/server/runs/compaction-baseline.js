@@ -225,6 +225,11 @@ export function summaryMessage(summary, { transcript = "", headerTruncated = fal
   return h;
 }
 
+/** The loop engine compacts INSIDE a turn (providers/engine.js), where no input follows: summary, then `rest` — what the turn was asked, word for word. */
+export const MID_TURN = "This conversation grew too long for the context window in the middle of your turn. The summary below stands in for everything so far, your work in this turn included. "
+  + "Behind it stands once more, word for word, what this turn was asked. Go on where the summary leaves off, and do not repeat what it lists as done.";
+export const midTurnMessage = (summary, rest) => [`${MID_TURN}\n${String(summary || "").trim()}`, ...rest].filter(Boolean).join("\n\n---\n\n");
+
 // ── Groups, estimate, truncation ────────────────────────────────────────────────────────────────────────────────────────────
 /** The model's rough token estimate: characters / 4, rounded. */
 export const estimateTokens = (text) => Math.round(String(text ?? "").length / CHARACTERS_PER_TOKEN);

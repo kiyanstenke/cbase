@@ -20,6 +20,8 @@ import { fireAgentHook, executeHook, matchingHooks } from "./hook-run.js";
 // The reported costs of a round (OpenRouter `usage.cost`, see connectors/consumption.js) — all or nothing per run.
 import { generationsPlus, combinedCost, withCostMissing } from "./connectors/consumption.js";
 import { readInRuntimeFolder } from "../runs/runtime-limit.js";
+import { compactionRequest, formatSummary, groupAsText, midTurnMessage } from "../runs/compaction-baseline.js";
+import { fitMessages, shortenText, transcriptBudgetChars } from "./transcript.js";
 // The structured-output tool name — the same as in the MCP server.
 import { STRUCTURE_TOOL } from "../../mcp/visibility.js";
 import { catalogRow } from "../../mcp/first-set.js";
@@ -992,22 +994,20 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
 
   // ── Auto-compaction ────────────────────────────────────────────────────────────
   // Summarises the whole history (except the system prompt) and replaces it with the summary — so no unpaired
-  // tool_use/tool_result is left behind (which some APIs reject).
-  async function compact(messages, emit, useModel = model, conn = connector, kind = "main") {
+  // tool_use/tool_result is left behind (which some APIs reject). The job is the one of every cbase compaction
+  // (runs/compaction-baseline.js). It happens INSIDE a turn: what the turn was asked (`asked`, its user messages) stays word for word
+  // behind the summary, with the date and what the server puts at the start of a session (agenda, ultracode guide: `narrow.sessionStart`).
+  async function compact(messages, emit, useModel = model, conn = connector, kind = "main", { asked = [], room = transcriptBudgetChars(0) } = {}) {
     await fireNotifyHook("PreCompact", { trigger: "auto", messages: messages.length });
     const system = messages[0];
-    const body = messages.slice(1);
-    const sumMessages = [
-      { role: "system", content: "Summarise this agent's work history so far briefly but completely: the goal, decisions made, important tool results (files, findings, numbers), steps done and still open. Output ONLY the summary." },
-      ...body.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content).slice(0, 4000) })),
-      { role: "user", content: "Produce the summary now." },
-    ];
+    const nonce = crypto.randomBytes(4).toString("hex");
+    const request = compactionRequest(groupAsText(fitMessages(messages.slice(1), room), nonce), { nonce });
     let summary = "";
     try {
-      const t = await conn.complete({ messages: sumMessages, tools: [], model: useModel, effort: "", signal: controller.signal, onDelta: () => {} });
+      const t = await conn.complete({ messages: [{ role: "user", content: request }], tools: [], model: useModel, effort: "", signal: controller.signal, onDelta: () => {} });
       // The (possibly large) summary request costs tokens too → add it to the run sum.
       tallyUsage(conn.id, useModel, t && t.usage, kind, t && t.provider);
-      summary = thinkingAsResponse(t).text || "";
+      summary = formatSummary(thinkingAsResponse(t).text);
     } catch (e) {
       tallyAbort(conn.id, useModel, e, kind);
       // Best effort: could not compact → continue unchanged. The reason still belongs on stderr: if compaction fails
@@ -1016,8 +1016,15 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       stderr += `[compact] ${e?.message || e}\n`;
     }
     if (!summary) return;
+    const blocks = asked.flatMap((c) => (Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }]));
+    // Word for word — unless it alone would fill the window again.
+    const said = shortenText(blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n\n---\n\n"), Math.floor(room / 2));
+    const others = blocks.filter((b) => b.type !== "text"); // attached images
+    let start = "";
+    try { start = narrow.sessionStart?.(said) || ""; } catch (e) { console.error("[engine] start of the session not computed:", e?.message || e); }
+    const text = midTurnMessage(summary, [start, seenDate && !said.includes(dateLine(seenDate)) ? dateLine(seenDate) : "", said]);
     messages.length = 0;
-    messages.push(system, { role: "user", content: `[Auto-compaction by the cbase harness — summary of the history so far]\n${summary}` });
+    messages.push(system, { role: "user", content: others.length ? [{ type: "text", text }, ...others] : text });
     emit({ type: "harness", subtype: "compacted", chars: summary.length });
   }
 
@@ -1054,6 +1061,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // Vision: attach the image blocks to the first (top-level) prompt.
     const userContent = (!priorMessages && depth === 0 && visionBlocks.length) ? [{ type: "text", text: userInput }, ...visionBlocks] : userInput;
     messages.push({ role: "user", content: userContent });
+    const asked = [userContent]; // what this turn was asked, in the course of the turn too — a compaction keeps it
     // What EXACTLY goes out as the user message — including prefixes (agenda, hints, ultracode, summary), hook context
     // and date line. runs/do-run.js stores it as a row of the role `input`, and buildTranscript replays EXACTLY this
     // text in the next run instead of what was typed: otherwise every new run would begin with the bare user text, the
@@ -1102,7 +1110,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       // Auto-compaction: if the history approaches the context window, summarise the history and continue with the
       // summary (instead of failing at the window) — as in the Claude Code harness.
       if (lastInput > compactAt * convCtxWindow && messages.length >= 4) {
-        await compact(messages, emit, convModel, conn, kind);
+        await compact(messages, emit, convModel, conn, kind, { asked, room: transcriptBudgetChars(convCtxWindow) });
         lastInput = 0;
       }
       let turn;
@@ -1260,7 +1268,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
         const response = asHistoryText(turn.text);
         if (response) messages.push({ role: "assistant", content: response });
         // If a message came during the last model request (readjusting), it still goes into this turn.
-        if (depth === 0 && takeControl(messages)) continue;
+        if (depth === 0 && takeControl(messages)) { asked.push(messages.at(-1).content); continue; }
         break;
       }
 
@@ -1320,7 +1328,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       }
       messages.push({ role: "user", content: resultBlocks });
       // The next tool round: what was readjusted in the meantime stands behind the results.
-      if (depth === 0) takeControl(messages);
+      if (depth === 0 && takeControl(messages)) asked.push(messages.at(-1).content);
       if (step === MAX_STEPS - 1) finalText = turn.text || finalText;
     }
     // The step cap says that it is one — otherwise the last interim sentence would become the answer, a subagent would

@@ -436,6 +436,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         allowRules: loadPermissionRules(),
         rememberRule: (rule) => rememberPermissionRule(rule),
         webSearch: loadWebSearchConfig(), // real search API if configured (otherwise DuckDuckGo)
+        // The engine compacts in the middle of a turn: what the start of the session said, unless `said` (what the turn was asked) has it.
+        sessionStart: (said) => [
+          said.includes("<cbase-agenda") ? "" : agendaPreamble(chat, { toolset }),
+          said.includes("<cbase-ultracode-guide>") ? "" : turnPreamble(chat, toolset, inputs, false)?.text,
+        ].filter(Boolean).join("\n\n---\n\n"),
         // No startMonitor/stopMonitor/startAgent: the engine provides neither Monitor, TaskStop, ScheduleWakeup nor
         // Task — monitor and subagent go, as for Claude and Codex, via cbase_monitor (route /monitor, the same runtime
         // `providerMonitorStart` below) and cbase_agent (the same core).
