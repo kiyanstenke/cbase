@@ -98,6 +98,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   that shows plan mode.
 - Claude and Codex: the first message of a chat, of a fork or after a compaction is no longer lost for the agent when its turn fails because
   of an overload, a network error or a crashed process. When a provider refuses a message, the agent is told that one is missing.
+- A message that waited for a usage limit or for credit is no longer lost for Claude and Codex when you cancel its waiting or send another one
+  ahead of it. The agent also learns that you cancelled it and does not take the task up again by itself.
 - After a usage limit in the middle of a turn the agent knows that it is continuing and checks what is already done, instead of reading the
   message as a second request.
 - An OpenRouter subagent started with the conversation of its chat still knows it in its later turns and after a restart, and forking a Codex
