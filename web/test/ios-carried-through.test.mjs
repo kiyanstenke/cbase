@@ -9,6 +9,8 @@
 //   (4) Chat/NoPreview.swift `FetchedFile`: a file fetched for sharing counts only for the state it was fetched in; the three file views
 //       share by it, offer another try after an error, and say "Share"
 //   (5) Code/BranchSwitch.swift: with more open files than listed the button does not promise the switch
+//   (6) Chat/ChatViewModel+Artifacts.swift `uploadArtifacts`: a file that fails keeps no other back, the message names each one that is missing, and a typed
+//       text that was not stored stays in its sheet, also when the second try fails with the same words
 // Counter-tests: each sabotage (on a copy) is caught by its check.
 //
 // Run:  node --test web/test/ios-carried-through.test.mjs
@@ -161,4 +163,61 @@ test("(4) (5) counter-tests: each sabotage is caught", () => {
     ["onlyListed", "branch", ['o.count > o.files.count ? L("Discard the {n} listed", ["n": o.files.count]) : ', ""]],
     ["discards", "branch", ["await discard()", "await dismiss()"]],
   ]) assert.deepEqual(failing({ ...VIEWS, [view]: replaced(VIEWS[view], edit) }), [check]);
+});
+
+// ── (6) Uploads into the artifacts ──
+const ARTIFACTS = read("Chat", "ChatViewModel+Artifacts.swift");
+const uploadRun = (model, sheet) => {
+  const a = model.indexOf("    @discardableResult\n    func uploadArtifacts("), b = model.indexOf("\n    }\n", a) + 7;
+  const c = sheet.indexOf("            let end = await model.uploadArtifacts("), d = sheet.indexOf("\n        }\n", c);
+  assert.ok(a > 0 && b > a && c > 0 && d > c, "uploadArtifacts or the sheet's save not found");
+  return runSwift({ "Upload.swift": `import Foundation
+func L(_ s: String, _ p: [String: Any] = [:]) -> String { p.reduce(s) { $0.replacingOccurrences(of: "{\\($1.key)}", with: "\\($1.value)") } }
+struct PendingArtifactUpload: Sendable { let name: String; let data: Data }
+struct APIError: Error, LocalizedError { let status: Int; let message: String; var errorDescription: String? { message } }
+struct Client { func uploadArtifact(chatId: String, path: String, data: Data, overwrite: Bool) async throws {
+    if path.hasPrefix("large") { throw APIError(status: 413, message: "too large") }
+    if path.hasPrefix("there") && !overwrite { throw APIError(status: 409, message: "exists") } } }
+struct Chat { let id = "c" }
+@MainActor final class ChatViewModel {
+    var isDraft = false, error = "", artifactUploading = false; let client = Client(), chat = Chat()
+    func loadArtifacts() async {}
+}
+extension ChatViewModel {
+${model.slice(a, b)}
+}
+@MainActor func save(_ model: ChatViewModel, _ name: String, overwrite: Bool = false) async -> String {
+    let pending = PendingArtifactUpload(name: name, data: Data())
+    var conflict = false, closed = false
+    func dismiss() { closed = true }
+    func go() async {
+        let before = model.error; _ = before
+${sheet.slice(c, d)}
+    }
+    await go()
+    return conflict ? "asks" : closed ? "closed" : "open"
+}
+` }, `import Foundation
+let m = ChatViewModel()
+var out: [String: String] = [:]
+let files = ["a.txt", "large.bin", "there.md", "large too", "z.txt"].map { PendingArtifactUpload(name: $0, data: Data()) }
+let r = await m.uploadArtifacts(files)
+out["several"] = "\\(r.conflicts.map(\\.name)) \\(r.stored) \\(m.error)"
+m.error = "something else"
+out["stored"] = await save(m, "note.md")
+out["there"] = await save(m, "there.md")
+out["overwritten"] = await save(m, "there.md", overwrite: true)
+out["failed"] = await save(m, "large.md")
+out["again"] = await save(m, "large.md")
+print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
+`);
+};
+const UPLOAD_EXPECTED = { several: '["there.md"] false Upload failed: large.bin (too large), large too (too large)', stored: "closed", there: "asks", overwritten: "closed", failed: "open", again: "open" };
+
+test("(6) an upload that fails is named, and the typed text stays", () => assert.deepEqual(uploadRun(ARTIFACTS, VIEWS.artifact), UPLOAD_EXPECTED));
+test("(6) counter-tests: each sabotage is caught", () => {
+  const caught = (model, sheet) => assert.notDeepEqual(uploadRun(model, sheet), UPLOAD_EXPECTED);
+  caught(replaced(ARTIFACTS, ["conflicts.isEmpty && failed.isEmpty", "conflicts.isEmpty"]), VIEWS.artifact);
+  // As it was: whether the text was stored is read off the words of the error, and the second time they are the same.
+  caught(ARTIFACTS, replaced(VIEWS.artifact, ["if end.stored {", "if model.error == before {"]));
 });

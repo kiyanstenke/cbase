@@ -31,28 +31,30 @@ extension ChatViewModel {
 
     /// Upload artifacts by hand. The target is ALWAYS this chat — shared files from neighbouring chats of the same
     /// folder stay read-only. Paths that already exist are NOT silently overwritten but returned as conflicts; the
-    /// view asks and calls again with `overwrite: true`.
+    /// view asks and calls again with `overwrite: true`. A file that fails does not keep the others back; one message names all that are missing.
     @discardableResult
-    func uploadArtifacts(_ files: [PendingArtifactUpload], overwrite: Bool = false) async -> [PendingArtifactUpload] {
+    func uploadArtifacts(_ files: [PendingArtifactUpload], overwrite: Bool = false) async -> (conflicts: [PendingArtifactUpload], stored: Bool) {
         guard !isDraft else {
             error = L("Artifacts exist only once the chat does — send a message first.")
-            return []
+            return ([], false)
         }
-        guard !files.isEmpty else { return [] }
+        guard !files.isEmpty else { return ([], false) }
         artifactUploading = true
         var conflicts: [PendingArtifactUpload] = []
+        var failed: [String] = []
         for file in files {
             do {
                 _ = try await client.uploadArtifact(chatId: chat.id, path: file.name, data: file.data, overwrite: overwrite)
             } catch let failure as APIError where failure.status == 409 && !overwrite {
                 conflicts.append(file)
             } catch {
-                self.error = error.localizedDescription
+                failed.append("\(file.name) (\(error.localizedDescription))")
             }
         }
         artifactUploading = false
         await loadArtifacts()
-        return conflicts
+        if !failed.isEmpty { error = L("Upload failed: {msg}", ["msg": failed.joined(separator: ", ")]) }
+        return (conflicts, conflicts.isEmpty && failed.isEmpty)
     }
 
     /// Shared artifacts (chat folder) belong to ANOTHER chat. They are still read through the own chat — the server

@@ -110,7 +110,7 @@ struct ArtifactBrowserSheet: View {
                     picked.append(PendingArtifactUpload(name: url.lastPathComponent, data: data))
                 }
                 guard !picked.isEmpty else { return }
-                Task { conflicts = await model.uploadArtifacts(picked) }
+                Task { conflicts = await model.uploadArtifacts(picked).conflicts }
             }
             .alert(L("Overwrite files?"), isPresented: Binding(get: { !conflicts.isEmpty }, set: { if !$0 { conflicts = [] } })) {
                 Button(L("Cancel"), role: .cancel) { conflicts = [] }
@@ -202,12 +202,11 @@ private struct ArtifactTextDraftSheet: View {
     private func save(overwrite: Bool = false) {
         let pending = PendingArtifactUpload(name: fileName, data: Data(text.utf8))
         Task {
-            // A NEW error (too large, network gone) must not throw away the typed text —
+            // An error (too large, network gone) must not throw away the typed text, the same one a second time neither —
             // the sheet then stays open, the chat below shows the message.
-            let errorBefore = model.error
-            let conflicts = await model.uploadArtifacts([pending], overwrite: overwrite)
-            if !conflicts.isEmpty { conflict = true; return }
-            if model.error == errorBefore { dismiss() }
+            let end = await model.uploadArtifacts([pending], overwrite: overwrite)
+            if !end.conflicts.isEmpty { conflict = true; return }
+            if end.stored { dismiss() }
         }
     }
 }
