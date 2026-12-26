@@ -4748,6 +4748,7 @@ export const DE: Record<string, string> = {
   "The setup token is wrong.": "Das Setup-Token ist falsch.",
   "The server does not know this address as its own. Tell the person who runs it.": "Der Server kennt diese Adresse nicht als seine eigene. Sag der Person Bescheid, die ihn betreibt.",
   "This server only works over https.": "Dieser Server geht nur über https.",
+  "Is the passkey not in this browser? Then set one up here.": "Ist der Passkey nicht in diesem Browser? Dann richte hier einen ein.",
   "Change password": "Passwort ändern",
   "Choose your own password": "Wähle ein eigenes Passwort",
   "Later": "Später",

@@ -935,6 +935,43 @@ export const lateList = run(async (s, b) => {
   assert.ok(!b.doc.querySelector('[data-login-state="waiting"]'), "an old list brought back what is over");
 });
 
+// ── (24) ──
+/** The list knows a passkey of this address, but this browser does not have it: beside "not confirmed" stands the way to one of its own. */
+export const missing = within(async (w) => {
+  const { v, b, gate } = w, enrol = async () => {
+    await v.press("[data-vault-enrol]");
+    await v.fill("password", GOOD);
+    await v.submit();
+    await v.press("[data-vault-passkey]");
+  };
+  gate.wait(R1);
+  await w.card();
+  v.manager.keys.clear();
+  await v.press("[data-login-confirm]");
+  await b.until(() => b.doc.querySelectorAll("[data-login-use]").length === 2, "both accounts");
+  assert.ok(!b.doc.querySelector("[data-vault-missed]"), "offered before anybody missed it");
+  await v.press(`[data-login-use="${ID(2)}"]`);
+  await v.see("The passkey was not confirmed.");
+  await enrol();
+  await b.until(() => b.doc.querySelectorAll("[data-login-use]").length === 2 && !b.doc.querySelector("[data-vault-passkey]"), "back at the accounts");
+  assert.ok(!b.doc.body.textContent.includes("The passkey was not confirmed."), "the sentence of the try before");
+  await v.press(`[data-login-use="${ID(2)}"]`);
+  await w.closed();
+  assert.deepEqual(gate.got.map((g) => g.entryId), [ID(2)]);
+  // The same under the card, where a typed login waits to be saved.
+  gate.wait(R2);
+  w.id = "";
+  await w.card({ requestId: R2 });
+  await typeLogin(w);
+  gate.said(R2, "signed_in");
+  await b.until(() => { b.M.put([{ ...w.last, updatedAt: ++nth + 1_800_000_000_000 }]); return w.offer() === "sure"; }, "offered");
+  v.manager.keys.clear();
+  await v.press("[data-login-save]");
+  await b.until(() => b.doc.querySelector("[data-login-offer] [data-vault-missed]"), "the way out");
+  await enrol();
+  await b.until(() => w.offer() === "saved", "saved with the new passkey");
+});
+
 // ── (11) ──
 export const bell = async (replace) => {
   const b = await bench({ replace, entry: 'export { NotificationBell } from "@/components/NotificationBell";' });

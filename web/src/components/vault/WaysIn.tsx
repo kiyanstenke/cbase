@@ -27,34 +27,48 @@ export function supportText(s: Support, t: ReturnType<typeof useT>): string {
     : s === "no" ? t("This browser cannot open a vault with a passkey. The logins stay closed here; use the app or another browser.") : "";
 }
 
-/** Opens with the passkey of this address, or leads to making one. Where neither can be, the page says so instead (supportText). */
-/** `onEnrol` is told the sheet the button stands in, if it does. */
-export function OpenButton({ onEnrol, small = false }: { onEnrol?: (from: Room | null) => void; small?: boolean }) {
+/** The list of the vault says which passkeys belong to this address, not which browser holds them: one that lacks it shows as "not confirmed".
+ *  `missed`: that has just happened, so the way to a passkey of its own is offered as well. */
+export function useMissed() {
+  const [missed, setMissed] = useState(false);
+  const open = async () => { setMissed(false); try { await vault.openWithPasskey(); } catch (e) { setMissed(codeOf(e) === "PASSKEY_CANCELLED"); throw e; } };
+  return { missed, open, forget: () => setMissed(false) };
+}
+export function Missed({ disabled, onEnrol }: { disabled: boolean; onEnrol: () => void }) {
+  const t = useT();
+  return <div className="flex flex-wrap items-center justify-between gap-3" data-vault-missed><Say>{t("Is the passkey not in this browser? Then set one up here.")}</Say><button type="button" className={`${ghostSm} disabled:opacity-40`} disabled={disabled} onClick={onEnrol} data-vault-enrol>{t("Set up a passkey…")}</button></div>;
+}
+
+/** Opens with the passkey of this address, or leads to making one. Where neither can be, the page says so instead (supportText).
+ *  `onEnrol` is told the sheet the button stands in, if it does. `small`: in a sheet; there another passkey is offered only once the one there is was missed. */
+export function OpenButton({ onEnrol, small = false }: { onEnrol: (from: Room | null) => void; small?: boolean }) {
   const from = useContext(RoomContext);
   const t = useT();
   const work = useWork();
   useVault();
   const support = useSupport();
+  const { missed, open } = useMissed();
   const known = vault.passkeysHere().length > 0;
   const look = small ? ghostSm : primary;
   return (
     <span className="flex min-w-0 flex-col items-end gap-1.5">
       <span className="flex flex-col items-end gap-2 sm:flex-row">
-        {known && <button type="button" className={`${look} disabled:opacity-40`} disabled={work.running} onClick={() => void work.run(vault.openWithPasskey)} data-vault-open>{work.running ? t("Waiting for the passkey…") : t("Open with passkey")}</button>}
-        {onEnrol && <button type="button" className={`${known ? ghostSm : look} disabled:opacity-40`} disabled={support === null} onClick={() => onEnrol(from)} data-vault-enrol>{known ? t("Another passkey…") : t("Set up a passkey…")}</button>}
+        {known && <button type="button" className={`${look} disabled:opacity-40`} disabled={work.running} onClick={() => void work.run(open)} data-vault-open>{work.running ? t("Waiting for the passkey…") : t("Open with passkey")}</button>}
+        {(!known || !small) && <button type="button" className={`${known ? ghostSm : look} disabled:opacity-40`} disabled={support === null} onClick={() => onEnrol(from)} data-vault-enrol>{known ? t("Another passkey…") : t("Set up a passkey…")}</button>}
       </span>
       {work.error && <span className="text-[12px] text-danger" role="alert">{work.error}</span>}
+      {known && small && missed && <Missed disabled={work.running || support === null} onEnrol={() => onEnrol(from)} />}
     </span>
   );
 }
 
-/** For a sheet that needs the vault while it is closed: at an address without a passkey `start` leads to one, over that sheet. `sheet` has to
+/** For a sheet that needs the vault while it is closed: `start` leads to a passkey, over that sheet. `sheet` has to
  *  stand where it is drawn whether the vault is open or not; wherever that is, it belongs to the sheet with the button in all its steps. */
-export function useEnrol(): { start: ((from: Room | null) => void) | undefined; sheet: React.ReactNode } {
+export function useEnrol(): { start: (from: Room | null) => void; sheet: React.ReactNode } {
   const username = useGateway()?.user.username ?? "", { state } = useVault();
   const [on, setOn] = useState<{ from: Room | null } | null>(null);
   const own = (e: React.SyntheticEvent) => e.stopPropagation(); // its form is none of the sheet below: React passes events on along the components
-  return { start: vault.passkeysHere().length ? undefined : (from) => setOn({ from }),
+  return { start: (from) => setOn({ from }),
     sheet: on && state?.is === "there" && <RoomContext value={on.from}><div onSubmit={own} onInput={own} onChange={own}><EnrolSheet username={username} there={state} onClose={() => setOn(null)} /></div></RoomContext> };
 }
 

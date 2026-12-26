@@ -454,6 +454,26 @@ export const newKey = within(async (w) => {
   assert.deepEqual([e.id === ID, e.sites, e.username, e.scopes, (await vault.read(e)).password], [false, [SITE], "theirs", LAB, "placeholder-mine-10"]);
 }, { secret: { totp: TOTP, note: "placeholder-old-note" } });
 
+/** The passkey of this address is in another browser: the form of this one leads to a passkey of its own once the question for it has failed. */
+export const lacking = within(async (w) => {
+  const { v, b, vault } = w, inForm = (what) => w.sheet().querySelector(what);
+  await w.edit();
+  v.manager.keys.clear();
+  vault.lock();
+  await v.see("The vault has closed.");
+  assert.ok(!inForm("[data-vault-enrol]"), "offered before anybody missed it");
+  await v.press("[data-vault-open]", w.sheet());
+  await b.until(() => inForm("[data-vault-missed]"), "the way out");
+  await v.press("[data-vault-enrol]", w.sheet());
+  await v.fill("password", GOOD);
+  await v.press("[data-vault-submit]");
+  await v.press("[data-vault-passkey]");
+  await b.until(() => b.doc.querySelectorAll('[role="dialog"]').length === 1 && vault.snapshot().open, "back in the form, open");
+  await v.submit();
+  await w.closed();
+  assert.equal((await vault.read(w.entry())).password, NEXT);
+});
+
 export const ended = within(async (w) => {
   const { v, vault, b } = w;
   await w.edit("");

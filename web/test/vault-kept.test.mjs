@@ -24,6 +24,7 @@
 //   (19) a save that failed, then the clock: opened again the form is read again and can be saved
 //   (20) another key for the vault, made elsewhere under the open form: a passkey of this address is offered, the values are read from the list, and
 //        what the other device changed meanwhile is put together or asked about
+//   (20b) the passkey of this address is in another browser: after the question for it failed, the form leads to one of its own
 //   (21) a standing permission that another device switched on and that ends with the save is told, also when only the code falls out of it or the
 //        answer to the change that ended it was lost
 //   (22) a permission switched off on another device stays off, whatever is saved here, and no readable password leaves; changed on both, it is asked about
@@ -39,7 +40,7 @@ import assert from "node:assert/strict";
 import { vaultPage as world } from "./fixtures/vault-ui.mjs";
 import { everyPart } from "./fixtures/vault-kept-sabotages.mjs";
 import {
-  clock, session, gone, lost, outdated, claims, forms, slow, together, again, closed, covered, late, other, leaves, understood, account, putBack, reopened, newKey, ended, codeOut, lostEnd, revoked, bothSwitched, fewer, staleList, overHttp, refusedCode, M,
+  clock, session, gone, lost, outdated, claims, forms, slow, together, again, closed, covered, late, other, leaves, understood, account, putBack, reopened, newKey, lacking, ended, codeOut, lostEnd, revoked, bothSwitched, fewer, staleList, overHttp, refusedCode, M,
 } from "./fixtures/vault-kept-works.mjs";
 
 test("(1) the clock of the vault takes no typed word", () => clock());
@@ -75,6 +76,7 @@ test("(17) deleting the account fails in words", () => account());
 test("(18) typed and put back is no change", () => putBack());
 test("(19) a failed save and then the clock: nothing is stuck", () => reopened());
 test("(20) another key under the open form", () => newKey());
+test("(20b) a passkey this browser does not have", () => lacking());
 test("(21) a permission that ended with the save is told", () => ended());
 test("(21) only the code fell out of it", () => codeOut());
 test("(21) it ended with a change whose answer was lost", () => lostEnd());

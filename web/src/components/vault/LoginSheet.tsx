@@ -12,7 +12,7 @@ import { Again, Labelled, Say, Sheet, useWork, when } from "@/components/vault/p
 import { SecretField } from "@/components/vault/SecretField";
 import { SiteName, Sited } from "@/components/vault/SiteName";
 import { SetUpSheet } from "@/components/vault/SetUp";
-import { EnrolSheet, OpenButton, supportText, useSupport } from "@/components/vault/WaysIn";
+import { EnrolSheet, Missed, OpenButton, supportText, useMissed, useSupport } from "@/components/vault/WaysIn";
 import { useGateway } from "@/lib/gateway";
 import { useT } from "@/lib/i18n";
 import type { LoginCardData } from "@/lib/login-card";
@@ -46,6 +46,7 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   const [wasOpen] = useState(() => vault.snapshot().open);
   const [own, setOwn] = useState(false); // types it, although the vault has an account
   const [enrol, setEnrol] = useState(false);
+  const { missed, open: openVault, forget } = useMissed();
   // The last page that was measured: the form keeps standing while another opening is on its way. It is sent only with `asked` itself.
   const last = useRef<Opened | null>(null);
   const [typing, setTyping] = useState(false); // something stands in the form: from now on it stays
@@ -112,7 +113,7 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
     // `shown` is the row as it stood there when it was pressed. One question for the passkey is one confirmation: a vault that this sheet
     // opened, or that is open for whatever other reason, is closed again behind it, also after a failure.
     const use = (shown: Entry) => work.run(async () => {
-      if (!wasOpen || !vault.snapshot().open) await vault.openWithPasskey();
+      if (!wasOpen || !vault.snapshot().open) await openVault();
       try { await flow.confirmEntry(asked, shown); } finally { if (!wasOpen) vault.lock(); }
     }).then((ok) => { if (ok) onClose(); });
     return (
@@ -131,6 +132,7 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
             </div>
           ))}
         </div>
+        {canOpen && missed && support !== "no" && support !== "no-page" && <Missed disabled={work.running} onEnrol={() => { work.setError(""); forget(); setEnrol(true); }} />}
         {!canOpen && (support === "no" || support === "no-page" ? <Say>{supportText(support, t)}</Say> : (
           <div className="flex flex-wrap items-center justify-between gap-3"><Say>{t("To use them here, this browser needs a passkey.")}</Say><OpenButton small onEnrol={() => setEnrol(true)} /></div>
         ))}
@@ -221,6 +223,7 @@ export function SaveLogin({ flow }: { flow: LoginFlow }) {
   const { offer, offerSite, standingEnded } = useSyncExternalStore(flow.subscribe, flow.snapshot, flow.snapshot);
   const { state, failure } = useVault();
   const support = useSupport();
+  const { missed, open: openVault, forget } = useMissed();
   const [sheet, setSheet] = useState<"enrol" | "setup" | null>(null);
   const places = usePlaces(), answer = useRef<Answer>({ how: "add", named: null }); // waits behind a set-up
   const asks = offer === "sure" || offer === "unsure", { here, elsewhere } = flow.twinsOfTyped(), ends = flow.endsStanding(here ?? elsewhere);
@@ -232,7 +235,7 @@ export function SaveLogin({ flow }: { flow: LoginFlow }) {
   const known = vault.passkeysHere().length > 0;
   const save = (a: Answer) => work.run(async () => {
     const wasOpen = vault.snapshot().open;
-    if (!wasOpen) await vault.openWithPasskey();
+    if (!wasOpen) await openVault();
     try { await flow.save(a); } finally { if (!wasOpen) vault.lock(); }
   });
   // Set up or enrolled on the way: open now, so it is saved at once; the vault closes behind it.
@@ -256,6 +259,7 @@ export function SaveLogin({ flow }: { flow: LoginFlow }) {
           {work.running ? t("Saving…") : state.is === "none" ? t("Set up the vault…") : elsewhere ? t("Keep both") : t("Save")}
         </button>
       )}
+      {missed && support !== "no" && support !== "no-page" && <span className="basis-full"><Missed disabled={work.running} onEnrol={() => { work.setError(""); forget(); setSheet("enrol"); }} /></span>}
       <Again work={work} />
       {sheet === "setup" && state && state.is !== "old" && <SetUpSheet username={username} needsNewPassword={state.needsNewPassword} onClose={after} />}
       {sheet === "enrol" && state?.is === "there" && <EnrolSheet username={username} there={state} onClose={after} />}

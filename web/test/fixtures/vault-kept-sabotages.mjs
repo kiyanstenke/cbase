@@ -3,7 +3,7 @@
 import { sabotageList } from "./sabotage-parts.mjs";
 import { vaultLib } from "./vault-lib.mjs";
 import {
-  clock, session, gone, lost, outdated, claims, forms, together, again, closed, covered, late, other, leaves, understood, account, putBack, reopened, newKey, ended, codeOut, lostEnd, revoked, bothSwitched, fewer, staleList, overHttp, refusedCode,
+  clock, session, gone, lost, outdated, claims, forms, together, again, closed, covered, late, other, leaves, understood, account, putBack, reopened, newKey, lacking, ended, codeOut, lostEnd, revoked, bothSwitched, fewer, staleList, overHttp, refusedCode,
 } from "./vault-kept-works.mjs";
 
 const { add, part, everyPart } = sabotageList("vault-kept", 4);
@@ -40,6 +40,7 @@ for (const [file, change, work] of [
   [entry, ["!!navigator.clipboard", "true"], understood], ["components/vault/Manage.tsx", ["else await vault.openWithPassword(password);", ""], understood],
   [entry, ["m = without(m, ALL.filter((f) => f in m && same(f, x, old)));", ""], putBack], [entry, ["setBase(other); setMine(m); onStored(theirs);", "setBase(other); onStored(theirs);"], putBack],
   [entry, ["!work.running && !unread) again();", "!work.running && !work.error) again();"], reopened],
+  ["components/vault/WaysIn.tsx", ["{known && small && missed &&", "{false &&"], lacking],
   [entry, ["if (base.keyGen === state.keyGen) return", "if (true) return"], newKey], [entry, ["now.rev === base.rev ? [] :", "true ? [] :"], newKey], [entry, ["<OpenButton small onEnrol={enrol.start} />", "<OpenButton small />"], newKey],
   [entry, ["if (ended && !(", "if (false && !("], ended],
   [vault, [': old?.standingTotp && !after.standingTotp ? "code"', ': false ? "code"'], codeOut], [vault, ["return lost && lost.cipher === e?.cipher ? lost.before : e;", "return e;"], lostEnd],

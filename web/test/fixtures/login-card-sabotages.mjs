@@ -3,7 +3,7 @@
 import { vaultLib } from "./vault-lib.mjs";
 import { sabotageList } from "./sabotage-parts.mjs";
 import {
-  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, named, nameless, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, twoPlaces, typed, waiting, words,
+  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, twoPlaces, typed, waiting, words,
 } from "./login-card-works.mjs";
 
 const { add, part, everyPart } = sabotageList("login-card", 3);
@@ -52,6 +52,7 @@ for (const [file, change, work] of [
   [sheet, ["{!elsewhere && <AgentWords card={card} />}", ""], stored],
   [flow, [' || t.outcome === "second_step"', ""], secondStep],
   [flow, ['globalThis.window?.addEventListener("focus", this.stale);', ""], slept], [flow, ['globalThis.document?.addEventListener("visibilitychange", this.stale);', ""], slept],
+  [sheet, ["{canOpen && missed &&", "{false && missed &&"], missing], [sheet, ["{missed && support", "{false && support"], missing], ["components/vault/WaysIn.tsx", ['setMissed(codeOf(e) === "PASSKEY_CANCELLED")', "setMissed(false)"], missing],
   [flow, ["if (!t || this.stale()) return;", "if (!t) return;"], slept], [flow, ["    if (this.stale()) return;\n    const t", "    const t"], slept],
   [flow, ["sites: [t.origin]", "sites: [t.origin, \"https://shop.example.com\"]"], embedded],
   ["lib/vault/texts.ts", ['    case "BUSY":', '    case "x":'], cannot], ["lib/vault/texts.ts", ['    case "NO_FORM": {', '    case "x": {'], cannot], ["lib/vault/texts.ts", ["NO_FORM_STATUSES.find((s) => s === status) ??", ""], cannot],
