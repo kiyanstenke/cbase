@@ -225,6 +225,8 @@ const V = { holding: null };
     OLD_APP: t("This server no longer works with this version of the app. Update the app."),
     OLD_SERVER: t("This server has no vault yet"),
     BODY: t("The server did not accept this input."),
+    ORIGIN: t("The server does not know this address as its own. Tell the person who runs it."),
+    HTTPS: t("This server only works over https."),
     ENTRY: t("This login no longer fits the request. Look at it again."),
     GRANT_GONE: t("That took too long. Please confirm once more."),
     REQUEST_GONE: t("This sign-in is no longer waiting."),

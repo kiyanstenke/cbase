@@ -8,7 +8,7 @@
 //  (3) typed values stay: sheet waiting, Escape, conflict, session over, no connection, refused approval. Sabotages: a second sheet opens at once
 //      over the first; `dropWaiting()` out of closeSheet; the collision goes on with "other" for null; V.signedIn without its loop; approveTyped's errors through `failed` ⇒ red.
 //  (6) "Declined" and "saved" only when the server took it. Sabotage: decline closes in any case ⇒ red.
-//  (9) every refusal of the contract has a sentence. Sabotage: one of them out of errorText ⇒ red.
+//  (9) every refusal of the contract has a sentence, and those the gateway sends in front of it. Sabotage: one of them out of errorText ⇒ red.
 // (10) a screen belongs to the account it was drawn for, and the sheet that opens the vault names it. Sabotages: `userId` out of the call of
 //      page-kit.js; `whose()` out of V.unlock; V.load asks with the former account; `ours()` out of scopePicker; the line that throws away
 //      the names asked for before ⇒ red.
@@ -40,6 +40,7 @@ import test from "node:test";
 import { CODES } from "../../server/gateway/vault-contract.js";
 import { kept, NEW, OLD, OTHER, ready, REQUEST, second, shop, SHOP, somebodyElse, WORDS } from "./vault-bench.mjs";
 import { count, turn, withPage } from "./vault-page-bench.mjs";
+import { FRONT_CODES } from "../../web/test/lib/gateway-codes.mjs";
 
 test("(1)(3) the vault is shut while a login is saved, and an agent asks: the sheet stays, the form stays, the login is saved once", () => withPage(async ({ gate, mac: device, open }) => {
   const m = device("one"), p = await open(m, [shop()]);
@@ -246,7 +247,7 @@ test("(9) every refusal of the contract has a sentence of its own, and the headi
   const m = device("one"), p = await open(m, []);
   await p.sees("No logins yet");
   const nothing = p.V.errorText({ code: "NOBODY_KNOWS" });
-  for (const code of [...Object.keys(CODES).filter((c) => c !== "VAULT_LOCKED"), "OFFLINE", "SERVER", "SIGNED_OUT", "OTHER_USER", "CHANGED", "MEMORY", "NEEDS_PASSWORD", "OLD_SERVER"]) assert.notEqual(p.V.errorText({ code }), nothing, code);
+  for (const code of [...Object.keys(CODES).filter((c) => c !== "VAULT_LOCKED"), ...FRONT_CODES.filter((c) => c !== "SETUP_TOKEN" /* a new server is set up in the page */), "OFFLINE", "SERVER", "SIGNED_OUT", "OTHER_USER", "CHANGED", "MEMORY", "NEEDS_PASSWORD", "OLD_SERVER"]) assert.notEqual(p.V.errorText({ code }), nothing, code);
   for (const [n, asks, text] of [[1, { purpose: "human", fields: ["code"] }, "Fill in a one-time code on this website:"], [2, { purpose: "human" }, "Fill in on this website:"], [3, { fields: ["username"] }, "An agent wants to enter a user name on:"],
     [4, { purpose: "code", fields: ["code"] }, "An agent needs a one-time code for:"], [5, {}, "An agent wants to sign in to:"]]) {
     p.event("open", { page: "confirm", requestId: gate.wait(n, { ...NEW, ...asks }) });

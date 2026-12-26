@@ -1,10 +1,10 @@
 // The sheet of the vault and its mirror in the web (web/src/lib/vault/contract.ts). Every export of server/gateway/vault-contract.js has
 // exactly one place: mirrored with the same value, mirrored in part (the keys the web names have the sheet's value), or named here with
 // the reason why the web does without it. So a new export, a changed limit or a renamed code is red until the web follows.
-//   Also: every refusal of the sheet has a sentence in lib/vault/texts.ts, in both languages, as have the kinds of the log, the outcomes
+//   Also: every refusal of the sheet, and those the gateway sends in front of it (lib/gateway-codes.mjs), has a sentence in lib/vault/texts.ts, in both languages, as have the kinds of the log, the outcomes
 //   and the reasons of the password rule; the web names the API level the gateway speaks.
 //   And the other way round: texts.ts and login-card.ts name no code, outcome, kind, state or field that the server does not have (any more).
-// Counter-tests: a changed value, a new export and a code without a sentence are noticed.
+// Counter-tests: a changed value, a new export and a code without a sentence are noticed. Seen red by hand: SETUP_TOKEN, ORIGIN or HTTPS out of faultText.
 //
 // Run:  node --test web/test/vault-contract.test.mjs
 import { test, after } from "node:test";
@@ -16,6 +16,7 @@ import { ACCOUNT_DELETE_CODES } from "../../server/gateway/administration-contra
 import * as WIRE from "../../server/backend/electron/server/vault/wire.js";
 import { API_LEVEL } from "../../server/backend/electron/server/api-level.js";
 import { vaultLib } from "./fixtures/vault-lib.mjs";
+import { FRONT_CODES } from "./lib/gateway-codes.mjs";
 
 const { M, drop } = await vaultLib({ more: 'export { DE } from "@/lib/i18n-de"; export { CLIENT_NAME } from "@/lib/api/core";' });
 after(drop);
@@ -56,7 +57,7 @@ test("every code, kind of the log, outcome and reason has its sentence, in Germa
   const said = [];
   const t = (key) => { said.push(key); return `t:${key}`; };
   const missing = [
-    ...Object.keys(C.CODES).filter((code) => !M.faultText(Object.assign(new Error("SERVER SENTENCE"), { code }), t).startsWith("t:")).map((c) => `code ${c}`),
+    ...[...Object.keys(C.CODES), ...FRONT_CODES].filter((code) => !M.faultText(Object.assign(new Error("SERVER SENTENCE"), { code }), t).startsWith("t:")).map((c) => `code ${c}`),
     ...C.LOG_KINDS.filter((k) => !M.logKindText(k, t).startsWith("t:")).map((k) => `kind ${k}`),
     ...[...C.OUTCOMES, ...C.GATEWAY_OUTCOMES].filter((o) => !M.outcomeText(o, t).startsWith("t:")).map((o) => `outcome ${o}`),
     ...C.PASSWORD_RULE.reasons.filter((r) => !M.passwordFaultText(r, t).startsWith("t:")).map((r) => `reason ${r}`),
@@ -83,7 +84,7 @@ test("every result, state, action and field of a sign-in card is known, and none
   assert.deepEqual(difference(casesOf("outcomeText"), [...C.OUTCOMES, ...C.GATEWAY_OUTCOMES]), SAME, "the log");
   assert.deepEqual(difference(casesOf("logKindText"), [...C.LOG_KINDS]), SAME, "the kinds of the log");
   assert.deepEqual(difference(casesOf("passwordFaultText"), [...C.PASSWORD_RULE.reasons]), SAME, "the password rule");
-  assert.deepEqual(difference(casesOf("faultText"), [...new Set([...Object.keys(C.CODES), ...union("vault/fault.ts", "export type OwnCode ="), ...ACCOUNT_DELETE_CODES.filter((c) => c !== "LAST_ADMIN")])]), SAME, "refusals; the last admin is accounts.ts'");
+  assert.deepEqual(difference(casesOf("faultText"), [...new Set([...Object.keys(C.CODES), ...FRONT_CODES, ...union("vault/fault.ts", "export type OwnCode ="), ...ACCOUNT_DELETE_CODES.filter((c) => c !== "LAST_ADMIN")])]), SAME, "refusals; the last admin is accounts.ts'");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginState ="), [...WIRE.CARD_STATES]), SAME, "states");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginAction ="), [...WIRE.ACTIONS]), SAME, "actions");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginField ="), [...WIRE.FIELDS]), SAME, "fields to fill in");

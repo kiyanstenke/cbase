@@ -303,6 +303,8 @@ let LocDEVault: [String: String] = [
     "This sign-in is no longer waiting for an answer.": "Diese Anmeldung wartet nicht mehr auf eine Antwort.",
     "Your environment does not answer right now. Try again in a moment.": "Deine Umgebung antwortet gerade nicht. Versuch es gleich noch einmal.",
     "The setup token is wrong.": "Das Setup-Token ist falsch.",
+    "The server does not know this address as its own. Tell the person who runs it.": "Der Server kennt diese Adresse nicht als seine eigene. Sag der Person Bescheid, die ihn betreibt.",
+    "This server only works over https.": "Dieser Server geht nur über https.",
 
     "Key for one-time codes: unchanged": "Schlüssel für Einmalcodes: unverändert",
     "Note: unchanged": "Notiz: unverändert",

@@ -2,7 +2,7 @@
 // log rows, and what it makes of a typed website. COMPILED out of the app and held against the sheet (server/gateway/vault-contract.js).
 //   (1) every body has exactly the keys of its route, for a server with and one without the proof
 //   (2) an answer with exactly the keys of the sheet is read; the app names no key the sheet does not have
-//   (3) every refusal has a sentence of its own
+//   (3) every refusal has a sentence of its own, also those the gateway sends in front of the sheet's routes
 //   (4) every kind of the log and every outcome has a word; every state of the password wrap is known
 //   (5) a typed website becomes the origin a browser names (`new URL(…).origin`), anything else is refused
 //   (6) the export: quotes, commas and line breaks survive
@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as C from "../../server/gateway/vault-contract.js";
 import * as A from "../../server/gateway/administration-contract.js";
+import { FRONT_CODES } from "./lib/gateway-codes.mjs";
 import { cut, read, replaced, runSwift } from "./lib/swift-run.mjs";
 
 const VECTORS = JSON.parse(fs.readFileSync(new URL("../../server/gateway/vault-vectors.json", import.meta.url), "utf8"));
@@ -82,7 +83,7 @@ print(String(data: try JSONSerialization.data(withJSONObject: out), encoding: .u
 `;
 const swift = (v) => (Array.isArray(v) ? `[${v.map(swift).join(", ")}]` : JSON.stringify(v).replace(/\\u([0-9a-f]{4})/g, "\\u{$1}"));
 const { epoch: _epoch, ...HALF } = read200;
-const OUTCOMES = [...C.OUTCOMES, ...C.GATEWAY_OUTCOMES], CODES = [...Object.keys(C.CODES), "SOMETHING_NEW"], SITES = [...TYPED, ...NO_SITE];
+const OUTCOMES = [...C.OUTCOMES, ...C.GATEWAY_OUTCOMES], CODES = [...Object.keys(C.CODES), ...FRONT_CODES, "SOMETHING_NEW"], SITES = [...TYPED, ...NO_SITE];
 const GIVEN = Object.entries({ READ: JSON.stringify(read200), HALF: JSON.stringify(HALF), NONE: JSON.stringify(view(routeOf("read").answer, { exists: false, standing: { key: "none" } })), ROW: JSON.stringify(view(C.VIEWS.rows[0], { id: 1 })),
   ENTRY: JSON.stringify(view(C.ENTRY_VIEW)), STATES: [...C.PASSWORD_WRAP_STATES], CODES, KINDS: [...C.LOG_KINDS], STANDING: Object.keys(VECTORS.standing_sites), REFUSED: JSON.stringify(view(C.ENTRY_VIEW, { rejectedAt: 1, rejectedPurpose: "login" })), REFUSED_CODE: JSON.stringify(view(C.ENTRY_VIEW, { rejectedAt: 1, rejectedPurpose: "code" })), OUTCOMES, TYPED: SITES }).map(([k, v]) => `let ${k} = ${swift(v)}`).join("\n");
 const run = (sources) => runSwift({ ...sources, "Given.swift": `${GIVEN}\n` }, DRIVER);
@@ -168,6 +169,7 @@ const EDITS = [
   ["VaultModels.swift", ["    let accessRev: Int?\n", "    var accessRev: Int? = nil; private enum CodingKeys: String, CodingKey { case rev, keyGen, sites, username, hasPassword, hasTotp, hasNote, cipher, scopes, standing }\n"], (r) => r.bodies.entryStanding.accessRev === 1],
   ["VaultModels.swift", ["parts.user == nil, ", ""], (r) => r.typed[SITES.indexOf("https://ada:secret@example.com")] === "refused"],
   ["VaultModels.swift", ["case \"GRANT_GONE\": return", "case \"GRANT\": return"], (r) => !r.codes.slice(0, -1).includes("SERVER")],
+  ["VaultModels.swift", ["case \"ORIGIN\": return", "case \"ORIGINS\": return"], (r) => !r.codes.slice(0, -1).includes("SERVER")],
   ["VaultModels.swift", ["|\\[::1\\]|", "|"], (r) => r.standing.every((s, i) => s === Object.values(VECTORS.standing_sites)[i])],
   ["VaultModels.swift", ["purpose == \"code\" ?", "purpose == \"codes\" ?"], (r) => r.refused[2].endsWith("code")],
   ["Words.swift", ["purpose == \"code\" ?", "false ?"], (r) => r.refused[3].endsWith("code")],

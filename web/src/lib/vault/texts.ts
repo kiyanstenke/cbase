@@ -37,6 +37,10 @@ export function faultText(e: unknown, t: T): string {
     case "VAULT_KEY": return t("The server cannot do this right now: its key file is missing. Tell the person who runs it.");
     case "BACKEND": return t("Your server environment did not answer. Try again in a moment.");
     case "BODY": return t("The server did not accept this input.");
+    // The three the gateway sends in front of the routes of the sheet (index.js).
+    case "SETUP_TOKEN": return t("The setup token is wrong.");
+    case "ORIGIN": return t("The server does not know this address as its own. Tell the person who runs it.");
+    case "HTTPS": return t("This server only works over https.");
     case "KDF": return t("The server asked for an unsafe sign-in. Nothing was sent.");
     case "PUBLIC_KEY": return t("The server sent an unusable key. Nothing was sent.");
     case "SCHEME_DOWN": return t("This server asks for your password in readable form, although it no longer needs it. Your password was not sent.");

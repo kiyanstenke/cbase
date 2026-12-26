@@ -41,6 +41,8 @@ export const DE = {
   "Your vault was set up in the meantime. Open it, then try once more.": "Dein Tresor wurde inzwischen eingerichtet. Öffne ihn und versuch es dann noch einmal.",
   "This Mac cannot read its notes. Close this window and open it again.": "Dieser Mac kann seine Notizen nicht lesen. Schließ dieses Fenster und öffne es wieder.",
   "The server did not accept this input.": "Der Server hat diese Eingabe nicht angenommen.",
+  "The server does not know this address as its own. Tell the person who runs it.": "Der Server kennt diese Adresse nicht als seine eigene. Sag der Person Bescheid, die ihn betreibt.",
+  "This server only works over https.": "Dieser Server geht nur über https.",
   "Keep the standing permission?": "Dauerfreigabe behalten?",
   "The server says that agents may use this login without asking you. That was not switched on at this Mac.": "Der Server sagt, dass Agenten diesen Zugang ohne Rückfrage nutzen dürfen. An diesem Mac wurde das nicht eingeschaltet.",
   "If it stays on, the server gets the password and the key for one-time codes in readable form.": "Bleibt sie an, bekommt der Server das Passwort und den Schlüssel für Einmalcodes in lesbarer Form.",

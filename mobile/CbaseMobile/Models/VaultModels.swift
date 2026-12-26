@@ -299,6 +299,8 @@ func vaultErrorText(_ error: Error, changing: Bool = true) -> String {
     case "VAULT_KEY": return L("The server can't do this right now: its key file for the vault is missing.")
     case "LAST_ADMIN": return L("You are the last active admin. Make someone else an admin first, then delete your account.")
     case "SETUP_TOKEN": return L("The setup token is wrong.")
+    case "ORIGIN": return L("The server does not know this address as its own. Tell the person who runs it.")
+    case "HTTPS": return L("This server only works over https.")
     default: return refusal.message
     }
 }
