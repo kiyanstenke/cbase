@@ -93,6 +93,17 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   is compacted in the middle of a turn keeps the message it is working on, attached images, the date and the agenda.
 - OpenRouter chats no longer see a message twice after a restart, a usage limit or a workflow's command step.
 - After a server restart the agent is told that its turn runs again and that part of the work may already be done.
+- Changing the model, permission mode, effort, goal or role of a chat applies from the next message on, also while the chat still waits for
+  background work or a message is queued. Before, that message could still run with the old settings, for example with full access in a chat
+  that shows plan mode.
+- Claude and Codex: the first message of a chat, of a fork or after a compaction is no longer lost for the agent when its turn fails because
+  of an overload, a network error or a crashed process. When a provider refuses a message, the agent is told that one is missing.
+- After a usage limit in the middle of a turn the agent knows that it is continuing and checks what is already done, instead of reading the
+  message as a second request.
+- An OpenRouter subagent started with the conversation of its chat still knows it in its later turns and after a restart, and forking a Codex
+  chat whose last message is unanswered keeps that message.
+- After `/compact` the agent is told again which child chats exist and what they reported last; after `/clear` it no longer gets notices about
+  the conversation that was cleared.
 - A forked subagent or child chat no longer sees its own start as a failed call.
 - With the interface in German, messages between chats, reports of child chats and silent hints reach the agents in English.
 - Codex: compacting a long chat and sending a long paste no longer fail on Linux with "spawn E2BIG", and a message that begins with a
