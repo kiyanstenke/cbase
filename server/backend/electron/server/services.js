@@ -1091,6 +1091,7 @@ export async function tailLogAny(projectId, serviceId, { container = "", project
 //   projectServices(projectId)  name, workspace, path and service rows with working folder — for startDesiredServices.
 //   copies(projectId)        the instances `copy-<name>` of a relocated project that should run (row marked relocated) — for
 //                            monitor and resources. Without a copy `[]`, without a seam none.
+//   onTheWay(projectId, instance)  whether the instance is stopped or changing: the monitor then does not check its services.
 // Unset there is no instance (unit tests without a server): the plain path.
 //
 // PER INSTANCE. Start, status, stop, log, desired state and resources of a service apply per (instance, service): every function above
@@ -1136,13 +1137,15 @@ let instanceForFn = null;
 let desiredFn = null;
 let projectServicesFn = null;
 let copiesFn = null;
+let onTheWayFn = null;
 
 /** Sets the seam of the services in the project container (server.js, from projectbox/services.js servicesSeam). Empty takes it back. */
-export function setServicesSeam({ instanceFor = null, updateDesired = null, projectServices = null, copies = null } = {}) {
+export function setServicesSeam({ instanceFor = null, updateDesired = null, projectServices = null, copies = null, onTheWay = null } = {}) {
   instanceForFn = typeof instanceFor === "function" ? instanceFor : null;
   desiredFn = typeof updateDesired === "function" ? updateDesired : null;
   projectServicesFn = typeof projectServices === "function" ? projectServices : null;
   copiesFn = typeof copies === "function" ? copies : null;
+  onTheWayFn = typeof onTheWay === "function" ? onTheWay : null;
 }
 
 /** A copy whose target cannot be resolved — the route answers 404, no path falls back to the main. `code` is the one of the code tab's
@@ -1803,10 +1806,11 @@ async function runMonitorPass(seedOnly = false) {
   // Without an instance nobody asks. Per instance.
   // Rebuild marker: a project whose layout is being rebuilt right now is likewise not checked — its services are stopped on purpose
   // (step 3), a "not reachable" would be a false message. Applies to all instances of the project.
+  // An instance that is stopped, or being stopped, started or moved (projectbox/services.js instanceOnTheWay): likewise.
   const frozen = (t) => {
     if (t.projectId && rebuildMarkers.has(String(t.projectId))) return true;
     if (!t.projectId || !projectboxOps()) return false;
-    try { const z = targetOf(t.projectId, t.instance || MAIN); return Boolean(z?.container) && isFrozen(z.container); } catch { return false; }
+    try { if (onTheWayFn?.(t.projectId, t.instance || MAIN)) return true; const z = targetOf(t.projectId, t.instance || MAIN); return Boolean(z?.container) && isFrozen(z.container); } catch { return false; }
   };
   const paused = targets.filter(frozen);
   // A copy that vanished between list and probe throws (ServiceInstanceError): it drops out of this pass and its state with it — no

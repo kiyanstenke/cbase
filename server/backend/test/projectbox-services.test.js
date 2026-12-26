@@ -103,7 +103,8 @@
 //       and carries `instance`; the monitor checks every port service additionally in every copy (key `project:<id>@copy-k1`, on
 //       ITS IP) — its failure reports with the name of the copy, the main one stays quiet; `/api/project-resources` counts the
 //       containers of both instances and names them in `instances` (without a copy the field is missing). Counter-test:
-//       services.js before the change — no event for the copy, red.
+//       services.js before the change — no event for the copy, red. While its instance is stopped or on the way (stop, stopped, start)
+//       nothing is reported; services.js without the question to `onTheWay` => red.
 //  (24) FENCE: from a project network, log, start and stop set `instance` to the identifier OF the token — with the token of a
 //       copy `?instance=<project>/main` is 403, without a statement the copy is added. Counter-test: the pinning of the three
 //       lines removed, red.
@@ -1409,8 +1410,16 @@ test("(23) failed start, monitor and resources per instance — the bell names t
         const prior = getMonitorEvents(0).reduce((m, e) => Math.max(m, e.id), 0);
         await checkNow(); // first contact: main one down, copy up — nothing reported
         assert.deepEqual(getMonitorEvents(prior).filter((e) => e.kind === "down" || e.kind === "up"), [], "the first contact reported something");
-        await l.close();
-        open.length = 0;
+        // The copy is stopped, stands and starts again: that is no failure of its service. Only once it is ready and the service is still
+        // missing is it one.
+        try {
+          for (const state of ["stop", "stopped", "start"]) {
+            store.changeProjectInstance(o.p.id, COPY, { state });
+            if (state === "stop") { await l.close(); open.length = 0; }
+            for (let i = 0; i < 3; i++) await checkNow();
+            assert.deepEqual(getMonitorEvents(prior).filter((e) => e.kind === "down" || e.kind === "up"), [], `a report while the instance is in "${state}"`);
+          }
+        } finally { store.changeProjectInstance(o.p.id, COPY, { state: "ready" }); } // a changing one would hold the end of the server
         await checkNow();
         await checkNow(); // second failure: confirmed
         const events = getMonitorEvents(prior).filter((e) => e.kind === "down" || e.kind === "up");

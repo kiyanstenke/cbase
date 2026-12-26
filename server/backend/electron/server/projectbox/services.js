@@ -1,7 +1,7 @@
 // The domain side of the services in the project container. services.js is a leaf and does not know the store — what it must
 // know about a converted project it gets through `setServicesSeam` from server.js, and the seam stands HERE:
 //
-// servicesSeam()  → { instanceFor, updateDesired, projectServices, copies } for services.js setServicesSeam:
+// servicesSeam()  → { instanceFor, updateDesired, projectServices, copies, onTheWay } for services.js setServicesSeam:
 //   instanceFor(projectId, instance)   the network target of the instance in which a service runs NOW (network-targets.js
 //                            networkTarget via run-instance.js runInstance): `{ identifier, projectId, instance, ip, container }` EXACTLY
 //                            WHEN the ops marker stands and the project is converted — else `null`, and every service takes today's way.
@@ -15,6 +15,7 @@
 //                            build does not carry it yet), ascending. Without an ops marker, without a relocation and without a row that
 //                            could concern the project (store.instanceRowPossible — without a database), `[]`: the monitor then asks
 //                            nothing per pass and project as long as there is no copy.
+//   onTheWay(projectId, instance)  instanceOnTheWay: the monitor does not check the services of an instance that is stopped or changing.
 //
 // carryForwardServiceDesired(projectId, svcId, running, { instance })  the snapshot `desired` of an instance, field `services`: the ids of
 //   the native services that cbase started in the project container (ascending, no duplicates). services.js calls it at EVERY plain start
@@ -78,6 +79,15 @@ export function copiesOf(projectId) {
     .sort();
 }
 
+/** Is this instance stopped, or being stopped, started, moved or cleared away? Asked of the ROW, not of runInstance: during a relocation the
+ *  project is not converted yet, and its services are stopped all the same. `error` is no such state — there something did go wrong. */
+export function instanceOnTheWay(projectId, instance = MAIN) {
+  const pid = String(projectId ?? "");
+  if (!pid || !projectboxOps() || !store.instanceRowPossible(pid)) return false;
+  const state = store.projectInstance(pid, String(instance || MAIN))?.state;
+  return Boolean(state) && state !== "ready" && state !== "error";
+}
+
 export async function nativeServicesStatus(projectId, { instance = MAIN } = {}) {
   const info = projectServices(projectId);
   if (!info) throw new Error(`Services: project ${projectId} unknown`);
@@ -109,5 +119,6 @@ export function servicesSeam() {
     updateDesired: carryForwardServiceDesired,
     projectServices,
     copies: copiesOf,
+    onTheWay: instanceOnTheWay,
   };
 }

@@ -83,6 +83,9 @@ Guard `server/backend/test/services-on-request.test.js` (3).
 
 **The monitor** (`services.js:runMonitorPass`) reports what nobody asked for: a start or stop through cbase sets its state itself
 (`onRequest`) and is no "Service back up" or "Service unreachable". Guard `server/backend/test/services-on-request.test.js` (1)(2).
+The services of an instance that is stopped or on the way (stop, start, relocation …; `../projectbox/services.js:instanceOnTheWay`) are
+not checked, and their state stays: what does not come back once it is `ready` is an outage. Guard
+`server/backend/test/projectbox-services.test.js` (23).
 
 **The start command** has one limit, `routes.js:START_COMMAND_MAX`, on creating and on changing. Guard the same file (4).
 
