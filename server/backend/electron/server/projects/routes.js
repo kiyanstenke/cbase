@@ -799,15 +799,17 @@ export async function contextProjectRoutes(ctx) {
           const search = (url.searchParams.get("search") || "").trim();
           const meta = !!url.searchParams.get("meta"); // meta=1 → metadata only (OKF read chain: survey first, then load)
           const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 20));
+          const tag = url.searchParams.get("tag") || undefined;
+          const status = url.searchParams.get("status") || "all";
+          const path = url.searchParams.get("path") || undefined;
           const own = store.listProjectContext(pid, {
-            category, tag: url.searchParams.get("tag") || undefined, q,
-            status: url.searchParams.get("status") || "all",
-            path: url.searchParams.get("path") || undefined,
+            category, tag, q, status, path,
             // A meaning search ALWAYS needs the body: the sentence vector is built from title+summary+body and persisted.
             // Computed from a truncated text it would be permanently wrong. `meta` is therefore applied only after ranking.
             withBody: search ? true : !meta,
           }).map((it) => ({ ...it, origin: "project" }));
-          const adopted = category ? [] : store.adoptedWorkspaceContext(pid, proj.workspaceId, { q });
+          // A path filter leaves them out as well: workspace knowledge has no code paths.
+          const adopted = category || path ? [] : store.adoptedWorkspaceContext(pid, proj.workspaceId, { q, status, tag });
           let out = [...own, ...adopted];
           if (search) {
             out = await rankContext(search, out, { projectId: pid, workspaceId: proj.workspaceId, limit });

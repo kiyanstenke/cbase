@@ -48,11 +48,12 @@ export function updateContext(workspaceId, id, fields) {
   return getContextItem(workspaceId, id);
 }
 
-export function listContext(workspaceId, { category, q, status } = {}) {
+export function listContext(workspaceId, { category, q, status, tag } = {}) {
   let sql = `SELECT ${CONTEXT_COLUMNS} FROM context_items WHERE workspace_id = ?`;
   const params = [workspaceId];
   if (category) { sql += " AND category = ?"; params.push(category); }
   if (status && status !== "all") { sql += " AND status = ?"; params.push(status); }
+  if (tag) { sql += " AND tags LIKE ?"; params.push(`%${tag}%`); }
   if (q) { sql += " AND (title LIKE ? OR summary LIKE ? OR body LIKE ? OR tags LIKE ? OR slug LIKE ? OR owners LIKE ?)"; const l = `%${q}%`; params.push(l, l, l, l, l, l); }
   sql += " ORDER BY created_at DESC";
   return db.prepare(sql).all(...params);
@@ -203,13 +204,14 @@ export function adoptableWorkspaceContextCategories(projectId, workspaceId) {
 // The adopted workspace context entries of a project, shaped like project_context. origin:"workspace" + NEGATIVE id
 // (never collides with the positive project_context ids → project update/delete never hit them by accident; from
 // the project's view they are read-only). The `q` filter applies, the project category filter does NOT (different
-// taxonomy) — the route only appends them without a category filter.
-export function adoptedWorkspaceContext(projectId, workspaceId, { q } = {}) {
+// taxonomy) — the route only appends them without a category filter. `status` and `tag` filter as in listProjectContext; without
+// them ALL come, outdated ones too (reading one by its id or slug, projects/context.js adoptedContextEntry).
+export function adoptedWorkspaceContext(projectId, workspaceId, { q, status, tag } = {}) {
   const adopted = listAdoptedContextCategories(projectId);
   if (!adopted.size || !workspaceId) return [];
   const out = [];
   for (const cat of adopted) {
-    for (const r of listContext(workspaceId, { category: cat, q })) {
+    for (const r of listContext(workspaceId, { category: cat, q, status, tag })) {
       out.push({
         id: -r.id, projectId, category: r.category, title: r.title, body: r.body, summary: r.summary,
         tags: r.tags, source: r.source, validAsOf: "", pinned: false,

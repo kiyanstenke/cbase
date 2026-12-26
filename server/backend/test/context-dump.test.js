@@ -5,6 +5,7 @@
 //   - claude.js mergeFits always true (and the slices back in the merge prompt) → a one-line addition deletes the end of a long entry;
 //   - claude.js jsonIn: the first ``` fence of the answer first → filed under "overview" without title, or as a duplicate;
 //   - claude.js mergeProjectContext without "no merged body" → "updated", and the new text is nowhere;
+//   - projects/routes.js: adoptedWorkspaceContext with `q` only → outdated and foreign entries in a filtered list.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -132,4 +133,22 @@ test("a list of the curator with a code block inside, and one behind prose with 
       assert.deepEqual(list.map((s) => [s.title, s.body]), [["T", op.body]], out.slice(0, 20));
     }
   } finally { registerConnector(real); }
+});
+
+test("status, tag and path of the list also filter the knowledge adopted from the workspace; reading one entry does not", async () => {
+  await withDump(async ({ call, ws, project }) => {
+    const p = await project("adopted");
+    const old = store.insertContext(ws.id, { category: "ops", title: "OLD", body: "x", tags: "deploy", createdAt: 1 });
+    store.updateContext(ws.id, old.id, { status: "deprecated" });
+    store.insertContext(ws.id, { category: "ops", title: "NEW", body: "x", tags: "deploy", createdAt: 2 });
+    store.insertContext(ws.id, { category: "ops", title: "OTHER", body: "x", tags: "design", createdAt: 3 });
+    store.setContextCategoryAdopted(p.id, "ops", true);
+    const titles = async (query) => (await call("GET", `/api/projects/${p.id}/context?meta=1${query}`)).map((e) => e.title).sort();
+    assert.deepEqual(await titles("&status=active"), ["NEW", "OTHER"]);
+    assert.deepEqual(await titles("&status=active&tag=deploy"), ["NEW"]);
+    assert.deepEqual(await titles("&status=deprecated"), ["OLD"]);
+    assert.deepEqual(await titles("&path=src/a.js"), [], "workspace knowledge covers no path");
+    assert.deepEqual(await titles(""), ["NEW", "OLD", "OTHER"], "without a filter as before");
+    assert.equal((await call("GET", `/api/projects/${p.id}/context/${-old.id}`)).title, "OLD", "an outdated one stays readable by its id");
+  });
 });
