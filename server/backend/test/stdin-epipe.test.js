@@ -213,7 +213,7 @@ test("No child stdin is written or closed bypassing kind-stdin.js", (t) => {
 test("Every file that touches a child stdin imports the helper", (t) => {
   // Also git.js (hunk staging) — the helper is not only for providers. And projectbox/docker.js (`docker exec`/`image load`
   // with stdin). The engine's hooks run through providers/hook-run.js.
-  const user = ["providers/connectors/claude.js", "providers/connectors/codex.js", "providers/hook-run.js", "providers/mcp-client.js", "git.js", "projectbox/docker.js"];
+  const user = ["providers/connectors/claude.js", "providers/connectors/codex.js", "providers/hook-run.js", "providers/mcp-client.js", "providers/vision-blocks.js", "git.js", "projectbox/docker.js"];
   for (const rel of user) {
     const source = fs.readFileSync(path.join(SERVER_DIR, rel), "utf8");
     // The path differs by folder depth (`./`, `../` or `./providers/`) — the check is about the module, not the path.

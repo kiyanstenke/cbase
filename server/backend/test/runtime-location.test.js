@@ -1219,7 +1219,7 @@ test("(10) an engine turn with an image and a deferred move — the image reache
     const a = await project(cx, "Image-A");
     const b = await project(cx, "Image-B");
     await inChat(cx, a.id);
-    const image = Buffer.from("run8-imagebytes-\u0000\u0001\u0002");
+    const image = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("run8-imagebytes-\u0000\u0001\u0002")]); // a PNG by its first bytes
     const file = await upload(cx, "image.png", image);
     const message = async (text, attachments) => {
       const n = engine.requests.length;

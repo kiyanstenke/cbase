@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { resolveFfmpeg } from "../ffmpeg-path.js";
 import { imageRotation, imageType } from "../runtime/image-dimensions.js";
+import { writeStdin } from "./kind-stdin.js";
 
 /** Above that providers reject an image; the same limit as for the tool Read (tool-runtime.js). */
 export const MAX_IMAGE_BYTES = 3_500_000;
@@ -23,10 +24,9 @@ function shrunk(raw) {
     const p = spawn(bin, ["-v", "error", "-noautorotate", "-i", "pipe:0", "-frames:v", "1", "-vf", filters, "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
     const timer = setTimeout(() => p.kill("SIGKILL"), SHRINK_MS);
     p.stdout.on("data", (c) => out.push(c));
-    p.stdin.on("error", () => {}); // it has ended before it had read everything
     p.on("error", () => { clearTimeout(timer); resolve(null); });
     p.on("close", (code) => { clearTimeout(timer); const small = Buffer.concat(out); resolve(code === 0 && imageType(small) ? small : null); });
-    p.stdin.end(raw);
+    writeStdin(p, raw, { close: true }); // it may end before it has read everything
   });
 }
 
