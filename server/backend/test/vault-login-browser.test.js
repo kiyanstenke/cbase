@@ -11,7 +11,7 @@
 //   (7) A warning somebody clicked away is known at the look.
 //   (5) The longest a filling can take, from the taking of the lock to the clean page, fits into what the asking side waits (requests.js).
 //
-// Sabotages, each red in the test of its number: `agentId` ignored in browserOf, pickTab taking the first, no `s.lock` in measure, `detach` empty, measureAnew not asked, its tab not closed, `covered` not handed on (1);
+// Sabotages, each red in the test of its number: `agentId` ignored in browserOf, pickTab taking the first, `s.agentTab` in place of `agentsTab`, no `s.lock` in measure, `detach` empty, measureAnew not asked, its tab not closed, `covered` not handed on (1);
 // `measuredIn` not asked, the value kept without a browser (2); `reopen` ignored, always taken (3); `releaseHeld` left out (4), in `giveUp` (4b);
 // the look without its deadline (6); `warnedNow` not asked (7).
 //
@@ -82,7 +82,12 @@ test("(1) whose browser, which tab, and why not", { skip }, () => world(async ({
   await lock.unlock();
   // The chat's own browser is its main agent's.
   const { id } = await ensureUserBrowser(chatBrowserTarget(store.getChat(chat.id)));
-  await at(getBrowser(id), getBrowser(id).cdp, "/form");
+  const form = await at(getBrowser(id), getBrowser(id).cdp, "/form");
+  // Without an address: the tab the agent went back to in this turn, not the one the person has open.
+  const main = await gateClient(getBrowser(id).cdp, { shared: true });
+  await main.send("Page.bringToFront", {}, await main.attach(form));
+  assert.equal((await formAt(target(""))).url, `${site.machine}/form`);
+  main.close();
   assert.equal((await formAt(target("", { url: `${site.machine}/form` }))).browser, id);
   assert.deepEqual(await half.measure(target("a2")), { code: "browser_missing" }, "and nobody else's");
 }));

@@ -313,6 +313,8 @@ export class CdpGate {
 
   // ── Its own tab ──
   did(c, targetId) { c.trail = [...c.trail.filter((x) => x !== targetId), targetId]; }
+  /** The tab a client that is here did something in last (opened, chosen, typed in, sent elsewhere), or "". */
+  lastTab() { return [...this.clients].flatMap((c) => c.trail).findLast((id) => this.targets.has(id)) || ""; }
   // The tab a client that was cut goes on in, or null: it was never here. In a shared browser one that did nothing in any tab has none of its own.
   async ownTab(c) {
     const trail = (c.tag && this.trails.get(c.tag)) || (c.anew ? [] : null);

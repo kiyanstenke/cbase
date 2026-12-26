@@ -15,6 +15,8 @@
 //   (5) A real @playwright/mcp connects; if the agent opens a tab, the human's active tab stays the active one and the new one
 //       is marked as the agent's; browser and tabs survive the end of the MCP.
 //                                                                             Counter-proof: `s.activeTargetId = targetId` at a chat's browser => red.
+//       A capture without a tab shows the agent's, also when it only went back to one of an earlier turn.
+//                                                                             Counter-proof: resolveTab without `lastTab` of the gate => red.
 //   (6) Measurement as a guard: the agent's browser_click hits a button in the shared browser (the viewer no longer emulates a
 //       viewport — it sizes the real window, browser-display.js); `browser_close` closes no tab on the connected browser (0.0.84, again 0.0.86).
 //   (7) If the chat's browser does not start, the turn gets a ticket for a browser of its own, the model gets the reason as a notice and
@@ -189,6 +191,13 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       // (6b) Measurement: browser_close on the connected browser.
       const mcp2 = startMcp(file); mcps.push(mcp2);
       await mcp2.start();
+      // The next turn: no mark any more, the agent goes back to its tab, and meanwhile the person's page has moved by itself.
+      s.agentTab = activePrior;
+      const listed = await mcp2.tool("browser_tabs", { action: "list" });
+      const at = listed.split("\n").find((row) => row.includes(page))?.match(/(\d+):/)?.[1];
+      assert.ok(at, `the agent's tab in the list: ${listed.slice(0, 400)}`);
+      await mcp2.tool("browser_tabs", { action: "select", index: Number(at) });
+      assert.equal(resolveTab(s, "").targetId, agentTab, "a capture shows the tab the agent has chosen");
       const beforeClose = s.tabOrder.length;
       const response = await mcp2.tool("browser_close", {});
       await s.cdp.send("Target.getTargets", {});

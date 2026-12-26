@@ -1104,11 +1104,14 @@ export function findChatBrowser(chatId) {
   return [...sessions.values()].find((s) => s.kind === "user" && s.scopeKey === key && !s.closed) || null;
 }
 
-// Pick a tab: empty → the one the agent works in, else the active one (in the chat's browser that is the person's, see rememberActivity);
+// The tab an agent works in, or undefined. In the chat's browser the mark (rememberActivity) only knows what opened or went elsewhere, whoever did
+// it; an agent that goes back to a tab of an earlier turn moves nothing. What its own line did there says more.
+export const agentsTab = (s) => (s.kind === "user" && s.tabs.get(s.cdp?.lastTab?.())) || s.tabs.get(s.agentTab);
+// Pick a tab: empty → the one the agent works in, else the active one (in the chat's browser that is the person's);
 // number → 1-based index; otherwise a URL/title substring.
 export function resolveTab(s, tabRef) {
   const ref = String(tabRef ?? "").trim();
-  if (!ref) return s.tabs.get(s.agentTab) || s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || null;
+  if (!ref) return agentsTab(s) || s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || null;
   const list = tabList(s);
   if (/^\d+$/.test(ref)) { const hit = list[Number(ref) - 1]; return hit ? s.tabs.get(hit.id) : null; }
   const low = ref.toLowerCase();

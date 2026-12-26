@@ -14,7 +14,7 @@
 // fill loads the page anew and measures again under the lock. That is why the look does the same, in a tab nobody sees (page.js `measureAnew`): a form
 // that is only there after a click or a first step would be approved by a person and then not be found. What the fill will find is what is reported.
 import { warnedNow } from "../browser-lock-profile.js";
-import { ensureUserBrowser, findAgentBrowser, findChatBrowser, getBrowser, holdBrowser } from "../browsers.js";
+import { agentsTab, ensureUserBrowser, findAgentBrowser, findChatBrowser, getBrowser, holdBrowser } from "../browsers.js";
 import { chatBrowserTarget } from "../devtools/user-browser.js";
 import { openAgentBrowser } from "../devtools/agent-browser.js";
 import { instanceIdentifierOf, instanceOfChat } from "../runs/instance.js";
@@ -53,7 +53,7 @@ async function measure(target) {
   if (waits) return { browser: s.id, ...waits };
   if (s.lock) return { code: "timeout" }; // another sign-in is being filled in here
   const until = Date.now() + LOOK_MS;
-  let tab = pickTab(pagesOf(s), target.url, [measuredIn.get(s.id), s.agentTab, s.activeTargetId]);
+  let tab = pickTab(pagesOf(s), target.url, [measuredIn.get(s.id), agentsTab(s)?.targetId, s.activeTargetId]);
   if (target.reopen && target.url && !pagesOf(s).some((t) => sameAddress(t.url, target.url))) {
     const { targetId } = await s.cdp.send("Target.createTarget", { url: target.url });
     tab = { targetId };
