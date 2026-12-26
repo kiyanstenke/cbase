@@ -90,7 +90,7 @@ function loadRunInputs() {
 const runMonitorControllers = new Map(); // chatId -> { start(args,meta), stop(taskId), close() }
 // The wakeup (cbase_wakeup) has no controller per run — it belongs to the chat (runs/wakeup.js).
 // The yield of the wait phase per running turn (runs/do-run.js) — if the chat is in another instance by now
-// (runs/instance.js turnInstanceDifferent) and an input is waiting, the old process ends instead of accepting it as
+// (runs/instance.js turnInstanceDifferent) or has other settings (runs/turn-settings.js) and an input is waiting, the old process ends instead of accepting it as
 // a new turn. runs/queue.js deliverUserPrompt calls it when it queues an input in the wait phase.
 const runWaitPhaseYield = new Map(); // chatId -> () => boolean (yielded?)
 // The subagent core per chat (cbase_agent) has its own owner: runs/agents.js (the open cores with their live

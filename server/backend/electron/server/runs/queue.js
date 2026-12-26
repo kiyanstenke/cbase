@@ -17,6 +17,7 @@ import { isMessage } from "./message-marker.js";
 import { announcementForm, humanFrom, inputOf, pickedUpInTurn, turnBegins } from "./human-input.js";
 import { startLock, waitingInTheQueue } from "./project-lock.js";
 import { turnInstanceDifferent } from "./instance.js";
+import { turnSettingsDifferent } from "./turn-settings.js";
 import { onlyReadable, onlyReadableText } from "./only-readable.js";
 import { managerLocked, managerLockText } from "./manager-lock.js";
 import { staysInArchive } from "./archive.js";
@@ -232,7 +233,7 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     const injected = Array.isArray(takenOver) && takenOver.includes(entry.id);
     if (injected) sse(id, { type: "harness", subtype: "run_busy", monitors: [] });
     // Queued in the wait phase of a turn that runs in ANOTHER instance than the chat now carries (turnInstanceDifferent
-    // — move into the copy, project switch): the wait phase of its process ends NOW, and the finally starts the queue
+    // — move into the copy, project switch) or with other settings (turnSettingsDifferent): the wait phase of its process ends NOW, and the finally starts the queue
     // where the chat stands. Otherwise a wakeup or monitor would keep the old process open, and its continuations
     // would run as turns in the old instance after the switch.
     else if (runWaiting.has(id)) runWaitPhaseYield.get(id)?.();
@@ -277,6 +278,8 @@ function injectEntry(chatId, entry) {
   if (abortedRuns.has(chatId)) return false;
   // A completion notice does not go into the process of another instance either — it stays queued (see above).
   if (turnInstanceDifferent(chatId)) return false;
+  // In the wait phase it would begin a turn — not in a process with other settings than the chat has now. Mid-turn it belongs to that turn.
+  if (runWaiting.has(chatId) && turnSettingsDifferent(chatId)) return false;
   // An open card also holds the tool boundary (with Claude a message would otherwise go directly behind cbase_ask).
   if (held(chatId, entry)) return false;
   const child = runChildren.get(chatId);
@@ -379,7 +382,8 @@ function injectNextRunInput(chatId) {
   if (abortedRuns.has(chatId)) return false; // being stopped, like in injectEntry
   // A turn stays in the instance it began in. If the chat now stands in another one (the copy became ready or was
   // removed), the input does not go into its open process — it becomes the next turn (follow-up run) there.
-  if (turnInstanceDifferent(chatId)) return false;
+  // Likewise if the person has changed model, permissions, level, goal or role since (runs/turn-settings.js).
+  if (turnInstanceDifferent(chatId) || turnSettingsDifferent(chatId)) return false;
   const queue = pendingRunInputs.get(chatId);
   const child = runChildren.get(chatId);
   if (!queue?.length || typeof child?.cbaseInject !== "function") return false;

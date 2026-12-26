@@ -87,7 +87,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `agenda-block.js` | Who keeps the agenda, and the fenced block that brings it into a turn without a resumed session. |
 | `archive.js` | The archive seen from the runs: open work (`openWork`, the reasons `ARCHIVE_REASONS`), fetching a chat back at every run start, the event `chat_archive`. |
 | `only-readable.js`, `manager-lock.js` | Chats that only stay readable. |
-| `instance.js`, `instance-switch.js`, `wait-phase-yield.js` | The instance of a run and of a turn; the ONE way to change a chat's instance; giving up the wait phase when the chat stands elsewhere. |
+| `turn-settings.js` | The settings the open process of a chat runs with (model, permissions, effort, goal, role). Changed since ⇒ the next input gets a process of its own. |
+| `instance.js`, `instance-switch.js`, `wait-phase-yield.js` | The instance of a run and of a turn; the ONE way to change a chat's instance; giving up the wait phase when the chat stands elsewhere or has other settings. |
 | `runtime-location.js` | The runtime folder per project: where MCP file, attachments, outputs, profiles and worktrees of a chat live. |
 | `runtime-limit.js`, `runtime-write.js` | The limit of a project in a container for readers and writers in the user container: anchors, area, descriptor-checked reading and writing. While a project is being deleted its folder is closed for writers (`closeRuntimeFolder`, 409). |
 | `outputs.js`, `outputs-view.js` | The output place of a chat (what agents must still read after their end) and its read-only view for the human. |

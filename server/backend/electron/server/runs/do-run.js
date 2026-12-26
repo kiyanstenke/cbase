@@ -54,6 +54,7 @@ import { forkHistoryText, lookBack, summaryBefore } from "./fork-history.js";
 import { digestSeen, familyPrompt, reportsToParent, treeDigest, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
+import { pinSettings, releaseSettings, settingsOf, turnSettingsDifferent } from "./turn-settings.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
 import { yieldNotice } from "./wait-phase-yield.js";
 import { sessionConfirmed, sessionForStart, sessionTransferHint, sessionLostText } from "./session-location.js";
@@ -135,6 +136,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   fetchBack(chat.id, { cause }); // archive: every run fetches its chat back — BEFORE the gate, never throws
   const turnSince = Math.min(Number.isFinite(turnBegin) && turnBegin > 0 ? turnBegin : Date.now(), Number.isFinite(parentSince) && parentSince > 0 ? parentSince : Infinity);
   pinTurn(chat.id, { projectId: chat.projectId }); // the turn runs in the project of its chat row (runs/instance.js)
+  const settings = settingsOf(chat.id); // … and with its settings: what changes from here on is for the next process (runs/turn-settings.js)
   if (!CAUSES.has(cause)) cause = "user";
   // Credit gate: the one place where all RUNS converge (composer, schedule, message, workflow driver, auto-resume …) —
   // and the only one where cause, chat and provider are fixed at once. Oneshots check at the spawn layer; subagents
@@ -178,6 +180,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // injected into this process (see runOverruled) — exactly this one turn is released, a queued job asks the gate
   // itself. Removed in the finally; on the resume retry the recursive call enters it again.
   if (overruled) runOverruled.add(chat.id);
+  if (!noResume) pinSettings(chat.id, settings); // the resume retry runs with those of its turn
   // This turn's inputs each with their STATED cause (runs/human-input.js) — not `cause` above, which is "user" when
   // missing or unknown. A run without `inputs` has no human input.
   turnBegins(chat.id, inputs);
@@ -790,7 +793,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         ? `[Scheduled continuation]\n${wakeupPrompt.trim()}`
         : "[Scheduled continuation — the deadline you set has passed. Carry on.]";
       // The chat stands elsewhere — the continuation becomes the next turn THERE, not a new one in this process.
-      if (turnInstanceDifferent(chat.id)) { wakeupRelease(); publishBackground(); return inNewInstance(text); }
+      if (turnInstanceDifferent(chat.id) || turnSettingsDifferent(chat.id)) { wakeupRelease(); publishBackground(); return inNewInstance(text); }
       if (!child.cbaseInject(text, { synthetic: true })) return false;
       turnTakesOver(chat.id, { prompt: text });
       turnBegins(chat.id, [{ cause: "wakeup" }]); // a new turn, without human input
@@ -915,26 +918,27 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       }, ms);
       drainTimer.unref?.();
     };
-    // If the chat stands in ANOTHER instance than this turn (turnInstanceDifferent) and an input waits, the waiting
-    // phase ends: stdin closed, the finally starts the queue there. Why, what falls, the boundary (holding):
+    // If the chat stands in ANOTHER instance than this turn (turnInstanceDifferent) or carries other settings than this process
+    // (turnSettingsDifferent), and an input waits, the waiting phase ends: stdin closed, the finally starts the queue there. Why, what falls, the boundary (holding):
     // runs/wait-phase-yield.js. Called at the `result`, from queue.js deliverUserPrompt (runWaitPhaseYield) and from
     // `inNewInstance`.
     waitPhaseYield = () => {
       if (yielded) return true;
-      if (!(pendingRunInputs.get(chat.id) || []).length || !turnInstanceDifferent(chat.id)) return false;
+      const moved = turnInstanceDifferent(chat.id);
+      if (!(pendingRunInputs.get(chat.id) || []).length || !(moved || turnSettingsDifferent(chat.id))) return false;
       if (holdAgents && (agentController?.workingCount() || agentController?.reportsOpen())) return false;
       const child = runChildren.get(chat.id);
       if (typeof child?.cbaseEndInput !== "function") return false;
       yielded = true;
-      const notice = () => yieldNotice({ identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
+      const notice = () => yieldNotice({ moved, identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
         crons: [...crons.values()], monitors: [...monitors.values()], bgTasks: [...bgTasks.values()] });
       const text = notice();
       if (text) {
         try { store.addMessage(chat.id, "hint", text); } catch (e) { console.error("[instance] yield notice:", e?.message || e); }
-        depositHint(chat.id, notice, { source: "instance-switch" });
+        depositHint(chat.id, notice, { source: moved ? "instance-switch" : "settings-switch" });
       }
       wakeupRelease(); clearDrain(); publishBackground(); setWaiting(false);
-      console.log(`[instance] ${chat.id}: the chat stands in another instance than its turn (${turnIdentifier(chat.id) || "?"}) — the waiting phase ends, the queue runs there`);
+      console.log(`[run] ${chat.id}: the chat ${moved ? `stands in another instance than its turn (${turnIdentifier(chat.id) || "?"})` : "has other settings than its process"} — the waiting phase ends, the queue runs anew`);
       child.cbaseEndInput();
       return true;
     };
@@ -1340,7 +1344,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         queueMicrotask(() => {
           const child = runChildren.get(chat.id);
           if (typeof child?.cbaseEndInput !== "function") return;
-          // If the chat now stands in another instance and an input waits, no turn begins here any more (see there).
+          // If the chat now stands in another instance or has other settings, and an input waits, no turn begins here any more (see there).
           if (waitPhaseYield()) return;
           // A run released via "start anyway" does NOT take the queue into its process: this one turn is released.
           // What waits behind it is started by the finally as a run of its own (takeNextRunInput ⇒ doRun), and that
@@ -1592,6 +1596,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       running.delete(chat.id);
       sessionSettled(chat.id);
       releaseTurn(chat.id);
+      releaseSettings(chat.id);
       runOverruled.delete(chat.id);
       turnPast(chat.id);
       runToolset.delete(chat.id);

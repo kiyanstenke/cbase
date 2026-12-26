@@ -119,6 +119,7 @@
     "chat-tree-providers.test.js",
     "chat-tree-mixed.test.js",
     "chat-fork-providers.test.js",
+    "turn-settings.test.js",
     "ask-restart.test.js",
     "codex-input.test.js",
     "questions.test.js",

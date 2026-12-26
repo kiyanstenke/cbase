@@ -5,6 +5,7 @@
 //     report state text refs   cbase_child_chat, action 'report'       send to text   cbase_agent_send
 //     gate name                stands there until the test opens it     background id  a command without an end
 //     say text                 the answer and the result (without one: "noted")
+//     text text                Claude: words in the middle of the turn (its tool calls send no event)
 //     tool name args           any other cbase tool
 //     fail text once           the turn's result is an error, the process ends with exit 1 (`once`, Claude only: not when it runs again)
 //     die                      the process ends with exit 1, without a result or a word
@@ -14,12 +15,14 @@
 //   real process, a real endpoint; their cbase tools go through the real MCP server as well) and adds `chatAt(provider)`; a child gets its
 //   provider through `kid(…, { model: MODEL[provider] })`. Only Claude has `background` and `failstay`, OpenRouter no `die`.
 //   A verdict of a graph workflow is answered by the first [pattern, answer] of `verdicts([…])` its prompt matches, otherwise with "ok".
+//   The prompts of Claude's oneshots stand in oneshots.jsonl.
 //   A subagent or workflow agent answers FINDING, behind the gate {GATE:name} of its task; a compaction waits at the
 //   gate "summary" if the file hold-summary lies there.
 //   Every turn is written down in turns.jsonl: `{ p, text, system }` — the input as the model gets it and its instructions (Codex has
 //   none: they stand in its input) —, with `sub` for an agent and `sees`: everything in front of the model in this turn. For Codex that is its
 //   thread since the last compaction, for OpenRouter every message of the request; for Claude input and instructions (its session is
-//   the CLI's own), with `resume`/`fork` as it was started.
+//   the CLI's own), with `resume`/`fork` as it was started. Main turns also carry `model`, `mode` (OpenRouter: "plan" if the tool to leave it is
+//   offered; Codex: "sandboxed" for everything but full access), `effort`, and `pid` at the CLIs: the process that ran the turn.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,7 +35,9 @@ import { RIPCORD } from "./ripcord.mjs";
 export const plan = (steps) => `PLAN=${Buffer.from(JSON.stringify(steps)).toString("base64")};`;
 
 const CLAUDE = fakeClaude({ main: `
-  fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "claude", text, system: arg("--append-system-prompt"), sees: arg("--append-system-prompt") + "\\n" + text, resume: arg("--resume") || null, fork: argv.includes("--fork-session") }) + "\\n");
+  const sid = arg("--resume") && !argv.includes("--fork-session") ? arg("--resume") : "s-" + process.pid; // a resumed session keeps its id
+  say({ type: "system", subtype: "init", session_id: sid });
+  fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "claude", pid: process.pid, model: arg("--model"), mode: arg("--permission-mode"), effort: arg("--effort"), text, system: arg("--append-system-prompt"), sees: arg("--append-system-prompt") + "\\n" + text, resume: arg("--resume") || null, fork: argv.includes("--fork-session") }) + "\\n");
   // The instructions of a scheduled occurrence stand in the system prompt.
   const found = [...(text.includes("PLAN=") ? text : arg("--append-system-prompt") || "").matchAll(/PLAN=([A-Za-z0-9+/=]+);/g)];
   const steps = found.length ? JSON.parse(Buffer.from(found[found.length - 1][1], "base64").toString("utf8")) : [];
@@ -42,8 +47,9 @@ const CLAUDE = fakeClaude({ main: `
       const m = await (what === "tool" ? mcpCall(a, b, { "claudecode/toolUseId": "toolu_" + process.pid }) : what === "report" ? mcpCall("cbase_child_chat", { action: "report", state: a, text: b, ...(c ? { refs: c } : {}) }) : mcpCall("cbase_agent_send", { to: a, message: b }));
       fs.appendFileSync(path.join(LOCATION, "calls.jsonl"), JSON.stringify({ what, a, b, error: Boolean(m.result && m.result.isError), text: textOf(m) }) + "\\n");
     } else if (what === "gate") await gate(a);
+    else if (what === "text") say({ type: "assistant", message: { content: [{ type: "text", text: a }] } });
     else if (what === "background") backgroundBash(a, "npm run dev");
-    else if (what === "compact") say({ type: "system", subtype: "compact_boundary", session_id: "s-" + process.pid });
+    else if (what === "compact") say({ type: "system", subtype: "compact_boundary", session_id: sid });
     else if (what === "fail") {
       if (b === "once") { const f = path.join(LOCATION, "failed-once"); if (fs.existsSync(f)) continue; fs.writeFileSync(f, ""); }
       console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors: [a] }));
@@ -51,19 +57,19 @@ const CLAUDE = fakeClaude({ main: `
     } else if (what === "die") process.exit(1);
     else if (what === "failstay") {
       said = true;
-      say({ type: "result", subtype: "error_during_execution", is_error: true, errors: [a], session_id: "s-" + process.pid });
+      say({ type: "result", subtype: "error_during_execution", is_error: true, errors: [a], session_id: sid });
       finished();
     } else if (what === "say") {
       said = true;
       say({ type: "assistant", message: { content: [{ type: "text", text: a }] } });
       finished();
-      say({ type: "result", result: a, session_id: "s-" + process.pid });
+      say({ type: "result", result: a, session_id: sid });
     }
   }
   if (!said) {
     say({ type: "assistant", message: { content: [{ type: "text", text: "noted" }] } });
     finished();
-    say({ type: "result", result: "noted", session_id: "s-" + process.pid });
+    say({ type: "result", result: "noted", session_id: sid });
   }
 `, sub: `
   fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "claude", sub: true, text, system: arg("--append-system-prompt"), sees: arg("--append-system-prompt") + "\\n" + text, resume: arg("--resume") || null, fork: argv.includes("--fork-session") }) + "\\n");
@@ -73,6 +79,7 @@ const CLAUDE = fakeClaude({ main: `
   finished();
   say({ type: "result", result: "FINDING", session_id: "sub-" + process.pid });
 `, oneshot: `
+  fs.appendFileSync(path.join(LOCATION, "oneshots.jsonl"), JSON.stringify(prompt) + "\\n");
   if (!prompt.includes("You are compacting")) {
     let known = [];
     try { known = JSON.parse(fs.readFileSync(path.join(LOCATION, "verdicts.json"), "utf8")); } catch {}
@@ -114,7 +121,7 @@ line({ type: "response_item", payload: { type: "message", role: "user", content:
 const rows = fs.readFileSync(rollout, "utf8").trim().split("\\n").map((l) => JSON.parse(l));
 const sees = rows.slice(rows.findLastIndex((r) => r.type === "compacted") + 1).map((r) => (r.payload && r.payload.content || []).map((c) => c.text).join("")).join("\\n");
 const isSub = /SUBAGENT of cbase|WORKFLOW AGENT of cbase/.test(text.split("[END SYSTEM-DEFAULTS]")[0]);
-fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "codex", ...(isSub ? { sub: true } : {}), text, system: "", sees, resume: at >= 0 ? thread : null, bytes: Buffer.byteLength(text), argument: Buffer.byteLength(last) }) + "\\n");
+fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "codex", ...(isSub ? { sub: true } : {}), pid: process.pid, model: argv[argv.indexOf("-m") + 1], mode: argv.includes("--dangerously-bypass-approvals-and-sandbox") ? "bypassPermissions" : "sandboxed", effort: (argv.find((a) => a.startsWith("model_reasoning_effort=")) || "").split("=")[1], text, system: "", sees, resume: at >= 0 ? thread : null, bytes: Buffer.byteLength(text), argument: Buffer.byteLength(last) }) + "\\n");
 const cfg = { env: {}, args: [] };
 for (let i = 0; i < argv.length; i++) {
   const m = argv[i] === "-c" && /^mcp_servers\\.cbase\\.([^=]+)=([\\s\\S]*)$/.exec(argv[i + 1]);
@@ -190,7 +197,7 @@ function openRouter(spot) {
     const sub = /SUBAGENT of cbase|WORKFLOW AGENT of cbase/.test(system);
     const mid = text.startsWith(MID_TURN); // the turn goes on behind a compaction: its plan stands there again
     if (mid && !results.length) note("mid-turn.jsonl", { text, sees: messages.map(seenOf).join("\n") });
-    else if (!results.length) note("turns.jsonl", { ...(sub ? { sub } : {}), text, system, sees: messages.map(seenOf).join("\n"), tools: body.tools.map((t) => t.function?.name) });
+    else if (!results.length) note("turns.jsonl", { ...(sub ? { sub } : {}), model: body.model, mode: body.tools.some((t) => t.function?.name === "ExitPlanMode") ? "plan" : "", effort: body.reasoning_effort || "", text, system, sees: messages.map(seenOf).join("\n"), tools: body.tools.map((t) => t.function?.name) });
     if (sub) {
       const at = text.match(/\{GATE:(\w+)\}/);
       if (at) await gate(at[1]);
