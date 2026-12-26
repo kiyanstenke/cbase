@@ -837,17 +837,18 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
-      if (!stRef.current && dismissRef.current?.()) for (const x of tabsRef.current) draftsRef.current.write(x.path, null); // confirmed as lost (CodeArea)
+      if (!stRef.current && dismissRef.current?.()) { for (const x of tabsRef.current) if (written.current.delete(x.path)) draftsRef.current.write(x.path, null); } // confirmed as lost (CodeArea)
       else saveDrafts();
       stRef.current?.reportUnsaved([]);
     };
   }, [saveDrafts]);
-  // The Files page forgets the draft of a tab that goes (closed after the question, renamed, deleted); in the chat its tabs do.
+  // The Files page forgets the draft of a tab that goes (closed after the question, renamed, deleted); in the chat its tabs do. Only one this
+  // view wrote or took over: another window has the same tabs and may have written its own there.
   const draftTabs = useRef<string[]>([]);
   useEffect(() => {
     if (isControlled) return;
     const open = tabs.map((x) => x.path);
-    for (const p of draftTabs.current) if (!open.includes(p)) { ownDrafts.write(p, null); written.current.delete(p); }
+    for (const p of draftTabs.current) if (!open.includes(p) && written.current.delete(p)) ownDrafts.write(p, null);
     draftTabs.current = open;
   }, [tabs, isControlled, ownDrafts]);
   // What is too large for a draft: the browser asks before the page goes. Not in the desktop client (chat/chatTabs.ts: Electron shows no question).

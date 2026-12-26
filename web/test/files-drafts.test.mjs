@@ -3,6 +3,7 @@
 //   (1) typed, then the page goes: after the load the tab is there with the text, unsaved, resting on what it was based on; the disk is
 //       not touched. If the file has changed on the disk meanwhile, the choice stands
 //   (2) saved, closed after the question, or an instance switch confirmed as a loss: nothing comes back
+//       A tab closed without changes leaves the draft another window has written for the same file
 //   (3) too large to be remembered: the browser asks before the page goes, in the desktop client it does not
 //   (4) the drafts of a deleted copy go with its groups, those of the others stay
 // Counter-tests: each sabotage (in memory) is caught by its check.
@@ -87,6 +88,15 @@ const closed = lives({ "a.txt": "one" }, [async (s, b) => {
   b.click(await b.until(() => [...b.doc.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find((x) => x.textContent.trim() === "Close"), "the question"));
   await b.until(() => !s.drafts().length && s.text() === null, "forgotten with the tab");
 }]);
+const otherWindow = lives({ "a.txt": "one" }, [async (s, b) => {
+  await s.open("a.txt");
+  await b.settle();
+  b.M.codeDrafts("/api/projects/p1", null).write("a.txt", { base: "one", content: "theirs one", at: 1, buffer: "of-another-window" });
+  b.click(await b.until(() => b.doc.querySelector('[role="tab"] button, [data-tab-close]'), "the tab's cross"));
+  await b.until(() => s.text() === null, "closed");
+  await b.settle();
+  assert.equal(s.drafts().length, 1, "the text typed in the other window");
+}]);
 const switched = lives({ "a.txt": "one" }, [async (s, b) => {
   await typedInA(s);
   b.w.dispatchEvent(new b.w.Event("pagehide"));
@@ -127,7 +137,8 @@ const orphans = async (replace) => {
 cases(test, assert, {
   "(1) typed text survives a page load, and a change of the disk": [survives, { [PANE]: [['window.addEventListener("pagehide", flush);', ""]] }],
   "(2) what was saved does not come back": [saved, { [PANE]: [["        drafts.write(x.path, null);\n", ""]] }],
-  "(2) nor what was closed after the question": [closed, { [PANE]: [["{ ownDrafts.write(p, null); written.current.delete(p); }", "{}"]] }],
+  "(2) nor what was closed after the question": [closed, { [PANE]: [["written.current.delete(p)) ownDrafts.write(p, null);", "written.current.delete(p)) void 0;"]] }],
+  "(2) a tab without changes takes nothing from another window": [otherWindow, { [PANE]: [["!open.includes(p) && written.current.delete(p)", "!open.includes(p)"]] }],
   "(2) nor what a switch gave up": [switched, { [PANE]: [["if (!stRef.current && dismissRef.current?.())", "if (false)"]] }],
   "(2) another project alone gives nothing up": [leftWithoutQuestion, { [PANE]: [["      else saveDrafts();\n", ""]] }],
   "(3) too large: the browser asks": [large, { [PANE]: [['window.addEventListener("beforeunload", ask);', ""]] }],
