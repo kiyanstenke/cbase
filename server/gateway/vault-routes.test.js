@@ -11,7 +11,7 @@
 //   (5) the password wrap: only against the proof it was made with; sealed in the file; after an admin's reset the former password opens it, and
 //       neither a new wrap nor a rotation takes the password the admin knows
 //   (6) a password change with a vault: without the wrap 409 and NOTHING changed; with it the new password opens the vault, the old one does not
-//   (7) standing copies: gone from the file when switched off, ended by a new revision, by an admin's reset, by deleting the entry
+//   (7) standing copies: gone from the file when switched off, ended by a new revision, by an admin's reset (with a line in the log for each), by deleting the entry
 //   (8) the key file missing ⇒ no new one, standing off, `locked`; the change of the password still goes through
 //   (9) a device taken out loses its sessions and streams, not the caller's; rotation needs the whole vault and ends every other way in
 //  (10) limits, each reached and one more; every value at its limit in one entry; bodies that are too large; the vault goes with the account
@@ -23,7 +23,7 @@
 // contract ⇒ (1) (through the list's own rule in vault-vectors.test.js); signedIn() after the body dropped, or after the check of the password, or the comparison of `checked` there ⇒ (2); `row.rev !== rev` out of put
 // ⇒ (3); the transaction out of putEntries ⇒ (3); `row.access_rev !== accessRev` out of put, countingAccess out of put, setScopes or setStanding, the permission or the
 // code out of accessOf, the count or the new revision out of dropStanding, the rule for `accessRev` out of entryFault ⇒ (3); `user_id = ?` out of rowOf ⇒ (4); former.proof_hash replaced by the account's ⇒ (5); the seal
-// around the wrap left out ⇒ (5); the VAULT_REWRAP refusal dropped ⇒ (6); secure_delete off ⇒ (7); dropStanding out of resetPassword ⇒ (7);
+// around the wrap left out ⇒ (5); the VAULT_REWRAP refusal dropped ⇒ (6); secure_delete off ⇒ (7); endStanding out of vaultAfterReset, or dropStanding in its place (no line in the log) ⇒ (7);
 // `writeStanding` skipped in put ⇒ (7); deleteDeviceSessions without `except` ⇒ (9); the completeness check out of rotate ⇒ (9); deleteVault out of
 // deleteUser ⇒ (10); NEW_PASSWORD out of rewrap or rotate ⇒ (5); `tooLong` out of putEntry ⇒ (10); LIMITS.entries not asked ⇒ (10); the epoch, or pruned_revision, not
 // compared ⇒ (3); ids in any case ⇒ (2); requestId out of the log ⇒ (3); the transaction out of rotate, resetPassword, changePassword ⇒ (11); closeStreams out of
@@ -489,7 +489,7 @@ test("(7) a standing copy leaves the file with the permission, a new revision, a
     assert.equal(kept.json.entry.standing, true, "a write that brings the new copy keeps the permission");
     assert.equal((await admin.ask("POST", `/gw/admin/users/${ids.ada}/password`, { password: "given-by-admin-1" })).status, 200);
     assert.equal(copy(), null, "an admin's reset hands out working sign-ins");
-    assert.equal(dump(gw).vault_log.at(-1).kind, "password-reset");
+    assert.deepEqual(dump(gw).vault_log.slice(-2).map((r) => [r.kind, r.entry_id]), [["standing-off", id], ["password-reset", null]], "the log does not say that the permission ended");
   } finally { await gw.end(); }
 });
 

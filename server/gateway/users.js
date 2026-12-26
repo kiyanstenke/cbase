@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ROLES } from "./administration-contract.js";
 import { KDF } from "./vault-contract.js";
 import { proofOf, proofOfAtOnce, sameSecret } from "./vault-crypto.js";
-import { deleteVault, dropStanding, hasVault, initVaultStore, logRow, markPasswordFormer, rewrapPassword, transaction, vaultsRestored } from "./vault-store.js";
+import { deleteVault, endStanding, hasVault, initVaultStore, logRow, markPasswordFormer, rewrapPassword, transaction, vaultsRestored } from "./vault-store.js";
 
 let db;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days since last activity
@@ -185,7 +185,7 @@ function passwordsFromBefore() {
 }
 /** Someone else set the password: no working sign-ins with it, and the vault stays with the password from before or a device. */
 function vaultAfterReset(userId) {
-  dropStanding(userId);
+  endStanding([userId]);
   markPasswordFormer(userId);
   if (hasVault(userId)) logRow(userId, "password-reset");
 }

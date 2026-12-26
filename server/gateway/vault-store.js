@@ -149,14 +149,13 @@ export function rewrapPassword(userId, { id, keyGen, wrap, keyId, hash, salt, kd
 export function markPasswordFormer(userId) {
   db.prepare("UPDATE vault_wraps SET state = 'former' WHERE user_id = ? AND kind = 'password'").run(userId);
 }
-/** All standing copies of a user: an admin who sets a new password must not get working sign-ins with it. The devices learn of it with
- *  their next read. */
+/** All standing copies of a user. The devices learn of it with their next read. */
 export function dropStanding(userId, now = Date.now()) {
   if (hasStanding(userId)) db.prepare("UPDATE vault_entries SET access_rev = access_rev + 1, revision = ? WHERE user_id = ? AND id IN (SELECT entry_id FROM vault_standing WHERE user_id = ?)").run(bump(userId, now), userId, userId);
   return Number(db.prepare("DELETE FROM vault_standing WHERE user_id = ?").run(userId).changes);
 }
-// The standing permissions of these users, each as if it had been switched off: also in their log.
-function endStanding(userIds, now) {
+/** The standing permissions of these users, each as if it had been switched off: also in their log. */
+export function endStanding(userIds, now = Date.now()) {
   for (const userId of userIds) {
     const rows = db.prepare("SELECT e.id, e.sites, e.username FROM vault_standing s JOIN vault_entries e ON e.user_id = s.user_id AND e.id = s.entry_id WHERE s.user_id = ? ORDER BY e.id").all(userId);
     for (const e of rows) logRow(userId, "standing-off", { at: now, entryId: e.id, site: JSON.parse(e.sites)[0] ?? null, username: e.username });
