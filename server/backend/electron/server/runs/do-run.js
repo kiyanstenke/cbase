@@ -31,7 +31,7 @@ import { CAUSES, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, compacting, runCau
 import { chatSkills, definitionsSkills, skillCatalog } from "../toolchain/skill-catalog.js";
 import { teaser, autoCompactionDue, autocompactMax, autocompactPercent, compactChatContext, goalGateAfterRun, contextWindowForChat, targetResumptionDropped, targetNow } from "./post-run.js";
 import { upstreamReporter } from "./upstream-display.js";
-import { boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, scheduledPrompt, folderContextPrompt, goalPrompt, pathInside, projectFocus, projectMemory, projectInContainer, resolveCwd, subagentChoicePrompt, toolDetail, wakeupFor, activeGraphWorktree, worktreeAsCwd, worktreeSection } from "./system-prompt.js";
+import { boundResult, boundToolInput, buildSystemPrompt, focusedProject, scheduledPrompt, folderContextPrompt, goalPrompt, pathInside, projectFocus, projectMemory, projectInContainer, resolveCwd, subagentChoicePrompt, toolDetail, wakeupFor, activeGraphWorktree, worktreeAsCwd, worktreeSection } from "./system-prompt.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { defaultModelFor } from "../account/providers.js";
 import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clearAwayOnlyReadable, clearAwayRunRow } from "./auto-continue.js";
@@ -50,7 +50,7 @@ import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsCons
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
-import { forkHistoryText, summaryBefore } from "./fork-history.js";
+import { forkHistoryText, lookBack, summaryBefore } from "./fork-history.js";
 import { digestSeen, familyPrompt, reportsToParent, treeDigest, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
@@ -424,10 +424,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     let engineTranscript = null;
     let engineImageAttachments = null;
     if (!ownsLoop) {
-      // Lookback budget at the context window of THIS model (see buildEngineTranscript).
+      // Lookback budget at the context window of THIS model (see runs/fork-history.js lookBack).
       const ctxWindow = (PROVIDERS[providerId]?.models || [])
         .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId)))?.context || 0;
-      engineTranscript = buildEngineTranscript(chat.id, { contextWindow: ctxWindow });
+      // A summary not yet brought in goes with this turn's input (injectSummary); later the look-back keeps it in front.
+      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id) });
       engineCtx = {
         requestPermission: (a) => requestPermission(chat.id, a),
         hooks: loadAgentHooks(),

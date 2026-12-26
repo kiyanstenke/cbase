@@ -24,7 +24,8 @@ export function transcriptBudgetChars(contextWindow) {
   return Math.max(TRANSCRIPT_MIN_CHARS, Math.floor(win * 0.5 * CHARS_PER_TOKEN));
 }
 
-/** Stands in front when the cut left an answer as the first entry (a user message has to come first). */
+/** Stands in front whenever something was left out — also as the user message that has to come first where the rest begins with an answer.
+ *  A chat says more there: what is missing and how to read it (runs/fork-history.js lookBack). */
 export const CONTINUATION_ROW = "[Continuation of an earlier conversation — the older part was left out for lack of space.]";
 
 const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
@@ -107,6 +108,7 @@ function rowsOfTheInput(list) {
  *   attachmentPath — instead of the folder a function file name → path (runs/system-prompt.js, the reader with the
  *   project-container fallback: an attachment may still lie in the old runtime folder). It takes precedence.
  *   budgetChars — the budget in characters itself, instead of the one computed from the window (runs/fork-history.js).
+ *   keepFirst — the first message stays in front of a cut: a subagent's task (providers/agent-runtime.js).
  * @returns {Array<{role:string, content:string|Array}>}  Plus (non-enumerable) `beginningPreserved`: does the lookback
  *   contain the `input` row that carried the preambles from the start of the session (runs/do-run.js `preambleResumed`)?
  *   And `omitted`: how many messages the budget left out at the front.
@@ -120,7 +122,7 @@ function rowsOfTheInput(list) {
  * `input` (Claude/Codex turns, older chats, a silent abort before sending) stays as it was. The order within the gap
  * does not matter — an injection writes its user row sometimes before, sometimes after the input.
  */
-export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
+export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
   const attachmentPath = typeof attachmentPath2 === "function" ? attachmentPath2 : attachmentDir ? (f) => `${attachmentDir}/${f}` : null;
   const list = Array.isArray(rows) ? rows : [];
   const end = list.length;
@@ -282,12 +284,12 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, drop
   let lastEntry = items.length - 1;
   if (lastEntry > 0 && isResult(items[lastEntry])) lastEntry--; // results only together with their calls
   if (lastEntry >= 0 && items.slice(lastEntry).reduce((n, it) => n + it.chars, 0) > budget) shorten(items.slice(lastEntry), Math.floor(budget / 2));
-  let used = 0;
+  // It moves in steps of a quarter of the budget, counted from the front: a cut that moved with every turn would give every request
+  // another beginning, and none would hit the provider's prompt cache. A budget of its own is for ONE input — there every character counts.
+  const step = budgetChars > 0 ? 1 : Math.floor(budget / 4);
+  const over = items.reduce((n, it) => n + it.chars, 0) - budget;
   let cut = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    used += items[i].chars;
-    if (used > budget) { cut = i + 1; break; }
-  }
+  for (let gone = 0, goal = Math.ceil(over / step) * step; gone < goal && cut < items.length; cut++) gone += items[cut].chars;
   // The cut must not land on a result message — its tool_use would lie before it.
   while (cut < items.length && isResult(items[cut])) cut++;
   cut = Math.min(cut, Math.max(0, lastEntry));
@@ -302,10 +304,9 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, drop
     // Plain text stays a string (the connectors prefer that over a one-block array).
     content: it.blocks.length === 1 && it.blocks[0].type === "text" ? it.blocks[0].text : it.blocks,
   }));
-  // Anthropic requires a user message as the first entry. After trimming an assistant turn can be in front — then a
-  // short line says honestly that older content is missing.
-  if (out[0].role === "assistant") {
-    out.unshift({ role: "user", content: CONTINUATION_ROW });
-  }
+  // A short line says that older content is missing. Anthropic requires a user message as the first entry: it also stands there where
+  // the history itself begins with an answer (behind a compaction).
+  if (cut > 0 || out[0].role === "assistant") out.unshift({ role: "user", content: CONTINUATION_ROW });
+  if (keepFirst && cut > 0 && items[0].role === "user" && !isResult(items[0])) out.unshift({ role: "user", content: items[0].blocks[0].text });
   return withBeginning(out);
 }

@@ -189,6 +189,7 @@
     "engine-in-project.test.js",
     "engine-task-core.test.js",
     "engine-transcript.test.js",
+    "look-back-cut.test.js",
     "repeated-input.test.js",
     "session-lost.test.js",
     "first-set.test.js",

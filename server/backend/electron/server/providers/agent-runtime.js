@@ -851,7 +851,7 @@ export function createAgentRuntime({
     const last = rec.rows.at(-1);
     const prior = last?.role === "user" && last.text === input ? rec.rows.slice(0, -1) : rec.rows;
     const history = rec.sessionId
-      ? buildTranscript(prior, { contextWindow: 0, dropTrailingUser: false })
+      ? buildTranscript(prior, { contextWindow: 0, dropTrailingUser: false, keepFirst: true }) // its first row is its task
       : (rec.inheritContext && typeof forkTranscript === "function" ? forkTranscript() : []);
     // What was earmarked before the first process goes into the input, and as rows of its own into the history: a provider without a
     // session would not know it in its next turn.

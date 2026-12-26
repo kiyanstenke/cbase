@@ -1,13 +1,16 @@
 // The conversation for a run that inherits it but cannot branch the session off: a forked chat (chats/fork.js) or a subagent of the
 // type "fork" (./agents.js) at a provider without a session fork (`caps.fork`, Codex), or at another provider than the chat — a session
-// belongs to its provider —, and a chat whose session the provider no longer has (./do-run.js, `sessionMissing`). Then the history stands as TEXT in the run's first input: read from the database with the same rules and
-// cuts as the loop engine's look-back (providers/transcript.js), fenced, and capped to what the provider takes in one input
-// (providers/index.js inputRoom). The loop engine itself needs none of this: its memory is that look-back.
+// belongs to its provider —, and a chat whose session the provider no longer has (./do-run.js, `sessionMissing`). Then the history stands
+// as TEXT in the run's first input: read from the database with the same rules and cuts as the loop engine's look-back
+// (providers/transcript.js), fenced, and capped to what the provider takes in one input (providers/index.js inputRoom). The loop engine
+// itself needs none of this: its memory is that look-back (`lookBack`).
 //
 //   forkHistoryText(chatId, { room, summary })   the block, at most `room` bytes; "" without a conversation. What did not fit, it says.
 //                                                `summary`: with the summary of the last compaction in it (a subagent; a forked
 //                                                chat carries it in `contextSummary`)
-//   forkTranscript(chatId)                       the same history as messages, for a subagent at the loop engine
+//   lookBack(chatId, { contextWindow, summary }) the look-back of a chat of the loop engine as messages, with what its cut may not take in
+//                                                front: the summary of the last compaction, how much is missing and how to read it
+//   forkTranscript(chatId)                       the same, for a subagent at the loop engine
 //   summaryBefore(chatId)                        that summary as the message a session begins with, "" without one. After a
 //                                                compaction only the session has it — the rows begin behind the mark.
 
@@ -78,9 +81,19 @@ export function forkHistoryText(chatId, { room, summary = false } = {}) {
   return bytes(note) <= room ? note : "";
 }
 
-export function forkTranscript(chatId) {
-  const messages = buildEngineTranscript(chatId, { contextWindow: 0 });
-  // The input row that carried the summary into the session of the loop engine still has it.
-  const before = messages.beginningPreserved ? "" : summaryOf(chatId);
-  return before ? [{ role: "user", content: before }, ...messages] : messages;
+export function lookBack(chatId, { contextWindow = 0, summary = "" } = {}) {
+  const messages = buildEngineTranscript(chatId, { contextWindow });
+  const front = [];
+  // The input row that carried the summary into the session of the loop engine still has it — until the cut takes it.
+  if (summary && !messages.some((m) => typeof m.content === "string" && m.content.includes(summary))) front.push(summary);
+  if (messages.omitted) {
+    if (messages[0]?.content === CONTINUATION_ROW) messages.shift();
+    const one = messages.omitted === 1;
+    front.push(`[cbase — the ${one ? "oldest message" : `${messages.omitted} oldest messages`} of this conversation ${one ? "does" : "do"} not fit here and ${one ? "is" : "are"} missing. `
+      + `Do not guess what stood there: ${READ_REST(chatId)}.]`);
+  }
+  if (front.length) messages.unshift({ role: "user", content: front.join("\n\n---\n\n") });
+  return messages;
 }
+
+export const forkTranscript = (chatId) => lookBack(chatId, { summary: summaryOf(chatId) });
