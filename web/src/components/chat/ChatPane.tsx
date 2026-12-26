@@ -155,6 +155,7 @@ export function ChatPane({
   // The composer (chat/ChatComposer.tsx): its handle for `send` (clear); the picker flags and the text field stay here because
   // the stage, `send` and the global closer touch them.
   const composerRef = useRef<ChatComposerHandle>(null);
+  const commandsRef = useRef(new Set<string>()); // places (chatPlaces.ts `key`) whose slash command waits for the server
   const [sortOpen, setSortOpen] = useState(false);
   // The open FOLDER VIEW (context files + artifacts of all chats in the folder). It lays itself over the chat surface instead of
   // replacing it: the open chat stays with its event stream.
@@ -439,13 +440,7 @@ export function ChatPane({
   // On workspace switch: reload the list, reset the open chat + stream, then restore the last open chat OF THIS workspace
   // (survives tab, workspace and page switches via localStorage).
   useEffect(() => {
-    esWatchdogRef.current?.stop();
-    esRef.current?.close();
-    esRef.current = null;
-    setActiveId(null);
-    setBubbles([]);
-    setFirstInFlight(false); // the first message belonged to the old workspace's chat
-    setGoal("");
+    leaveChat(); // with its run, its queue and its strips: a workspace without a remembered chat opens none that would replace them
     setProjectSel("");
     chatCacheRef.current.clear(); // do not carry the old workspace's histories along
     let left = false;
@@ -654,6 +649,7 @@ export function ChatPane({
       }
       else if (evt.subtype === "run_started") {
         setBusy(true);
+        setStopping(false); // a "Stop" pressed before it met no turn
         startPendingRef.current = false;
         // startAssistant → reducer.
         joinedMidRunRef.current = false;
@@ -760,7 +756,10 @@ export function ChatPane({
       } else if (evt.subtype === "workflow_step") {
         // Row of the workflow driver → reducer.
       } else if (evt.subtype === "workflow_run") {
-        // Progress of the run → strip above the history (aroundEvent).
+        // Progress of the run → strip above the history (aroundEvent). An answer to it that began no turn (the next question, the end at
+        // the round cap) is followed by nothing else: `busy` drops here, whichever of the two arrives first, this or the answer of `send`.
+        const status = (evt.run as { status?: string } | null)?.status;
+        if (status && status !== "running" && startPendingRef.current) { startPendingRef.current = false; setBusy(false); }
       } else if (evt.subtype === "limit_wait") {
         // Run parked at the usage limit, or free again (null): the strip → aroundEvent. The gate intercepted the START: there is no
         // run, hence no `run_started` and no `run_done`. `busy` drops here, on the same condition that `send()` set it under;
@@ -998,11 +997,9 @@ export function ChatPane({
     });
   }
 
-  // Close the open chat and show the empty view: the draft. What `open()` clears on switching, this clears too; plus the run
-  // state that the next stream's `connected` would otherwise set: without a chat none arrives, and from a running chat the composer
-  // would otherwise stand in stop mode. Without a remembered chat a reload shows the draft again.
-  function toDraft() {
-    draft.flush(); // the text stays with the chat being left
+  // No chat is open any more. What `open()` clears on switching, this clears too; plus the run state that the next stream's
+  // `connected` would otherwise set: without a chat none arrives, and from a running chat the composer would otherwise stand in stop mode.
+  function leaveChat() {
     esWatchdogRef.current?.stop();
     esRef.current?.close();
     esRef.current = null;
@@ -1010,13 +1007,19 @@ export function ChatPane({
     activeIdRef.current = null;
     setActiveId(null);
     setFirstInFlight(false);
-    setInput(readDraft(draftKeyNew(wsId, focusProjectId)));
     setBubbles([]); setArtifacts([]); setArtifactsUnread(null); setCtxTokens(0); setGoal(""); setChatLoading(false); setFolderView(null);
     setBusy(false); setCompacting(false); setStreamingText(false); setStopping(false); leaveAround(); setQueued([]);
     setArtifactSelected(null); setArtifactContent(null);
     startPendingRef.current = false; joinedMidRunRef.current = false; stopClock(); takeTokens();
     streamRef.current = { open: false, gotText: false };
     backgroundEvent({ type: "harness", subtype: "run_aborted" }); // waiting phase and agents belong to the chat being left
+  }
+
+  // Close the open chat and show the empty view: the draft. Without a remembered chat a reload shows it again.
+  function toDraft() {
+    draft.flush(); // the text stays with the chat being left
+    leaveChat();
+    setInput(readDraft(draftKeyNew(wsId, focusProjectId)));
     if (!onlyChat) try { localStorage.removeItem(chatKey); } catch { /* local preference is optional */ }
     showKeptErrors(null);
   }
@@ -1074,9 +1077,19 @@ export function ChatPane({
     const attachments = files;
     if (!text && !attachments.length) return;
     const from = place();
+    // Still uploading for this place, or its last command still waits for the server: nothing goes out, the text stays. Without the
+    // first the message went without its file, which then hung on the next one; without the second a double Enter set the goal twice.
+    if (uploading) { pushInfo("Note", t("An attachment is still uploading. Send the message when it is there.")); return; }
+    if (commandsRef.current.has(from.key)) return;
+    const typed = taRef.current?.value ?? "";
     // Out of the field: what was sent is no draft any more, including whatever the throttle still held. After a switch the text
-    // stands in the draft of its chat.
+    // stands in the draft of its chat. What was typed behind a command while it waited stays.
     const taken = () => {
+      const now = taRef.current?.value ?? "";
+      if (from.here() && now !== typed && now.trim() !== trimmedInput) {
+        setInput(now.trimStart().startsWith(trimmedInput) ? now.trimStart().slice(trimmedInput.length).trimStart() : now);
+        return;
+      }
       if (from.here()) { composerRef.current?.clear(); draft.erase(); }
       if (from.here() || readDraft(from.key).trim() === trimmedInput) deleteDraft(from.key);
     };
@@ -1085,8 +1098,10 @@ export function ChatPane({
     // they belong to the next message, not to the command.
     if (text.startsWith("/")) {
       let r: Awaited<ReturnType<typeof runSlash>>;
+      commandsRef.current.add(from.key);
       try { r = await runSlash(text, attachments, from); }
       catch (e) { addErrorTo(from, String((e as Error).message)); return; } // the command stays in the field
+      finally { commandsRef.current.delete(from.key); }
       if (r === true) { taken(); return; }
       if (r && typeof r === "object") { text = r.send; display = r.display; }
     }
@@ -1097,7 +1112,7 @@ export function ChatPane({
     // During compaction nobody answers the message, so it is queued. "busy" would mean "the agent is working on your message" here
     // and would simply be wrong; the state is shown by the compaction row of the strip base, with the queue.
     if (from.here()) {
-      if (!compacting) { setBusy(true); startPendingRef.current = true; }
+      if (!compacting) { setBusy(true); if (!wasBusy) startPendingRef.current = true; } // behind a running turn nothing of it begins now
       stickRef.current = true;
       // The first message of an empty chat: the field moves down NOW, not only when it appears in the history.
       if (!from.id || !bubbles.length) setFirstInFlight(true);
@@ -1112,7 +1127,7 @@ export function ChatPane({
       // `/workflow:<shortName>` goes this way too: an ordinary message that the server reads (mention, announcement, start after
       // the turn); a refusal (unknown name, a workflow already open) is a 4xx and lands in the `catch` below: error row, text and
       // attachments back into the field.
-      const r = await api<{ queued?: boolean; parked?: boolean; repeated?: boolean; running?: boolean }>(`/api/chats/${chatId}/message`, {
+      const r = await api<{ queued?: boolean; parked?: boolean; locked?: boolean; repeated?: boolean; running?: boolean }>(`/api/chats/${chatId}/message`, {
         method: "POST",
         body: JSON.stringify({ text, ...(display ? { display } : {}), attachments, sendId: sent.id }),
       });
@@ -1120,7 +1135,8 @@ export function ChatPane({
       // `parked`: the chat waits at the limit, the message is queued BEHIND the continuation; nobody is working on it, so `busy`
       // would be a lie. The state is shown by the limit strip and the queue.
       // `repeated`: it had arrived the first time, and its turn may be over by now.
-      if ((r?.parked || (r?.repeated && !r.running)) && from.here()) { startPendingRef.current = false; setBusy(false); }
+      // `locked`: it waits until the project's container stands; the turn may have begun by now.
+      if ((r?.parked || (r?.repeated && !r.running) || (r?.locked && startPendingRef.current)) && from.here()) { startPendingRef.current = false; setBusy(false); }
       // A just-created chat appears in the list after its first message: it reloads now, not only at the end of the run.
       if (!chatsRef.current.some((c) => c.id === chatId)) loadList().catch(console.error);
       // If the deadline passed instead of the stream arriving: pull the history from the DB once. The row IS there; only the live
@@ -1291,9 +1307,12 @@ export function ChatPane({
 
   // Compact the context (/compact or button). The server summarises and sends compacting/compacted via SSE, which set the state
   // + the divider.
-  async function compact(instruction = "") { // `/compact <instruction>`: as in Claude Code, appended to the summarisation task
+  // `false`: refused, a turn or a compaction runs.
+  function compact(instruction = ""): false | Promise<void> { // `/compact <instruction>`: as in Claude Code, appended to the summarisation task
     const id = activeIdRef.current;
-    if (!id || compacting || busy) return;
+    return !id || compacting || busy ? false : compactNow(id, instruction);
+  }
+  async function compactNow(id: string, instruction: string) {
     setCompacting(true);
     try {
       const r = await api<{ ok: boolean; note?: string; pending?: boolean }>(`/api/chats/${id}/compact`, { method: "POST", body: JSON.stringify({ instruction }) });
@@ -1324,8 +1343,16 @@ export function ChatPane({
     const id = activeIdRef.current;
     if (!id || stopping) return;
     setStopping(true);
+    const turn = runStartRef.current;
     try {
-      await api(`/api/chats/${id}/stop`, { method: "POST" });
+      const r = await api<{ ok: boolean; note?: string }>(`/api/chats/${id}/stop`, { method: "POST" });
+      // With a `note` no turn was running (a workflow halted, a sign-in withdrawn, or nothing at all): no `run_aborted` follows. One that
+      // began since is another one, and it can be stopped again.
+      if (r.note && activeIdRef.current === id) {
+        setStopping(false);
+        if (runStartRef.current === turn) { startPendingRef.current = false; setBusy(false); stopClock(); setStreamingText(false); }
+        if (!r.ok) pushInfo("Note", r.note);
+      }
     } catch (e) {
       if (activeIdRef.current === id) setStopping(false);
       addErrorTo(id, String((e as Error).message));
@@ -1352,15 +1379,17 @@ export function ChatPane({
   }
 
   // Discard a queued message. Its text goes back into the input field IF that is empty; otherwise taking it back would overwrite
-  // a started draft, which weighs more than the second route to the same text (the user has just written it).
+  // a started draft, which weighs more than the second route to the same text (the user has just written it). Its attachments go back to
+  // the field either way. The row's `text` may be their names; what was written says the answer (an older server does not name it).
   async function dismissQueued(q: { id: string; text: string }) {
     const id = activeIdRef.current;
     if (!id) return;
     const at = queued.findIndex((x) => x.id === q.id), row = queued[at];
     setQueued((cur) => cur.filter((x) => x.id !== q.id));
     try {
-      await api(`/api/chats/${id}/message/queue/${q.id}`, { method: "DELETE" });
-      changeText(id, (cur) => cur || q.text);
+      const r = await api<{ text?: string; attachments?: Attachment[] }>(`/api/chats/${id}/message/queue/${q.id}`, { method: "DELETE" });
+      changeText(id, (cur) => cur || (r.text ?? q.text));
+      if (r.attachments?.length) setFilesOf(id, (cur) => [...r.attachments!, ...cur]);
     } catch (e) {
       // 404: injected at that very moment, taking it back is no longer possible, and the stream says so. Anything else: it still
       // waits, so its row comes back to its place.
@@ -1445,11 +1474,8 @@ export function ChatPane({
     // The server ended its PTYs on DELETE (tag "chat:<id>"); the terminal bar's layout for them would otherwise be an orphan.
     try { localStorage.removeItem(terminalLayoutKey(terminalScope(id))); } catch { /* local storage is optional */ }
     if (activeIdRef.current === id) {
-      esWatchdogRef.current?.stop();
-      esRef.current?.close();
       if (openKey !== draftKeyNew(wsId, focusProjectId)) draft.erase(); // via the handle: a plain removal would be written straight back by the throttle
-      setActiveId(null);
-      setBubbles([]);
+      leaveChat();
     }
     forget(id);
   }
@@ -1570,7 +1596,8 @@ export function ChatPane({
   }, [anyPopOpen]);
 
   // Click on the subagent mark in the history (AssistantBlocks): the right bar opens on the Agents tab and selects EXACTLY this
-  // agent. The key is the tool call id, the same one by which the bar merges a live-reported agent with its block in the history.
+  // agent. The key is the one of its call (lib/agents.ts `markerKey`), the same one by which the bar merges a live-reported agent with
+  // its block in the history.
   // Stable via refs because AssistantBlocks and BubbleRow are memoised: a function new on every render would have redrawn the
   // whole history while streaming.
   const openRightRef = useRef(openRightSidebar);

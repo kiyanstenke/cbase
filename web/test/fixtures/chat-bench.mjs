@@ -54,8 +54,10 @@ async function start(replace) {
       if (more) s.connected(id, more);
       await b.settle();
     },
+    /** The same ChatPane for another workspace, as the header's switch does it: not mounted anew. */
+    mountWorkspace: (id) => b.render(b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id, name: "WS", path: "/w", createdAt: 1, projects: [] } }))),
     mount: async () => {
-      b.render(b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id: "w1", name: "WS", path: "/w", createdAt: 1, projects: [] } })));
+      s.mountWorkspace("w1");
       await b.until(() => /Chat A/.test(text()) && /Chat B/.test(text()), "the chat list");
     },
     send: async (words) => {

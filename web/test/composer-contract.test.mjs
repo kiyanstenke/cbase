@@ -495,7 +495,7 @@ test("ChatStage: drop target, approval cards and limit strip are wired to the ha
   // Drop target (sabotage "drop target without addFiles"): the root div of the stage accepts files and hands them to addFiles
   // from ChatPane (upload + chip in the composer) — with preventDefault and resetting the drop flag.
   const drop = stage.slice(stage.indexOf("onDrop={(e) => {"), stage.indexOf("}}", stage.indexOf("onDrop={(e) => {")));
-  assert.ok(drop.includes("if (!activeId) return;"), "without a chat no drop");
+  assert.ok(!drop.includes("activeId"), "a drop on the draft is taken too, `ensureChat` creates the chat (chat-send.test.mjs)");
   assert.ok(drop.includes("e.preventDefault();") && drop.includes("setDragOver(false);"), "drop prevents opening the file and resets the flag");
   assert.ok(drop.includes("if (e.dataTransfer.files.length) addFiles(e.dataTransfer);"), "drop target calls addFiles with the DataTransfer (folders are walked, drop-files.test.mjs)");
   assert.equal(inPaneStage.get("addFiles"), "addFiles", "addFiles comes from ChatPane under its own name");
@@ -1073,13 +1073,13 @@ test("useBackground: ONE hook — ChatPane neither holds nor sets the wait state
     const turnout = source.slice(source.indexOf("  function onEvent(evt: Record<string, any>) {"));
     const iHg = turnout.indexOf("backgroundEvent(evt);"), iHarness = turnout.indexOf('if (evt.type === "harness")');
     assert.ok(iHg > 0 && iHg < iHarness, `${who}: backgroundEvent(evt) stands before the harness switch of onEvent`);
-    // ChatPane calls the setter a SECOND time — in `toDraft`, with a `run_aborted`: the draft has no stream whose `connected` would
+    // ChatPane calls the setter a SECOND time — in `leaveChat`, with a `run_aborted`: without a chat there is no stream whose `connected` would
     // clear the state of the abandoned chat. The same semantics (backgroundAfter: abort clears everything), no setter of its own.
     const extra = who === "ChatPane" ? 1 : 0;
     assert.equal([...source.matchAll(/backgroundEvent\(/g)].length, 1 + extra, `${who}: backgroundEvent is called ${1 + extra} times`);
     if (extra) {
-      const body = source.slice(source.indexOf("  function toDraft() {"), source.indexOf("\n  }\n", source.indexOf("  function toDraft() {")));
-      assert.ok(body.includes('backgroundEvent({ type: "harness", subtype: "run_aborted" });'), "ChatPane: the second call is the abort in toDraft");
+      const body = source.slice(source.indexOf("  function leaveChat() {"), source.indexOf("\n  }\n", source.indexOf("  function leaveChat() {")));
+      assert.ok(body.includes('backgroundEvent({ type: "harness", subtype: "run_aborted" });'), "ChatPane: the second call is the abort in leaveChat");
     }
     // The grep proof: no version of its own, no setter of its own.
     const code = withoutComments(source);

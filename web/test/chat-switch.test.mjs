@@ -388,7 +388,7 @@ cases(test, assert, {
   "(9) … also if the draft was left while the chat was being created": [leftWhileCreating, { [PLACES]: [["(where.id ? keyOf(where.id) : where.key)", "draftKey(where.id ?? \"\")"]] }],
   "(9) … and a file attached before the first message": [firstFile, { [PLACES]: [["filesChat: activeId ?? waitingFor(heroKey)?.id ?? null,", "filesChat: activeId,"]] }],
   "(12) a message whose answer was lost is sent again with the same id": [answerLost, { [PLACES]: [["failedSends.current.get(key) ?? randomId()", "randomId()"]] }],
-  "(12) … and does not leave the chat \"running\"": [answerLost, { [PANE]: [["(r?.parked || (r?.repeated && !r.running))", "r?.parked"]] }],
+  "(12) … and does not leave the chat \"running\"": [answerLost, { [PANE]: [["(r?.parked || (r?.repeated && !r.running) || ","(r?.parked || "]] }],
   "(10) quotes stay with their chat": [quotes, { [PLACES]: [["quotes: quotesOf[keyOf(activeId)] ?? NONE,", "quotes: Object.values(quotesOf)[0] ?? NONE,"]] }],
   "(10) deleting a chat clears what was left in it": [drafts, { [PLACES]: [["    deleteDraft(key);\n", ""]] }],
   "(10) … the open one's field too": [drafts, { [PANE]: [["draft.erase(); // via the handle", "// via the handle"]] }],

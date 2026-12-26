@@ -27,7 +27,7 @@ export type SlashHandler = {
   goalPaused: boolean; // the goal rests: `/goal` without text names it
   setGoal: (target: string) => void;
   loadList: () => Promise<unknown>; // refresh the list (the goal lives on the chat)
-  compact: (instruction?: string) => Promise<void>; // /compact [instruction]
+  compact: (instruction?: string) => false | Promise<void>; // /compact [instruction]; false: a turn or a compaction runs
   pickerProviders: { id: string; label: string; models: { id: string; label: string }[] }[]; // all CONNECTED providers with models: /model picks from these, and what is not connected could not be started
   currentModelLabel: string;
   currentProvider: string;
@@ -97,7 +97,8 @@ export async function runSlash(text: string, attachments: Attachment[], h: Slash
   }
   if (cmd === "compact") {
     if (!activeIdRef.current) { pushInfo("Note", t("There is no history to compact yet.")); return true; }
-    compact(arg);
+    // The command and its instruction stay in the field (`send`): it used to vanish without a word.
+    if (compact(arg) === false) throw new Error(t("The current run must finish before /compact."));
     return true;
   }
   if (cmd === "model") {

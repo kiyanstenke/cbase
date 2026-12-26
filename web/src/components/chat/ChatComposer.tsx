@@ -2,7 +2,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Attachment, type WorkflowMeta, type WorkflowRun } from "@/lib/api";
-import { takePicked, type UploadSource } from "@/lib/drop-files";
+import { onlyPictureOfText, takePicked, type UploadSource } from "@/lib/drop-files";
 import { CbSendButton } from "@/components/CbSendButton";
 import { SlashPalette } from "@/components/SlashPalette";
 import { filterPalette, graphEntries, type PaletteEntry, placeSlash, slashMarkerLength, slashQuery, slashKey } from "@/lib/slash";
@@ -486,13 +486,13 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
         }}
         onBlur={() => { setTimeout(() => { setMention(null); setMentionItems([]); setSlashQ(null); }, 120); }}
         onPaste={(e) => {
-          if (e.clipboardData?.files?.length) {
+          const pasted = e.clipboardData?.getData("text/plain") ?? "";
+          if (e.clipboardData?.files?.length && !onlyPictureOfText(e.clipboardData.files, pasted)) {
             e.preventDefault();
             addFiles(e.clipboardData.files);
             return;
           }
           // Large text blocks become an attachment instead of a prompt wall (see isLargePaste).
-          const pasted = e.clipboardData?.getData("text/plain") ?? "";
           if (isLargePaste(pasted)) {
             e.preventDefault();
             addPastedText(pasted);

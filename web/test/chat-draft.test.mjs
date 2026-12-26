@@ -164,7 +164,7 @@ test("Coding: every entry is a draft — ONE POST /api/chats (ensureChat) that h
   assert.ok(send.includes("if (!chatsRef.current.some((c) => c.id === chatId)) loadList().catch(console.error);"), "after the first message the list does not reload");
   assert.ok(pane.includes("const activeChat = chats.find((c) => c.id === activeId) ?? archiveChat;"), "the open chat does not also come from useArchive");
   // The draft closes the open chat completely (stream, run state, remembered choice) — and sets the preselection, not the open chat.
-  const to = body(pane, "  function toDraft() {");
+  const to = body(pane, "  function toDraft() {").replace("leaveChat();", () => body(pane, "  function leaveChat() {"));
   for (const s of ["esRef.current?.close();", "++openSeqRef.current;", "activeIdRef.current = null;", "setActiveId(null);", "setBusy(false);",
     "setInput(readDraft(draftKeyNew(wsId, focusProjectId)));", "localStorage.removeItem(chatKey);", "draft.flush();"]) {
     assert.ok(to.includes(s), `toDraft: ${s}`);

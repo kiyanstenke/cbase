@@ -179,7 +179,7 @@ export type ChatStageProps = {
   copySelection: () => Promise<void>;
   clearGoal: () => Promise<unknown>; // strip dock
   pauseGoal: (p: boolean) => Promise<void>; // pause/resume of the goal row (PATCH { goalPaused })
-  compact: () => Promise<void>; // context bar
+  compact: () => false | Promise<void>; // context bar
   control: () => Promise<void>;
   dismissQueued: (q: { id: string; text: string }) => Promise<void>;
   decidePermission: (requestId: string, behavior: "allow" | "deny", extras?: { updatedInput?: Record<string, unknown>; message?: string; remember?: string }) => Promise<void>; // approval cards
@@ -444,20 +444,21 @@ export function ChatStage(props: ChatStageProps) {
       <div
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         onDragOver={(e) => {
-          if (activeId && !archived && e.dataTransfer.types.includes("Files")) {
-            e.preventDefault();
-            setDragOver(true);
-          }
+          // Files are always taken off the browser's hands: what it handles itself it opens in place of the app.
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          if (archived) e.dataTransfer.dropEffect = "none"; // read-only
+          else if (!folderView) setDragOver(true);
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false);
         }}
         onDrop={(e) => {
-          if (!activeId) return;
-          e.preventDefault();
           setDragOver(false);
-          if (archived) return; // read-only: in the archive the stage accepts no attachment
-          if (e.dataTransfer.files.length) addFiles(e.dataTransfer);
+          if (!e.dataTransfer.types.includes("Files")) return; // text goes into the field, as the browser does it
+          e.preventDefault();
+          if (archived || folderView) return; // the archive is read-only; the folder view above the chat takes its files itself
+          if (e.dataTransfer.files.length) addFiles(e.dataTransfer); // in the draft too: it creates the chat (chatAttachments.ts)
         }}
       >
         {/* Folder view: lies OVER the chat area (absolute inset-0), so that the open chat with its event stream stays and a click on

@@ -15,6 +15,14 @@
 /** A file with its path relative to the drop or the picked folder ("Folder/sub/name.pdf"; a loose file is just its name). */
 export type DroppedFile = { rel: string; file: File };
 
+/** A paste that carries text AND pictures: cells of a spreadsheet, a passage of an office program. The pictures are renderings of the text,
+ *  and the text is what was copied. A copied picture FILE comes with its name as text, a picture of a web page with its address: those stay files. */
+export function onlyPictureOfText(files: FileList | File[], text: string): boolean {
+  const all = Array.from(files), lines = text.normalize().trim().split(/\r?\n/), names = new Set(all.map((f) => f.name.normalize()));
+  if (!text.trim() || !all.every((f) => f.type.startsWith("image/"))) return false;
+  return !lines.every((line) => names.has(line.trim())) && !/^(https?|file):\/\/\S+$/.test(text.trim());
+}
+
 /** The entries of a drop; to be fetched SYNCHRONOUSLY in the `drop` event (the items are empty afterwards). */
 export function depositEntries(dt: DataTransfer): FileSystemEntry[] {
   const out: FileSystemEntry[] = [];

@@ -732,6 +732,8 @@ export const DE: Record<string, string> = {
   "Chat cleared up to here": "Chat bis hierher geleert",
   "There is no history to clear yet.": "Es gibt noch keinen Verlauf zum Leeren.",
   "The current run must finish before /clear.": "Der laufende Auftrag muss vor /clear abgeschlossen sein.",
+  "The current run must finish before /compact.": "Der laufende Auftrag muss vor /compact abgeschlossen sein.",
+  "An attachment is still uploading. Send the message when it is there.": "Ein Anhang wird noch hochgeladen. Sende die Nachricht, wenn er da ist.",
   "Delete context entry?": "Kontext-Eintrag löschen?",
   "copied": "kopiert",
   "Copied": "Kopiert",
