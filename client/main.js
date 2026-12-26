@@ -541,6 +541,8 @@ async function startForward(containerPort, wantLocal, source = "manual", instanc
   return p;
 }
 
+const DRAIN_IDLE_MS = 60_000;
+
 async function bindForward(containerPort, wantLocal, source, instance) {
   if (typeof WebSocket === "undefined") return { error: "WebSocket client missing (Electron/Node too old)" };
 
@@ -549,6 +551,7 @@ async function bindForward(containerPort, wantLocal, source, instance) {
   // `liftForwarding` can lift a forward without instance to its instance without letting go of the local port.
   const entry = { server: null, port: containerPort, instance, localPort: 0, conns, source };
   const srv = nodeNet.createServer((sock) => {
+    sock.on("error", () => sock.destroy()); // first of all: a reset while the ticket is on its way would be an uncaught error
     sock.setNoDelay(true);
     sock.pause(); // build the tunnel first, then let bytes flow
     conns.add(sock);
@@ -580,20 +583,35 @@ async function bindForward(containerPort, wantLocal, source, instance) {
       };
       ws.onmessage = (ev) => { sock.write(Buffer.from(ev.data)); };
       ws.onerror = () => teardown();
-      ws.onclose = () => teardown();
+      // 1000 or no code (1005): the service has closed after its answer. What a slow reader has not taken yet still waits in the
+      // socket, and `destroy` would throw it away — so the end goes out behind it. Whoever takes nothing for a while is cut off.
+      ws.onclose = (ev) => {
+        if (!openBeen || (ev?.code !== 1000 && ev?.code !== 1005)) { teardown(); return; }
+        clearInterval(pauseTimer);
+        sock.removeAllListeners("data");
+        sock.setTimeout(DRAIN_IDLE_MS, () => sock.destroy());
+        sock.end();
+        sock.resume(); // what the program still sends has nowhere to go; read on, so that its end is seen
+      };
       sock.on("error", teardown);
     })().catch(() => { conns.delete(sock); sock.destroy(); });
   });
 
-  // Bind the wished local port; if it is taken, try the next 20.
+  // Bind the wished local port; if it is taken, try the next 20. A port the system keeps for itself (EACCES: below 1024 on macOS and
+  // Linux) has no free neighbour: then 8000 above it (80 ⇒ 8080), or whatever is free. `tryListen` returns the error's code, null = bound.
   const tryListen = (p) => new Promise((resolve) => {
-    const onErr = () => resolve(false);
+    const onErr = (e) => resolve(e?.code || "error");
     srv.once("error", onErr);
-    srv.listen(p, "127.0.0.1", () => { srv.removeListener("error", onErr); resolve(true); });
+    srv.listen(p, "127.0.0.1", () => { srv.removeListener("error", onErr); resolve(null); });
   });
+  const wished = wantLocal || containerPort;
+  let tries = Array.from({ length: 20 }, (_, i) => wished + i).filter((p) => p <= 65535);
   let localPort = 0;
-  for (let p = wantLocal || containerPort; p < (wantLocal || containerPort) + 20; p++) {
-    if (await tryListen(p)) { localPort = p; break; }
+  while (!localPort && tries.length) {
+    const p = tries.shift();
+    const error = await tryListen(p);
+    if (!error) localPort = srv.address().port;
+    else if (error === "EACCES" && p === wished) tries = [wished + 8000, 0].filter((q) => q <= 65535);
   }
   if (!localPort) return { error: "no free local port found" };
 

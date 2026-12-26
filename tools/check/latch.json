@@ -895,6 +895,7 @@
     "services-instances-ios.test.mjs",
     "shell-client.test.mjs",
     "forwarding-rules.test.mjs",
+    "port-tunnel.test.mjs",
     "vault-account.test.mjs",
     "vault-answers.test.mjs",
     "vault-crypto.test.mjs",
