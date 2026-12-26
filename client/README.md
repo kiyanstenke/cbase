@@ -45,7 +45,8 @@ the Electron session; in gateway mode the UI shows the login gate, user chip and
   reported as `occupied`); `startState` at start: the one-time migration (marker
   `forwardingsWithoutInstanceRemoved`) and only the selection forwards of the active instance, each
   first on its own number; a fallback only selects if its choice still holds in the chain link
-  (`ifActive`); `instanceForScope` gives the active instance's port to the native browser first.
+  (`ifActive`). Forwards and choice belong to one server: connecting to another one ends and
+  forgets them (`main.js forgetForwards`). `instanceForScope` gives the active instance's port to the native browser first.
   Who brings along, and why the pill, is in the header of `web/src/components/pills/ServicesPill.tsx`.
 - `shell-rules.js` — the shell's outer boundaries as pure rules: `externalTarget` (what
   `shell.openExternal` receives: http, https, mailto and the VS Code link
@@ -56,7 +57,8 @@ the Electron session; in gateway mode the UI shows the login gate, user chip and
   stage, the prefix checked after normalization) and `ipcSenderAllowed` (every IPC channel of
   `main.js` and `browser.js` goes through `main.js pageMay`: the cbase window, its main frame, the
   origin of the surface "server" · "connect" (connect.html) · "window" (only
-  `cbase:get-server-sync`)). Also the two doors of the vault window: `vaultPageRequest`, `vaultSenderAllowed`.
+  `cbase:get-server-sync`)). `main.js guardWindow` puts the way outward on every window with the UI, also on
+  those it opens; `deviceRefused`: camera, microphone, location and the like only for the own origin. Also the two doors of the vault window: `vaultPageRequest`, `vaultSenderAllowed`.
 - `vault/`, `native/vault-key.swift`, `tools/build-helper.mjs` — the vault window, below.
 
 ## The vault window

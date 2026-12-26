@@ -5,9 +5,12 @@
 //   (3) the local program resets its connection while the ticket is on its way: nothing happens to the client
 //   (4) a port the system keeps for itself (below 1024 on macOS): the service is forwarded all the same, next to it
 //   (5) near the last port nothing above it is tried
+//   (6) the client moves to another server: no port leads there any more, and the choice of an instance is over; the same server, also
+//       with another scheme, keeps both
 //
 // Sabotages, each seen red: destroy in place of `sock.end()` ⇒ (1); `end` for every close ⇒ (2); the first error listener dropped ⇒ (3);
-// EACCES treated like a taken port ⇒ (4); no look at 65535 ⇒ (5).
+// EACCES treated like a taken port ⇒ (4); no look at 65535 ⇒ (5);
+// `forgetForwards` dropped, or without the binds under way ⇒ (6), for every connect ⇒ (6).
 //
 // Run:  node --test client/test/port-tunnel.test.mjs
 import test from "node:test";
@@ -22,14 +25,14 @@ import { buildWorld, loadMainProcess, untilWindow } from "./shell-harness.mjs";
 const CLIENT_MAIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "main.js");
 const GATEWAY = "http://gateway.test:7719";
 
-async function client(t, { fakes = {} } = {}) {
+async function client(t, { fakes = {}, settings = {} } = {}) {
   const world = buildWorld({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) }, ...fakes } });
   const file = path.join(world.paths.appData, "cbase Client", "client-settings.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ serverUrl: GATEWAY, forwards: [] }));
+  fs.writeFileSync(file, JSON.stringify({ serverUrl: GATEWAY, forwards: [], ...settings }));
   await loadMainProcess(CLIENT_MAIN, world);
   const win = await untilWindow(world);
-  const c = { ipc: (channel, ...args) => world.calls(channel, win, ...args), tunnels: [], holdTicket: null };
+  const c = { world, win, settings: () => JSON.parse(fs.readFileSync(file, "utf8")), ipc: (channel, ...args) => world.calls(channel, win, ...args), tunnels: [], holdTicket: null };
   // The ticket: at once, or when the test lets it go.
   world.electron.net.request = () => {
     const h = {};
@@ -144,4 +147,33 @@ test("(5) a taken port near the last one: no number above it is tried", async (t
   const c = await client(t, { fakes: strict(asked) });
   assert.deepEqual(await c.ipc("cbase:ports:forward", 65530), { error: "no free local port found" });
   assert.equal(Math.max(...asked), 65535);
+});
+
+test("(6) another server: the forwards and the choice of the old one end — the same server keeps them", async (t) => {
+  const port = await freePort(), other = await freePort();
+  const c = await client(t);
+  c.world.electron.net.fetch = async () => ({ ok: true, json: async () => ({ gateway: true }) });
+  const connect = async (url) => {
+    c.win.loadFile("/somewhere/connect.html");
+    const loaded = new Promise((r) => { const load = c.win.loadURL; c.win.loadURL = (u) => { c.win.loadURL = load; c.win.loadURL(u); r(); }; });
+    const page = { webContents: c.win.webContents, frame: { url: new URL("../connect.html", import.meta.url).href, parent: null } };
+    c.win.webContents.mainFrame.url = page.frame.url;
+    assert.equal((await c.world.calls("cbase:connect", page, url)).ok, true);
+    await loaded;
+  };
+  const taken = (p) => new Promise((ok) => { const s = nodeNet.connect(p, "127.0.0.1", () => { s.destroy(); ok(true); }).on("error", () => ok(false)); });
+  await c.ipc("cbase:ports:forward", port, port);
+  await c.ipc("cbase:ports:select", "p-a/main", [other], { mode: "exclusive" });
+  for (const same of [GATEWAY, `${GATEWAY}/`, GATEWAY.replace("http:", "https:")]) {
+    await connect(same);
+    assert.deepEqual([(await c.ipc("cbase:ports:list")).length, c.settings().forwards.length, c.settings().activeInstance], [2, 2, "p-a/main"], same);
+  }
+  await connect("http://second.test:7719");
+  assert.deepEqual([c.settings().serverUrl, c.settings().forwards, c.settings().activeInstance, await taken(port), await taken(other)], ["http://second.test:7719", [], null, false, false]);
+  assert.deepEqual([await c.ipc("cbase:ports:list"), await c.ipc("cbase:ports:active")], [[], null]);
+  // One that is still being bound when the server changes.
+  const bind = c.ipc("cbase:ports:forward", port, port);
+  await connect("http://third.test:7719");
+  assert.equal((await bind).localPort, port);
+  assert.deepEqual([await c.ipc("cbase:ports:list"), await taken(port)], [[], false]);
 });

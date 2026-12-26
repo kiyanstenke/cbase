@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installBrowser } from "./browser.js";
 import { installVault } from "./vault/window.js";
-import { clipboardRefused, externalTarget, ipcSenderAllowed, oauthRelayTarget, REFUSED_SWITCHES, schemaOf, securedServerUrl } from "./shell-rules.js";
+import { clipboardRefused, deviceRefused, externalTarget, ipcSenderAllowed, oauthRelayTarget, REFUSED_SWITCHES, sameServer, schemaOf, securedServerUrl } from "./shell-rules.js";
 import {
   activeFromSettings, forwardKey, instanceFromIpc, remember, without, sourceTo, fallbackInstance, startState, tunnelSearch,
   tunnelTargetWithoutInstance, switchoverPlan, selectOptions,
@@ -263,6 +263,24 @@ ipcMain.handle("cbase:window-button", onlyOf("server", (ev, action) => {
 // which the web shows as "unknown". Guard: client/test/shell-client.test.mjs.
 ipcMain.handle("cbase:app-version", onlyOf("server", () => app.getVersion(), () => null));
 
+// Every window that shows the UI: the main one, and what it opens (Electron passes the handlers of a window on to no child).
+function guardWindow(win) {
+  // Popups: same origin (e.g. /gw/admin) as a child window; everything foreign goes to the browser — allowed schemes only.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (sameOrigin(url)) return { action: "allow" };
+    openExternally(url, "window open");
+    return { action: "deny" };
+  });
+  // Navigation away from the server (e.g. OAuth links from login consoles, the pill's VS Code link) → external browser or
+  // the link's app. The navigation itself is always prevented, even if the scheme is rejected.
+  win.webContents.on("will-navigate", (ev, url) => {
+    if (url.startsWith("file://") || sameOrigin(url)) return;
+    ev.preventDefault();
+    openExternally(url, "Navigation");
+  });
+  win.webContents.on("did-create-window", (child) => guardWindow(child));
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -283,19 +301,7 @@ function createWindow() {
   });
 
   manageTrafficLights(mainWindow);
-  // Popups: same origin (e.g. /gw/admin) as a child window; everything foreign goes to the browser — allowed schemes only.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (sameOrigin(url)) return { action: "allow" };
-    openExternally(url, "window open");
-    return { action: "deny" };
-  });
-  // Navigation away from the server (e.g. OAuth links from login consoles, the pill's VS Code link) → external browser or
-  // the link's app. The navigation itself is always prevented, even if the scheme is rejected.
-  mainWindow.webContents.on("will-navigate", (ev, url) => {
-    if (url.startsWith("file://") || sameOrigin(url)) return;
-    ev.preventDefault();
-    openExternally(url, "Navigation");
-  });
+  guardWindow(mainWindow);
   // The gateway redirects http to https: store the address it answers at, BEFORE the page starts (its preload asks for it).
   mainWindow.webContents.on("will-redirect", ({ url, isMainFrame }) => {
     const secured = isMainFrame ? securedServerUrl(serverUrl(), url) : null;
@@ -791,13 +797,23 @@ function restoreForwards() {
   for (const f of st.bind) startForward(f.port, f.localPort, f.source, f.instance).catch(() => {});
 }
 
+// Another server: its ports are not those of the old one. The tunnel reads the server's address for each connection, so a forward
+// that stayed would lead a local program to whatever listens on that port over there. The choice of an instance goes with them.
+async function forgetForwards() {
+  await Promise.allSettled([...starting.values()]);
+  await Promise.all([...forwards.values()].map((f) => stopForward(f.port, f.instance).closed));
+  setActive(null);
+  writeSettings({ ...readSettings(), forwards: [] });
+}
+
 // Connect page: check the URL, store it, load the app. Both channels belong to connect.html alone (surface "connect").
 ipcMain.handle("cbase:connect", onlyOf("connect", async (_ev, raw) => {
   const r = await probeGateway(raw);
   if (r.error) return r;
   // The old server's views do not belong to the new one — its project and workspace ids are
   // different. Before loading, not after: otherwise they would briefly lie above the foreign page.
-  leaveServerOrigin(() => {
+  leaveServerOrigin(async () => {
+    if (serverUrl() && !sameServer(serverUrl(), r.url)) await inChain(forgetForwards);
     writeSettings({ ...readSettings(), serverUrl: r.url });
     if (mainWindow) mainWindow.loadURL(r.url);
   });
@@ -891,15 +907,16 @@ if (!gotLock) {
     buildMenu();
     // The UI's "openExternal" permission: Chromium starts the program of a foreign scheme even without us — from an
     // embedded frame, bypassing `will-navigate` — and asks this permission for it, which is silently granted without a
-    // handler. It follows the same rule as `openExternally`; every other permission stays granted as before (the native
-    // browser's pages have their own sessions and their own handler, browser.js).
+    // handler. It follows the same rule as `openExternally`; every other permission stays granted as before, but devices for a page
+    // of another origin (the native browser's pages have their own sessions and their own handler, browser.js).
+    const granted = (permission, asker) => !clipboardRefused(permission, vaultWindow?.clipboardHolds()) && !deviceRefused(permission, !asker || sameOrigin(asker));
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) => {
-      if (permission !== "openExternal") return done(!clipboardRefused(permission, vaultWindow?.clipboardHolds()));
+      if (permission !== "openExternal") return done(granted(permission, details?.requestingUrl));
       const target = externalTarget(details?.externalURL);
       if (!target) console.warn(`cbase: program launch from the UI — scheme "${schemaOf(details?.externalURL)}" is not allowed`);
       done(Boolean(target));
     });
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) => !clipboardRefused(permission, vaultWindow?.clipboardHolds()));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => granted(permission, origin));
     // Codex login detected in the UI → arm the OAuth relay on localhost:1455.
     session.defaultSession.webRequest.onCompleted({ urls: ["*://*/api/account/codex/connect"] }, (d) => {
       if (d.method === "POST" && d.statusCode >= 200 && d.statusCode < 300) startOAuthRelay();

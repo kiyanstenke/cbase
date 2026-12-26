@@ -54,6 +54,11 @@ export function securedServerUrl(serverUrl, target) {
   return `${to.origin}${from.pathname}`.replace(/\/+$/, "");
 }
 
+/** Whether two addresses lead to the same server: the same host and port, or its http and its https address (see above). */
+export function sameServer(one, other) {
+  try { return new URL(one).host === new URL(other).host || Boolean(securedServerUrl(one, other) || securedServerUrl(other, one)); } catch { return false; }
+}
+
 // ── OAuth relay ──────────────────────────────────────────────────────────────
 // After a Codex login the relay listens on 127.0.0.1:1455 for ten minutes and passes every request on WITH the gateway
 // session. Meant is only `/api/codex-oauth/…` (the callback from OpenAI, `/auth/callback?code=…&state=…`). If the raw
@@ -132,6 +137,10 @@ export const REFUSED_SWITCHES = Object.freeze([
  *  stand there. Pasting with ⌘V is not reading and works as ever. */
 export const CLIPBOARD_READ = Object.freeze(["clipboard-read", "deprecated-sync-clipboard-read"]);
 export const clipboardRefused = (permission, vaultHolds) => vaultHolds && CLIPBOARD_READ.includes(permission);
+/** What reaches the person or their machine beyond the page. The default session grants it without a question, which is meant for the own
+ *  UI alone: a page of another origin (`own` false) in one of its windows or frames does not get it. */
+const DEVICES = Object.freeze(["media", "geolocation", "notifications", "display-capture", "midi", "midiSysex", "hid", "serial", "usb"]);
+export const deviceRefused = (permission, own) => !own && DEVICES.includes(permission);
 
 // ── The vault window ─────────────────────────────────────────────────────────
 // What the server's page may ask for: one of these pages, and for "confirm" which request of the gateway it is about. Nothing else is

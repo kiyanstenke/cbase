@@ -866,6 +866,38 @@ test("external client: window open, will-navigate and the \"openExternal\" permi
   }
 });
 
+// Electron gives a child window none of its parent's handlers. Counter-test: `guardWindow` without did-create-window ⇒ red; deviceRefused
+// always false ⇒ red.
+test("external client: a second window, and one opened from it, keep foreign pages out like the first; no foreign page gets a device", async () => {
+  const { world, win } = await startClient();
+  try {
+    let parent = win;
+    for (const name of ["child", "child of the child"]) {
+      const child = new world.electron.BrowserWindow({});
+      child.loadURL(`${GATEWAY}/s/some-link`);
+      parent.webContents.emit("did-create-window", child, { url: `${GATEWAY}/s/some-link` });
+      const wc = child.webContents;
+      world.extern.length = 0;
+      const ev = { prevented: false, preventDefault() { this.prevented = true; } };
+      wc.emit("will-navigate", ev, "https://example.com/x");
+      assert.deepEqual([ev.prevented, wc.openWindow?.({ url: "https://example.com/y" })], [true, { action: "deny" }], name);
+      assert.deepEqual(world.extern, ["https://example.com/x", "https://example.com/y"], name);
+      assert.deepEqual(wc.openWindow({ url: `${GATEWAY}/workspaces` }), { action: "allow" }, name);
+      parent = child;
+    }
+    const asks = (name, requestingUrl) => { let response; world.permissionsHandler(win.webContents, name, (a) => { response = a; }, { requestingUrl }); return [response, world.permissionCheck(win.webContents, name, requestingUrl && new URL(requestingUrl).origin, {})]; };
+    for (const name of ["media", "geolocation", "notifications", "display-capture", "midi", "midiSysex", "hid", "serial", "usb"]) {
+      assert.deepEqual(asks(name, "https://example.com/x"), [false, false], name);
+      assert.deepEqual(asks(name, `${GATEWAY}/workspaces`), [true, true], name);
+      assert.deepEqual(asks(name, undefined), [true, true], `${name} without an address`);
+    }
+    // An embedded page may still go full screen or fill the clipboard.
+    for (const name of ["fullscreen", "clipboard-sanitized-write"]) assert.deepEqual(asks(name, "https://example.com/x"), [true, true], name);
+  } finally {
+    world.cleanUp();
+  }
+});
+
 test("external client: `shell.openExternal` has exactly ONE caller (main.js openExternally) — the native browser's button goes through it too", () => {
   const files = fs.readdirSync(path.join(here, "..")).filter((d) => /\.(c?js|mjs)$/.test(d));
   const hits = files.flatMap((d) => [...fs.readFileSync(path.join(here, "..", d), "utf8").matchAll(/shell\.openExternal\(/g)].map(() => d));
