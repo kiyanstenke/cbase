@@ -45,7 +45,8 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   along. After a restart the wakeup still holds; a monitor with a time limit is lost, so the step runs again. A persistent monitor holds nobody.
 - **What the run was told** stands in the cursor's `vars` (`../workflows.js:toldLines`), and every prompt of the run takes it from there: the
   start input until a step that had it is over (`inputTold`, not the step number: a question reaches no agent), and every answer since the last
-  agent step with its question (`answers`; `{{answer}}` is the last one). The verdicts get the same as data. `gates.js:onward` is the ONE way on
+  agent step with its question (`answers`; `{{answer}}` is the last one). The completion check gets the same as data; a condition
+  and a loop list decide about the run and remember nothing, so they get the start every time. `gates.js:onward` is the ONE way on
   from a step — after its turn, on "continue" at the completion check, on a skip — and clears the answers.
 - **What belongs to a step** is what was started, or continued after its end, since the step began (`../runs/background.js`, `step`);
   what waits for a sign-in belongs to it also while a restart has not brought it back. An agent at the usage limit whose step is repeated after a

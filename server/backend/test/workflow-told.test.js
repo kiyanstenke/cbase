@@ -3,14 +3,17 @@
 //   (1) a question first: the first step an agent gets has the input, the next one has not; two questions in a row are two answers, for the
 //       step after them alone; the completion check knows what its step worked from
 //   (2) a skipped step has told nobody: the next one gets the input. An answer goes with the step that is skipped or released
-//   (3) a condition and a loop list behind a question judge with the answer and the input nobody has had yet, and the step after them still gets both
-//   (4) "continue" at the completion check of a parallel step goes on behind its branches; branches that do not merge end the run as failed
+//   (3) a condition and a loop list behind a question judge with the answer and the input, and the step after them still gets both; a condition
+//       behind a step gets the input too: the judge remembers nothing. After a review that was the first to have the input the next step has it not
+//   (4) "continue" at the completion check of a parallel step goes on behind its branches; branches that do not merge end the run as failed, there
+//       and on a skip
 //   (5) the prompts alone: a triggered run with a question first keeps its event block, a parallel step and a review get the input like any
 //       other, many answers stay under a cap that says so, a cursor of an earlier release (one answer, no list) reads as before
 //
 // Sabotages, each seen red: `due` in toldLines false behind a question ⇒ (1)(3)(5); withAnswer without the earlier ones ⇒ (1)(3)(5);
 // stepLeft without withoutAnswers ⇒ (1)(2)(5); `inputTold` also when skipped ⇒ (2); a condition, a list, the completion check without toldToJudge
-// ⇒ (3), (3), (1); wf.advance instead of onward at "continue" ⇒ (2)(4); no branchesStayOpen there ⇒ (4); reviewPrompt without toldLines ⇒ (5).
+// ⇒ (3), (3), (1); wf.advance instead of onward at "continue" ⇒ (2)(4); no branchesStayOpen there, none on a skip ⇒ (4); reviewPrompt without toldLines ⇒ (5);
+// `anew` false in toldLines ⇒ (3); requestHumanReview without stepLeft ⇒ (3).
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as wf from "../electron/server/workflows.js";
@@ -57,8 +60,8 @@ for (const provider of PROVIDERS) {
     const chat = await ctx.chatAt(provider);
     ctx.verdicts([["decide ONE condition", '{"yes": true, "note": "ok"}'], ["You produce the list", '["a"]']]);
     const nodes = [{ id: "s", type: "start", title: "Start" }, ask("q", "Deploy?"), { id: "c", type: "condition", title: "Wanted?", text: "The user wants it" }, ask("q2", "Which folders?"),
-      { id: "l", type: "loop", title: "Each", text: "the folders the user named" }, step("n", "WORK"), { id: "e", type: "end", title: "End" }];
-    const edges = [["s", "q"], ["q", "c"], ["c", "q2", "true"], ["c", "e", "false"], ["q2", "l"], ["l", "n", "each"], ["n", "l"], ["l", "e", "done"]].map(([from, to, branch]) => ({ from, to, ...(branch ? { branch } : {}) }));
+      { id: "l", type: "loop", title: "Each", text: "the folders the user named" }, step("n", "WORK"), { id: "c2", type: "condition", title: "Asked for?", text: "The user asked for it" }, { id: "e", type: "end", title: "End" }];
+    const edges = [["s", "q"], ["q", "c"], ["c", "q2", "true"], ["c", "e", "false"], ["q2", "l"], ["l", "n", "each"], ["n", "l"], ["l", "c2", "done"], ["c2", "e", "true"], ["c2", "e", "false"]].map(([from, to, branch]) => ({ from, to, ...(branch ? { branch } : {}) }));
     const g = await start(ctx, chat, newFlow(ctx.ws, "Judge", [nodes, edges]), "TICKET-88");
     await g.answer("q", "YES-PLEASE");
     await g.answer("q2", "ONLY-DOCS");
@@ -67,22 +70,34 @@ for (const provider of PROVIDERS) {
     assert.deepEqual(has(condition, "TICKET-88", "“Deploy?”: YES-PLEASE"), [true, true], condition);
     assert.deepEqual(has(list, "TICKET-88", "YES-PLEASE", "“Which folders?”: ONLY-DOCS"), [true, true, true], list);
     assert.deepEqual(has(g.told("n")[0], "TICKET-88", "YES-PLEASE", "ONLY-DOCS"), [true, true, true]);
+    const later = g.rows("decision")[1].detail.prompt;
+    assert.deepEqual(has(later, "TICKET-88", "ONLY-DOCS"), [true, false], later);
   }));
 }
+
+test("(3) a review is the first to have the input", () => withProviders(async (ctx) => {
+  const chat = await ctx.chatAt("claude");
+  const g = await start(ctx, chat, newFlow(ctx.ws, "Review", inARow({ ...step("r", "LOOK"), type: "review" }, step("n", "WORK"))), "TICKET-88");
+  await g.answer("r", "looks good");
+  assert.equal(await g.over(), "done", g.run().note);
+  assert.deepEqual([has(g.told("r")[0], "TICKET-88"), has(g.told("n")[0], "TICKET-88", "looks good")], [[true], [false, true]]);
+}));
 
 test("(4) \"continue\" at the completion check of a parallel step", () => withProviders(async (ctx) => {
   const chat = await ctx.chatAt("claude");
   ctx.verdicts([["BOTH", HALF], ["whether a work step is DONE", DONE], ["decide ONE condition", '{"yes": true, "note": "ok"}']]);
-  const run = async (more, edges) => {
-    const nodes = [{ id: "s", type: "start", title: "Start" }, { id: "p", type: "parallel", title: "P", text: "BOTH" }, step("b1", "ONE"), step("b2", "TWO"), step("j", "JOIN"), ...more, { id: "e", type: "end", title: "End" }];
+  const run = async (more, edges, skip = false) => {
+    const nodes = [{ id: "s", type: "start", title: "Start" }, { id: "p", type: "parallel", title: "P", text: "BOTH" }, ...["b1", "b2"].map((id) => step(id, id, "x", skip ? [["gate", "both"]] : [])), step("j", "JOIN"), ...more, { id: "e", type: "end", title: "End" }];
     const g = await start(ctx, chat, newFlow(ctx.ws, "Par", [nodes, [["s", "p"], ["p", "b1"], ["p", "b2"], ...edges].map(([from, to, branch]) => ({ from, to, ...(branch ? { branch } : {}) }))], { doneAll: true, doneRounds: 1 }));
-    await g.answer("p", "continue");
+    if (skip) { await ctx.gate.reached("both"); await ctx.call("POST", `/api/chats/${chat.id}/workflow/skip`, {}); } else await g.answer("p", "continue");
     await g.over();
     return [g.run().status, g.rows("step").map((r) => r.nodeId)];
   };
   assert.deepEqual(await run([], [["b1", "j"], ["b2", "j"], ["j", "e"]]), ["done", ["p", "j"]]);
   const open = { id: "c", type: "condition", title: "C", text: "Fine?" };
-  assert.deepEqual(await run([open], [["b1", "c"], ["c", "j", "true"], ["c", "e", "false"], ["b2", "e"], ["j", "e"]]), ["failed", ["p"]]);
+  const apart = [["b1", "c"], ["c", "j", "true"], ["c", "e", "false"], ["b2", "e"], ["j", "e"]];
+  assert.deepEqual(await run([open], apart), ["failed", ["p"]]);
+  assert.deepEqual(await run([open], apart, true), ["failed", ["p"]]);
 }));
 
 test("(5) the prompts alone", () => {

@@ -686,7 +686,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
       if (verdict.failed) {
         logRunStep(run, "decision", { ...base, detail: { failed: true, ...(verdict.unclear ? { unclear: verdict.unclear } : {}), prompt: verdict.prompt, tries: verdict.tries, ms: Date.now() - t0 } });
         finishWorkflow(chatId, "failed", verdict.unclear
-          ? T`Could not decide the condition — the judge only sees the previous step's output and called it unclear: ${verdict.unclear}`
+          ? T`Could not decide the condition — the judge only sees the run's input, open answers and the previous step's output, and called it unclear: ${verdict.unclear}`
           : T("Could not decide the condition."));
         return;
       }
@@ -717,7 +717,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
         if (produced.failed) {
           logRunStep(run, "loop", { ...base, detail: { failed: true, ...(produced.unclear ? { unclear: produced.unclear } : {}), prompt: produced.prompt, tries: produced.tries, ms: Date.now() - t0 } });
           finishWorkflow(chatId, "failed", produced.unclear
-            ? T`Could not build the loop's list — the judge only sees the previous step's output and called it unclear: ${produced.unclear}`
+            ? T`Could not build the loop's list — the judge only sees the run's input, open answers and the previous step's output, and called it unclear: ${produced.unclear}`
             : T("Could not build the loop's list."));
           return;
         }

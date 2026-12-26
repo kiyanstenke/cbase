@@ -479,7 +479,7 @@ function requestHumanReview(chat, run, graph, cursor, node, lastOutput) {
   const question = wf.clipForVerdict(String(lastOutput || "").trim(), wf.RESULT_MAX)
     || T("Please check the current state and answer with \"looks good\" or with your findings.");
   const point = reviewPointCreate(chat, cursor, question);
-  const vars = { ...wf.withoutAnswers(withoutReviewTodo(cursor.vars)), reviewLast: "", reviewPoint: point.id };
+  const vars = { ...withoutReviewTodo(wf.stepLeft(cursor).vars), reviewLast: "", reviewPoint: point.id };
   const held = wf.withPending({ ...cursor, vars }, { kind: "review", node: node.id, round, point: point.id });
   store.updateWorkflowRun(chat.id, { status: "waiting", cursor: held, nodeId: node.id, nodeTitle: node.title || "", question });
   logRunStep(run, "review", { nodeId: node.id, nodeTitle: node.title || "", step: run.step, detail: { question, round, point: point.id, ...agendaErrorDetail(point) } });
@@ -892,9 +892,10 @@ async function skipWorkflowStepIntern(chat) {
     emitAutoContinue(chat.id, null);
   }
   const next = onward(graph, cursor, { branch: skipBranch, skipped: true });
-  store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "" });
   closeRunStep(run, { ok: false, error: "skipped" });
   logRunStep(run, "skip", { nodeId: node?.id || "", nodeTitle: node?.title || "", step: run.step, detail: { ...agendaErrorDetail(skipPoint) } });
+  if (branchesStayOpen(chat.id, graph, node)) return true;
+  store.updateWorkflowRun(chat.id, { status: "running", cursor: next, question: "" });
   workflowNote(chat.id, { kind: "skip", title: node?.title || "", step: run.step });
   driveWorkflow(chat.id).catch((e) => console.error("[workflow] skip failed:", e?.message || e));
   return true;
