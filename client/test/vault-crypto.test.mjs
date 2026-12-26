@@ -32,6 +32,7 @@ import * as WIRE from "../../server/backend/electron/server/vault/wire.js";
 import { API_LEVEL as SERVED } from "../../server/backend/electron/server/api-level.js";
 import { ACCOUNT_DELETE_CODES } from "../../server/gateway/administration-contract.js";
 import * as C from "../../server/gateway/vault-contract.js";
+import { FRONT_CODES } from "../../web/test/lib/gateway-codes.mjs";
 import * as own from "../vault/crypto.js";
 import { csvOf, fillValue, isOrigin, isReadableOnTheWay, isSiteReadable, mayStand, parseTotp, siteOf } from "../vault/entry.js";
 import { deviceMemory, setback, signInName, writePrivate } from "../vault/memory.js";
@@ -269,7 +270,7 @@ test("(7) what the server can say, the window can say, and nothing that is gone"
   const [from, to] = ERRORS, rest = ["vault.js", "memory.js", "page-account.js", "page-logins.js", "page-confirm.js", "page.js"].map(windowSource).join("\n") + KIT.slice(0, KIT.indexOf(from)) + KIT.slice(KIT.indexOf(to));
   assert.deepEqual([...ACCOUNT_DELETE_CODES].filter((x) => !said.includes(x)), ["PASSWORD"], "deleting the account: PASSWORD is told as PROOF");
   assert.match(vault, /e\.code === "PASSWORD"\) refuse\("PROOF"\)/);
-  assert.deepEqual(said.filter((x) => !(x in C.CODES) && !ACCOUNT_DELETE_CODES.includes(x) && !rest.includes(`"${x}"`)), [], "a sentence for a refusal nobody gives");
+  assert.deepEqual(said.filter((x) => !(x in C.CODES) && !FRONT_CODES.includes(x) && !ACCOUNT_DELETE_CODES.includes(x) && !rest.includes(`"${x}"`)), [], "a sentence for a refusal nobody gives");
   // Answered by the page itself: RULE by its reason, STANDING by a question, NEEDS_NEW by the other form. FAILED is the sentence for the rest.
   const raised = [...new Set([...vault.matchAll(/refuse\((?:[\w.]+ (?:\?\?|\|\|) )?"([A-Z_]+)"|code: "([A-Z_]+)"|new Refusal\("([A-Z_]+)"/g)].map((x) => x[1] ?? x[2] ?? x[3]))];
   assert.ok(raised.length > 25, "the anchor reads the wrong file");
