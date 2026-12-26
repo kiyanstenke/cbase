@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
 ### Added
 
 - A password vault for website logins, one per account ("Logins" in the settings of the web and iOS apps, a window of its own in the
@@ -1185,7 +1187,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/kiyanstenke/cbase/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/kiyanstenke/cbase/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/kiyanstenke/cbase/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/kiyanstenke/cbase/compare/v0.13.0...v0.14.0
