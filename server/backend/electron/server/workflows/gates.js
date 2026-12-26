@@ -12,6 +12,7 @@ import { cancelAutoContinue, emitAutoContinue, isLimitError, clearAwayJudgeRow, 
 import { clearAutoContinueTimer } from "../runs/limit-gate.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { waitsForPerson } from "../runs/logins.js";
+import { observeWakeup } from "../runs/wakeup.js";
 import { stepWork, stepWorkLost, stopStep } from "./step-work.js";
 import { doRun } from "../runs/do-run.js";
 import { doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, giveUpStep, jsonObject, judgeNodeDone, limitEndNote, providerDue, repeatStep, verdictOneshot } from "./driver.js";
@@ -173,9 +174,10 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
     return;
   }
-  // Nobody waits for a person any more, but one that did still works, without a turn: the step is through when the last one is
-  // (its report starts the next turn of the step, otherwise stepWithoutTurn comes back here).
-  if (alive && node) {
+  // Nobody waits for a person any more, but one that did still works, without a turn, or the step has set a wakeup or a monitor: it
+  // is through when the last one is (its report starts the next turn of the step, otherwise stepWithoutTurn comes back here). One that
+  // fired while this turn was ending stands in the queue: its turn is of this step too.
+  if ((alive || (pendingRunInputs.get(chat.id) || []).some(wakesStep)) && node) {
     store.updateWorkflowRun(chat.id, { cursor: wf.withAgentsLeft(cursor) });
     return;
   }
@@ -327,6 +329,8 @@ function onward(graph, cursor, { branch = null, skipped = false } = {}) {
     : wf.advance(graph, cursor, branch);
   return wf.countsAsStep(node) && node.type !== "ask" ? wf.stepLeft(next, { skipped }) : next;
 }
+// A queued input that a wakeup or a monitor sent (its notice: runs/monitor-notice.js).
+const wakesStep = (e) => e.cause === "wakeup" || (e.cause === "agent" && String(e.display).includes('<summary>Monitor "'));
 // If the branches do NOT join, the run would jump to "nothing" and report "done" — the join, the condition behind it and the
 // end node would never run, and nobody would see it. → whether that ended the run
 function branchesStayOpen(chatId, graph, node) {
@@ -939,6 +943,7 @@ function loginAnswered(chat, { signIn, agentId, ended, status }) {
 // the end of a compaction), and the step is held at the next sign-in, left to those that work, or judged. In a microtask: whoever
 // changed something finishes first. Nothing to do yet where a turn, a decision or a person steers.
 const stepsAsked = new Set();
+observeWakeup((chatId) => stepWithoutTurn(chatId)); // set anew, cancelled, or fired: then its turn runs by the time this is asked
 function stepWithoutTurn(chatId) {
   if (stepsAsked.has(chatId)) return;
   stepsAsked.add(chatId);
@@ -964,7 +969,7 @@ function stepGoesOn(chatId) {
   }
   // What an agent reported while the step was held stands in the queue: the step answers it in a turn before it is judged.
   if (!logins.length && !alive && pendingRunInputs.get(chatId)?.length) { drainQueue(chatId); return; }
-  // Work of the step was lost with the server : it runs again and hears of it, and is never judged without it.
+  // Work of the step was lost with the server (an agent, a monitor): it runs again and hears of it, and is never judged without it.
   if (!logins.length && !alive && stepWorkLost(chatId)) { repeatStep(chat, run); return; }
   workflowGateAfterRun(chat, lastOutputValue(run.id)).catch((e) => console.error("[workflow] gate:", e?.message || e));
 }
