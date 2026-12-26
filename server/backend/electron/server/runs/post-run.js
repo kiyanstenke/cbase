@@ -291,6 +291,7 @@ function clearChatContext(chat) {
   }
   if (store.getPendingResume(id)) {
     cancelAutoContinue(id, { note: T("Chat cleared — the scheduled continuation was discarded.") });
+    withdrawHints(id, CONVERSATION_SOURCES); // … nor of the message that waited
   }
   withdrawLogins(id, ""); // the agent that asked no longer knows what for
   const at = Date.now();

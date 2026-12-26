@@ -719,7 +719,8 @@ test("A throw in the gate does not leave the chat in running — the next messag
 
 // Formerly the stopped turn PARKED anyway (the gate row stood, and at the reset it would run completely — the stop
 // route had answered `ok:true`). Now creditGateHolds asks for the abort mark after its await: no parking, no row
-// "Continuing at …", and a continuation takes its run row along — the same rule as in the abort branch of doRun.
+// "Continuing at …", and a continuation takes its run row along — the same rule as in the abort branch of doRun. The message the model
+// never got goes to the next turn as text (runs/input-lost.js; sabotage: inputLost out of creditGateHolds), not one its session has.
 test("Stop during the gate await: the turn does not park and takes the abort mark along — a continuation its row, the next run runs", async () => {
   await withServer(async ({ base, ws, turns }) => {
     await gateOn(base);
@@ -730,10 +731,12 @@ test("Stop during the gate await: the turn does not park and takes the abort mar
     assert.equal(running.has(chat.id), false, "the stopped turn does not hold the chat");
     assert.equal(store.getPendingResume(chat.id), null, "the stopped turn parked — it would run completely at the reset");
     assert.deepEqual(await limitKinds(base, chat.id), [], "no gate row \"Continuing at …\" for a stopped turn");
+    assert.equal(store.getChat(chat.id).forkPending, true, "the next turn brings the stopped message along");
+    store.updateChat(chat.id, { forkPending: 0 });
     // The same for a RESUMPTION: its run row (6 h ahead before the start, fireAutoContinueInner) falls with the stop.
     const now = Date.now();
     store.setPendingResume(chat.id, {
-      kind: "run", prompt: "RESUMPTION-STOP", provider: "claude", limitGroup: "session", limitLabel: "session",
+      kind: "run", payload: { sent: true }, prompt: "RESUMPTION-STOP", provider: "claude", limitGroup: "session", limitLabel: "session",
       reason: "credit", resetsAt: now + 6 * 3_600_000, dueAt: now + 6 * 3_600_000, now,
     });
     const run2 = doRun(store.getChat(chat.id), "RESUMPTION-STOP", { resumption: true });
@@ -742,6 +745,7 @@ test("Stop during the gate await: the turn does not park and takes the abort mar
     const row = store.getPendingResume(chat.id);
     if (row) store.clearPendingResume(chat.id);
     assert.equal(row, null, "the stopped continuation stayed parked — it would run at the reset anyway");
+    assert.equal(store.getChat(chat.id).forkPending, false, "its input stood in the session already");
     await gateOn(base, false);
     await waitForQuiet(base);
     await send(base, chat.id, "SECOND message");

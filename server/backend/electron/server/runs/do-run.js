@@ -37,7 +37,7 @@ import { defaultModelFor } from "../account/providers.js";
 import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clearAwayOnlyReadable, clearAwayRunRow } from "./auto-continue.js";
 import { onlyReadable } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
-import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, begunBefore, waitPayload, wordingAround } from "./limit-gate.js";
+import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, begunBefore, sentBefore, waitPayload, wordingAround } from "./limit-gate.js";
 import { deliverUserPrompt, enqueueRunInput, injectNextRunInput, controlActive, takeNextRunInput } from "./queue.js";
 import { fireHooks, runKindFor, runKindDefault, turnout } from "./hooks.js";
 import { turnWaitsForPerson } from "./logins.js";
@@ -201,6 +201,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // The limit struck in the middle of the row's turn: the model learns that the input is not a new one.
   const goesOn = resumption && begunBefore(chat.id);
   if (goesOn && !noResume) earmarkLimited(chat.id);
+  const inputWasSent = resumption && sentBefore(chat.id);
   // Scheduled run: the result that goes into the run row at the end. `parked` means usage limit — then the run has
   // not ended but waits, and is concluded later.
   let scheduleError = "";
@@ -226,6 +227,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   let hintIds = []; // the silent hints this turn carries (runs/hints.js)
   let hintsUnread = false; // … and its input never reached the model: they stay open (runs/input-lost.js)
   let modelAnswered = false; // did the model give one answer in this run? (see keepSession)
+  let answeredTurn = null; // … and the turn it last did so in (human-input.js)
   const inputsUnanswered = []; // this run's input rows (see handleRunEvent) behind the model's last answer
   let providerMonitorStart = null;
   let providerMonitorStop = null;
@@ -634,7 +636,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const waitingTurn = () => {
       const all = [...limitedTurns.values()];
       const files = all.flatMap((t) => t.attachments);
-      return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements), { inputFrom: all[0]?.inputFrom, begun: [...limitedTurns.keys()].some((t) => turnsBegun.has(t)) }) };
+      return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements), { inputFrom: all[0]?.inputFrom, begun: [...limitedTurns.keys()].some((t) => turnsBegun.has(t)),
+        sent: inputWasSent || Boolean(liveSession && store.getChat(chat.id)?.claudeSessionId === liveSession) }) };
     };
     // Model/credit switches of this run already reported. The CLI likes to repeat its message (the result event
     // carries the same sentence once more) — without this set the row would be in the history twice. Checked is the
@@ -1138,6 +1141,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (evt.type === "assistant") {
         if (!parentId && evt.message?.model !== "<synthetic>") {
           modelAnswered = true;
+          answeredTurn = currentTurn(chat.id);
           turnsBegun.add(currentTurn(chat.id));
           inputsUnanswered.length = 0;
           if (memoryElsewhere) keepSession(true);
@@ -1576,6 +1580,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // it would run into a 404.
         try { clearAwayRunRow(chat.id); } catch {}
         if (!modelAnswered) withoutAnswer({ limited: limitHit() });
+        // Died in a later turn of this process, handed over at a result, before a word in it: whether the session has that message, nobody knows.
+        else if (ownsLoop && answeredTurn !== currentTurn(chat.id) && (res.turnOpen || turnDone !== currentTurn(chat.id)) && !res.providerError && !res.inputRefused && !limitHit()) inputLost(chat.id, { provider: providerId });
         // The reason: what the failed result of the turn says (the Claude CLI writes an API error there and nothing to stderr), else
         // the last line of stderr. Parent chat, scheduled job, hooks and clients read it.
         const said = turnActive || currentTurn(chat.id) !== turnDone ? "" : resultError.replace(/\s+/g, " "); // a turn begun since then died of something else

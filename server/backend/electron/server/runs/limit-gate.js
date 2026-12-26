@@ -345,14 +345,18 @@ const rowMayWrite = (prev, kind) => !prev || waitRowRang(kind) >= waitRowRang(pr
 const promptShort = (s) => String(s || "").split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 120) || "";
 
 // What a run row carries besides its prompt: the cause of its run and the announcements of its inputs (human-input.js) — the
-// continuation has both again (auto-continue.js). Plus the history row its input begins with (`inputFrom`, active-turn.js) and `begun`: the
-// model had begun with this turn, part of its work may be done (hints.js LIMITED_TURN). `null` = nothing of it.
-const waitPayload = (cause, announcements = [], { inputFrom = 0, begun = false } = {}) => {
-  const p = { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}), ...(inputFrom ? { inputFrom } : {}), ...(begun ? { begun: true } : {}) };
+// continuation has both again (auto-continue.js). Plus the history row its input begins with (`inputFrom`, active-turn.js), `begun`: the
+// model had begun with this turn, part of its work may be done (hints.js LIMITED_TURN), and `sent`: the input stands in the chat's session —
+// without it a discarded row leaves a message the model never got (auto-continue.js cancelAutoContinue). `null` = nothing of it.
+const waitPayload = (cause, announcements = [], { inputFrom = 0, begun = false, sent = false } = {}) => {
+  const p = { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}), ...(inputFrom ? { inputFrom } : {}), ...(begun ? { begun: true } : {}), ...(sent ? { sent: true } : {}) };
   return Object.keys(p).length ? p : null;
 };
 /** Had the turn of this chat's wait row begun? Asked by its continuation (`resumption`), which may be parked again before a word. */
 const begunBefore = (chatId) => { const row = store.getPendingResume(chatId); return (row?.kind || "run") === "run" && row?.payload?.begun === true; };
+/** … and does its input stand in the chat's session? */
+const inputSent = (row) => row?.payload?.begun === true || row?.payload?.sent === true;
+const sentBefore = (chatId) => { const row = store.getPendingResume(chatId); return (row?.kind || "run") === "run" && inputSent(row); };
 
 // Write the wait row — or queue the task behind the existing one.
 //
@@ -441,6 +445,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
   // clearAwayGateWithoutTurn clears the marker; the queue also drains there, as after every stopped turn. Only if
   // the gate HOLDS: if the turn passes it, it starts, and the marker kills it at spawn as intended.
   if (abortedRuns.has(chat.id)) {
+    if (!(resumption && sentBefore(chat.id))) { try { inputLost(chat.id, { provider: providerId }); } catch { /* the message stays readable in the chat */ } }
     if (resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the abort stands */ } }
     fireHooks("afterRunFailed", { chat, code: 0, aborted: true });
     fireHooks("beforeRunBroadcast", { chat, error: "", resultText: "", parked: false, cause, aborted: true, inputs });
@@ -463,7 +468,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
   const prior = store.getPendingResume(chat.id);
   const dueAt = wait.ok ? wait.resumeAt : now + limits.nextProbing(prior?.probes || 0);
   const written = parkOrQueue(chat, {
-    kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id) }),
+    kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id), sent: resumption && sentBefore(chat.id) }),
     prompt: prompt || "", goalDepth, attachments,
     provider: providerId, limitGroup: group, limitLabel: label,
     // A reason of its own next to "reset" and "probe": only so web and iOS can show the button "start anyway (costs
@@ -530,8 +535,8 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
     let stands = false;
     try { store.addMessage(chat.id, "hint", text); stands = true; } catch (e) { console.error("[project] hint:", e?.message || e); }
     sse(chat.id, stands ? { type: "harness", subtype: "run_aborted", reason: "project" } : { type: "harness", subtype: "run_error", stderr: text });
+    if (!(resumption && sentBefore(chat.id))) { try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the message stays readable in the chat */ } }
     if (resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the abort stands */ } }
-    try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the message stays readable in the chat */ }
     fireHooks("afterRunFailed", { chat, code: "project", aborted: false });
     fireHooks("beforeRunBroadcast", { chat, error: text.slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
     // The queue goes on — started by clearAwayGateWithoutTurn, which doRun calls right after: ONE place for holding,
@@ -547,7 +552,7 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
   let written;
   try {
     written = parkOrQueue(chat, {
-      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id) }),
+      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id), sent: resumption && sentBefore(chat.id) }),
       prompt: prompt || "", goalDepth, attachments,
       provider: providerForChat(chat), limitGroup: "", limitLabel: "",
       reason: serverEnd ? "serverEnd" : "project", evidence: String(u.state || u.reason || ""),
@@ -602,8 +607,8 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   sessionSettled(chat.id);
   releaseTurn(chat.id, { ran: false });
   abortedRuns.delete(chat.id);
+  if (thrown && !(resumption && sentBefore(chat.id))) { try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the throw stands */ } }
   if (thrown && resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the throw stands */ } }
-  if (thrown) { try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* likewise */ } }
   if (thrown) fireHooks("beforeRunBroadcast", { chat, error: String(error || T("Start failed")).slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
   // A parked run is persisted by its WAIT ROW, not by active_runs. doRun has written that row before the gate:
   // resumeInterruptedWork starts exactly the runs from active_runs, so it would be started a second time next to the
@@ -626,4 +631,4 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   try { drainQueue(chat.id); } catch (e) { console.error(`[run] ${chat.id}: queue after the gate:`, e?.message || e); }
 }
 
-export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, begunBefore, waitPayload, waitTimeFor, wordingAround, rowMayWrite };
+export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, begunBefore, sentBefore, inputSent, waitPayload, waitTimeFor, wordingAround, rowMayWrite };

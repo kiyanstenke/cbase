@@ -6,7 +6,7 @@
 //       conversation as text; also the message that was queued meanwhile
 //   (2) every provider: the same for the first message after a compaction (the summary still once) and in a fork
 //   (3) the process dies without a word: after a compaction the next turn has summary and message; a session from before goes on with
-//       the notice that a message may be missing
+//       the notice that a message may be missing — also where a later turn of the same process died
 //   (4) refused (400): a CLI's session goes, the notice comes once, and the refused text is not sent again — also not as text of a
 //       fork's history or of a session the CLI no longer has
 //   (5) a Codex chat forked while its message is still unanswered: the fork knows it; a message is dropped only as part of the input
@@ -22,6 +22,7 @@
 //   do-run.js withoutAnswer: withdraw for every failure                         => (1), (2)
 //   do-run.js withoutAnswer: `keepSession(true)` out / `forkPending: 1` out     => (2) / (3)
 //   do-run.js withoutAnswer: earmarkLostInput out                               => (3), (4)
+//   do-run.js: inputLost for a later turn out                                   => (3)
 //   do-run.js: no marker for a refused input / transcript.js: marker not read   => (4)
 //   transcript.js rowsOfTheInput: `from` ignored                                => (3), (5)
 //   queue.js: inputFrom not handed on                                           => (3), (5)
@@ -99,7 +100,7 @@ for (const p of PROVIDERS) {
 
 test("(3) a process that dies without a word", async () => {
   await withProviders(async (ctx) => {
-    const { chatAt, waitForQuiet } = ctx;
+    const { chatAt, gate, waitForQuiet } = ctx;
     for (const p of ["claude", "codex"]) {
       const chat = await chatAt(p);
       store.addMessage(chat.id, "meta", JSON.stringify({ compacted: true, at: Date.now(), summary: "SUMMARY-MARK" }));
@@ -122,6 +123,15 @@ test("(3) a process that dies without a word", async () => {
       await words(ctx, chat.id, `LAST-${p}`, [["say", "ok"]]);
       await waitForQuiet();
       assert.ok(!turnOf(ctx, `LAST-${p}`).text.includes('source="turn-lost"'), "once");
+
+      await words(ctx, chat.id, `ANSWERED-${p}`, [["gate", p], ["say", "ok"]]);
+      await gate.reached(p);
+      await words(ctx, chat.id, `LATER-${p}`, [["die"]]);
+      gate.open(p);
+      await waitForQuiet();
+      await words(ctx, chat.id, `THEN-${p}`, [["say", "ok"]]);
+      await waitForQuiet();
+      assert.equal(count(turnOf(ctx, `THEN-${p}`).text, 'source="turn-lost"'), 1);
     }
   });
 });
@@ -184,11 +194,11 @@ test("(5) a message that is still unanswered when the chat is forked", async () 
 
 test("(6) which wordings refuse the input", () => {
   for (const t of [REFUSED, "Prompt is too long", 'unexpected status 400 Bad Request: {"error":{"type":"invalid_request_error"}}', '{"type":"error","status":400,"error":{"message":"Invalid value"}}',
-    "Error: turn/start failed: Input exceeds the maximum length of 1048576 characters.", "API Error: 413 Request too large", "something nobody has ever read"]) assert.equal(isInputRefused(t), true, t);
+    "Error: turn/start failed: Input exceeds the maximum length of 1048576 characters.", "API Error: 413 Request too large", "400 Bad Request", "something nobody has ever read"]) assert.equal(isInputRefused(t), true, t);
   for (const t of ["", OVERLOAD, 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', "API Error: Connection error.", "Invalid API key · Please run /login",
     "stream disconnected before completion: error sending request", "exceeded retry limit, last status: 429 Too Many Requests", "unexpected status 503 Service Unavailable", "Failed to authenticate. API Error: 401",
     'unexpected status 400 Bad Request: {"detail":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}', "We're currently experiencing high demand", "Reconnecting... 2/5",
-    "API Error: 400 This organization has been disabled."]) assert.equal(isInputRefused(t), false, t);
+    "API Error: 400 This organization has been disabled.", "503 upstream gone", "API Error: Request was aborted.", "The 'gpt-x' model requires a newer version of Codex."]) assert.equal(isInputRefused(t), false, t);
 });
 
 const LOST = 'source="turn-lost"';

@@ -9,6 +9,9 @@
 //   (4) the row is discarded: the next message carries none
 //   (5) a second begun turn behind a parked one is queued (limit-gate.js parkOrQueue): its input carries the notice, its row in the queue not
 //   (6) a scheduled turn reads it, unlike the notice of a stopped turn
+//   (7) every provider: a waiting message the model never got — held before the start, or the limit struck where the session was not the
+//       chat's yet — is not lost when its row is discarded or steered away: it comes as text, or the next turn says that one may be missing.
+//       Nothing is said where the session has it, for the goal gate's continuation, nor after /clear
 //
 // Counter-tests (sabotage ⇒ red):
 //   do-run.js: earmarkLimited out                                       => (1), (3)
@@ -16,11 +19,15 @@
 //   do-run.js: turnsBegun begins empty at a continuation                => (3)
 //   auto-continue.js cancelAutoContinue: withdrawHints out              => (4)
 //   limit-gate.js parkOrQueue: the prompt without the fence             => (5)
+//   auto-continue.js cancelAutoContinue: inputLost out / also with a goalDepth => (7)
+//   do-run.js waitingTurn: `sent` out / always true                     => (7)
+//   post-run.js clearChatContext: the second withdrawHints out          => (7)
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
 import { LIMITED_TURN, LIMITED_TURN_SOURCE, earmarkLimited, hintPreamble } from "../electron/server/runs/hints.js";
+import { summaryMessage } from "../electron/server/runs/compaction-baseline.js";
 import { parkOrQueue, waitPayload } from "../electron/server/runs/limit-gate.js";
 import { pendingRunInputs } from "../electron/server/runs/state.js";
 import { PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
@@ -127,3 +134,54 @@ test("(5) (6) behind a foreign row the input carries it itself; a scheduled turn
     assert.equal(count(hintPreamble(chat.id, { cause: "schedule" }).preamble, MARK), 1);
   });
 });
+
+for (const p of PROVIDERS) {
+  test(`(7) ${p}: a waiting message the model never got is not lost with its row`, async () => {
+    await withProviders(async (ctx) => {
+      const { call, chatAt, waitForQuiet } = ctx;
+      const LOST = 'source="turn-lost"';
+      const discard = (id) => call("DELETE", `/api/chats/${id}/auto-continue`);
+      const next = async (id, word) => { await words(ctx, id, word, [["say", "ok"]]); await waitForQuiet(); return turnsOf(ctx, word).at(-1); };
+      // Like the credit gate: the message stands in the chat, its turn has not begun.
+      const hold = (id, text, goalDepth = 0) => {
+        const now = Date.now(), inputFrom = store.addMessage(id, "user", text);
+        assert.equal(parkOrQueue(store.getChat(id), { kind: "run", payload: waitPayload("user", [], { inputFrom }), prompt: text, goalDepth, provider: p, reason: "credit", dueAt: now + 3_600_000, now }), true);
+      };
+
+      const compacted = await chatAt(p);
+      store.addMessage(compacted.id, "meta", JSON.stringify({ compacted: true, at: Date.now(), summary: "SUMMARY-MARK" }));
+      store.updateChat(compacted.id, { contextSummary: summaryMessage("SUMMARY-MARK") });
+      await words(ctx, compacted.id, "STRUCK", [LIMIT[p]]);
+      await parked(ctx, compacted.id);
+      await discard(compacted.id);
+      const a = await next(compacted.id, "AFTER-STRUCK");
+      assert.deepEqual([count(a.sees, "STRUCK"), count(a.sees, "SUMMARY-MARK"), a.text.includes(LOST)], [2, 1, false], a.sees.slice(-900));
+
+      const chat = await chatAt(p);
+      hold(chat.id, "HELD-FIRST");
+      await discard(chat.id);
+      const b = await next(chat.id, "NEXT-FIRST");
+      assert.deepEqual([count(b.sees, "HELD-FIRST"), b.text.includes(LOST)], [1, false]);
+      // From here the chat has a session: only the loop engine reads the history anew.
+      hold(chat.id, "HELD-SECOND");
+      await words(ctx, chat.id, "STEERED", [["say", "ok"]]);
+      assert.equal((await call("POST", `/api/chats/${chat.id}/control`, {})).status, 200);
+      await waitForQuiet();
+      const c = turnsOf(ctx, "STEERED").at(-1);
+      assert.deepEqual([c.sees.includes("HELD-SECOND"), count(c.text, LOST)], p === "openrouter" ? [true, 0] : [false, 1], c.text.slice(-900));
+
+      await words(ctx, chat.id, "IN-THE-SESSION", [LIMIT[p]]);
+      assert.equal((await parked(ctx, chat.id)).payload?.sent, true);
+      await discard(chat.id);
+      assert.ok(!(await next(chat.id, "AFTER-SESSION")).text.includes(LOST), "the session has it");
+
+      hold(chat.id, "[Target gate]", 1);
+      await discard(chat.id);
+      assert.deepEqual(store.openHints(chat.id), [], "the goal gate's own continuation is no message of a person");
+      hold(chat.id, "HELD-THIRD");
+      assert.equal((await call("POST", `/api/chats/${chat.id}/clear`, {})).status, 200);
+      const d = await next(chat.id, "AFTER-CLEAR");
+      assert.deepEqual([d.sees.includes("HELD-THIRD"), d.text.includes(LOST)], [false, false]);
+    });
+  });
+}
