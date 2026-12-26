@@ -17,7 +17,7 @@ import { buildDiff, toolSummary, toolFile, type DiffLine } from "@/lib/tool-summ
 import { openFileTab, relativeToRoot, type TabTarget } from "@/lib/chat-tabs";
 // A subagent's task and report status come from the SAME source as in the agent bar (lib/agents.ts). A second parser here
 // would mean the mark in the history and the row in the bar could name different tasks.
-import { agentsList, type AgentBlock } from "@/lib/agents";
+import { agentsList, markerKey, type AgentBlock } from "@/lib/agents";
 import { applyToolInput, applyToolResult, mutateUnderParent } from "@/lib/tool-result";
 import { isSkillWrite, readSkillWriteResult } from "@/lib/skill-change";
 import { ROW_FULL_EVENT } from "@/lib/api/log-window";
@@ -352,7 +352,7 @@ const ToolBlock = memo(function ToolBlock({ block, initiallyOpen = false, live =
   // ── A subagent's mark ───────────────────────────────────────────────────────────
   // In the history only ONE row remains of a subagent: the word "Subagent", its task, its state word and an arrow that leads
   // elsewhere. Its steps, its report and its numbers live in the agent bar; in the history they buried the answer the person is
-  // waiting for. The arrow therefore expands NOTHING, it calls `onAgentOpen` with the tool-call id — the key by which the bar
+  // waiting for. The arrow therefore expands NOTHING, it calls `onAgentOpen` with the key of its call — the one by which the bar
   // joins running and finished agents. WITHOUT a callback the fold stays (below): the agent dock renders the same component and
   // has no bar — there the mark would be an arrow into nothing.
   if (agentData && onAgentOpen && block.id) {
@@ -361,8 +361,9 @@ const ToolBlock = memo(function ToolBlock({ block, initiallyOpen = false, live =
     // value. If the card does not know the block, it sits in a discarded bubble (the agent list filters `dimmed`) — the list is
     // known and it is not in it: `inStream: false`. Without a card the fallback applies (`null`). A finished subagent carries NO
     // word; `data-agent-state` then says "finished".
-    const z = states?.has(id)
-      ? (states.get(id) ?? null)
+    const key = markerKey(block, states ?? undefined);
+    const z = states?.has(key)
+      ? (states.get(key) ?? null)
       : agentState({
           error: block.resultIsError === true,
           rawStatus: agentData.rawStatus,
@@ -378,7 +379,7 @@ const ToolBlock = memo(function ToolBlock({ block, initiallyOpen = false, live =
       <div className="py-0.5">
         <button
           type="button"
-          onClick={() => onAgentOpen(id)}
+          onClick={() => onAgentOpen(key)}
           data-subagent-marker={id}
           data-agent-state={z?.identifier ?? "finished"}
           title={t("Open in the agents panel")}

@@ -167,6 +167,28 @@ export function modelShort(full: string): string {
   return `${header}::${tail.startsWith(`${header}-`) ? tail.slice(header.length + 1) : tail}`;
 }
 
+/** The agent a call block belongs to, as its result names it. A shortened result is no JSON any more; its id stands near the beginning. */
+const agentIdOf = (result?: string): string => text(parseReport(result)?.agentId) || (/"agentId"\s*:\s*"([^"]+)"/.exec(result ?? "")?.[1] ?? "");
+
+const olderKey = (block: { id?: string; result?: string }) => { const agent = agentIdOf(block.result); return agent && `${block.id}/${agent}`; };
+
+/**
+ * One key per call block. A call id is not unique in a chat: Codex counts its calls anew in every turn (`item_1` again and again,
+ * server runs/call-blocks.js). The NEWEST block keeps the id, like everywhere in the history (lib/tool-result.ts); an older one adds
+ * its agent, or its position if nothing says which agent it was.
+ */
+export function blockKeys<C>(blocks: ReadonlyArray<AgentBlock<C>>): Map<AgentBlock<C>, string> {
+  const newest = new Map<string, AgentBlock<C>>();
+  for (const bl of blocks) if (bl.id) newest.set(bl.id, bl);
+  return new Map(blocks.map((bl, i) => [bl, !bl.id || newest.get(bl.id) === bl ? bl.id ?? "" : olderKey(bl) || `${bl.id}#${i}`]));
+}
+
+/** Under which key a marker in the history finds its agent (`Agent.id`): it knows its own call only, not the ones after it. */
+export function markerKey(block: { id?: string; result?: string }, card: ReadonlyMap<string, unknown> | undefined): string {
+  const older = olderKey(block);
+  return older && card?.has(older) ? older : block.id ?? "";
+}
+
 /** All ids under which a running agent can be found. The tool-call id first: it is the matching
  *  key, the others are the fallback as long as it does not come along. */
 const idsLive = (a: LiveAgent) =>
@@ -180,20 +202,23 @@ const idsLive = (a: LiveAgent) =>
  *  lib/history-state.ts) — the same question the mark in the history asks with `live`. Without it no
  *  turn runs (fallback for callers that need only task and report). */
 export function agentsList<C>(live: LiveAgent[], blocks: AgentBlock<C>[], running?: ReadonlySet<string>): Agent<C>[] {
-  const turnRunning = (bl?: AgentBlock<C>) => Boolean(bl?.id && running?.has(bl.id));
+  const keys = blockKeys(blocks ?? []);
+  const turnRunning = (bl?: AgentBlock<C>) => Boolean(bl?.id && running?.has(bl.id) && keys.get(bl) === bl.id);
   const open = [...(live ?? [])];
   const toLive = new Map<LiveAgent, AgentBlock<C>>();
-  const onlyBlock: AgentBlock<C>[] = [];
-
-  for (const bl of blocks ?? []) {
-    const rep = parseReport(bl.result);
-    const key = new Set([bl.id, rep?.agentId].filter((x): x is string => Boolean(x)));
-    const hits = key.size
-      ? open.find((a) => !toLive.has(a) && idsLive(a).some((id) => key.has(id)))
-      : undefined;
-    if (hits) toLive.set(hits, bl);
-    else onlyBlock.push(bl);
+  // Which call started it? Best the one that carries its call id AND names it; then the newest with its call id that names no agent yet;
+  // then the newest that names it (continued under another call). Never one that names ANOTHER agent: the id is an earlier turn's.
+  const free = new Map((blocks ?? []).map((bl) => [bl, agentIdOf(bl.result)] as const).reverse());
+  const steps: Array<(sameCall: boolean, agent: string, ids: string[]) => boolean> = [
+    (sameCall, agent, ids) => sameCall && ids.includes(agent), (sameCall, agent) => sameCall && !agent, (_, agent, ids) => ids.includes(agent),
+  ];
+  for (const fits of steps) for (const a of open) {
+    if (toLive.has(a)) continue;
+    const ids = idsLive(a);
+    for (const [bl, agent] of free) if (fits(Boolean(bl.id && ids.includes(bl.id)), agent, ids)) { toLive.set(a, bl); free.delete(bl); break; }
   }
+  const onlyBlock = (blocks ?? []).filter((bl) => free.has(bl));
+  const taken = new Set(keys.values());
 
   const fromLive = open.map((a) => {
     const bl = toLive.get(a);
@@ -202,7 +227,7 @@ export function agentsList<C>(live: LiveAgent[], blocks: AgentBlock<C>[], runnin
     // progress message ("status: running"). Only a real report is shown.
     const finished = rep?.status && rep.status !== "running";
     return {
-      id: bl?.id || idsLive(a)[0] || "",
+      id: (bl && keys.get(bl)) || idsLive(a).find((id) => !taken.has(id)) || "",
       agentId: a.agentId || a.taskId || "",
       job: a.description || a.name || jobFromBlock(bl),
       model: modelText(text(a.provider), text(a.model)),
@@ -239,7 +264,7 @@ export function agentsList<C>(live: LiveAgent[], blocks: AgentBlock<C>[], runnin
     const withoutResult = !raw || raw === "running";
     const status: AgentStatus = withoutResult || bl.resultIsError || (raw && raw !== "completed") ? "error" : "finished";
     return {
-      id: bl.id || text(rep?.agentId) || "",
+      id: keys.get(bl) || text(rep?.agentId) || "",
       agentId: text(rep?.agentId),
       job: text(rep?.description) || jobFromBlock(bl),
       model: modelText(text(rep?.provider), text(rep?.resolvedModel)),
@@ -372,14 +397,14 @@ export function stateKey(agents: ReadonlyArray<{ id: string; state: AgentState |
  *  changes does it redraw. Blocks the map does not know (discarded bubbles, ordinary tools)
  *  contribute nothing — for them every map is equal. */
 export function bubblesKey(
-  blocks: ReadonlyArray<{ kind: string; id?: string }>,
+  blocks: ReadonlyArray<{ kind: string; id?: string; result?: string }>,
   card: ReadonlyMap<string, AgentState | null> | undefined,
 ): string {
   if (!card) return "";
   let s = "";
   for (const bl of blocks) {
     if (bl.kind !== "tool" || !bl.id || !card.has(bl.id)) continue;
-    s += `${bl.id}:${card.get(bl.id)?.identifier ?? "finished"}|`;
+    s += `${bl.id}:${card.get(markerKey(bl, card))?.identifier ?? "finished"}|`;
   }
   return s;
 }

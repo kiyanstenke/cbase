@@ -28,7 +28,7 @@ execFileSync(process.execPath, [
 ], { stdio: "pipe" });
 const {
   agentsList, tokenText, tokenTitle, tokenShort, durationShort, fmtTokens, modelText, modelShort,
-  appendMeasurementPoint, tempoProMinute, stateCard, stateKey, bubblesKey,
+  appendMeasurementPoint, tempoProMinute, stateCard, stateKey, bubblesKey, markerKey,
   backgroundAfter, BACKGROUND_EMPTY, waitingUntilText,
 } = await import(pathToFileURL(path.join(out, "agents.js")).href);
 try { fs.rmSync(out, { recursive: true, force: true }); }
@@ -59,6 +59,37 @@ test("only running: they come from the event, carry no report and stand on \"run
   assert.equal(l[0].report, undefined);
   assert.equal(l[0].tokens, 12_000);
   assert.equal(l[0].startedAt, 1000);
+});
+
+// Codex counts its calls anew in every turn: the first subagent of each turn is `item_1`. The first block with a matching id won, so the
+// running agent showed the finished report of another one, and both entries had the same key. Counter-tests: `keys.get(bl)` in the two
+// `id:` lines back to `bl.id` ⇒ red; the second step of `steps` without `!agent` ⇒ red; `markerKey` returning `block.id` ⇒ red.
+test("the same call id in two turns: every agent keeps its own report, state and key", () => {
+  const of = (agentId, o = {}) => block({ id: "item_1", input: { description: `Review ${agentId}` }, result: report({ agentId, description: `Review ${agentId}`, report: `REPORT ${agentId}`, ...o }) });
+  const first = of("A"), begun = block({ id: "item_1", input: { description: "Review B" }, result: undefined, done: false }), started = of("B", { status: "running", report: "" });
+  const live = { agentId: "B", toolUseId: "item_1", description: "Review B", status: "running" };
+  for (const second of [begun, started]) {
+    const list = agentsList([live], [first, second], new Set(["item_1"]));
+    assert.deepEqual(list.map((a) => [a.job, a.live, a.report]), [["Review B", true, undefined], ["Review A", false, "REPORT A"]]);
+    const card = stateCard(list);
+    assert.equal(new Set(list.map((a) => a.id)).size, 2, "one key per agent");
+    assert.equal(card.get(markerKey(first, card)), null, "the marker of the first turn: finished");
+    assert.equal(card.get(markerKey(second, card)).identifier, "running");
+  }
+  const both = agentsList([], [first, of("B")], new Set()), card = stateCard(both);
+  assert.deepEqual([first, of("B")].map((bl) => both.find((a) => a.id === markerKey(bl, card)).report), ["REPORT A", "REPORT B"], "a click on a marker opens its own agent");
+  // Two that run at once, the older one in the background since the turn before.
+  const list = agentsList([live, { ...live, agentId: "A", description: "Review A" }], [of("A", { status: "running", report: "" }), begun], new Set(["item_1"]));
+  assert.deepEqual(list.map((a) => [a.agentId, a.id]), [["B", "item_1"], ["A", "item_1/A"]]);
+  // Stopped before it named an agent, and the same id again: it does not run because the other one does.
+  const [, stopped] = agentsList([live], [begun, started], new Set(["item_1"]));
+  assert.equal(stopped.state.identifier === "running", false);
+  assert.notEqual(stopped.id, "item_1");
+  // Reported before its call stands in the history.
+  assert.deepEqual(agentsList([live], [first]).map((a) => [a.id, a.agentId, a.report]), [["B", "B", undefined], ["item_1", "A", "REPORT A"]]);
+  // One agent under two calls (continued): the call that runs is the new one.
+  const again = agentsList([{ ...live, agentId: "A", toolUseId: "item_4" }], [first, block({ id: "item_4", result: undefined, done: false })], new Set(["item_4"]));
+  assert.deepEqual(again.map((a) => [a.id, a.report]), [["item_4", undefined], ["item_1", "REPORT A"]]);
 });
 
 test("only finished: job, model, duration, tokens and report come from the tool_result", () => {

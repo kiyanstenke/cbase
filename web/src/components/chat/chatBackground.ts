@@ -25,7 +25,7 @@
 import { useMemo, useRef, useState } from "react";
 import { type Block, isAgentCall } from "@/components/AssistantBlocks";
 import {
-  agentsList, BACKGROUND_KINDS, BACKGROUND_EMPTY, type BackgroundItem, backgroundAfter, type BackgroundStatus,
+  agentsList, blockKeys, BACKGROUND_KINDS, BACKGROUND_EMPTY, type BackgroundItem, backgroundAfter, type BackgroundStatus,
   stateCard, stateKey as stateKeyOf,
 } from "@/lib/agents";
 import { runningBlockIds } from "@/lib/history-state";
@@ -79,9 +79,10 @@ export function useBackground(bubbles: ReadonlyArray<BackgroundBubble>, busy: bo
   // The arrival sequence for the "Background Tasks" list (lib/background-tasks.ts): per bubble its subagent calls (as above:
   // top level, discarded bubbles not) and the start marker of a dynamic workflow. The identity changes only when the sequence
   // changes; otherwise it is new on every token tick and would make the list follow each time.
+  const agentKeys = blockKeys(agentBlocks);
   const followUpNew = followUpFromHistory(bubbles.map((b) => ({
     agents: b.role === "assistant" && !b.dimmed
-      ? b.blocks.filter((bl) => bl.kind === "tool" && isAgentCall(bl.name)).map((bl) => (bl.kind === "tool" ? bl.id ?? "" : ""))
+      ? b.blocks.filter((bl) => bl.kind === "tool" && isAgentCall(bl.name)).map((bl) => (bl.kind === "tool" ? agentKeys.get(bl) ?? "" : ""))
       : [],
     // `kind: "workflow-start"` is carried only by the divider of a start marker (chatBubbles.ts, `markerSeparator`), so the
     // role is not asked again (and this file draws no divider, hint-row.test.mjs).

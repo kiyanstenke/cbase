@@ -409,7 +409,7 @@ test("Z5: state word instead of dot — the marker and the fallback ask the same
   assert.match(marker, /agentState\(/, "the marker asks agentState");
   assert.match(fallback, /agentState\(/, "the fallback (dock) asks agentState");
   // The marker reads the card BEFORE it calculates itself — otherwise it would contradict the bar.
-  assert.ok(marker.indexOf("states?.has(id)") >= 0 && marker.indexOf("states?.has(id)") < marker.indexOf("agentState("),
+  assert.ok(marker.indexOf("states?.has(key)") >= 0 && marker.indexOf("states?.has(key)") < marker.indexOf("agentState("),
     "the marker reads `states` before it calculates itself");
   assert.match(marker, /inStream: states \? false : null/, "card known, block not in it => inStream false; no card => null");
   assert.match(fallback, /inStream: null/, "the fallback knows no list");
