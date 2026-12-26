@@ -5,12 +5,13 @@
 //   - stopThread asks only `running.has` → {ok: false}, the continuation stays parked and the question open;
 //   - askThread asks only `running.has` → a second open question behind a parked one;
 //   - settleThread looks at the last question only → an older open one stays "running" for good;
-//   - server.js without questionRunEnded → "failed" without a reason.
+//   - server.js without questionRunEnded → "failed" without a reason;
+//   - threadTurns with the limit's name for every wait row → "usage limit" for a turn that waits for its project container.
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
+import { fakeClaude, fakeCodex, withAgentsServer } from "./agent-harness.mjs";
 
 const main = `
   if (text.includes("AT-LIMIT")) { process.stderr.write("Claude usage limit reached|" + Math.floor(Date.now() / 1000 + 5400) + "\\n"); process.exit(1); }
@@ -18,7 +19,7 @@ const main = `
   say({ type: "assistant", message: { content: [{ type: "text", text: "The answer." }] } });
   finished(); say({ type: "result", result: "The answer.", session_id: "s1" });`;
 
-async function withThreads(fn) {
+async function withThreads(fn, providers = {}) {
   await withAgentsServer(async (ctx) => {
     const raw = async (method, url, body) => {
       const r = await fetch(ctx.base + url, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -27,14 +28,14 @@ async function withThreads(fn) {
     const project = await ctx.projectWithoutInstance({ name: "q", path: `${ctx.root}/workspace/q` });
     await fn({
       ...ctx, raw,
-      ask: async (text) => (await raw("POST", `/api/projects/${project.id}/questions`, { text, context: [] })).body.thread,
+      ask: async (text, choice = {}) => (await raw("POST", `/api/projects/${project.id}/questions`, { text, context: [], ...choice })).body.thread,
       turns: async (id) => (await raw("GET", `/api/questions/${id}/turns`)).body.turns,
       parked: async (id) => {
         await ctx.waitForTruthy(() => store.getPendingResume(id), "the turn is parked");
         await ctx.waitForTruthy(async () => !(await raw("GET", "/api/runs/active")).body.busy, "its run is over");
       },
     });
-  }, { claude: fakeClaude({ main }) });
+  }, { claude: fakeClaude({ main }), ...providers });
 }
 
 test("at the usage limit the question says for what it waits; a follow-up is refused; Stop ends it and its continuation", async () => {
@@ -72,5 +73,34 @@ test("a failed answer says which provider was asked and what it said; an older o
     store.addQuestionAsk(done.id, { question: "left open", at: now });
     store.addQuestionAsk(done.id, { question: "the newest, not begun", at: now + 1 });
     assert.deepEqual((await turns(done.id)).map((t) => t.status), ["done", "failed", "running"]);
+  });
+});
+
+test("Codex and OpenRouter: a failed answer names the provider that was asked and what it said", async () => {
+  const codex = fakeCodex().replace('say({ type: "turn.started" });',
+    'say({ type: "turn.started" }); say({ type: "turn.failed", error: { message: "Not signed in to Codex" } }); process.exit(1);');
+  const engine = { round: () => ({ status: 402, body: { error: { message: "This key is not allowed to do that", code: 402 } } }) };
+  await withThreads(async ({ ask, turns, waitForQuiet }) => {
+    for (const [choice, note] of [[{ provider: "codex", model: "" }, /^OpenAI Codex: .*Not signed in to Codex/], [{ provider: "openrouter", model: "m1" }, /^OpenRouter: .*This key is not allowed/]]) {
+      const { id } = await ask("what does it do?", choice);
+      await waitForQuiet();
+      const [failed] = await turns(id);
+      assert.equal(failed.status, "failed", choice.provider);
+      assert.match(failed.note, note);
+    }
+  }, { codex, engine });
+});
+
+test("a turn that waits for its project container says that, and no usage limit", async () => {
+  await withThreads(async ({ ask, turns, waitForQuiet }) => {
+    const { id } = await ask("fine?");
+    await waitForQuiet();
+    store.addQuestionAsk(id, { question: "and now?", at: Date.now() });
+    store.setPendingResume(id, { reason: "project", provider: "claude", dueAt: Date.now() + 3_600_000 });
+    const lock = (await turns(id)).at(-1);
+    assert.equal(lock.status, "running");
+    assert.match(lock.note, /Container/);
+    assert.doesNotMatch(lock.note, /limit/i);
+    store.clearPendingResume(id);
   });
 });

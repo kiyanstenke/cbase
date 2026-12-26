@@ -19,6 +19,7 @@ import { deliverUserPrompt } from "../runs/queue.js";
 import { depositHint } from "../runs/hints.js";
 import { pendingRunInputs, running, runStreamText, stopRun } from "../runs/state.js";
 import { autoContinueView, cancelAutoContinue, parkedAfterSwitch } from "../runs/auto-continue.js";
+import { isLockReason } from "../runs/project-lock.js";
 import { maybeAutoTitle, switchChatProvider } from "../runs/post-run.js";
 import { instanceForChat } from "../runs/instance.js";
 import {
@@ -266,7 +267,8 @@ export async function threadTurns(chat) {
   await settleThread(chat);
   const asks = store.questionAsks(chat.id);
   const wait = autoContinueView(parkedTurn(chat.id)); // null while the chat runs
-  const waiting = wait ? { note: `${wait.limitText} — ${wait.text}` } : {};
+  // The project lock is no limit: its sentence alone says what the turn waits for.
+  const waiting = wait ? { note: isLockReason(wait.reason) ? wait.text : `${wait.limitText} — ${wait.text}` } : {};
   const turns = asks.map((a, i) => {
     if (a.status !== "running") return { question: a.question, context: a.context, answer: a.answer, at: iso(a.createdAt), status: a.status, ...(a.status === "failed" && a.error ? { note: a.error } : {}) };
     const sofar = [finalText(rowsOf(chat.id, asks, i)), String(runStreamText.get(chat.id) || "")].filter(Boolean).join("\n\n");
