@@ -173,6 +173,16 @@ extension ChatViewModel {
         chat.goalPaused = !target.isEmpty && event["goalPaused"]?.boolValue == true
     }
 
+    /// What a workflow started anywhere set on the chat (`chat_settings`, workflows/driver.js); a missing field says nothing. Ultracode
+    /// comes as 0 or 1.
+    private func takeOverRunFields(_ event: JSONValue) {
+        if let provider = event["provider"]?.stringValue { chat.provider = provider }
+        if let model = event["model"]?.stringValue { chat.model = model }
+        if let mode = event["permissionMode"]?.stringValue { chat.permissionMode = mode }
+        if let effort = event["effort"]?.stringValue { chat.effort = effort }
+        if let on = event["ultracode"]?.boolValue ?? event["ultracode"]?.intValue.map({ $0 != 0 }) { chat.ultracode = on }
+    }
+
     private func handleHarness(_ event: JSONValue) {
         let subtype = event["subtype"]?.stringValue ?? ""
         switch subtype {
@@ -383,6 +393,7 @@ extension ChatViewModel {
             // `cbase_switch_instance`, move in, move out when the copy is deleted, project switch — runs/instance-switch.js). Head and
             // git sheet read `chat.instance`; the separator "now working in …" is fetched by `historyAfterInstanceSwitch`. A `chat_settings` without
             // the field (run fields of the workflow driver) says nothing about the instance (`ChatInstanceRules.announcement`).
+            takeOverRunFields(event)
             guard case .instance(let fresh) = ChatInstanceRules.announcement(event) else { break }
             if chat.instance != fresh {
                 chat.instance = fresh

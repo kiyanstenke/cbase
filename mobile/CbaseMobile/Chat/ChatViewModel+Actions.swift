@@ -46,14 +46,16 @@ extension ChatViewModel {
         return outcome
     }
 
+    /// Writes what the person changed, and only that: `nil` = left out of the PATCH. The rest of `chat` may be older than the server's
+    /// row (another client changed it, no event says so) and would undo that change, so no caller hands it along. Provider and model
+    /// belong together: a model without its provider is another one's.
     func updateSettings(
-        provider: String,
-        model: String,
-        permissionMode: String,
-        effort: String,
-        browserMode: String,
-        /// Ultracode: `nil` = unchanged (field absent from the PATCH), `true` = on, `false` = off. Independent of the effort
-        /// level: the level next to it is sent as is, and the switch never touches it.
+        provider: String? = nil,
+        model: String? = nil,
+        permissionMode: String? = nil,
+        effort: String? = nil,
+        /// Ultracode: `true` = on, `false` = off. Independent of the effort level: the level next to it is sent as is, and the switch
+        /// never touches it.
         ultracode: Bool? = nil,
         /// The EXPLICIT choice of the level (`/effort <level>`, `/effort ultracode`, the effort picker of the chat sheet).
         /// Goes out with `effortChoice: true` as on the web (`effortChoiceBody`).
@@ -62,40 +64,41 @@ extension ChatViewModel {
         await waitForCreation()
         if isDraft {
             // The draft sends every value in the `POST` (`createChatNow`); until then it only lives here.
-            chat.provider = provider
-            chat.model = model
-            chat.permissionMode = permissionMode
-            chat.effort = effort
-            chat.browserMode = browserMode
+            if let provider { chat.provider = provider }
+            if let model { chat.model = model }
+            if let permissionMode { chat.permissionMode = permissionMode }
+            if let effort { chat.effort = effort }
             if let ultracode { chat.ultracode = ultracode }
             return
         }
         // Another provider: ONE server operation as on the web — it summarizes the conversation and sets summary, provider and
         // model together; if it throws, nothing has changed. While it is still running (`pending`), the PATCH below leaves
         // provider and model out: they come with the summary (`compacted` on the stream).
-        let switching = provider != chat.provider ? try await switchProvider(to: provider, model: model) : false
+        var switching = false
+        if let provider, let model, provider != chat.provider { switching = try await switchProvider(to: provider, model: model) }
         struct Body: Encodable {
             let provider: String?
             let model: String?
-            let permissionMode: String
+            let permissionMode: String?
             /// `nil` is omitted (synthesized `Encodable`): an empty level is a 400 on the server, so a chat on a model without
             /// levels (Haiku) sends none and keeps the current one.
             let effort: String?
-            let browserMode: String
-            /// `nil` is omitted — "unchanged".
             let ultracode: Bool?
             /// `true` only on the explicit path and only next to `effort` or `ultracode` (alone it is a 400 on the server);
             /// otherwise omitted — then only a NEW value counts as an explicit choice on the server.
             let effortChoice: Bool?
         }
         // An empty level is never sent (400). Next to Ultracode it goes out as is (two independent axes).
-        let level: String? = effort.isEmpty ? nil : effort
+        let level: String? = effort?.isEmpty == true ? nil : effort
+        if permissionMode == nil, level == nil, ultracode == nil, switching || (provider == nil && model == nil) {
+            onChanged()
+            return
+        }
         let updated: Chat = try await client.patch("/api/chats/\(chat.id)", body: Body(
             provider: switching ? nil : provider,
             model: switching ? nil : model,
             permissionMode: permissionMode,
             effort: level,
-            browserMode: browserMode,
             ultracode: ultracode,
             effortChoice: effortChoice && (level != nil || ultracode != nil) ? true : nil
         ))

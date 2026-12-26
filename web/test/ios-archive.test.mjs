@@ -272,7 +272,7 @@ test("(2) the explicit level choice always goes out, with `effortChoice: true` â
   // `updateSettings`: no empty level (next to ultracode it goes along, two axes), and `effortChoice` appears only next to `effort`/`ultracode`.
   const update = body(`${IOS}/Chat/ChatViewModel+Actions.swift`, "func updateSettings(");
   assert.match(update, /effortChoice: Bool = false\s*\) async throws \{/, "`updateSettings` has no parameter `effortChoice` defaulting to false");
-  assert.ok(update.includes("let level: String? = effort.isEmpty ? nil : effort"),
+  assert.ok(update.includes("let level: String? = effort?.isEmpty == true ? nil : effort"),
     "an empty level goes out");
   assert.ok(update.includes("effort: level,") && update.includes("effortChoice: effortChoice && (level != nil || ultracode != nil) ? true : nil"),
     "`effortChoice` goes out without `effort`/`ultracode` (a 400 at the server) or not at all");

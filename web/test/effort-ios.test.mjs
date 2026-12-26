@@ -602,7 +602,7 @@ test("\"Default · <level>\": web and iOS label the empty entry the same case by
 // The selection has no ultracode entry any more; at the three chat places (chat sheet, new chat, scheduled) `UltracodeToggle` stands below
 // it, bound to the field of its own. The chat sheet sends level and toggle separately, `updateSettings` leaves the level next to the
 // toggle, and `/effort ultracode` flips the toggle, BEFORE the "without levels" branch.
-// Counter-test: `let level: String? = effort.isEmpty || ultracode == true ? nil : effort` (the old state) ⇒ red.
+// Counter-test: `let level: String? = effort?.isEmpty == true || ultracode == true ? nil : effort` (the old state) ⇒ red.
 test("ultracode: iOS carries it as a toggle of its own at the chat places, never in the effort selection", () => {
   const kit = readIos(SOURCE_KIT_EFFORT);
   const selection = kit.slice(kit.indexOf("struct EffortSelection"), kit.indexOf("struct UltracodeToggle"));
@@ -611,7 +611,7 @@ test("ultracode: iOS carries it as a toggle of its own at the chat places, never
   assert.match(kit, /struct UltracodeToggle: View \{\s*@Binding var on: Bool[\s\S]{0,120}?Toggle\(isOn: \$on\)/, "the toggle is a Toggle on the field of its own");
   const sheet = readIos(SOURCE_CHAT_SHEETS);
   assert.match(sheet, /UltracodeToggle\(on: \$ultracode\)/, "the chat sheet shows the toggle");
-  assert.match(sheet, /effort: effort,[\s\S]{0,600}?ultracode: ultracode,/, "the chat sheet sends level and toggle separately");
+  assert.match(sheet, /effort: levelSelected \? effort : nil,[\s\S]{0,600}?ultracode: ultracode != shown\.ultracode \? ultracode : nil,/, "the chat sheet sends level and toggle separately");
   const fresh = readIos(SOURCE_WORKSPACE_VIEWS);
   assert.match(fresh, /UltracodeToggle\(on: \$draft\.ultracode\)/, "new chat shows the toggle");
   assert.ok(!/EffortLevels\.ultracode/.test(fresh), "new chat no longer translates a selection into the mode");
@@ -622,7 +622,7 @@ test("ultracode: iOS carries it as a toggle of its own at the chat places, never
   assert.match(creation, /let ultracode: Bool\?/, "the creation carries the toggle as a field of its own, omittable");
   assert.match(creation, /effort: draft\.effort\.isEmpty[\s\S]{0,600}?ultracode: draft\.ultracode \? true : nil/, "the creation sends level and toggle like `effortForCreation` on the web");
   const actions = readIos(path.join(repo, "mobile", "CbaseMobile", "Chat", "ChatViewModel+Actions.swift"));
-  assert.ok(actions.includes("let level: String? = effort.isEmpty ? nil : effort"), "updateSettings leaves the level next to the toggle");
+  assert.ok(actions.includes("let level: String? = effort?.isEmpty == true ? nil : effort"), "updateSettings leaves the level next to the toggle");
   const slash = readIos(path.join(repo, "mobile", "CbaseMobile", "Chat", "ChatViewModel+Slash.swift"));
   const branch = slash.slice(slash.indexOf('case "effort":'), slash.indexOf('case "mode":'));
   const switchOver = branch.indexOf("if value == EffortLevels.ultracode {");

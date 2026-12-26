@@ -161,6 +161,8 @@ struct ChatSettingsSheet: View {
     /// Has the human chosen a level in THIS sheet? Set only through the binding of the selection (`levelChoice`),
     /// never through the reconciliation on opening — `save` then sends `effortChoice: true`.
     @State private var levelSelected = false
+    /// What the sheet showed before the person touched anything: `save` sends only what differs from it.
+    @State private var shown = Shown()
     @State private var busy = false
     @State private var error = ""
     @State private var confirmingProviderSwitch = false
@@ -280,6 +282,10 @@ struct ChatSettingsSheet: View {
         }
     }
 
+    private struct Shown {
+        var provider = "", model = "", permission = "", ultracode = false
+    }
+
     /// The binding of the effort selection: writes the level AND notes that it was chosen. The reconciliation on opening and the
     /// default level after a model switch write `effort` directly and thus do not count as a choice.
     private var levelChoice: Binding<String> {
@@ -318,12 +324,14 @@ struct ChatSettingsSheet: View {
     private func syncSelections() {
         if provider.isEmpty {
             provider = model.chat.provider
+            shown.provider = provider
         }
         let available = model.providers.first(where: { $0.id == provider })
         if selectedModel.isEmpty {
             selectedModel = model.chat.model.isEmpty
                 ? (available?.defaultModel ?? available?.models.first?.id ?? "")
                 : model.chat.model
+            if provider == shown.provider { shown.model = selectedModel }
         }
         permission = model.chat.permissionMode.isEmpty ? "bypassPermissions" : model.chat.permissionMode
         effort = model.chat.effort
@@ -333,22 +341,22 @@ struct ChatSettingsSheet: View {
         if effort.isEmpty { effort = defaultLevel }
         // The reconciliation resets the level to the chat's state — a choice before it no longer counts.
         levelSelected = false
+        shown.permission = permission
+        shown.ultracode = ultracode
     }
 
     private func save() async {
         busy = true
         error = ""
         do {
+            let otherModel = provider != shown.provider || selectedModel != shown.model
             try await model.updateSettings(
-                provider: provider,
-                model: selectedModel,
-                permissionMode: permission,
-                effort: effort,
-                // No browser picker any more: the browser always runs in the background
-                // (toolchain/playwright.js), the column has no effect — the saved value goes back unchanged.
-                browserMode: model.chat.browserMode,
+                provider: otherModel ? provider : nil,
+                model: otherModel ? selectedModel : nil,
+                permissionMode: permission != shown.permission ? permission : nil,
+                effort: levelSelected ? effort : nil,
                 // The toggle is its own field, independent of the level.
-                ultracode: ultracode,
+                ultracode: ultracode != shown.ultracode ? ultracode : nil,
                 // Only whoever touched the selection chooses a level — a model switch in the same sheet is not a level choice.
                 effortChoice: levelSelected
             )

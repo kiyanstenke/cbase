@@ -105,11 +105,7 @@ extension ChatViewModel {
             // `--effort ultracode` and would otherwise run its own mode). The level stays — like `chatSlash.ts` on the web.
             if value == EffortLevels.ultracode {
                 let enabled = !chat.ultracode
-                try await updateSettings(
-                    provider: chat.provider, model: chat.model,
-                    permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode,
-                    ultracode: enabled, effortChoice: true
-                )
+                try await updateSettings(ultracode: enabled, effortChoice: true)
                 pushInfo(title: L("Effort"), body: enabled ? L("Ultracode on.") : L("Ultracode off."))
                 return .handled
             }
@@ -151,11 +147,7 @@ extension ChatViewModel {
                 )
                 return .handled
             }
-            try await updateSettings(
-                provider: chat.provider, model: chat.model,
-                permissionMode: chat.permissionMode, effort: value, browserMode: chat.browserMode,
-                effortChoice: true
-            )
+            try await updateSettings(effort: value, effortChoice: true)
             pushInfo(title: L("Effort set"), body: value)
             return .handled
         case "mode":
@@ -181,10 +173,7 @@ extension ChatViewModel {
                 pushInfo(title: "Mode", body: L("Available: full, auto, plan, ask."))
                 return .handled
             }
-            try await updateSettings(
-                provider: chat.provider, model: chat.model,
-                permissionMode: value, effort: chat.effort, browserMode: chat.browserMode
-            )
+            try await updateSettings(permissionMode: value)
             pushInfo(title: "Mode set", body: value)
             return .handled
         case "browser":
@@ -235,10 +224,7 @@ extension ChatViewModel {
                let provider = currentProvider,
                let model = provider.models.first(where: { $0.id == provider.defaultModel })
                     ?? provider.models.first {
-                try await updateSettings(
-                    provider: provider.id, model: model.id,
-                    permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode
-                )
+                try await updateSettings(provider: provider.id, model: model.id)
                 pushInfo(title: "Model set", body: "\(provider.label) · \(model.label)")
                 return .handled
             }
@@ -253,10 +239,7 @@ extension ChatViewModel {
                 pushInfo(title: "Model", body: L("Unknown: \"{arg}\". Use /model for the list.", ["arg": argument]))
                 return .handled
             }
-            try await updateSettings(
-                provider: provider.id, model: model.id,
-                permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode
-            )
+            try await updateSettings(provider: provider.id, model: model.id)
             // A provider switch may still be running on the server; the stream then says how it ended.
             if chat.provider == provider.id { pushInfo(title: "Model set", body: "\(provider.label) · \(model.label)") }
             return .handled
