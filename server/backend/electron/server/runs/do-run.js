@@ -1438,6 +1438,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // the chat until the model has answered, and until then every start carries the conversation as text, with the last summary.
       const contextSummary = chat.contextSummary || summaryBefore(chat.id);
       store.updateChat(chat.id, { claudeSessionId: null, forkPending: 1, contextSummary });
+      treeForgotten(chat.id); // digests are no rows: the text does not have them
       // The failed attempt's input goes out once more — the lookback then has it once, not twice.
       if (inputIds.length) { try { store.deleteInputs(chat.id, inputIds); } catch { /* the lookback then shows it twice */ } }
       sse(chat.id, { type: "harness", subtype: "resume_failed_retrying" });
