@@ -37,6 +37,7 @@ import { status } from "./targets/status.mjs";
 import { rollback } from "./targets/rollback.mjs";
 import { mobileDefaults, applyMobileArg, finishMobileArgs, mobileOnlyNeedsTests } from "../check/lib/mobile-args.mjs";
 import { CRON_WINDOW_TOGGLE, checkCronWindow, cronWindowTargets } from "./lib/cronWindow.mjs";
+import { WITH_LOCKED_OUT_TOGGLE, gatewayGuard } from "./lib/gateway-level.mjs";
 import { assertRolloutCheckout, isRolloutRun } from "./lib/rollout-checkout.mjs";
 import { init } from "./targets/init.mjs";
 import { buildStamp, describeBuild, dirtyWarning, writeStampFile } from "./lib/build-stamp.mjs";
@@ -84,7 +85,8 @@ Options
       --quick           checks without the test suites
       --recheck         run the test suites even if a full gate was already green on the same
                         working tree within an hour (gate marker)
-      --gateway         roll out the gateway code too (restart: SSE connections break)
+      --gateway         roll out the gateway code too (restart: SSE connections break). "server" and "all" stop without it when
+                        the gateway on the host is too old for this backend
       --settle <s>      post-observation after the container swap (default 150, 0 = off)
       --cron-window-ignore
                         "server"/"all"/"rollback server": bypass the cleanup-cron guard (remote.cleanupCronUtcHour: a daily
@@ -123,6 +125,14 @@ Options
                         only "rollback server": likewise ONLY an unknown count of converted projects at the bridge axis
                         (target without "bridge-cbp": its entry.sh guards only the old bridge prefix) — you assert that
                         no project is converted there. A known count is not bypassed either (repair forward).
+      --rollback-without-login-waiting
+                        only "rollback server": likewise ONLY an unknown count of workflow steps that wait for a sign-in (target
+                        without "login-waiting") — you assert that none waits there. A known count is not bypassed either
+                        (answer or decline the sign-in, or cancel the workflow).
+      --rollback-locks-out-vaults
+                        only "rollback server": go back to a web page from before 0.16 although the gateway stays — you accept that
+                        accounts with a password vault cannot sign in on the web and in the desktop app until you roll forward.
+                        --force and --yes do not include it.
 
 mobile --tests
       --only <id>       only this test (CbaseMobileUITests/<class>/<test>; repeatable,
@@ -166,6 +176,8 @@ export function parseArgs(argv) {
     rollbackWithoutLayout: false, // only the count of outlines under rebuild (fifth axis)
     rollbackWithoutInstanceStopped: false, // only the count of stopped instances (sixth axis)
     rollbackWithoutBridge: false, // only the count of converted projects at the bridge axis (eighth axis)
+    rollbackWithoutLoginWaiting: false, // only the count of workflow steps at a sign-in (ninth axis)
+    rollbackLocksOutVaults: false, // the old web page at the new gateway (lib/gateway-level.mjs pageLock)
     ignoreCronWindow: false, // bypass the cleanup-cron guard — only this switch
     commit: false,
     message: null,
@@ -202,6 +214,8 @@ export function parseArgs(argv) {
       case "--rollback-without-layout": o.rollbackWithoutLayout = true; break; // only the count of outlines under rebuild
       case "--rollback-without-instance-stopped": o.rollbackWithoutInstanceStopped = true; break;
       case "--rollback-without-bridge-cbp": o.rollbackWithoutBridge = true; break; // only the bridge axis
+      case "--rollback-without-login-waiting": o.rollbackWithoutLoginWaiting = true; break;
+      case WITH_LOCKED_OUT_TOGGLE: o.rollbackLocksOutVaults = true; break;
       case CRON_WINDOW_TOGGLE: o.ignoreCronWindow = true; break;
       case "status": case "check": case "init": o.command = a; break;
       case "rollback": o.command = "rollback"; o.rollbackWhat = args.shift(); break;
@@ -224,7 +238,7 @@ export function parseArgs(argv) {
   if (o.baselineDiff && (o.command !== "baseline" || o.baselineDiff.some((v) => !/^\d+\.\d+\.\d+$/.test(v || "")))) throw new Error("--diff belongs to `baseline` and needs two versions (`deploy baseline --diff 2.1.280 2.1.282`).");
   mobileOnlyNeedsTests(o);
   // The switch belongs to `rollback server` alone — on another command it would silently do nothing.
-  for (const [an, name] of [[o.rollbackWithoutRelocation, "--rollback-without-relocation"], [o.rollbackWithoutCopy, "--rollback-without-copy"], [o.rollbackWithoutEpisodes, "--rollback-without-episodes"], [o.rollbackWithoutLfs, "--rollback-without-lfs"], [o.rollbackWithoutLayout, "--rollback-without-layout"], [o.rollbackWithoutInstanceStopped, "--rollback-without-instance-stopped"], [o.rollbackWithoutBridge, "--rollback-without-bridge-cbp"]]) {
+  for (const [an, name] of [[o.rollbackWithoutRelocation, "--rollback-without-relocation"], [o.rollbackWithoutCopy, "--rollback-without-copy"], [o.rollbackWithoutEpisodes, "--rollback-without-episodes"], [o.rollbackWithoutLfs, "--rollback-without-lfs"], [o.rollbackWithoutLayout, "--rollback-without-layout"], [o.rollbackWithoutInstanceStopped, "--rollback-without-instance-stopped"], [o.rollbackWithoutBridge, "--rollback-without-bridge-cbp"], [o.rollbackWithoutLoginWaiting, "--rollback-without-login-waiting"], [o.rollbackLocksOutVaults, WITH_LOCKED_OUT_TOGGLE]]) {
     if (an && !(o.command === "rollback" && o.rollbackWhat === "server")) throw new Error(`${name} belongs to \`rollback server\` only.`);
   }
   // On another command the switch would silently do nothing: it applies where the guard is checked (cronWindowTargets).
@@ -278,7 +292,7 @@ async function main() {
     if (["server"].includes(o.rollbackWhat)) requireSsh();
     const cron = checkCronWindow({ relevant: cronWindowTargets(o), hour: config.remote.cleanupCronUtcHour, ignore: o.ignoreCronWindow, dry: isDryRun() });
     if (cron) log.table([cron]);
-    await rollback(o.rollbackWhat, { to: o.to, force: o.force, withoutRelocation: o.rollbackWithoutRelocation, withoutCopy: o.rollbackWithoutCopy, withoutEpisodes: o.rollbackWithoutEpisodes, withoutLfs: o.rollbackWithoutLfs, withoutLayout: o.rollbackWithoutLayout, withoutInstanceStopped: o.rollbackWithoutInstanceStopped, withoutBridge: o.rollbackWithoutBridge });
+    await rollback(o.rollbackWhat, { to: o.to, force: o.force, withoutRelocation: o.rollbackWithoutRelocation, withoutCopy: o.rollbackWithoutCopy, withoutEpisodes: o.rollbackWithoutEpisodes, withoutLfs: o.rollbackWithoutLfs, withoutLayout: o.rollbackWithoutLayout, withoutInstanceStopped: o.rollbackWithoutInstanceStopped, withoutBridge: o.rollbackWithoutBridge, withoutLoginWaiting: o.rollbackWithoutLoginWaiting, withLockedOut: o.rollbackLocksOutVaults });
     return;
   }
   // `mobile --tests` rolls nothing out: no branch rule (bisect worktrees may measure), no `check` (the backend
@@ -327,6 +341,10 @@ async function main() {
   // gate, so a forbidden start costs nothing; bypass only with its own switch (lib/cronWindow.mjs).
   const cron = checkCronWindow({ relevant: cronWindowTargets(o), hour: config.remote.cleanupCronUtcHour, ignore: o.ignoreCronWindow, dry: isDryRun() });
   if (cron) log.table([cron]);
+
+  // This backend at a gateway that is too old for it (lib/gateway-level.mjs): before the gate and before the web page, which goes first.
+  const gatewayFits = await gatewayGuard({ targets: o.targets, gateway: o.gateway, dry: isDryRun() });
+  if (gatewayFits) log.table([gatewayFits]);
 
   // The expensive gate belongs BEHIND the cheap decision. A client with an unchanged shell ships no code, it only
   // restarts — the test suites then check nothing that is rolled out. Syntax and whitespace checks still run.

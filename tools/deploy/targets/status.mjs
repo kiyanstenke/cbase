@@ -22,7 +22,7 @@ import { dynWorkflowRow, backgroundAgentsRow, innerContainers, projectWorkRow, r
 import { networkSeparationCommand, networkSeparationRow } from "../lib/network-separation.mjs";
 import { composeInBRow, setupRow, projectContainerRow, partsInner } from "../lib/project-container.mjs";
 import { projectboxStatus } from "../lib/projectbox-distribution.mjs";
-import { layoutRow, copiesRow, convertedRow, relocationsOpenRow } from "../lib/capabilities.mjs"; // rollback block, copies, layouts
+import { layoutRow, copiesRow, convertedRow, loginWaitingRow, relocationsOpenRow } from "../lib/capabilities.mjs"; // rollback block, copies, layouts
 import * as log from "../../check/lib/log.mjs";
 import { readCliPins } from "../../check/lib/cli-pins.mjs";
 import { importPrivate, needsPrivatePart } from "../lib/private-part.mjs";
@@ -158,7 +158,7 @@ export async function status() {
       const remoteIndex = (await sshProbe(`sha256sum ${config.remote.root}/web-out/index.html 2>/dev/null || true`)).stdout.split(/\s+/)[0];
       // The gateway code is not in the release tree — only `--gateway` rolls it out (and restarts).
       // The same dry run as deployGateway (lib/gateway-stand.mjs); rsync is read-only in a dry run.
-      const gateway = gatewayRow(await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${config.remote.root}/gateway/`, { dryRunOnly: true, extraExcludes: ["data"] }));
+      const gateway = gatewayRow(await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${config.remote.root}/gateway/`, { dryRunOnly: true, extraExcludes: ["data", "secrets"] }));
       // Write the name on each row only with several containers — otherwise the report stays short.
       const tag = (name) => (perContainer.length > 1 ? ` (${name.slice(0, 26)}…)` : "");
 
@@ -199,6 +199,8 @@ export async function status() {
             ((z) => [`${z[0]}${tag(c.name)}`, z[1], z[2]])(copiesRow(runs, c.inner.all)),
             // The fifth count of the block — layouts being rebuilt, plus the waiting ones.
             ((z) => [`${z[0]}${tag(c.name)}`, z[1], z[2]])(layoutRow(runs)),
+            // Workflow steps that wait for a sign-in: an ordinary deploy keeps them, a rollback before 0.16 would skip them.
+            ((z) => [`${z[0]}${tag(c.name)}`, z[1], z[2]])(loginWaitingRow(runs)),
             // Open and failed setups, projects without an instance row — counts from /api/runs/active, names from
             // the ops status.
             ((z) => [`${z[0]}${tag(c.name)}`, z[1], z[2]])(setupRow(runs, c.opsStatus)),

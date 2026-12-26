@@ -1,6 +1,6 @@
 // The Chromium sandbox stays on, except in the user container.
 //
-// `server/backend/electron/server/browsers.js` does pass `--no-sandbox` — but ONLY under
+// `server/backend/electron/server/browser-launch.js` does pass `--no-sandbox` — but ONLY under
 // `inContainer()` (`CBASE_CONTAINER === "1"`), because Chrome runs as root in the user container
 // under sysbox and does not start there without the flag. Everywhere else, above all in the
 // local server on a Mac, Chrome runs WITH the sandbox.
@@ -17,7 +17,8 @@ import { fileURLToPath } from "node:url";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("\"--no-sandbox\" appears only under inContainer(), and inContainer() is an explicit variable", () => {
-  const browsers = fs.readFileSync(path.join(REPO, "server/backend/electron/server/browsers.js"), "utf8");
+  const browsers = fs.readFileSync(path.join(REPO, "server/backend/electron/server/browser-launch.js"), "utf8");
+  assert.match(browsers, /--no-sandbox/, "the flag is not in this file any more: this guard looks at the wrong one");
   for (const row of browsers.split("\n").filter((z) => z.includes("--no-sandbox"))) {
     assert.match(
       row,

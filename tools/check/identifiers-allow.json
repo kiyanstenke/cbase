@@ -136,6 +136,12 @@
       "file": "^server/backend/electron/mcp/first-set\\.js$",
       "kind": "key",
       "reason": "German abbreviation table (Nr. = number): a sentence splitter must not end a sentence after it"
+    },
+    {
+      "pattern": "^(kennung|anmelden|weiter|der)$",
+      "file": "^server/backend/test/(vault-outcome\\.test\\.js|signin-browser\\.mjs)$",
+      "kind": "key",
+      "reason": "labels of German sign-in forms the detector is tested with; the encoding DER as node:crypto calls it"
     }
   ]
 }

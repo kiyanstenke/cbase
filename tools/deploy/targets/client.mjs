@@ -13,6 +13,7 @@ import { REPO, config } from "../config.mjs";
 import { act, isDryRun, probe, waitFor } from "../../check/lib/sh.mjs";
 import { bundleSha, fileSha } from "../../check/lib/asar.mjs";
 import { electronBundleAgainstModule } from "../../check/lib/electron-version.mjs";
+import { bundleFaults } from "../../check/lib/electron-fuses.mjs";
 import { machoSignatureVerdict } from "../../check/lib/macho-signature.mjs";
 import { assertNoRootArtifacts } from "./web.mjs";
 import { confirm } from "../lib/prompt.mjs";
@@ -29,7 +30,7 @@ const CLIENT_DIR = path.join(REPO, "client");
 // that is also missing from `files` in `client/package.json` is not packed at all.
 // client/test/forwarding-rules.test.mjs holds every relative import of the shell against both lists.
 // The list is the product file client/shell-files.json (client/test/forwarding-rules.test.mjs binds it to the imports of the shell).
-const SHELL_FILES = JSON.parse(fs.readFileSync(path.join(REPO, "client/shell-files.json"), "utf8")).files;
+const { files: SHELL_FILES, shared: SHARED_FILES } = JSON.parse(fs.readFileSync(path.join(REPO, "client/shell-files.json"), "utf8"));
 const RESOURCES = [
   ["client/build/icon.icns", "Contents/Resources/icon.icns"],
   ["client/build/Assets.car", "Contents/Resources/Assets.car"],
@@ -39,6 +40,8 @@ const RESOURCES = [
 function clientShellDeviations(app) {
   const ab = [];
   for (const f of SHELL_FILES) if (bundleSha(app, f) !== fileSha(path.join(REPO, "client", f))) ab.push(f);
+  // Files with their one source elsewhere in the repository (path in the bundle → source).
+  for (const [f, src] of Object.entries(SHARED_FILES)) if (bundleSha(app, f) !== fileSha(path.join(REPO, src))) ab.push(f);
   for (const [src, rel] of RESOURCES) if (fileSha(path.join(app, rel)) !== fileSha(path.join(REPO, src))) ab.push(path.basename(rel));
   return ab;
 }
@@ -112,12 +115,16 @@ export async function deployClient({ release, force }) {
       // Every Mach-O validly signed on its own (719 → 22 codesign calls, build 272 → 4 s) — the extension
       // list in `signIgnore` is a heuristic, and the builder's `--deep --strict` does not see an unsigned Mach-O under Resources.
       const sig = await machoSignatureVerdict(BUILT);
+      // The switches that keep foreign code out of the app, and the helper of the vault: read from the bundle, not from the configuration.
+      const faults = bundleFaults(BUILT);
       log.table([
         ["Electron in built bundle", built.text, built.equal ? "ok" : "bad"],
         ["Mach-O in built bundle signed", sig.text, sig.ok ? "ok" : "bad"],
+        ["Fuses, asar integrity, vault helper", faults.length ? faults.join("; ") : "as set", faults.length ? "bad" : "ok"],
       ]);
       if (!built.equal) throw new Error(`The built client bundle does not carry the Electron from client/node_modules (${built.short}).`);
       if (!sig.ok) throw new Error(`The built client bundle is not fully validly signed — NOT installed (${sig.text}).`);
+      if (faults.length) throw new Error(`The built client bundle does not hold what protects the vault window — NOT installed (${faults.join("; ")}).`);
       log.ok("Client bundle built and checked");
     }
   }

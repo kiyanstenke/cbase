@@ -437,7 +437,7 @@ export async function check({ quick = false, quickReason = "--quick", plan = DEF
   // the golden runs, code-scopes and reducer tests read them at start. A guard that measures itself against what it just
   // wrote itself checks nothing. So strike them from the child environment — and say that it happened;
   // silent could not be told from "was never set".
-  const RECORDER = ["CBASE_GOLDEN_RECORD", "CBASE_CODE_SCOPES_RECORD", "CBASE_BUBBLES_RECORD"];
+  const RECORDER = ["CBASE_GOLDEN_RECORD", "CBASE_CODE_SCOPES_RECORD", "CBASE_BUBBLES_RECORD", "CBASE_STEP_AGENTS_RECORD"];
   const testEnv = { ...process.env };
   const struck = RECORDER.filter((k) => testEnv[k]);
   for (const k of RECORDER) delete testEnv[k];

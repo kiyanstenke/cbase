@@ -788,18 +788,18 @@ test("every global npm install of the backend stage pins every package (@<versio
   assert.throws(() => checkNpmPins(beforeWave1()), /@go-task\/cli/, "counter-test: the state BEFORE_WAVE_1 (go-task unpinned) is not red");
 });
 
-// The DevTools UI of a browser in the project container is delivered by the Chromium of B (server/backend/electron/server/projectbox/devtools-ui.js)
-// — it fits only if both carry the same version. By build they do: Chromium comes in EXACTLY ONE line in `base`, both images inherit
-// it, B starts it via CBASE_CHROMIUM=/usr/bin/chromium (browser tab in the container and source of the UI via `resolveChromium`), and
-// the Playwright MCP of the agents starts the same path in the container (toolchain/playwright.js). A second installation in a
-// stage (apt, dpkg, `playwright install`) or another path would turn "fits by build" into "fits by chance" — B would then show only the
-// hint "no fitting UI" for every project browser. Counter-tests per case in the test.
+// One Chromium for every browser of cbase. B decides the program and its switches for the browsers of humans and agents, also for those in
+// a project container (browser-launch.js resolveChromium: CBASE_CHROMIUM=/usr/bin/chromium), so the path has to exist in both images, and
+// the logins copied between their profiles have to fit. Chromium comes in EXACTLY ONE line in `base`, both images inherit it; the
+// Playwright MCP of a `claude` the human starts by hand uses the same path (toolchain/playwright.js). A second installation in a stage
+// (apt, dpkg, `playwright install`) or another path would turn "the same by build" into "the same by chance".
+// Counter-tests per case in the test.
 const PLAYWRIGHT_JS = path.join(REPO, "server/backend/electron/server/toolchain/playwright.js");
 function checkChromiumFromBase(text, playwright = fs.readFileSync(PLAYWRIGHT_JS, "utf8")) {
   const st = dockerfileStages(text);
   const all = st.flatMap((s) => s.instructions.map((a) => ({ ...a, stage: s.name })));
   const installed = all.filter((a) => a.op === "RUN" && /\bchromium\b/.test(a.arg) && /\b(apt-get install|apt install|dpkg -i|playwright install)\b/.test(a.arg));
-  assert.deepEqual(installed.map((a) => a.stage), ["base"], "Chromium not exactly once, not in base — the DevTools UI from B would no longer fit the browser in the project container by build");
+  assert.deepEqual(installed.map((a) => a.stage), ["base"], "Chromium not exactly once, not in base — the browsers in B and in the project container would no longer be the same by build");
   assert.match(installed[0].arg, /\bapt-get install\b.*\schromium(\s|$)/, "Chromium is not a package in the apt row of base");
   assert.equal(stagesEnv(st, BACKEND_STAGE).CBASE_CHROMIUM, "/usr/bin/chromium", "B does not start its Chromium from base");
   assert.match(playwright, /executablePath = process\.env\.CBASE_CHROMIUM \|\| "\/usr\/bin\/chromium";/, "the Playwright MCP starts another Chromium in the container");

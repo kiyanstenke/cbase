@@ -16,7 +16,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { BRIDGE_SCRIPT, COPIES_DB_VAR, COPIES_SCRIPT, EPISODES_SCRIPT, INSTANCE_STOPPED_SCRIPT, LAYOUT_SCRIPT } from "./lib/capabilities.mjs";
+import { BRIDGE_SCRIPT, COPIES_DB_VAR, COPIES_SCRIPT, EPISODES_SCRIPT, INSTANCE_STOPPED_SCRIPT, LAYOUT_SCRIPT, LOGIN_WAITING_SCRIPT } from "./lib/capabilities.mjs";
 
 const run = (script, db, extraEnv = {}) => execFileSync(process.execPath, ["-e", script],
   { env: { ...process.env, [COPIES_DB_VAR]: db, ...extraEnv }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -80,7 +80,7 @@ fs.statSync = function (p, ...rest) { const s = real.call(fs, p, ...rest); if (p
 test("(4) every reader program opens through the same WAL-safe opener", () => {
   const opener = COPIES_SCRIPT.slice(0, COPIES_SCRIPT.indexOf("const t="));
   assert.match(opener, /immutable=1/);
-  for (const [name, s] of Object.entries({ EPISODES_SCRIPT, LAYOUT_SCRIPT, INSTANCE_STOPPED_SCRIPT, BRIDGE_SCRIPT })) {
+  for (const [name, s] of Object.entries({ EPISODES_SCRIPT, LAYOUT_SCRIPT, INSTANCE_STOPPED_SCRIPT, BRIDGE_SCRIPT, LOGIN_WAITING_SCRIPT })) {
     assert.ok(s.startsWith(opener), `${name} opens differently`);
     assert.equal(s.includes("'"), false, `${name}: a single quote breaks the command behind ssh`);
   }

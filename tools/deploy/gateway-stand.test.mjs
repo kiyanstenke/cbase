@@ -29,7 +29,7 @@ const SOURCE = path.join(REPO, "server", "gateway");
 
 // Same switches as lib/sh.mjs rsyncUp in dry-run mode, local instead of over ssh.
 function dryrun(target) {
-  const r = spawnSync("rsync", ["-r", "--checksum", "--times", "--exclude", "node_modules", "--exclude", ".DS_Store", "--exclude", "data", "-n", "-i", `${SOURCE}/`, `${target}/`], { encoding: "utf8" });
+  const r = spawnSync("rsync", ["-r", "--checksum", "--times", "--exclude", "node_modules", "--exclude", ".DS_Store", "--exclude", "data", "--exclude", "secrets", "-n", "-i", `${SOURCE}/`, `${target}/`], { encoding: "utf8" });
   return { code: r.status, stdout: r.stdout || "", stderr: r.stderr || "" };
 }
 
@@ -71,11 +71,11 @@ test("(2) gatewayRow: GNU and openrsync form, list cap, a failed dry run is \"no
 
 test("(3) wiring: targets/status.mjs shows the row from the dry run of server/gateway to <root>/gateway/ without data", () => {
   const status = fs.readFileSync(path.join(HERE, "targets", "status.mjs"), "utf8");
-  assert.match(status, /const gateway = gatewayRow\(await rsyncUp\(`\$\{path\.join\(REPO, "server\/gateway"\)\}\/`, `\$\{config\.remote\.root\}\/gateway\/`, \{ dryRunOnly: true, extraExcludes: \["data"\] \}\)\);/,
+  assert.match(status, /const gateway = gatewayRow\(await rsyncUp\(`\$\{path\.join\(REPO, "server\/gateway"\)\}\/`, `\$\{config\.remote\.root\}\/gateway\/`, \{ dryRunOnly: true, extraExcludes: \["data", "secrets"\] \}\)\);/,
     "the status does not measure the gateway like deployGateway");
   const table = status.slice(status.indexOf('["web-out == web/out"'));
   assert.match(table.slice(0, 400), /\n\s+gateway,\n/, "the row is not in the server table");
   // same dry run as deployGateway (targets/server.mjs)
   const server = fs.readFileSync(path.join(HERE, "targets", "server.mjs"), "utf8");
-  assert.match(server, /rsyncUp\(`\$\{path\.join\(REPO, "server\/gateway"\)\}\/`, `\$\{root\}\/gateway\/`, \{\s*dryRunOnly: true,\s*extraExcludes: \["data"\],?\s*\}\)/);
+  assert.match(server, /rsyncUp\(`\$\{path\.join\(REPO, "server\/gateway"\)\}\/`, `\$\{root\}\/gateway\/`, \{\s*dryRunOnly: true,\s*extraExcludes: \["data", "secrets"\],?\s*\}\)/);
 });

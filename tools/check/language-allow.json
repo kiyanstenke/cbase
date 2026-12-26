@@ -2,6 +2,14 @@
  "hint": "What the language guard lets through because it is meant to be German or is not ours. Every entry carries a reason. A file entry covers the whole file (an entry ending in / covers a directory, * matches inside one path segment). A line entry needs a pattern (regex on the line) and optionally a file regex. Keep it small: the way to fix German text is to translate it, not to list it.",
  "files": [
   {
+   "path": "server/backend/test/signin-words.mjs",
+   "reason": "sentences of websites in several languages the outcome of a sign-in is tested with: the German is the data"
+  },
+  {
+   "path": "server/backend/test/signin-pages-world.mjs",
+   "reason": "sign-in pages in several languages the vault is tested with: the German is the data"
+  },
+  {
    "path": "tools/check/language-allow.json",
    "reason": "the allowlist quotes the German patterns it lets through"
   },
@@ -14,8 +22,20 @@
    "reason": "translation table (server): German is the point"
   },
   {
+   "path": "server/gateway/i18n-de.js",
+   "reason": "translation table (gateway): German is the point"
+  },
+  {
+   "path": "client/vault/i18n-de.js",
+   "reason": "translation table (vault window of the desktop app): German is the point"
+  },
+  {
    "path": "mobile/CbaseMobile/Kit/LocDE*.swift",
    "reason": "translation tables (iOS): German is the point"
+  },
+  {
+   "path": "mobile/CbaseMobile/de.lproj/",
+   "reason": "translation table (iOS, the system's questions): German is the point"
   },
   {
    "path": "server/backend/electron/server/lsp/l10n/de/",
@@ -236,7 +256,7 @@
   },
   {
    "file": "^mobile/test-fixtures/chat-gateway/(state|seeds|routes-run|routes-chat|routes-scheduled)\\.mjs$",
-   "pattern": "[Pp]rüf|Aufräumen|Nachlauf|Der Subagent läuft|Täglich um|Wöchentlich|Der Dienst laeuft|Zusammenfassung|Kürze die|Befund|übersprungen|Absatz \\$\\{|Unabhängige|vollständig|Nötigste|Nächster Sprint|Abhängigkeiten|label: \"(Rückfrage|Freigabe|Antwort fertig|Workflow-Schritt|Workflow ausgelöst|Nutzungslimit|Zeitplan|Dienst)\"|Token ungültig|Zahlungs|Eine Rückfrage wartet|Umlaut: äöü|Wenn ein Merge Request",
+   "pattern": "[Pp]rüf|Aufräumen|Nachlauf|Der Subagent läuft|Täglich um|Wöchentlich|Der Dienst laeuft|Zusammenfassung|Kürze die|Befund|übersprungen|Absatz \\$\\{|Unabhängige|vollständig|Nötigste|Nächster Sprint|Abhängigkeiten|label: \"(Rückfrage|Freigabe|Anmeldung|Antwort fertig|Workflow-Schritt|Workflow ausgelöst|Nutzungslimit|Zeitplan|Dienst)\"|Token ungültig|Zahlungs|Eine Rückfrage wartet|Umlaut: äöü|Wenn ein Merge Request",
    "reason": "German sample chat content and German-locale server texts of the fixture gateway (notification kinds, schedule wording, error texts); the UI tests assert them"
   },
   {
@@ -298,6 +318,11 @@
    "file": "^server/backend/test/(graph-report|workflow-loop-cap)\\.test\\.js$",
    "pattern": "abschließen",
    "reason": "German answer word (\"abschließen\" = finish) that the workflow dialog accepts as user input (workflows.js STOP_RE)"
+  },
+  {
+   "file": "^server/backend/(electron/server/vault/(outcome|field-detector|page)|test/vault-outcome\\.test)\\.js$",
+   "pattern": "passwor|best\\(ae|Passwort|[Kk]onto|gesperrt|const NO_REASON",
+   "reason": "word lists in several languages a sign-in page is recognised by, and the pages they are tested with"
   }
  ]
 }

@@ -34,6 +34,7 @@ import { prepareProjectbox, repointProjectbox } from "../lib/projectbox-distribu
 import { CAPABILITIES_FILE, CAPABILITIES_SOURCE } from "../lib/capabilities.mjs"; // rollback block
 import { startStoppedB } from "../lib/stopped-b.mjs"; // step 0: start stopped B before the gate
 import { BUILD_JSON } from "../lib/build-stamp.mjs";
+import { backUpGateway, pruneGatewayBackups } from "../lib/gateway-db.mjs";
 import * as log from "../../check/lib/log.mjs";
 
 // The TREE under electron/server — server.js is only the facade. Recipe in asar.mjs, the same for JS (local) and shell (image, container).
@@ -94,7 +95,7 @@ export async function deployServer({ release, stamp = null, force, wait, settleS
   // Rollback block (lib/capabilities.mjs): what this release knows — in the release tree, NOT in the image; the rollback
   // onto this release reads it over ssh like its Dockerfile. If it is missing there, the release knows nothing.
   await rsyncUp(path.join(REPO, CAPABILITIES_SOURCE), `${rel}/${CAPABILITIES_FILE}`);
-  await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${rel}/gateway/`, { extraExcludes: ["data"] });
+  await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${rel}/gateway/`, { extraExcludes: ["data", "secrets"] });
   // The build stamp (lib/build-stamp.mjs): next to the release only (the gateway reads it through `current/`). NOT in the build
   // context: a stamp in the image would change it on every deploy and swap every user container even with an unchanged backend.
   // The release folder began as a copy of `current/` — without a stamp of this run the predecessor's is removed, never carried
@@ -619,7 +620,7 @@ export async function deployGateway({ force }) {
 
   const dry = await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${root}/gateway/`, {
     dryRunOnly: true,
-    extraExcludes: ["data"],
+    extraExcludes: ["data", "secrets"],
   });
   const deltas = dry.stdout.split("\n").filter((l) => l.trim() && !l.startsWith("sending"));
   if (!deltas.length) {
@@ -631,8 +632,8 @@ export async function deployGateway({ force }) {
     await confirm("Restart the gateway?", { consequence: "All open SSE connections and terminals break off." });
   }
 
-  await sshAct(`cp -a ${root}/gateway ${root}/backups/gateway-$(date +%Y%m%d-%H%M%S)`);
-  await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${root}/gateway/`, { extraExcludes: ["data"] });
+  await backUpGateway(); // the code and, as one pair with it, the database (lib/gateway-db.mjs)
+  await rsyncUp(`${path.join(REPO, "server/gateway")}/`, `${root}/gateway/`, { extraExcludes: ["data", "secrets"] });
 
   if (managed) {
     await sshAct(`${SYSTEMCTL} restart ${GW_UNIT}\nsleep 2`);
@@ -665,4 +666,5 @@ export async function deployGateway({ force }) {
   ).stdout.trim();
   if (!/^(200|30\d|401|403)$/.test(code)) throw new Error(`Gateway answers after the restart with ${code || "nothing"}.`);
   log.ok(`Gateway restarted (HTTP ${code})`);
+  await pruneGatewayBackups();
 }

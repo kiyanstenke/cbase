@@ -201,6 +201,11 @@ without the DOM library, which would make `name`, `status`, `open` "known".
   container), the status text of a stamp file (`current/` and `web-out/`), the store gate of `mobile --testflight|--ipa` (clean tree exactly at `v<version>`, no
   force parameter) and the build number (`ios-build`) for the iOS scripts and the client's `buildVersion`. Guard
   `build-stamp.test.mjs`.
+- **`lib/gateway-level.mjs`**: what of server and gateway goes together. `gatewayGuard`: `server`/`all` without `--gateway` stop when the
+  gateway on the host is below the API level this backend needs. `pageLock`: `rollback server` stops when the web page of the target would lock
+  out the accounts with a password vault at the gateway that stays. Guards `gateway-rollout.test.mjs`, `rollback-locks.test.mjs`.
+- **`lib/gateway-db.mjs`**: `deployGateway` puts code and database aside as one pair (`VACUUM INTO`, 0600) and keeps the last
+  `remote.keepReleases` pairs. Guard `gateway-rollout.test.mjs`.
 - **`lib/gateway-stand.mjs`**: row "gateway code (host)" in `./deploy status`: the same rsync dry run as `deployGateway`
   (`server/gateway/` to `<root>/gateway/`, without `data`); `gatewayDeviations` reads the itemization of GNU rsync (`<f`) and
   openrsync (`>f`). If it deviates, new gateway code takes effect only after `./deploy server --gateway` (restart, open streams
@@ -381,6 +386,7 @@ fake ssh), with counter-tests against earlier states.
 | outline (layout) | `layout` | `layoutsOpen` | `--rollback-without-layout` |
 | stopped instances | `instance-stopped` | `projectStopped` + `stop` in `projectWork` | `--rollback-without-instance-stopped` |
 | bridge prefix `cbp-` (an older entry.sh guards only the old prefix) | `bridge-cbp` | `converted` | `--rollback-without-bridge-cbp` |
+| workflow steps at a sign-in (guard `rollback-locks.test.mjs`) | `login-waiting` | `loginWaiting` | `--rollback-without-login-waiting` |
 
 - **Copy stages.** A target lacking ONE stage (`COPY_CAPABILITIES`) locks every live copy. A new slice with a new state or journal
   section in `store/stack-copies.js` appends a word; the maintainer's private suite is red until list and file are brought along.
@@ -390,7 +396,7 @@ fake ssh), with counter-tests against earlier states.
   layer; a read 0 does not lock, > 0 is "known", a failed read is "unknown" with its reason. Each axis has its own reader script and
   lock/sentence functions; every lock entry carries `open`, and `lockRuling` requires the switch of each unknown count.
 - **Fakes that answer `/api/runs/active` carry every count with lock effect** (`episodesMultiple`, `layoutsOpen`, `projectStopped`,
-  `projectWork`). A fake without the field is "unknown" for that axis, and a rollback path in a guard then runs into the lock instead
+  `projectWork`, `loginWaiting`). A fake without the field is "unknown" for that axis, and a rollback path in a guard then runs into the lock instead
   of what it should check. A new field with lock effect needs the same row in every such fake.
 
 ## Unknown is not free — a reading that failed was read as "free", "missing" or "the newest"

@@ -74,6 +74,10 @@
 //      network of a converted project would stand unprotected under it. Counted: converted projects (the same number as the
 //      relocation, `converted`; from the volume where the answer is silent — a stopped B is common, the gateway puts idle ones to
 //      sleep). Guard (22).
+//   9. workflow steps at a sign-in (`login-waiting`, `loginWaiting`, `--rollback-without-login-waiting`): a step whose agent waits
+//      for a person to sign in somewhere, or that left agents behind, holds no turn. A release before 0.16 does not know that state:
+//      it takes the next message for the step's answer and runs the next step without this one's work. Not in `busy` — a swap to a
+//      release that knows it loses nothing. Guard: tools/deploy/rollback-locks.test.mjs.
 import { COPY_PREFIX } from "./project-container.mjs";
 
 /** The place in the release tree (relative to `releases/<r>/`) and the source in the repo (relative to the root). */
@@ -648,6 +652,84 @@ export function bridgeLockSentence(locks, target) {
     `its entry.sh guards only the old bridges, and it adopts the project networks \`cbp-<n>\` without looking at their bridge: every project container would stand open to B and its neighbours. ${wayOut}`;
 }
 
+// ── Workflow steps at a sign-in (header, ninth axis) ─────────────────────────────────────────────────────────────────
+/** The capability of a release to hold a workflow step at a sign-in, and to pick it up after a restart. */
+export const LOGIN_WAITING = "login-waiting";
+/** Must the rollback to a release with these capabilities ask B for such steps? */
+export const loginWaitingChecks = (known) => !known?.has(LOGIN_WAITING);
+/** The own switch that overrides ONLY an unknown number of them (deploy.mjs; never `--force`). */
+export const WITHOUT_LOGIN_WAITING_TOGGLE = "--rollback-without-login-waiting";
+
+/** `loginWaiting` from /api/runs/active: an integer ≥ 0, else `null` (missing — old backend —, count failed), never 0. */
+export function loginWaitingCount(runs) {
+  const n = runs?.loginWaiting;
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+// The reader program: exactly one line `LOGIN_WAITING=<n>`, `LOGIN_WAITING=no-table` or `LOGIN_WAITING=error <message>`. Same condition as
+// store/workflows.js stepsOutlivingTurn (held together by server/backend/test/login-waiting.test.js (6)). No single quote (the values go
+// as parameters), read-only.
+export const LOGIN_WAITING_SCRIPT = readerScript("LOGIN_WAITING", "workflow_runs",
+  "SELECT count(*) AS n FROM workflow_runs WHERE status IN (?, ?) AND (json_extract(cursor, ?) = 1 OR json_extract(cursor, ?) = ?)",
+  ["running", "waiting", "$.agentsLeft", "$.pending.kind", "agent_login"]);
+
+/** The reader of that number for ONE user container — like copiesReadingCommand, only another program. */
+export const loginWaitingReadingCommand = (insp) => volumeReaderCommand(insp, LOGIN_WAITING_SCRIPT);
+
+/** The output of the reader → `{ count, reason }`. Without table `workflow_runs` no workflow ever ran — a 0. */
+export function loginWaitingFromReading(stdout, stderr = "") {
+  const lines = (text) => String(text || "").split("\n").map((x) => x.trim()).filter(Boolean);
+  const value = lines(stdout).find((x) => x.startsWith("LOGIN_WAITING="))?.slice("LOGIN_WAITING=".length);
+  if (value === undefined) return { count: null, reason: `reader without answer${lines(stderr).length ? ` (${lines(stderr)[0].slice(0, 160)})` : ""}` };
+  if (/^\d+$/.test(value)) return { count: Number(value), reason: "" };
+  if (value === "no-table") return { count: 0, reason: "" };
+  return { count: null, reason: value.startsWith("error ") ? `database unreadable (${value.slice("error ".length)})` : `unreadable answer (${value.slice(0, 80)})` };
+}
+
+/**
+ * The lock of the ninth axis — the form of bridgeLock: `bs` per B `{ name, runs, stopped, loginWaitingReading }`. An unknown entry carries
+ * `open: [LOGIN_WAITING]` (its switch in lockRuling). If the target knows the capability nothing locks.
+ */
+export function loginWaitingLock({ known, bs = [], target = "" }) {
+  const label = "Rollback lock sign-ins";
+  if (!loginWaitingChecks(known)) return { locks: [], rows: [[label, `Target${target ? ` ${target}` : ""} knows steps that wait for a sign-in — no lock`, "ok"]] };
+  const locks = [];
+  const rows = [];
+  for (const b of bs) {
+    const short = `${label} (${String(b.name).slice(0, 26)}…)`;
+    const said = b.stopped ? null : loginWaitingCount(b.runs);
+    const n = said ?? readingCount(b.loginWaitingReading);
+    const fromVolume = said === null && n !== null ? " (from the database in the volume)" : "";
+    if (n === 0) { rows.push([short, `no workflow step at a sign-in${fromVolume}`, "ok"]); continue; }
+    const why = b.stopped ? "stopped" : !b.runs ? "backend unreachable" : "backend without field `loginWaiting`";
+    const reading = b.loginWaitingReading?.reason ? `; unreadable from the volume: ${b.loginWaitingReading.reason}` : "";
+    const reason = n > 0 ? `${n} workflow run(s) whose step waits for a sign-in or for the agents it left${fromVolume}`
+      : `${why} — number of workflow steps at a sign-in unknown${reading}`;
+    locks.push({ name: b.name, reason, kind: n > 0 ? "known" : "unknown", open: n > 0 ? [] : [LOGIN_WAITING] });
+    rows.push([short, reason, "bad"]);
+  }
+  return { locks, rows };
+}
+
+/** The sentence with which the rollback refuses at the ninth axis — with the named way out. */
+export function loginWaitingLockSentence(locks, target) {
+  const wayOut = locks.some((s) => s.kind === "known")
+    ? "Way out: have the sign-in answered or declined in its chat and let the step finish, or cancel the workflow there; go back to a release that knows " +
+      `it (${CAPABILITIES_FILE} with "${LOGIN_WAITING}"), or repair forward; no switch overrides a known number, not even --force and ${WITHOUT_LOGIN_WAITING_TOGGLE}`
+    : `Way out: make B reachable and try again, or ${WITHOUT_LOGIN_WAITING_TOGGLE} (you assure that ${TOGGLE[LOGIN_WAITING].assured}) — --force does not override the lock`;
+  return `Target release ${target} does not know workflow steps that wait for a sign-in (${CAPABILITIES_FILE} without "${LOGIN_WAITING}"), but ` +
+    `${locks.map((s) => `${s.name}: ${s.reason}`).join("; ")} — it would take the next message for the step's answer and run the next step without this one's work. ${wayOut}`;
+}
+
+/** The "Steps at a sign-in" row for `./deploy status` per B. Unknown is a warning, not a zero. */
+export function loginWaitingRow(runs) {
+  const label = "Workflow steps at a sign-in";
+  if (!runs) return [label, "unknown (backend unreachable)", "warn"];
+  const n = loginWaitingCount(runs);
+  if (n === null) return [label, "unknown (backend without field `loginWaiting`)", "warn"];
+  return [label, n ? `${n} — a rollback only to a release that knows them; an ordinary deploy keeps them` : "none", "ok"];
+}
+
 // What an instance row of a copy in `projectWork` means: `create` is the whole build-up, `clearAway` the clearing away,
 // `heavyLoad` the volume clone. The status row "Project instances" in gates.mjs shows the words too.
 export const copyWorkWord = (state) => ({ create: "build-up", clearAway: "clearing away", heavyLoad: "heavy load" })[state] || String(state || "?");
@@ -752,6 +834,8 @@ const TOGGLE = Object.freeze({
   [INSTANCE_STOPPED]: { toggle: WITHOUT_INSTANCE_STOPPED_TOGGLE, assured: "no instance is stopped and none is being stopped right now" },
   // The eighth axis (bridgeLock) — only its switch overrides an unknown number.
   [BRIDGE_CBP]: { toggle: WITHOUT_BRIDGE_TOGGLE, assured: "no project is converted there" },
+  // The ninth axis (loginWaitingLock) — only its switch overrides an unknown number.
+  [LOGIN_WAITING]: { toggle: WITHOUT_LOGIN_WAITING_TOGGLE, assured: "no workflow step waits for a sign-in there" },
 });
 // The unknown numbers of all entries (`open`); an entry without `open` (built by hand) counts by the missing capabilities of
 // the target.
@@ -801,16 +885,16 @@ export function lockSet(locks, target, known = null) {
  * What the rollback does with the verdict: `{ further, warning }`. Locked without a switch ⇒ `further` false; further ONLY if
  * every reason is "unknown" AND for every unknown number (`open`) its switch is set — `withoutRelocation` for `relocation`,
  * `withoutCopy` for `copy`, `withoutEpisodes` for `episodes-per-workspace`, `withoutLfs` for `lfs`, `withoutLayout` for `layout`,
- * `withoutInstanceStopped` for `instance-stopped`, `withoutBridge` for `bridge-cbp` —, then with a warning. An entry without `open` (built by hand) demands the
+ * `withoutInstanceStopped` for `instance-stopped`, `withoutBridge` for `bridge-cbp`, `withoutLoginWaiting` for `login-waiting` —, then with a warning. An entry without `open` (built by hand) demands the
  * relocation switch. `--force` does not occur here.
  */
-export function lockRuling(verdict, { withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false } = {}) {
+export function lockRuling(verdict, { withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false, withoutLoginWaiting = false } = {}) {
   const locks = verdict?.locks || [];
   if (!locks.length) return { further: true, warning: "" };
-  const set = { [RELOCATION]: withoutRelocation, [COPY]: withoutCopy, [EPISODES_PER_WS]: withoutEpisodes, [LFS]: withoutLfs, [LAYOUT]: withoutLayout, [INSTANCE_STOPPED]: withoutInstanceStopped, [BRIDGE_CBP]: withoutBridge };
+  const set = { [RELOCATION]: withoutRelocation, [COPY]: withoutCopy, [EPISODES_PER_WS]: withoutEpisodes, [LFS]: withoutLfs, [LAYOUT]: withoutLayout, [INSTANCE_STOPPED]: withoutInstanceStopped, [BRIDGE_CBP]: withoutBridge, [LOGIN_WAITING]: withoutLoginWaiting };
   const needs = (s) => (Array.isArray(s.open) && s.open.length ? s.open : [RELOCATION]);
   if (locks.every((s) => s.kind === "unknown" && needs(s).every((f) => set[f]))) {
-    const used = [RELOCATION, COPY, EPISODES_PER_WS, LFS, LAYOUT, INSTANCE_STOPPED, BRIDGE_CBP].filter((f) => locks.some((s) => needs(s).includes(f))).map((f) => TOGGLE[f].toggle);
+    const used = [RELOCATION, COPY, EPISODES_PER_WS, LFS, LAYOUT, INSTANCE_STOPPED, BRIDGE_CBP, LOGIN_WAITING].filter((f) => locks.some((s) => needs(s).includes(f))).map((f) => TOGGLE[f].toggle);
     const word = locks.every((s) => s.kind === "unknown") ? "unknown numbers overridden" : "lock overridden";
     return { further: true, warning: `${used.join(" and ")}: ${word} — ${locks.map((s) => `${s.name}: ${s.reason}`).join("; ")}` };
   }

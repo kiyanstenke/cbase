@@ -544,8 +544,8 @@ test("check.mjs warms the pinned Playwright MCP in the npx cache before the suit
   const source = fs.readFileSync(path.join(repo, "server", "backend", "electron", "server", "toolchain", "playwright.js"), "utf8");
   const pin = /^const PLAYWRIGHT_MCP_VERSION = "([^"]+)";$/m.exec(source)[1];
   assert.equal(playwrightMcpPackage(), `@playwright/mcp@${pin}`);
-  const realMcpTest = fs.readFileSync(path.join(repo, "server", "backend", "test", "agent-user-browser.test.js"), "utf8");
-  assert.match(realMcpTest, new RegExp(`const PW_MCP = "${playwrightMcpPackage().replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}";`), "the real-MCP test starts a different package than the one the gate warms");
+  const realMcpTest = fs.readFileSync(path.join(repo, "server", "backend", "test", "playwright-mcp.mjs"), "utf8");
+  assert.match(realMcpTest, new RegExp(`export const PW_MCP = "${playwrightMcpPackage().replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}";`), "the real-MCP test starts a different package than the one the gate warms");
   assert.throws(() => playwrightMcpPackage(source.replace("PLAYWRIGHT_MCP_VERSION = ", "PLAYWRIGHT_MCP_PIN = ")), /not found/, "sabotage: a renamed pin warms nothing and stays green");
   assert.throws(() => playwrightMcpPackage(source.replace("`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`", "`@playwright/mcp@latest`")), /not found/, "sabotage: a package that no longer follows the pin");
   const check = fs.readFileSync(path.join(repo, "tools", "check", "targets", "check.mjs"), "utf8");

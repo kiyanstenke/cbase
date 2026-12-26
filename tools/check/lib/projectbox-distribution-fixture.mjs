@@ -20,7 +20,7 @@ export const BIN = path.join(ROOT, "bin");
 export const REMOTE = path.join(ROOT, "remote");
 export const RUNS = path.join(ROOT, "runs.json"); // answer of /api/runs/active; if the file is missing, curl fails (B "not reachable")
 // The answers carry `converted: 0`, `relocationsOpen: 0`, `copies: 0` and `episodesMultiple: 0` (`build` sets the latter as a
-// default), `layoutsOpen: 0`, `projectStopped: 0` and `projectWork: []` —
+// default), `layoutsOpen: 0`, `projectStopped: 0`, `projectWork: []` and `loginWaiting: 0` —
 // without one of the fields the number is "unknown", and the rollback lock (lib/capabilities.mjs) would stop every rollback to a
 // release without capabilities.json. The axes of the lock are checked by the maintainer's private suite, not
 // by this file.
@@ -207,7 +207,7 @@ export async function build({
   fs.mkdirSync(path.join(REMOTE, "releases"), { recursive: true });
   for (const r of releases) fs.mkdirSync(path.join(REMOTE, "releases", r, "backend"), { recursive: true });
   if (releases.length) fs.symlinkSync(`releases/${releases[releases.length - 1]}`, path.join(REMOTE, "current"));
-  if (runs) fs.writeFileSync(RUNS, JSON.stringify({ episodesMultiple: 0, layoutsOpen: 0, projectStopped: 0, projectWork: [], ...runs })); else fs.rmSync(RUNS, { force: true });
+  if (runs) fs.writeFileSync(RUNS, JSON.stringify({ episodesMultiple: 0, layoutsOpen: 0, projectStopped: 0, projectWork: [], loginWaiting: 0, ...runs })); else fs.rmSync(RUNS, { force: true });
   for (const { name, image, inside: i } of [{ name: B, image: bImage, inside }, ...additional.map((w) => ({ image: bImage, inside: [], ...w }))]) {
     shOk(`docker run -d --init --name ${name} ${name === B ? bArgs : ""} ${image} >/dev/null`);
     for (const [ref, asLatest] of i) {

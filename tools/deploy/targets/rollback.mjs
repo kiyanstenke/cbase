@@ -18,7 +18,10 @@
 // would break push, checkout and `git worktree add`; no number, only "unknown"; `--rollback-without-lfs`), `layout` (a layout
 // under rebuild; `--rollback-without-layout`), `instance-stopped` (a stopped instance or one being stopped;
 // `--rollback-without-instance-stopped`), `bridge-cbp` (converted projects whose networks carry the bridge `cbp-<n>` — an older
-// entry.sh guards only the old prefix; `--rollback-without-bridge-cbp`).
+// entry.sh guards only the old prefix; `--rollback-without-bridge-cbp`), `login-waiting` (a workflow step that waits for a sign-in;
+// `--rollback-without-login-waiting`).
+// The web page of the release goes back too, the gateway does NOT: an old page at a new gateway locks out every account with a password
+// vault — said before the build and looked at again right before the first swap; only `--rollback-locks-out-vaults` goes on (lib/gateway-level.mjs pageLock).
 // Local (only the client now): push back the bundle put aside at every deploy.
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +37,8 @@ import { lfsChecks, lfsLock, lfsLockSentence } from "../lib/capabilities.mjs"; /
 import { layoutFromReading, layoutReadingCommand, layoutChecks, layoutLock, layoutLockSentence, layoutsOpenCount } from "../lib/capabilities.mjs"; // layout axis
 import { instanceStoppedFromReading, instanceStoppedReadingCommand, instanceStoppedChecks, instanceStoppedLock, instanceStoppedLockSentence, instancesStoppedCount } from "../lib/capabilities.mjs"; // instance-stopped axis
 import { bridgeFromReading, bridgeReadingCommand, bridgeChecks, bridgeLock, bridgeLockSentence, convertedCount } from "../lib/capabilities.mjs"; // bridge axis
+import { loginWaitingFromReading, loginWaitingReadingCommand, loginWaitingChecks, loginWaitingLock, loginWaitingLockSentence, loginWaitingCount } from "../lib/capabilities.mjs"; // sign-in axis
+import { pageLock } from "../lib/gateway-level.mjs"; // the old page at the new gateway
 import { retrievalList } from "../lib/project-container.mjs"; // project containers
 import { swapContainer } from "./server.mjs"; // the same swap as in the deploy (swapScript + swapVerdict)
 import { specWithLimits } from "../lib/limits.mjs"; // the limits as in the deploy
@@ -45,13 +50,13 @@ import { BUILD_THROTTLE, throttleBuild } from "../lib/build-throttle.mjs";
 import * as log from "../../check/lib/log.mjs";
 import { loginRetreat, retreatFailedFrom, retreatRow } from "../lib/login-retreat.mjs";
 
-export async function rollback(what, { to = null, force = false, withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false } = {}) {
-  if (what === "server") return rollbackServer({ to, force, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge });
+export async function rollback(what, { to = null, force = false, withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false, withoutLoginWaiting = false, withLockedOut = false } = {}) {
+  if (what === "server") return rollbackServer({ to, force, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting, withLockedOut });
   if (what === "client") return rollbackApp(config.local.clientApp, config.local.clientAppName, "cbase Client.app.previous-", to);
   throw new Error(`Rollback for "${what}" does not exist (server | client).`);
 }
 
-async function rollbackServer({ to, force, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge }) {
+async function rollbackServer({ to, force, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting, withLockedOut }) {
   log.step("Server-Rollback");
   const cur = await currentRelease();
   const all = await listReleases();
@@ -75,7 +80,11 @@ async function rollbackServer({ to, force, withoutRelocation, withoutCopy, witho
 
   // The rollback block FIRST — it needs only ssh and /api/runs/active. Otherwise the image rebuild (up to 30 min) ran first,
   // and a refusal afterwards left the tag `rollback-<r>` lying around.
-  const lock = await rollbackLockCheck({ target, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge });
+  const lock = await rollbackLockCheck({ target, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting });
+  // The web page goes back with the release, the gateway does not (lib/gateway-level.mjs): who could no longer sign in?
+  const page = await pageLock({ target, accepted: withLockedOut });
+  log.table([page.row]);
+  if (page.refusal) throw new Error(`Rollback block: ${page.refusal}. Nothing was swapped or repointed.`);
 
   // NOTHING is repointed — neither `current` nor `:latest` — before every B is swapped together with its login retreat.
   // Otherwise both were repointed before the gate: an abort afterwards (gate, failed retreat) left `:latest` on the old state,
@@ -130,7 +139,7 @@ async function rollbackServer({ to, force, withoutRelocation, withoutCopy, witho
   // every swap, copy and repointing — if the target release does not know the relocation, no B with converted projects, a
   // relocation in progress (or an unknown number) may go back. Once more, because the build takes time in between: a relocation
   // may have started since the first check.
-  await rollbackLockCheck({ target, containers, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, known: lock.known, beforeAbort: auxTagWay });
+  await rollbackLockCheck({ target, containers, withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting, known: lock.known, beforeAbort: auxTagWay });
   const insps = new Map();
   for (const c of [...containers, ...stopped]) insps.set(c, await inspectContainer(c));
   const specs = new Map();
@@ -162,6 +171,12 @@ async function rollbackServer({ to, force, withoutRelocation, withoutCopy, witho
       consequence: `${containers.reduce((n, c) => n + retrievalList(inner.get(c)?.running || []).length, 0)} inner containers are brought back afterwards.`,
     });
   }
+  // Who could no longer sign in, once more: the build, the gate and the question take time, and a vault is set up in a minute.
+  const { refusal } = await pageLock({ target, accepted: withLockedOut });
+  if (refusal) {
+    await auxTagWay();
+    throw new Error(`Rollback block: ${refusal}. Nothing was swapped or repointed.`);
+  }
   for (const c of stopped) {
     if (!copies.has(c)) continue;
     log.info(`${c} is stopped — login retreat without swap`);
@@ -182,7 +197,7 @@ async function rollbackServer({ to, force, withoutRelocation, withoutCopy, witho
       // Per B right before ITS swap — the question above can stand for any length of time, and a relocation that starts in
       // this time would stay half-done under the target. Only if the target does not know the relocation (otherwise without ssh).
       await rollbackLockCheck({
-        target, containers: [c], withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, known: lock.known, withStopped: false,
+        target, containers: [c], withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting, known: lock.known, withStopped: false,
         beforeAbort: swapped.length ? null : auxTagWay,
         postscript: swapped.length ? ` Already on ${target}: ${swapped.join(", ")} — current and :latest are NOT repointed.` : "",
       });
@@ -363,13 +378,13 @@ async function projectboxForRollback(target) {
 // `containers` missing ⇒ list the running ones itself (the check BEFORE the build). Blocked ⇒ throw BEFORE anything is swapped or
 // repointed (`beforeAbort` cleans up the auxiliary tag of a rebuild); `--rollback-without-relocation` overrides ONLY unknown
 // relocation numbers, `--rollback-without-copy` ONLY those of the copies, with a message; `--force` does not occur here.
-// Every further axis (episodes, lfs, layout, instance-stopped, bridge-cbp) asks the B the same way — the
+// Every further axis (episodes, lfs, layout, instance-stopped, bridge-cbp, login-waiting) asks the B the same way — the
 // same answer, the same reading from the volume, a verdict of its own in the same lock ruling, its own switch that overrides
 // only its unknown numbers (lfs has no number, the B are only listed — without any other axis
 // asking, `/api/runs/active` is skipped). The lfs sentence stands in the throw only if IT also blocks (without
 // `--rollback-without-lfs`) — otherwise it would name a way out that is already chosen.
 // Returns: `{ known, verdict }`.
-async function rollbackLockCheck({ target, containers = null, withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false, known = null, withStopped = true, beforeAbort = null, postscript = "" }) {
+async function rollbackLockCheck({ target, containers = null, withoutRelocation = false, withoutCopy = false, withoutEpisodes = false, withoutLfs = false, withoutLayout = false, withoutInstanceStopped = false, withoutBridge = false, withoutLoginWaiting = false, known = null, withStopped = true, beforeAbort = null, postscript = "" }) {
   if (!known) {
     const text = (await sshProbe(`cat ${config.remote.root}/releases/${target}/${CAPABILITIES_FILE} 2>/dev/null || true`)).stdout;
     const f = capabilitiesFrom(text);
@@ -381,7 +396,8 @@ async function rollbackLockCheck({ target, containers = null, withoutRelocation 
   const layoutCounts = layoutChecks(known); // layout axis: `layout` missing
   const stoppedCounts = instanceStoppedChecks(known); // instance-stopped axis: `instance-stopped` missing
   const bridgeCounts = bridgeChecks(known); // bridge axis: `bridge-cbp` missing
-  const countsQuestions = lockChecks(known) || episodesCounts || layoutCounts || stoppedCounts || bridgeCounts; // relocation or a copy stage missing
+  const loginCounts = loginWaitingChecks(known); // sign-in axis: `login-waiting` missing
+  const countsQuestions = lockChecks(known) || episodesCounts || layoutCounts || stoppedCounts || bridgeCounts || loginCounts; // relocation or a copy stage missing
   const lfsCounts = lfsChecks(known); // lfs missing — the B are only listed
   if (countsQuestions || lfsCounts) {
     const copyCounts = missingCopyStage(known);
@@ -395,6 +411,7 @@ async function rollbackLockCheck({ target, containers = null, withoutRelocation 
         layoutReading: layoutCounts && layoutsOpenCount(runs) === null ? await layoutFromVolume(c) : null,
         instanceStoppedReading: stoppedCounts && instancesStoppedCount(runs) === null ? await instanceStoppedFromVolume(c) : null,
         bridgeReading: bridgeCounts && convertedCount(runs) === null ? await bridgeFromVolume(c) : null,
+        loginWaitingReading: loginCounts && loginWaitingCount(runs) === null ? await loginWaitingFromVolume(c) : null,
       });
     }
     if (withStopped) {
@@ -407,6 +424,7 @@ async function rollbackLockCheck({ target, containers = null, withoutRelocation 
             layoutReading: layoutCounts ? await layoutFromVolume(c) : null,
             instanceStoppedReading: stoppedCounts ? await instanceStoppedFromVolume(c) : null,
             bridgeReading: bridgeCounts ? await bridgeFromVolume(c) : null,
+            loginWaitingReading: loginCounts ? await loginWaitingFromVolume(c) : null,
           });
         }
       }
@@ -418,13 +436,15 @@ async function rollbackLockCheck({ target, containers = null, withoutRelocation 
   const layout = layoutLock({ known, bs, target: target });
   const stopped = instanceStoppedLock({ known, bs, target: target });
   const bridge = bridgeLock({ known, bs, target: target });
-  log.table([...verdict.rows, ...episodes.rows, ...lfs.rows, ...layout.rows, ...stopped.rows, ...bridge.rows]);
-  const { further, warning } = lockRuling({ locks: [...verdict.locks, ...episodes.locks, ...lfs.locks, ...layout.locks, ...stopped.locks, ...bridge.locks] }, { withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge });
+  const login = loginWaitingLock({ known, bs, target: target });
+  log.table([...verdict.rows, ...episodes.rows, ...lfs.rows, ...layout.rows, ...stopped.rows, ...bridge.rows, ...login.rows]);
+  const { further, warning } = lockRuling({ locks: [...verdict.locks, ...episodes.locks, ...lfs.locks, ...layout.locks, ...stopped.locks, ...bridge.locks, ...login.locks] }, { withoutRelocation, withoutCopy, withoutEpisodes, withoutLfs, withoutLayout, withoutInstanceStopped, withoutBridge, withoutLoginWaiting });
   if (!further) {
     if (beforeAbort) await beforeAbort();
     const sets = [verdict.locks.length ? lockSet(verdict.locks, target, known) : "", episodes.locks.length ? episodesLockSentence(episodes.locks, target) : "",
       lfs.locks.length && !withoutLfs ? lfsLockSentence(lfs.locks, target) : "", layout.locks.length ? layoutLockSentence(layout.locks, target) : "",
-      stopped.locks.length ? instanceStoppedLockSentence(stopped.locks, target) : "", bridge.locks.length ? bridgeLockSentence(bridge.locks, target) : ""];
+      stopped.locks.length ? instanceStoppedLockSentence(stopped.locks, target) : "", bridge.locks.length ? bridgeLockSentence(bridge.locks, target) : "",
+      login.locks.length ? loginWaitingLockSentence(login.locks, target) : ""];
     throw new Error(`Rollback block: ${sets.filter(Boolean).join(". ")}.${postscript || " Nothing was swapped or repointed."}`);
   }
   if (warning) log.warn(warning);
@@ -475,6 +495,15 @@ async function bridgeFromVolume(c) {
   if (l.missing) return { count: null, reason: l.missing };
   const r = await sshProbe(l.command);
   return bridgeFromReading(r.stdout, r.stderr);
+}
+
+// The number of workflow steps at a sign-in from the same database, with the same throwaway container (lib/capabilities.mjs
+// loginWaitingReadingCommand) — the ninth axis. → `{ count, reason }`; does not throw.
+async function loginWaitingFromVolume(c) {
+  const l = loginWaitingReadingCommand(await inspectContainer(c));
+  if (l.missing) return { count: null, reason: l.missing };
+  const r = await sshProbe(l.command);
+  return loginWaitingFromReading(r.stdout, r.stderr);
 }
 
 // Also the stopped user containers (`docker ps -a`) — for the login retreat.

@@ -12,6 +12,9 @@ WorkingDirectory=@ROOT@
 Environment=GW_PORT=@PORT@
 Environment=GW_HOST=127.0.0.1
 Environment=GW_DATA=@ROOT@/data
+# The key of the password vaults: outside the data folder, and backed up SEPARATELY from it (DEPLOY.md, "The vault key"). Created by the
+# gateway when the first vault is set up.
+Environment=GW_VAULT_KEY_FILE=@ROOT@/secrets/vault-key
 Environment=GW_WEB_DIR=@ROOT@/web-out
 Environment=GW_IMAGE=@IMAGE@
 Environment=GW_RUNTIME=sysbox-runc
