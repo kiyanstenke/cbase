@@ -437,13 +437,28 @@ test("shipping: every relative file of the shell is in build.files AND in client
   const read = (...p) => fs.readFileSync(path.join(here, "..", "..", ...p), "utf8");
   const files = new Set(JSON.parse(read("client", "package.json")).build.files);
   const deploy = new Set(JSON.parse(read("client", "shell-files.json")).files);
+  const { shared } = JSON.parse(read("client", "shell-files.json"));
   const imports = new Set();
-  for (const file of ["main.js", "browser.js"]) {
-    for (const i of read("client", file).matchAll(/from "\.\/([^"]+)"/g)) imports.add(i[1]);
-  }
+  const walk = (file) => {
+    for (const i of read("client", file).matchAll(/from "(\.\.?\/[^"]+)"/g)) {
+      const found = path.posix.join(path.posix.dirname(file), i[1]);
+      if (!imports.has(found)) { imports.add(found); walk(found); }
+    }
+  };
+  walk("main.js");
+  assert.ok(imports.has("vault/crypto.js"), "the walk does not reach the files behind a neighbor");
+  // What is loaded by path: the two pages with their preloads, what the vault's page names, and the source of the helper.
+  for (const f of ["preload.cjs", "connect.html", "vault/preload.cjs", "vault/vault.html", "native/vault-key.swift"]) imports.add(f);
+  for (const m of read("client", "vault/vault.html").matchAll(/(?:src|href)="([^"]+)"/g)) imports.add(`vault/${m[1]}`);
   assert.ok(imports.has("forwarding-rules.js"), "main.js does not import forwarding-rules.js — the anchor reads the wrong file");
   for (const d of imports) {
     assert.ok(files.has(d), `${d} is missing in client/package.json build.files — the bundle would not start without it`);
     assert.ok(deploy.has(d), `${d} is missing in client/shell-files.json — a change to it would silently not ship`);
   }
+  // Two lists have their one source at the gateway: packed under another path, compared under it.
+  const copied = JSON.parse(read("client", "package.json")).build.files.filter((f) => typeof f === "object")
+    .flatMap(({ from, to, filter }) => filter.map((f) => [`${to}/${f}`, path.posix.join("client", from, f)]));
+  assert.deepEqual(Object.fromEntries(copied), shared);
+  assert.equal(copied.length, 2);
+  for (const src of Object.values(shared)) assert.ok(fs.existsSync(path.join(here, "..", "..", src)), src);
 });

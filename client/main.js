@@ -9,7 +9,8 @@ import nodeNet from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installBrowser } from "./browser.js";
-import { externalTarget, ipcSenderAllowed, oauthRelayTarget, schemaOf, securedServerUrl } from "./shell-rules.js";
+import { installVault } from "./vault/window.js";
+import { clipboardRefused, externalTarget, ipcSenderAllowed, oauthRelayTarget, REFUSED_SWITCHES, schemaOf, securedServerUrl } from "./shell-rules.js";
 import {
   activeFromSettings, forwardKey, instanceFromIpc, remember, without, sourceTo, fallbackInstance, startState, tunnelSearch,
   tunnelTargetWithoutInstance, switchoverPlan, selectOptions,
@@ -20,6 +21,15 @@ app.setName("cbase");
 // Own data directory ("cbase Client"), deliberately not "cbase": an app of that name would
 // otherwise share userData (settings, cookies, cache).
 app.setPath("userData", path.join(app.getPath("appData"), "cbase Client"));
+
+// The installed app takes no debugging port: whoever opened one could click and type in the vault window (the fuses in package.json
+// close the ways through Node, this one is Chromium's). Read by Electron only after this file has run.
+if (app.isPackaged) {
+  for (const name of ["remote-debugging-port", "remote-debugging-pipe"]) app.commandLine.removeSwitch(name);
+  delete process.env.SSLKEYLOGFILE; // the keys of every TLS connection in a file
+  const refused = REFUSED_SWITCHES.filter((name) => app.commandLine.hasSwitch(name));
+  if (refused.length) { console.error(`cbase: not started with ${refused.map((name) => `--${name}`).join(", ")}`); app.exit(1); }
+}
 
 const settingsFile = () => path.join(app.getPath("userData"), "client-settings.json");
 function readSettings() {
@@ -32,6 +42,8 @@ function writeSettings(s) {
 let mainWindow = null;
 // The bridge of the native browser (client/browser.js) — set only after createWindow.
 let browserBridge = null;
+// The window for passwords and the vault (client/vault/window.js), installed once.
+let vaultWindow = null;
 const serverUrl = () => readSettings().serverUrl || "";
 const sameOrigin = (u) => { try { return new URL(u).origin === new URL(serverUrl()).origin; } catch { return false; } };
 
@@ -107,8 +119,11 @@ function loadTarget(win) {
 // server, and they lie as layers ABOVE the page. When the page changes origin (switching server,
 // connect page), they are not just invisible but wrong — so they go. A mere reload of the same
 // origin is different: there browser.js hides the views and the pane reports its area again.
-function leaveServerOrigin() {
-  browserBridge?.destroyAll();
+// The vault's window belongs to the server it was opened for and goes first: it may ask about something typed. `then` runs once it is
+// gone. If the person stays there, nothing here has changed yet.
+function leaveServerOrigin(then) {
+  const go = () => { browserBridge?.destroyAll(); then(); };
+  if (!vaultWindow?.leave(go)) go();
 }
 
 // The traffic lights sit CENTERED in the header, level with tabs and buttons. In desktop mode the
@@ -262,7 +277,8 @@ function createWindow() {
     webPreferences: {
       // Bridge: connect page, port forwarding, the chosen theme AND the header's window buttons.
       preload: path.join(__dirname, "preload.cjs"),
-      backgroundThrottling: false,
+      // `backgroundThrottling` stays at Electron's default (on): the page draws nothing while nobody can see the window, as in a
+      // browser. Its event stream goes on, and the web client reads up on becoming visible. Guard: client/test/shell-client.test.mjs.
     },
   });
 
@@ -287,6 +303,9 @@ function createWindow() {
   });
   // Un-zooming can bring back a frame stored on a LARGER display.
   mainWindow.on("unmaximize", () => clampToWorkArea(mainWindow));
+  // The vault's window is a child of this one and would go with it, whatever was typed there: it is asked first.
+  const own = mainWindow;
+  own.on("close", (ev) => { if (vaultWindow?.leave(() => { if (!own.isDestroyed()) own.close(); })) ev.preventDefault(); });
   // On close the bridge must be UNREGISTERED, not just forgotten: Electron does not destroy the
   // browser views with the window (they would keep surfing invisibly), and their IPC channels are
   // global — a second `createWindow` (Dock click on macOS) would otherwise run into "Attempted to
@@ -758,11 +777,12 @@ function restoreForwards() {
 ipcMain.handle("cbase:connect", onlyOf("connect", async (_ev, raw) => {
   const r = await probeGateway(raw);
   if (r.error) return r;
-  writeSettings({ ...readSettings(), serverUrl: r.url });
   // The old server's views do not belong to the new one — its project and workspace ids are
   // different. Before loading, not after: otherwise they would briefly lie above the foreign page.
-  leaveServerOrigin();
-  if (mainWindow) mainWindow.loadURL(r.url);
+  leaveServerOrigin(() => {
+    writeSettings({ ...readSettings(), serverUrl: r.url });
+    if (mainWindow) mainWindow.loadURL(r.url);
+  });
   return { ok: true, url: r.url };
 }, rejectedError));
 ipcMain.handle("cbase:get-server", onlyOf("connect", () => serverUrl(), () => ""));
@@ -822,8 +842,7 @@ function buildMenu() {
           label: "Switch server…",
           accelerator: "CmdOrCtrl+Shift+K",
           click: () => {
-            leaveServerOrigin();
-            mainWindow?.loadFile(path.join(__dirname, "connect.html"));
+            leaveServerOrigin(() => mainWindow?.loadFile(path.join(__dirname, "connect.html")));
           },
         },
         {
@@ -857,14 +876,19 @@ if (!gotLock) {
     // handler. It follows the same rule as `openExternally`; every other permission stays granted as before (the native
     // browser's pages have their own sessions and their own handler, browser.js).
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) => {
-      if (permission !== "openExternal") return done(true);
+      if (permission !== "openExternal") return done(!clipboardRefused(permission, vaultWindow?.clipboardHolds()));
       const target = externalTarget(details?.externalURL);
       if (!target) console.warn(`cbase: program launch from the UI — scheme "${schemaOf(details?.externalURL)}" is not allowed`);
       done(Boolean(target));
     });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => !clipboardRefused(permission, vaultWindow?.clipboardHolds()));
     // Codex login detected in the UI → arm the OAuth relay on localhost:1455.
     session.defaultSession.webRequest.onCompleted({ urls: ["*://*/api/account/codex/connect"] }, (d) => {
       if (d.method === "POST" && d.statusCode >= 200 && d.statusCode < 300) startOAuthRelay();
+    });
+    vaultWindow = installVault({
+      mainWindow: () => mainWindow, serverUrl, senderMay: (ev) => pageMay(ev, "server"),
+      startOver: () => { if (mainWindow && !mainWindow.isDestroyed()) loadTarget(mainWindow); }, // the account is gone: its page goes, the sign-in comes
     });
     createWindow();
     restoreForwards();

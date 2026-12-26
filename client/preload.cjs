@@ -39,6 +39,13 @@ if (location.protocol === "file:") {
       // The desktop app's version for Settings → About (`app.getVersion()`). Its PRESENCE is the version switch: an older
       // client lacks it, and the web shows "unknown" for the desktop app.
       appVersion: () => ipcRenderer.invoke("cbase:app-version"),
+      // The app's own window for everything that needs a password or opens the vault (client/vault/window.js). `page`: "sign-in" · "setup" ·
+      // "logins" · "password" (a new one, also after an administrator set one) · "delete-account" · "confirm", the last one with the
+      // `requestId` of the sign-in an agent waits for. Resolves WITHOUT a value once the window
+      // is closed: what became of it, the page asks the server. Its PRESENCE is the version switch.
+      vault: {
+        open: ({ page, requestId } = {}) => ipcRenderer.invoke("cbase:vault:open", requestId === undefined ? { page } : { page, requestId }).then(() => undefined),
+      },
     });
     contextBridge.exposeInMainWorld("cbaseClient", {
       // Per instance ("<projectId>/<instance>", none = null): `forward`/`stop` take it as the last argument — a UI that

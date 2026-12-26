@@ -27,6 +27,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 Object.defineProperty(process, "platform", { value: "darwin" });
+// Electron's: where the packed app has its resources. There is nothing there, so no test starts the installed helper.
+process.resourcesPath ??= path.join(os.tmpdir(), "cbase-shell-nowhere", "Resources");
 
 const worlds = new Map(); // run -> world
 // What the fake `app.getVersion()` answers — no real version looks like this.
@@ -46,7 +48,7 @@ const runOf = (url) => {
 // "does not provide an export named …" — loudly, not silently.
 const ELECTRON_NAMES = [
   "app", "BrowserWindow", "dialog", "ipcMain", "Menu", "nativeImage", "nativeTheme", "net",
-  "Notification", "screen", "session", "shell",
+  "Notification", "powerMonitor", "screen", "session", "shell",
 ];
 
 registerHooks({
@@ -57,6 +59,8 @@ registerHooks({
       if (worlds.get(run).fakes[spec]) {
         return { url: `cbase-fake:fakes?cbase-run=${run}&spec=${encodeURIComponent(spec)}`, shortCircuit: true };
       }
+      // The one neighbor that imports `electron` itself: it belongs to the same world.
+      if (spec === "./vault/window.js") return { ...next(spec, ctx), url: `${new URL(spec, ctx.parentURL).href}?cbase-run=${run}`, shortCircuit: true };
     }
     return next(spec, ctx);
   },
@@ -82,7 +86,7 @@ globalThis.__cbaseShellWorlds = worlds;
 
 // A fake Electron world. `userData`/`home`/`appData` are throwaway folders (never the real ones
 // under ~/Library/Application Support). `fakes` maps import specifiers to module objects.
-export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
+export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-shell-"));
   const paths = {
     appData: path.join(root, "appData"),
@@ -126,10 +130,12 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
       // The main frame like Electron's `WebFrameMain`: `url` is the last loaded page (the window's loadURL/loadFile),
       // `parent` null. It is the `senderFrame` of every IPC that `send`/`calls` deliver with this sender.
       this.mainFrame = { url: "", parent: null };
+      this.scripts = []; // every `executeJavaScript`
       this.openWindow = null; // the handler of `setWindowOpenHandler`
     }
     setWindowOpenHandler(fn) { this.openWindow = fn; }
     send(channel, ...args) { this.sent.push([channel, ...args]); }
+    async executeJavaScript(code) { this.scripts.push(code); return world.language ?? null; }
     getZoomLevel() { return this.zoom; }
     setZoomLevel(z) { this.zoom = z; }
     isDestroyed() { return this.destroyed; }
@@ -168,6 +174,7 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
     show() {}
     focus() {}
     restore() {}
+    moveTop() { this.raised = (this.raised ?? 0) + 1; }
     minimize() {}
     maximize() {}
     unmaximize() {}
@@ -176,7 +183,22 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
     // Lose/gain focus like AppKit: state AND event.
     blur() { this.focused = false; this.emit("blur"); }
     focus() { this.focused = true; this.emit("focus"); }
-    close() { this.destroyed = true; this.emit("closed"); }
+    // `typed`: the page asks to stay ("beforeunload"). A window takes its children along and asks them nothing, as on macOS.
+    close() {
+      if (this.destroyed) return;
+      let go = true;
+      this.emit("close", { preventDefault() { go = false; } });
+      if (go && this.typed) { go = false; this.webContents.emit("will-prevent-unload", { preventDefault() { go = true; } }); }
+      if (go) this.destroy();
+    }
+    destroy() {
+      if (this.destroyed) return;
+      for (const w of window) if (w.opts?.parent === this) w.destroy();
+      this.destroyed = true;
+      this.emit("closed");
+    }
+    once(ev, fn) { this.on(ev, fn); }
+    setContentProtection(on) { this.contentProtection = on; }
     static fromWebContents(wc) { return window.find((f) => f.webContents === wc) ?? null; }
     static getAllWindows() { return window.filter((f) => !f.destroyed); }
   }
@@ -213,11 +235,17 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
     },
     emit(ev, ...args) { for (const fn of appHandler.get(ev) || []) fn(...args); },
     whenReady: () => Promise.resolve(),
-    quit() { this.ended = true; },
+    getPreferredSystemLanguages: () => ["en-US"],
+    commandLine: { removed: [], removeSwitch(name) { this.removed.push(name); }, hasSwitch: (name) => switches.includes(name) },
+    exit(code) { this.exitCode = code; },
+    quit() { let go = true; this.emit("before-quit", { preventDefault() { go = false; } }); if (go) this.ended = true; },
   };
 
+  const powerMonitor = new Events();
+  const partitions = new Map(); // name → the session of `session.fromPartition`
   const world = {
     root,
+    partitions,
     paths,
     ipc,
     window,
@@ -234,6 +262,7 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
       BrowserWindow,
       nativeTheme,
       Notification,
+      powerMonitor,
       ipcMain: {
         handle(k, fn) {
           if (ipc.handle.has(k)) throw new Error(`Attempted to register a second handler for '${k}'`);
@@ -244,6 +273,7 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
         removeAllListeners(k) { ipc.on.delete(k); },
       },
       dialog: {
+        showMessageBoxSync: (_win, opts) => { dialogs.push(opts); return dialogResponses.shift() ?? opts.cancelId ?? 0; },
         async showOpenDialog(_win, opts) {
           dialogs.push(opts);
           return dialogResponses.shift() ?? { canceled: true, filePaths: [] };
@@ -255,10 +285,18 @@ export function buildWorld({ fakes = {}, isPackaged = true } = {}) {
       nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
       screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 5000, height: 5000 } }) },
       session: {
+        fromPartition(name) {
+          if (!partitions.has(name)) {
+            const s = { webRequest: { onBeforeRequest(fn) { s.beforeRequest = fn; } }, setPermissionRequestHandler(fn) { s.permission = fn; }, setPermissionCheckHandler(fn) { s.permissionCheck = fn; } };
+            partitions.set(name, s);
+          }
+          return partitions.get(name);
+        },
         defaultSession: {
           // The callback on `onCompleted` (client: Codex login detected → OAuth relay) — the test calls it as `welt.requestFinished`.
           webRequest: { onCompleted(_filter, fn) { world.requestFinished = fn; } },
           setPermissionRequestHandler(fn) { world.permissionsHandler = fn; },
+          setPermissionCheckHandler(fn) { world.permissionCheck = fn; },
         },
       },
       shell: { openExternal: async (u) => { extern.push(u); } },
@@ -334,14 +372,14 @@ export function webThemeModes() {
 
 // Run a preload (CommonJS, `require("electron")`, `location`) with a fake bridge. Returned is what
 // it exposes on `window` and what it sends via IPC.
-export function loadPreload(file, { location = { protocol: "http:", origin: "http://127.0.0.1:7718" }, serverUrl = "" } = {}) {
+export function loadPreload(file, { location = { protocol: "http:", origin: "http://127.0.0.1:7718" }, serverUrl = "", answer } = {}) {
   const exposed = {};
   const sent = [];
   const electron = {
     contextBridge: { exposeInMainWorld: (name, api) => { exposed[name] = api; } },
     ipcRenderer: {
       send: (...a) => sent.push(["send", ...a]),
-      invoke: async (...a) => { sent.push(["invoke", ...a]); },
+      invoke: async (...a) => { sent.push(["invoke", ...a]); return answer; },
       sendSync: (k) => (k === "cbase:get-server-sync" ? serverUrl : undefined),
       on() {},
       removeListener() {},

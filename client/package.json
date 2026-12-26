@@ -11,7 +11,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --dir"
+    "helper": "node tools/build-helper.mjs",
+    "dist": "node tools/build-helper.mjs && electron-builder --dir"
   },
   "devDependencies": {
     "electron": "44.4.4",
@@ -21,9 +22,16 @@
     "appId": "dev.cbase.client",
     "productName": "cbase Client",
     "directories": { "output": "dist" },
-    "files": ["main.js", "browser.js", "browser-rules.js", "forwarding-rules.js", "shell-rules.js", "preload.cjs", "connect.html", "package.json"],
+    "files": [
+      "main.js", "browser.js", "browser-rules.js", "forwarding-rules.js", "shell-rules.js", "preload.cjs", "connect.html", "package.json",
+      "vault/window.js", "vault/vault.js", "vault/answers.js", "vault/crypto.js", "vault/password.js", "vault/entry.js", "vault/memory.js",
+      "vault/helper.js", "vault/sheet.js", "vault/i18n-de.js", "vault/preload.cjs", "vault/vault.html", "vault/vault.css",
+      "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-confirm.js", "vault/page.js", "native/vault-key.swift",
+      { "from": "../server/gateway", "to": "vault", "filter": ["vault-words.txt", "vault-common-passwords.txt"] }
+    ],
     "mac": {
       "target": "dir",
+      "minimumSystemVersion": "13.0",
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "extendInfo": {
@@ -32,10 +40,27 @@
       "signIgnore": ["\\.framework/(?!Versions/A/)", "\\.(pak|dat|bin|nib|asar|icns|car|onnx)$"],
       "timestamp": "none"
     },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "extraFiles": [
+      {
+        "from": "dist/native/cbase Vault",
+        "to": "Helpers/cbase Vault"
+      }
+    ],
     "extraResources": [
       {
         "from": "build/Assets.car",
         "to": "Assets.car"
+      },
+      {
+        "from": "../web/public/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
       }
     ]
   }

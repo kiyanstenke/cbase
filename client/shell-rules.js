@@ -5,7 +5,8 @@
 // receives the finished checks from main.js (`senderMay`, `openExternally`) — so every decision lives in exactly one
 // place, and `shell.openExternal` has exactly ONE caller in the client.
 //
-// Three boundaries (and `securedServerUrl`: the server URL follows its gateway to https):
+// Three boundaries (and `securedServerUrl`: the server URL follows its gateway to https; `vaultPageRequest`, `vaultSenderAllowed`: the
+// two doors of the vault window):
 //  • outward: what the shell hands to the operating system to open;
 //  • the OAuth relay: which paths from 127.0.0.1:1455 are passed on with the gateway session;
 //  • inward: which sender may use an IPC channel of the shell.
@@ -117,4 +118,34 @@ export function ipcSenderAllowed({ fromTheWindow, frame } = {}, surface, serverU
   let s;
   try { s = new URL(String(serverUrl || "")); } catch { return false; }
   return (s.protocol === "http:" || s.protocol === "https:") && u.origin === s.origin;
+}
+
+// ── What the packed app is not started with ──────────────────────────────────
+// Switches of Chromium with which another program on this Mac could start the signed app and read along or redirect what it sends: a log of
+// all requests, the keys of the TLS connections, other addresses, a proxy, no check of certificates, a program of its own around the
+// processes. Refused, not removed: some take effect before main.js runs. The working tree may have them.
+export const REFUSED_SWITCHES = Object.freeze([
+  "log-net-log", "net-log-capture-mode", "ssl-key-log-file", "host-resolver-rules", "host-rules", "ignore-certificate-errors", "ignore-certificate-errors-spki-list",
+  "proxy-server", "proxy-pac-url", "disable-web-security", "renderer-cmd-prefix", "utility-cmd-prefix", "gpu-launcher",
+]);
+/** What a page of the server may use without a question: everything, as Electron has it, but the clipboard as long as something from the vault may
+ *  stand there. Pasting with ⌘V is not reading and works as ever. */
+export const CLIPBOARD_READ = Object.freeze(["clipboard-read", "deprecated-sync-clipboard-read"]);
+export const clipboardRefused = (permission, vaultHolds) => vaultHolds && CLIPBOARD_READ.includes(permission);
+
+// ── The vault window ─────────────────────────────────────────────────────────
+// What the server's page may ask for: one of these pages, and for "confirm" which request of the gateway it is about. Nothing else is
+// taken over from it, above all no website and no text to show: the page could be somebody else's by now.
+export const VAULT_PAGES = Object.freeze(["sign-in", "setup", "logins", "confirm", "password", "delete-account"]);
+const VAULT_REQUEST = /^[A-Za-z0-9_-]{16,64}$/; // REQUEST_ID_FORM of server/gateway/vault-contract.js
+/** `{ page, requestId }` in the agreed form (`requestId` null where the page has none), `null` for anything else. */
+export function vaultPageRequest(raw) {
+  if (!raw || typeof raw !== "object" || !VAULT_PAGES.includes(raw.page)) return null;
+  const { page, requestId = null } = raw;
+  if (page === "confirm" ? typeof requestId !== "string" || !VAULT_REQUEST.test(requestId) : requestId !== null) return null;
+  return { page, requestId };
+}
+/** Who may speak for the vault window: `ours` = its own webContents, its main frame, and exactly its file — not another local page. */
+export function vaultSenderAllowed({ ours, frame } = {}, pageUrl) {
+  return ours === true && !!frame && typeof frame === "object" && frame.parent == null && !!pageUrl && frame.url === pageUrl;
 }

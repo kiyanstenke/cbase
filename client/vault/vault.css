@@ -1,0 +1,92 @@
+/* The colour roles of the web client (web/src/app/globals.css) as they stand in its flat settings pages: opaque, hairlines, one signal
+   colour. Follows the theme the web client chose, because main.js sets it for the whole app (nativeTheme.themeSource). */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f8fa; --card: #ffffff; --field: #eceff3; --hover: rgb(0 0 0 / .05); --edge: rgb(0 0 0 / .1); --fg: #1c1e22; --dim: #6b707b;
+  --accent: #1f57f7; --main: #23262c; --on-main: #ffffff; --danger: #b8402e; --warn: #80601a; --ok: #21784f; --shade: rgb(0 0 0 / .3);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #181818; --card: #2a2a2a; --field: rgb(255 255 255 / .06); --hover: rgb(255 255 255 / .07); --edge: #3d3d3d; --fg: #f3f3f3; --dim: #a5a5a5;
+    --accent: #6a9cff; --main: #f3f3f3; --on-main: #121212; --danger: #ec8573; --warn: #d9b05f; --ok: #5cc496; --shade: rgb(0 0 0 / .5);
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+html { height: 100%; }
+body { min-height: 100%; display: flex; flex-direction: column; }
+body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--fg); user-select: none; cursor: default; }
+main { flex: 1; padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 17px; font-weight: 600; letter-spacing: -.01em; line-height: 1.3; }
+h2 { font-size: 13px; font-weight: 600; }
+p { text-wrap: pretty; overflow-wrap: anywhere; }
+.dim { color: var(--dim); }
+.small { font-size: 12px; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+div:empty { display: none; }
+.tight { display: flex; flex-direction: column; gap: 3px; }
+.line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.end { margin-top: auto; }
+.right { justify-content: flex-end; }
+.center { margin: auto; text-align: center; max-width: 340px; align-items: center; }
+.copyable { user-select: text; cursor: text; }
+
+button { font: inherit; font-size: 12.5px; color: inherit; background: none; border: 0; border-radius: 999px; padding: 6px 13px; white-space: nowrap; }
+button:not(:disabled):hover { background: var(--hover); }
+button:disabled { opacity: .45; }
+button.main { background: var(--main); color: var(--on-main); font-weight: 500; }
+button.main:not(:disabled):hover { background: var(--main); opacity: .88; }
+button.plain { border: 1px solid var(--edge); }
+button.danger { color: var(--danger); }
+button.link { padding: 0; border-radius: 4px; color: var(--accent); }
+button.link:not(:disabled):hover { background: none; text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wide { width: 100%; padding: 9px 13px; }
+
+label.field, .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--dim); }
+input:not([type=checkbox]):not([type=radio]), textarea {
+  font: inherit; font-size: 13px; color: var(--fg); background: var(--field); border: 1px solid transparent; border-radius: 10px; padding: 8px 11px; width: 100%; outline: none; user-select: text;
+}
+textarea { min-height: 64px; resize: vertical; }
+input:not([type=checkbox]):not([type=radio]):focus, textarea:focus { border-color: var(--accent); background: var(--card); }
+::placeholder { color: var(--dim); opacity: .8; }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 14px; height: 14px; flex: none; margin: 2px 0 0; }
+label.tick { display: flex; gap: 9px; align-items: flex-start; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: text; }
+
+.card { background: var(--card); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; text-align: left; border-radius: 0; white-space: normal; font-size: 13px; }
+.row + .row { border-top: 1px solid var(--edge); }
+.row.inset { padding-left: 34px; }
+.row > .grow > *, .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host { color: var(--dim); overflow-wrap: anywhere; }
+.host > b { color: var(--fg); font-weight: inherit; }
+.row > .grow.full > * { white-space: normal; overflow-wrap: anywhere; }
+.row > .grow.full > .secret { white-space: pre-wrap; }
+button.row:focus-visible { outline-offset: -2px; }
+.row .danger { color: var(--danger); }
+.mark { font-size: 11px; color: var(--dim); white-space: nowrap; flex: none; }
+.name { width: 108px; flex: none; color: var(--dim); font-size: 12px; }
+
+.hint { border-radius: 12px; padding: 10px 13px; font-size: 12.5px; }
+.hint > * + * { margin-top: 7px; }
+.hint.note { background: var(--field); }
+.hint.warn { background: color-mix(in srgb, var(--warn) 13%, transparent); color: color-mix(in srgb, var(--warn) 80%, var(--fg)); }
+.hint.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); color: color-mix(in srgb, var(--danger) 85%, var(--fg)); }
+.hint.good { background: color-mix(in srgb, var(--ok) 13%, transparent); color: color-mix(in srgb, var(--ok) 85%, var(--fg)); }
+/* The words of an agent: framed, so that they look like nothing cbase says itself. */
+.said { border: 1px solid var(--edge); border-radius: 12px; padding: 10px 13px; overflow-wrap: anywhere; }
+.words { font-size: 16px; line-height: 1.45; font-weight: 500; background: var(--field); border-radius: 12px; padding: 13px 15px; user-select: text; }
+.site { font-size: 21px; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; overflow-wrap: anywhere; }
+
+.tabs { display: flex; gap: 2px; background: var(--field); border-radius: 999px; padding: 2px; align-self: flex-start; max-width: 100%; }
+.tabs button { padding: 4px 12px; }
+.tabs button[aria-selected=true] { background: var(--card); box-shadow: 0 0 0 1px var(--edge); font-weight: 500; }
+
+#notices { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 6px; padding: 9px 24px; background: var(--card); border-top: 1px solid var(--edge); font-size: 12.5px; }
+#notices:empty { display: none; }
+dialog > #notices { position: static; padding: 12px 0 0; margin-top: 16px; }
+
+dialog { border: 1px solid var(--edge); border-radius: 16px; background: var(--card); color: var(--fg); padding: 20px; width: min(380px, calc(100vw - 40px)); max-height: calc(100vh - 40px); margin: auto; box-shadow: 0 14px 36px -12px rgb(0 0 0 / .35); }
+dialog::backdrop { background: var(--shade); }

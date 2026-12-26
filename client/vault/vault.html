@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Nothing but the files beside this one: no network, no inline script or style, no form that is sent somewhere. window.js cancels every
+     other request besides, so this is the second lock on the same door. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<title>cbase</title>
+<link rel="stylesheet" href="vault.css">
+</head>
+<body>
+<main id="page"></main>
+<dialog id="sheet"></dialog>
+<div id="notices" role="status"></div>
+<script src="page-kit.js"></script>
+<script src="page-account.js"></script>
+<script src="page-logins.js"></script>
+<script src="page-confirm.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

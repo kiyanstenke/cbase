@@ -1,3 +1,12 @@
 {
-  "files": ["main.js", "browser.js", "browser-rules.js", "forwarding-rules.js", "shell-rules.js", "preload.cjs", "connect.html"]
+  "files": [
+    "main.js", "browser.js", "browser-rules.js", "forwarding-rules.js", "shell-rules.js", "preload.cjs", "connect.html",
+    "vault/window.js", "vault/vault.js", "vault/answers.js", "vault/crypto.js", "vault/password.js", "vault/entry.js", "vault/memory.js",
+    "vault/helper.js", "vault/sheet.js", "vault/i18n-de.js", "vault/preload.cjs", "vault/vault.html", "vault/vault.css",
+    "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-confirm.js", "vault/page.js", "native/vault-key.swift"
+  ],
+  "shared": {
+    "vault/vault-words.txt": "server/gateway/vault-words.txt",
+    "vault/vault-common-passwords.txt": "server/gateway/vault-common-passwords.txt"
+  }
 }

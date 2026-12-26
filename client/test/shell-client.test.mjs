@@ -185,8 +185,8 @@ test("preload: setTheme only for the server origin, in the same branch as the wi
   const shell = server.exposed.cbaseShell;
   assert.ok(shell, "the server origin gets no cbaseShell");
   // Plus the app's text size (`setTextSize`/`onTextSize`, client only).
-  // Plus the desktop app's version (`appVersion`, Settings → About).
-  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "onTextSize", "setTextSize", "setTheme", "windowClose", "windowMinimize", "windowZoom"]);
+  // Plus the desktop app's version (`appVersion`, Settings → About), and the door to the vault window (`vault.open`).
+  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "onTextSize", "setTextSize", "setTheme", "vault", "windowClose", "windowMinimize", "windowZoom"]);
   shell.setTheme("dark");
   assert.deepEqual(server.sent.at(-1), ["send", "cbase:theme", "dark"], "setTheme does not send via \"cbase:theme\"");
   // The connect page (file://) and a foreign origin do not see the bridge.
@@ -271,6 +271,9 @@ test("TRAFFIC_LIGHT_POSITION: centered on the header's center under SDK 26 — a
   const { world, win } = await startClient();
   try {
     assert.deepEqual(win.opts.trafficLightPosition, { x: 16, y: 17 });
+    // The page of a window nobody sees draws nothing: with `false` here one small endless animation kept a hidden window at work for
+    // hours. Counter-test: `backgroundThrottling: false` back in main.js => red.
+    assert.notEqual(win.opts.webPreferences.backgroundThrottling, false, "the hidden window goes on drawing");
     assert.equal(win.opts.titleBarStyle, "hiddenInset");
   } finally {
     world.cleanUp();
@@ -1005,6 +1008,9 @@ const CHANNELS = {
     // "" is not a URL: without the check the handler would answer "URL missing" without touching the network.
     "cbase:connect": ["connect", [""], { error: "foreign sender" }],
     "cbase:get-server": ["connect", [], ""],
+    // The vault window has a test file of its own (vault-window.test.mjs); here only that nobody foreign opens it or speaks for it.
+    "cbase:vault:open": ["server", [{ page: "logins" }], undefined],
+    "cbase:vault:call": ["vault", ["state"], { ok: false, code: "BODY" }],
   },
   on: {
     "cbase:theme": ["server", ["dark"]],
@@ -1026,7 +1032,8 @@ test("IPC sender client: EVERY channel of main.js checks the sender — subframe
     for (const [channel, [surface, args, rejected]] of Object.entries(CHANNELS.handle)) {
       const sender = [...foreign, ["foreign origin in the main frame", foreignOrigin(win)]];
       if (surface === "server") sender.push(["Verbindungsseite", connectionPage]);
-      if (surface === "connect") sender.push(["server UI", win]);
+      if (surface === "connect" || surface === "vault") sender.push(["server UI", win]);
+      if (surface === "vault") sender.push(["connect page", connectionPage]);
       for (const [name, a] of sender) assert.deepEqual(await world.calls(channel, a, ...args), rejected, `${channel} ← ${name}`);
     }
     for (const [name, a] of [...foreign, ["foreign origin in the main frame", foreignOrigin(win)], ["connect page", connectionPage]]) {
