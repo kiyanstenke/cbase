@@ -100,7 +100,7 @@ test("announcementsInTurn: null without a turn, [] without an announcement, both
 
 const claude = fakeClaude({
   main: `
-  const name = (String(text).match(/GATE:(\\w+)/) || [])[1] || ("t" + turn);
+  const name = (String(text).split("</cbase-history>").pop().match(/GATE:(\\w+)/) || [])[1] || ("t" + turn);
   await gate(name);
   finished();
   say({ type: "result", result: "ok " + name, session_id: "s-main" });`,

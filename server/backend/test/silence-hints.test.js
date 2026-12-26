@@ -36,7 +36,7 @@ const MARKER_CLOSE = "</cbase-hint>";
 const logClaude = fakeClaude({
   main: `
   fs.appendFileSync(path.join(LOCATION, "prompts.jsonl"), JSON.stringify({ text, argv: joined }) + "\\n");
-  if (text.includes("First typed")) await gate("t1"); // holds so the test can read active_runs
+  if (text.split("</cbase-history>").pop().includes("First typed")) await gate("t1"); // holds so the test can read active_runs
   say({ type: "assistant", message: { id: "main-" + turn, content: [{ type: "text", text: "ok" }] } });
   finished();
   say({ type: "result", result: "ok", session_id: "main-session" });`,

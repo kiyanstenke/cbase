@@ -75,7 +75,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { process.exitCode = 1; return; }
   if (msg.type !== "user") return;
-  const slow = line.includes("Running now");
+  const slow = line.slice(line.lastIndexOf("</cbase-history>") + 1).includes("Running now"); // the conversation as text in front names it, too
   const text = slow ? "Answer to the first" : "Answer after steering";
   const respond = () => {
     console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }));
@@ -366,7 +366,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { process.exitCode = 1; return; }
   if (msg.type !== "user") return;
-  const tough = line.includes("TOUGH");
+  const tough = line.slice(line.lastIndexOf("</cbase-history>") + 1).includes("TOUGH");
   fs.appendFileSync(${JSON.stringify(turnLog)}, JSON.stringify({ pid: process.pid, tough }) + "\\n");
   const text = tough ? "Answer to the tough one" : "Answer after steering";
   const respond = () => {
