@@ -39,6 +39,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { Chevron } from "@/components/CbKit";
+import { NumberField } from "@/components/NumberField";
 import { SymbolButton } from "@/components/chat/DynWorkflowTree";
 import { SpinnerIcon, StopSquareIcon } from "@/components/chat/ChatIcons";
 import { elapsed } from "@/lib/agents";
@@ -332,8 +333,7 @@ function GraphResponse({ run, form, onResponse }: {
               <button type="button" disabled={locked} onClick={() => send({ button: k.id, n })} data-graph-button={k.id} className={BUTTON_CLASS}>
                 {t(k.word, { n })}
               </button>
-              <input type="number" min={1} max={MORE_MAX} value={n} disabled={locked} data-graph-remaining-count aria-label={t("More rounds")}
-                onChange={(e) => { const v = Math.trunc(Number(e.target.value)); setN(Number.isFinite(v) ? Math.min(MORE_MAX, Math.max(1, v)) : MORE_DEFAULT); }}
+              <NumberField min={1} max={MORE_MAX} value={n} disabled={locked} data-graph-remaining-count aria-label={t("More rounds")} onChange={setN}
                 className="w-11 rounded-md bg-bg px-1.5 py-0.5 text-[11.5px] tabular-nums text-fg outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-40" />
             </span>
           ) : (

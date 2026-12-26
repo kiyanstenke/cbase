@@ -14,7 +14,6 @@ import { told } from "@/lib/told";
 import { BreakpointSync } from "@/lib/breakpoint-sync";
 import { useAutoCollapse } from "@/lib/viewport";
 import { codeTheme, darkSyntax, fontSize } from "@/components/code/codeTheme";
-import { EDITOR_FONT_SIZE } from "@/lib/editor-defaults";
 import { CODE_DEFAULTS, subscribeCodeSettings, readCodeSettings, saveCodeSettings, type CodeSettings as StoredCodeSettings } from "@/lib/code-settings";
 import { foldMargin } from "@/components/code/fold-margin";
 import { glyphMargin } from "@/components/code/gutters";
@@ -40,6 +39,7 @@ import { pathMatches, closeShortcutText, tabShortcut, type FileDraft, type DiffS
 import { isMac } from "@/lib/chat-bar";
 import { inShell } from "@/lib/shell-bridge";
 import { codeDrafts, type DraftStore } from "@/lib/code-drafts";
+import { NumberField } from "@/components/NumberField";
 import { allBuffers, draftForeign, saveAll, loadBuffer, type EditorHolder, type Buffer, type SaveError } from "@/lib/buffer";
 import { inView, renameInView, useCoordinates, waitingText } from "@/components/code/coordinates";
 import { BufferEditor, useBufferTabs, type BufferEditorRef, type StatusStorage } from "@/components/code/BufferEditor";
@@ -1773,8 +1773,8 @@ function SettingsModal({ settings, onChange, onClose }: { settings: CodeSettings
     <Modal onClose={onClose} width={380} z="z-[60]" label={t("Editor settings")}>
       <ModalTitle>{t("Editor settings")}</ModalTitle>
       <div className="divide-y divide-edge">
-        <label className={row}><span>{t("Font size")}</span><input type="number" min={9} max={28} value={settings.fontSize} onChange={(e) => onChange({ fontSize: Math.max(9, Math.min(28, Number(e.target.value) || EDITOR_FONT_SIZE)) })} className={num} /></label>
-        <label className={row}><span>{t("Tab size")}</span><input type="number" min={1} max={8} value={settings.tabSize} onChange={(e) => onChange({ tabSize: Math.max(1, Math.min(8, Number(e.target.value) || 2)) })} className={num} /></label>
+        <label className={row}><span>{t("Font size")}</span><NumberField min={9} max={28} value={settings.fontSize} onChange={(fontSize) => onChange({ fontSize })} className={num} /></label>
+        <label className={row}><span>{t("Tab size")}</span><NumberField min={1} max={8} value={settings.tabSize} onChange={(tabSize) => onChange({ tabSize })} className={num} /></label>
         <label className={row}><span>{t("Word wrap")}</span><input type="checkbox" checked={settings.wordWrap} onChange={(e) => onChange({ wordWrap: e.target.checked })} className="h-4 w-4 accent-accent" /></label>
         <label className={row}><span>{t("Enable Preview Editors")}</span><input type="checkbox" checked={settings.preview} onChange={(e) => onChange({ preview: e.target.checked })} className="h-4 w-4 accent-accent" /></label>
         <label className={row}><span>Minimap</span><input type="checkbox" checked={settings.minimap} onChange={(e) => onChange({ minimap: e.target.checked })} className="h-4 w-4 accent-accent" /></label>

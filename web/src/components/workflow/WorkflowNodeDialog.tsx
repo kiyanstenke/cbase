@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { api, type TriggerTestResult, type TriggerView, type WorkflowGraph, type WorkflowNode, type WorkflowTrigger } from "@/lib/api";
 import { WorkflowTriggerSettings } from "@/components/workflow/WorkflowTriggerSettings";
+import { NumberField } from "@/components/NumberField";
 import { Info, PlaceholderChips } from "@/components/workflow/PlaceholderChips";
 import { WorkflowBadge, icon } from "@/components/workflow/WorkflowBadge";
 import { fieldFull, fieldDense, iconBtn, marker } from "@/components/workflow/workflowForm";
@@ -47,7 +48,6 @@ import { useRead } from "@/lib/useRead";
 type Limits = { maxVisits: number; maxVisitsLimit: number; maxIterations: number; doneRounds: number };
 type SkillShort = { name: string; description: string; originProject?: string };
 
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const rowClass = "flex items-center gap-3 px-3 py-1.5";
 const labelClass = "flex min-w-0 shrink-0 items-center gap-1.5 text-[12px] font-medium";
 
@@ -83,6 +83,21 @@ function Row({ label, info, className = "", children }: { label: string; info?: 
 }
 
 const NO_SKILLS: SkillShort[] = [];
+const NO_ITEMS: string[] = [];
+
+/** The fixed list of a loop, one item per line. The field keeps what is typed; the step gets the items trimmed and without the empty ones
+ *  (the field drawn from those would swallow every line break and every space at the end while typing). Another list from outside (undo,
+ *  reload) replaces it. */
+function FixedList({ items, onItems, placeholder }: { items: string[]; onItems: (items: string[]) => void; placeholder: string }) {
+  const itemsOf = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
+  const given = items.join("\n");
+  const [text, setText] = useState(given);
+  const shown = itemsOf(text).join("\n") === given ? text : given;
+  return (
+    <textarea value={shown} onChange={(e) => { setText(e.target.value); onItems(itemsOf(e.target.value)); }} rows={4} placeholder={placeholder}
+      className={`${fieldFull} shrink-0 resize-y`} data-loop-list />
+  );
+}
 
 export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, caps, limits, wf, workspaceId, projectId, onChange, onRemove, onClose, triggerStatus, onTestTrigger }: {
   node: WorkflowNode;
@@ -210,6 +225,7 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
         />
         {z.trigger && (
           <WorkflowTriggerSettings
+            key={node.id}
             trigger={trigger}
             status={triggerStatus}
             onChange={(patch) => onChange({ trigger: { ...trigger, ...patch } })}
@@ -235,19 +251,13 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
         {z.list && (
           <>
             <label className={`mt-1 ${marker}`}>{t("Fixed list")}</label>
-            <textarea
-              value={(node.items ?? []).join("\n")}
-              onChange={(e) => onChange({ items: e.target.value.split("\n").map((x) => x.trim()).filter(Boolean) })}
-              rows={4}
-              placeholder={t("empty = the model builds it")}
-              className={`${fieldFull} shrink-0 resize-y`}
-            />
+            <FixedList key={node.id} items={node.items ?? NO_ITEMS} onItems={(items) => onChange({ items })} placeholder={t("empty = the model builds it")} />
             <div className="mt-1 flex items-center gap-3">
               <span className={marker}>{t("Max. items")}</span>
-              <input
-                type="number" min={1} max={limits.maxIterations}
+              <NumberField
+                key={node.id} min={1} max={limits.maxIterations}
                 value={node.maxIterations ?? 20}
-                onChange={(e) => onChange({ maxIterations: clamp(Number(e.target.value) || 1, 1, limits.maxIterations) })}
+                onChange={(maxIterations) => onChange({ maxIterations })}
                 className={`${fieldDense} w-24 text-right`}
               />
             </div>

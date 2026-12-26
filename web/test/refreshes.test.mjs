@@ -105,7 +105,7 @@ cases(test, assert, {
   "the outer loop of a chat: its agents after a run": [sheet, { [SHEET]: [["{ void load(); void loadNotes(); }", "{ void loadNotes(); }"]] }],
   "the outer loop of a chat: its notes after a run": [sheet, { [SHEET]: [["{ void load(); void loadNotes(); }", "{ void load(); }"]] }],
   "the services of a project: the beat of the poll": [services, { [SERVICES]: [["setInterval(() => { void load(); }, interval)", "setInterval(() => {}, interval)"]] }],
-  "the trigger of a workflow: the only account is chosen": [account, { [TRIGGER]: [["if (only) onChange({ accountId: only });", ""]] }],
+  "the trigger of a workflow: the only account is chosen": [account, { [TRIGGER]: [["if (only) chooseAccount(accounts?.[0]);", ""]] }],
   "the workspace page: the open workspace is opened again": [page, { [PAGE]: [["setEnteredProject(null);\n    void refreshDetail();", "setEnteredProject(null);"]] }],
   "the slash picker: every opening": [picker, { [COMPOSER]: [["useRead(slashQ === null ? null : graphUrl,", "useRead(graphUrl,"]] }],
 });

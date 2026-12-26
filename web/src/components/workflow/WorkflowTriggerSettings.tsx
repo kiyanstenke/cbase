@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type GitlabAccount, type GitlabEventKind, type GitlabTarget, type TriggerTestResult, type TriggerView, type WorkflowTrigger } from "@/lib/api";
 import { Hint, Overline, Segments, Unread, ghostSm, primary } from "@/components/CbKit";
+import { NumberField } from "@/components/NumberField";
 import { Info, PlaceholderChips } from "@/components/workflow/PlaceholderChips";
 import { fieldFull, fieldDense, marker } from "@/components/workflow/workflowForm";
 import { useT } from "@/lib/i18n";
@@ -88,9 +89,16 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
 
   // Exactly one account and none chosen yet → that is the one meant.
   const only = accounts?.length === 1 && !trigger.accountId ? accounts[0].id : "";
-  useEffect(() => { if (only) onChange({ accountId: only }); }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (only) chooseAccount(accounts?.[0]); }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const account = accounts?.find((a) => a.id === trigger.accountId) ?? null;
+  // The id of a project or group counts on ITS host only: with an account on another one (or if nobody knows where the old one was) the
+  // target has to be chosen again, otherwise the trigger would watch whatever carries that number there.
+  function chooseAccount(fresh: GitlabAccount | undefined) {
+    const stays = !fresh || account?.host === fresh.host;
+    setTest(null);
+    onChange({ accountId: fresh?.id ?? "", ...(stays ? {} : { projectId: "", projectPath: "", groupId: "", groupPath: "" }) });
+  }
   const needsTarget = trigger.scope === "project" || trigger.scope === "group";
   const targetLabel = trigger.scope === "project" ? trigger.projectPath : trigger.scope === "group" ? trigger.groupPath : "";
 
@@ -104,7 +112,7 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
       setToken("");
       setConnecting(false);
       await accountsRead.load();
-      onChange({ accountId: acc.id });
+      chooseAccount(acc);
     } catch (e) {
       setError(String((e as Error)?.message || e));
     } finally { setBusy(false); }
@@ -140,7 +148,7 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
         {!!accounts?.length && (
           <select
             value={trigger.accountId}
-            onChange={(e) => onChange({ accountId: e.target.value })}
+            onChange={(e) => chooseAccount(accounts.find((a) => a.id === e.target.value))}
             className={`mt-2 ${fieldFull}`}
           >
             <option value="">{t("— choose account —")}</option>
@@ -298,10 +306,10 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
         </label>
         <div className="mt-2 flex items-center gap-2">
           <label className={marker}>{t("Check every N seconds")}</label>
-          <input
-            type="number" min={30} max={3600} step={30}
+          <NumberField
+            min={30} max={3600} step={30}
             value={trigger.intervalSec}
-            onChange={(e) => onChange({ intervalSec: Math.max(30, Math.min(3600, Number(e.target.value) || 60)) })}
+            onChange={(intervalSec) => onChange({ intervalSec })}
             className={`${fieldDense} w-24`}
           />
         </div>

@@ -891,7 +891,8 @@
     "dumpster.test.mjs",
     "files-drafts.test.mjs",
     "explorer-upload.test.mjs",
-    "bell-jump.test.mjs"
+    "bell-jump.test.mjs",
+    "workflow-fields.test.mjs"
   ],
   "Client": [
     "browser-rules.test.mjs",
