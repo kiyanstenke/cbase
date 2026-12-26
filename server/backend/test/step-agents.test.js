@@ -161,7 +161,8 @@ for (const [place, [steps, at]] of Object.entries(PLACES)) {
       await s.stands();
     };
   }
-  CASES[`(3) ${place}: the server falls`] = async (s) => { await begin(s); await s.crash(); s.gate.open("work"); await s.over(); };
+  // A workflow goes on by itself while the turn is repeated: both begin at the same time, so its line is sorted.
+  CASES[`(3) ${place}: the server falls`] = async (s) => { await begin(s); await s.crash(); s.sorted = place === "workflow"; s.gate.open("work"); await s.over(); };
 }
 CASES["(1) an agent fails"] = async (s) => { await s.steps(DO(AGENT("a", { fail: true })), ""); await s.over(); };
 CASES["(1) continued twice"] = async (s) => { await s.steps(DO(AGENT("a")), DO(MORE("c")), DO(MORE("d")), ""); await s.over(); };
@@ -234,7 +235,7 @@ const EXPECTED = {
   "(2) workflow: stop": "m:1 +w | held [run waiting(stopped) flow running] run cancelled flow running",
   "(2) workflow: skip": "m:1 +w m:2 | held run done flow running",
   "(2) workflow: cancel": "m:1 +w | held run cancelled flow running",
-  "(3) workflow: the server falls": "m:1 +w m:1 +w -w m:r +w -w m:r m:2 | held run done flow finished,finished",
+  "(3) workflow: the server falls": "+w +w +w -w -w m:1 m:1 m:2 m:r m:r | held run done flow finished,finished",
   "(3) workflow: the server falls, it is not needed again": "+w +w -w m:1 m:1 m:2 m:r | held run done flow finished",
   "(1) an agent fails": "m:1 +a !a m:r m:2 | run done agents finished/failed",
   "(1) continued twice": "m:1 +a -a m:r m:2 +c -c m:r m:3 +d -d m:r m:4 | run done agents finished/completed",
