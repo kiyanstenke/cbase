@@ -42,7 +42,8 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   such an agent worked, the step is not judged but runs again (`repeatStep`), with the hint about the agent, like a step whose turn held.
 - **A step that waits with `cbase_wakeup` or a `cbase_monitor`** has ended its turn as the tools say and stands like one whose agents outlive it
   (`agentsLeft`): the turn they start is a turn of the step, and it is judged when nothing is open any more. Skip, cancel and stop take both
-  along. After a restart the wakeup still holds; a monitor with a time limit is lost, so the step runs again. A persistent monitor holds nobody.
+  along, and the chat's next turn is told so. After a restart the wakeup still holds; a monitor with a time limit is lost, so the step
+  runs again. A persistent monitor holds nobody.
 - **What the run was told** stands in the cursor's `vars` (`../workflows.js:toldLines`), and every prompt of the run takes it from there: the
   start input until a step that had it is over (`inputTold`, not the step number: a question reaches no agent), and every answer since the last
   agent step with its question (`answers`; `{{answer}}` is the last one). The completion check gets the same as data; a condition

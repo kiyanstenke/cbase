@@ -7,6 +7,7 @@ import * as store from "../store.js";
 import { stopDynWorkflow } from "../dynworkflows/run.js";
 import { backgroundWork } from "../runs/background.js";
 import { coreOfLiving } from "../runs/agents.js";
+import { depositHint } from "../runs/hints.js";
 import { withdrawLogins } from "../runs/logins.js";
 import { liveMonitors, stopMonitor } from "../runs/monitors.js";
 import { stopWakeup, wakeupOf } from "../runs/wakeup.js";
@@ -55,14 +56,15 @@ export function stepWorkLost(chatId) {
 /**
  * The step ends or halts: nobody of it waits any more, and its agents that outlived the turn stop, and so does a dynamic workflow all of
  * whose agents wait for a sign-in. Those of a running turn end with it; a workflow that works goes on, as after every turn that is stopped.
- * Its wakeup and monitors go too: they would wake whatever stands there then.
+ * Its wakeup and monitors go too: they would wake whatever stands there then. The agent was promised to be woken, so its next turn hears of it.
  * `done`: the run came to its end by itself; an agent the server's end left behind (`left`) then goes on, as it held nobody.
  */
 export function stopStep(chatId, { done = false } = {}) {
   withdrawLogins(chatId, "");
   const wakes = wakesOfStep(chatId);
-  if (wakes.wakeup) stopWakeup(chatId);
-  for (const m of wakes.monitors) stopMonitor(chatId, m.taskId);
+  const gone = wakes.monitors.filter((m) => stopMonitor(chatId, m.taskId)).map((m) => `the monitor "${m.description}" (${m.taskId})`);
+  if (wakes.wakeup && stopWakeup(chatId).cancelled) gone.unshift("your wakeup");
+  if (gone.length) depositHint(chatId, `The workflow step in which you set it was ended or stopped before it came: ${gone.join(", ")}. Nothing of it will wake you any more.`, { source: "step-ended" });
   for (const h of backgroundWork(chatId)) {
     if (done && h.left) continue;
     if (h.step && h.kind === "dynworkflow" && h.waitsFor) stopDynWorkflow(chatId, h.runId, { from: "agent" });

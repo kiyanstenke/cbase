@@ -3,20 +3,25 @@
 // hour ahead and is fired by the seam wakeupNow; the monitor waits for a file.
 //   (1) a wakeup, (2) a monitor, in a chat of each provider: the next step begins after the turn they start, and what that one answered is the
 //       step's result; the completion check judges once, then
-//   (3) stopped by the human the wait is over, and the step goes on; skip, cancel and stop take wakeup and monitor along
+//   (3) stopped by the human the wait is over, and the step goes on; skip, cancel and stop take wakeup and monitor along,
+//       and the chat's next turn is told that neither will wake it
 //   (4) a restart: the wakeup still holds its step; a monitor with a time limit is lost, so the step runs again and hears of it
-//   (5) a wakeup that fires while the turn is ending waits in the queue: its turn is of this step
+//   (5) a wakeup that fires while the turn is ending waits in the queue: its turn is of this step. So does the end of a monitor
 //   (6) what is not the step's holds nobody: a wakeup from before the workflow, a persistent monitor
 //
 // Sabotages, each seen red: `alive` in step-work.js without the wakeup ⇒ (1)(3)(4), without the monitors ⇒ (2); no observeWakeup in
-// gates.js ⇒ (3); stopStep without them ⇒ (3); stepWorkLost without the monitors ⇒ (4); the gate without the queue ⇒ (5); wakesOfStep
+// gates.js ⇒ (3); stopStep without them ⇒ (3); stepWorkLost without the monitors ⇒ (4); the gate without the queue ⇒ (5), without the notice of a monitor ⇒ (5) the
+// second; no hint in stopStep ⇒ (3); wakesOfStep
 // without `since`, with the persistent ones ⇒ (6).
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
+import * as store from "../electron/server/store.js";
 import * as wf from "../electron/server/workflows.js";
 import { observeHooks } from "../electron/server/runs/hooks.js";
+import { monitorNotice } from "../electron/server/runs/monitor-notice.js";
 import { liveMonitors } from "../electron/server/runs/monitors.js";
+import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { wakeupNow, wakeupOf } from "../electron/server/runs/wakeup.js";
 import { restartGraceCycles } from "../electron/server/server.js";
 import { waitForTruthy } from "./agent-harness.mjs";
@@ -79,6 +84,9 @@ test("(3) the human ends the wait", () => withProviders(async (ctx) => {
     if (status !== "waiting") await g.over();
     await turnsOver(ctx);
     assert.deepEqual([g.run().status, g.told("n2").length, wakeupOf(chat.id), liveMonitors(chat.id).length], [status, deployed, null, 0], path_);
+    if (status !== "done") await post("/message", { text: "AND-NOW" }); // stopped: a job for the same step; cancelled: the chat goes on
+    await waitForTruthy(() => ctx.turns().at(-1).text.includes(status === "done" ? "DEPLOY" : "AND-NOW"), "the turn after it");
+    assert.match(ctx.turns().at(-1).text, /was ended or stopped before it came: your wakeup, the monitor "ci" \(monitor_\w+\)\. Nothing of it will wake you/, path_);
   }
 }));
 
@@ -118,6 +126,19 @@ test("(5) a wakeup that fires while the turn is ending", () => withProviders(asy
   } finally { observeHooks(null); }
   assert.equal(fired, 1);
   assert.deepEqual(order(ctx), ["WAIT", "LOOK-AT-CI", "DEPLOY"]);
+}));
+
+test("(5) a monitor that ends while the turn is ending", () => withProviders(async (ctx) => {
+  const chat = await ctx.chatAt("claude");
+  const notice = monitorNotice({ task: { taskId: "monitor_x", description: "ci", report: "end" }, event: { status: "completed", output: "CI-GREEN", end: "exit 0" }, logFile: "ci.log", end: true });
+  let came = false;
+  observeHooks((hook) => { if (hook.name === "workflow-gate" && !came) came = deliverUserPrompt(store.getChat(chat.id), { prompt: notice, display: notice, cause: "agent" }).queued; });
+  try {
+    const g = await start(ctx, chat, newFlow(ctx.ws, "Ci", waiting()));
+    assert.equal(await g.over(), "done");
+  } finally { observeHooks(null); }
+  assert.equal(came, true);
+  assert.deepEqual(order(ctx), ["WAIT", "<task-notification>", "DEPLOY"]);
 }));
 
 test("(6) what does not belong to the step holds nobody", () => withProviders(async (ctx) => {
