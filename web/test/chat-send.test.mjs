@@ -5,7 +5,7 @@
 //   (4) an answer to a waiting graph workflow that begins no turn does not leave the chat "running" — whichever comes first, the
 //       workflow's event or the answer of the POST; the turn of a step still counts as one
 //   (5) Stop without a turn is answered as such: the button is free again, and the turn that begins later can be stopped
-//   (6) a message that waits for the project's container is no running turn
+//   (6) a message that waits for the project's container is no running turn, nor is one whose start a gate held (`limit_wait`)
 //   (7) a queued message taken back brings its attachments along, and never their names as text
 //   (8) a paste with text and a rendered picture of it inserts the text; copied files stay files
 //   (9) a file dropped on a new chat is taken; no dropped file is ever left to the browser
@@ -184,6 +184,20 @@ const waitsForContainer = run(async (s, b) => {
   assert.ok(!stopButton(b), "nothing runs yet");
 });
 
+const heldAtTheGate = (reason) => run(async (s, b) => {
+  b.on("POST", /^\/api\/chats\/A\/message$/, () => ({ ok: true, queued: false, injected: false }));
+  await s.go("A");
+  await s.send("begin");
+  await b.until(() => sent(s).length === 1, "the message");
+  await b.until(() => stopButton(b), "at work");
+  s.harness("A", "limit_wait", { wait: null });
+  await b.settle();
+  assert.ok(stopButton(b), "no row: the turn is still to come");
+  s.harness("A", "limit_wait", { wait: { chatId: "A", kind: "run", provider: "claude", reason, gate: reason === "credit", limitText: "No new turn", dueAt: 0, resetsAt: 0, attempts: 0, maxAttempts: 8 } });
+  await b.settle();
+  assert.ok(!stopButton(b), "nothing runs, and no event will say so");
+});
+
 const takenBack = (entry, row, expected) => run(async (s, b) => {
   b.on("DELETE", /^\/api\/chats\/A\/message\/queue\/q1$/, () => ({ ok: true, queue: [], ...entry }));
   await s.go("A", { running: true, queued: [{ id: "q1", text: row }] });
@@ -254,6 +268,8 @@ cases(test, assert, {
   "(5) … a turn that begins meanwhile can be stopped": [stopLate, { [PANE]: [["setStopping(false); // a \"Stop\" pressed before it met no turn", ""]] }],
   "(5) … and is not taken for none": [stopLate, { [PANE]: [["if (runStartRef.current === turn) {", "if (true) {"]] }],
   "(6) a message waiting for the container is no turn": [waitsForContainer, { [PANE]: [[" || (r?.locked && startPendingRef.current)", ""]] }],
+  "(6) … nor one the credit gate held": [heldAtTheGate("credit"), { [PANE]: [["if (evt.wait && startPendingRef.current) {", "if (false) {"]] }],
+  "(6) … nor one held because the project's state is unreadable": [heldAtTheGate("project"), { [PANE]: [["if (evt.wait && startPendingRef.current) {", "if ((evt.wait as LimitWait)?.gate && startPendingRef.current) {"]] }],
   "(7) a message taken back brings its attachments": [takenBack({ text: "look at these", attachments: SHOTS }, "look at these", "look at these"), { [PANE]: [["if (r.attachments?.length) setFilesOf(", "if (false) setFilesOf("]] }],
   "(7) … and not their names as text": [takenBack({ text: "", attachments: SHOTS }, "image.png, image-1.png", ""), { [PANE]: [["cur || (r.text ?? q.text)", "cur || q.text"]] }],
   "(8) text wins over a picture of it, files stay files": [pasteText, { [COMPOSER]: [["&& !onlyPictureOfText(e.clipboardData.files, pasted)", ""]] }],

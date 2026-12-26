@@ -3,8 +3,8 @@
 //   (1) Chat/ChatViewModel+Assignments.swift `stopRun`: without a turn (`note`) the button is free again and the chat idle; a turn that
 //       began meanwhile goes on; an ordinary stop waits for `run_aborted`
 //   (2) `cancelQueued`: the attachments come back, and never their names as text; an older server's answer still gives the row's text
-//   (3) ChatViewModel+Stream.swift, ChatViewModel+Lifecycle.swift: an answer to a workflow that begins no turn, and a message that waits for
-//       the project's container, leave the chat idle; the turn of a step does not end with it
+//   (3) ChatViewModel+Stream.swift, ChatViewModel+Lifecycle.swift: an answer to a workflow that begins no turn, a message that waits for
+//       the project's container, and one whose start a gate held (`limit_wait`) leave the chat idle; the turn of a step does not end with it
 //   (4) ChatViewModel+Questions.swift `takeOverOpenAsk`: the card the server names is open, no other one
 //   (5) ChatViewModel+Slash.swift: /compact during a turn is refused with a reason (`send` keeps the command); the decimal sign
 //   (6) ChatViewModel+Stream.swift `run_error`, ChatViewModel+Reconcile.swift `takeOverHistory`: an error whose reason the server has stored
@@ -29,6 +29,9 @@ ${cut(chat("Stream"), "            workflowRun = decode(event[\"run\"]", "      
     func answered(_ response: Answered) {
 ${cut(chat("Lifecycle"), "            if response.parked == true ||", "            // It had arrived the first time")}
     }
+    func limitEvent(_ event: [String: LimitWaitState]) {
+${cut(chat("Stream"), '            limitWait = decode(event["wait"]', '        case "artifact_changed":')}
+    }
     func compactCommand(_ argument: String) async throws {
 ${cut(chat("Slash"), "            guard !busy, !compacting else { throw", "            return .handled")}
     }
@@ -41,6 +44,7 @@ struct OKResponse: Codable { let ok: Bool?; let note: String? }
 struct QueuedMessage: Codable { let id: String; let text: String }
 struct Attachment: Codable { let name: String }
 struct WorkflowRunState { let status: String }
+struct LimitWaitState { let reason: String }
 struct Answered { var parked: Bool?; var locked: Bool? }
 struct Ask { var requestId: String; var answers: [String]?; var answerable: Bool; var resolved = false }
 struct Item { var ask: Ask? }
@@ -56,11 +60,12 @@ struct Item { var ask: Ask? }
     struct Chat { let id = "A" }
     let chat = Chat(), client = Client()
     var busy = false, stopping = false, startPending = false, compacting = false, streamingText = false
-    var runStartedAt: Date?, workflowRun: WorkflowRunState?
+    var runStartedAt: Date?, workflowRun: WorkflowRunState?, limitWait: LimitWaitState?
     var queued: [QueuedMessage] = [], attachments: [Attachment] = [], input = "", timeline: [Item] = [], said: [String] = [], compacted: [String] = []
     func addError(_ s: String) { said.append("error: " + s) }
     func pushInfo(title: String, body: String) { said.append(body) }
     func decode(_ run: WorkflowRunState?, as: WorkflowRunState.Type) -> WorkflowRunState? { run }
+    func decode(_ row: LimitWaitState?, as: LimitWaitState.Type) -> LimitWaitState? { row }
     func compact(instruction: String) async throws { compacted.append(instruction) }
 }`;
 const DRIVER = `
@@ -92,6 +97,9 @@ const DRIVER = `
         let locked = sending(); locked.answered(Answered(locked: true))
         let begun = sending(); begun.startPending = false; begun.answered(Answered(locked: true))
         out["idle"] = [on, state(asks), state(step), state(locked), state(begun)]
+        let held = sending(); held.limitEvent([:]); let toCome = state(held); held.limitEvent(["wait": LimitWaitState(reason: "credit")])
+        let turn = sending(); turn.startPending = false; turn.limitEvent(["wait": LimitWaitState(reason: "reset")])
+        out["gate"] = [toCome, state(held), state(turn)]
     }
     do {
         let m = ChatViewModel()
@@ -114,6 +122,7 @@ const EXPECTED = {
   stop: ["busy false stopping false", "no run is running", "busy true stopping false", "busy true stopping true", "busy false stopping false", ""],
   queue: ["|a.png,b.png,own", "look|a.png,b.png,own", "older|own"],
   idle: ["busy true stopping false", "busy false stopping false", "busy true stopping false", "busy false stopping false", "busy true stopping false"],
+  gate: ["busy true stopping false", "busy false stopping false", "busy true stopping false"],
   ask: ["q1", "", ""],
   compact: ["The current run must finish before /compact.", "keep it"],
   sign: ["1.2", "1,2"],
@@ -129,6 +138,8 @@ test("counter-tests (1)–(5): the code as it was is caught", () => {
     ["attachments = (response.attachments ?? []) + attachments", ""],
     ["if startPending, let status = workflowRun?.status, status != \"running\" {", "if false {"],
     ["|| (response.locked == true && startPending)", ""],
+    ["if startPending, limitWait != nil {", "if false {"],
+    ["if startPending, limitWait != nil {", "if limitWait != nil {"],
     ["timeline[index].ask?.answerable = ask.requestId == open", ""],
     ["guard !busy, !compacting else { throw APIError(status: 0, message: L(\"The current run must finish before /compact.\")) }", "guard !busy, !compacting else { return }"],
   ]);

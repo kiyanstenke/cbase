@@ -2,13 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, type Attachment, type Chat, type ChatFolder, type LimitWait, subscribeGlobalEvents, type Workspace,
+  api, type Attachment, type Chat, type ChatFolder, subscribeGlobalEvents, type Workspace,
 } from "@/lib/api";
 import { useConfirm, usePrompt } from "@/components/Prompts";
 import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
-import { isGateWaitRow } from "@/lib/credit";
 import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, unsavedArtifact, failedReading, type ArtifactReading, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
@@ -764,8 +763,9 @@ export function ChatPane({
       } else if (evt.subtype === "limit_wait") {
         // Run parked at the usage limit, or free again (null): the strip → aroundEvent. The gate intercepted the START: there is no
         // run, hence no `run_started` and no `run_done`. `busy` drops here, on the same condition that `send()` set it under;
-        // otherwise the hexagon spins until someone reloads the page.
-        if (isGateWaitRow((evt.wait as LimitWait) ?? null) && startPendingRef.current) {
+        // otherwise the hexagon spins until someone reloads the page. Any row says so, not only the credit gate's: the server names one
+        // only while nothing runs in the chat, and a project whose container is not ready holds a start the same way.
+        if (evt.wait && startPendingRef.current) {
           startPendingRef.current = false;
           setBusy(false);
         }

@@ -463,6 +463,9 @@ extension ChatViewModel {
             timeline.append(TimelineItem(role: .limit, limit: LimitLine(json: event["line"] ?? event)))
         case "limit_wait":
             limitWait = decode(event["wait"], as: LimitWaitState.self)
+            // A gate held the turn the message should have begun (credit gate, project container): the server names a row only while nothing
+            // runs in the chat, and neither `run_started` nor `run_done` follows. The same rule as the web (ChatPane).
+            if startPending, limitWait != nil { startPending = false; busy = false }
         case "artifact_changed":
             Task { await loadArtifacts() }
         default:
