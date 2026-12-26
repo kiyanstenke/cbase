@@ -395,6 +395,11 @@ test("Read: images as an image block, notebooks as cells", async () => {
     assert.ok(image, "image block missing");
     assert.equal(image.source.media_type, "image/png");
     assert.equal(image.source.data, png.toString("base64"));
+    // The bytes decide, not the name (sabotage, seen red: the type taken from the ending): one image a provider refuses fails the whole request.
+    fs.writeFileSync(path.join(root, "named-wrongly.jpg"), png);
+    assert.equal((await run("Read", { file_path: "named-wrongly.jpg" }, ctx)).content.find((b) => b.type === "image").source.media_type, "image/png");
+    fs.writeFileSync(path.join(root, "download.png"), "<!doctype html><title>Not found</title>");
+    assert.match(JSON.stringify((await run("Read", { file_path: "download.png" }, ctx)).content), /Not an image: .*download\.png/);
 
     const nb = path.join(root, "n.ipynb");
     fs.writeFileSync(nb, JSON.stringify({

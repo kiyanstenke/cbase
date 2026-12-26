@@ -32,6 +32,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 import { pdfImages, pdfPageCount } from "../doctext.js";
+import { imageType } from "../runtime/image-dimensions.js";
 import { MAX_IMAGE_BYTES } from "./vision-blocks.js";
 
 const MAX_READ_BYTES = 400_000;
@@ -271,7 +272,7 @@ export function builtinToolDefs({ monitor = true, service = true } = {}) {
 }
 
 // ── Execution ───────────────────────────────────────────────────────────────────
-const IMAGE_MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+const IMAGE_ENDINGS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 // PDF text without a third-party library: unpack FlateDecode streams and collect the text operators (Tj/TJ).
 // Deliberately best effort — for scanned (pure image) PDFs it stays empty, and the caller says so. Enough for manuals,
@@ -356,12 +357,14 @@ async function readFileTool(a, ctx) {
   };
   const ext = path.extname(abs).toLowerCase();
 
-  if (IMAGE_MIME[ext]) {
+  if (IMAGE_ENDINGS.has(ext)) {
     const { raw, size } = await read(MAX_IMAGE_BYTES);
     if (size > MAX_IMAGE_BYTES) return `Image too large (${size} bytes, limit ${MAX_IMAGE_BYTES}). Shrink it first.`;
+    const type = imageType(raw); // by the bytes: one image that is none, or another one than it says, fails the whole request
+    if (!type) return `Not an image: ${abs} is called ${ext}, but its ${raw.length} bytes are no PNG, JPEG, GIF or WebP.`;
     return [
-      { type: "text", text: `Image: ${abs} (${IMAGE_MIME[ext]}, ${raw.length} bytes)` },
-      { type: "image", source: { type: "base64", media_type: IMAGE_MIME[ext], data: raw.toString("base64") } },
+      { type: "text", text: `Image: ${abs} (${type}, ${raw.length} bytes)` },
+      { type: "image", source: { type: "base64", media_type: type, data: raw.toString("base64") } },
     ];
   }
 
