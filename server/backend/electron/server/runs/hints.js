@@ -102,6 +102,21 @@ export const STOPPED_TURN = Object.freeze({
   workflow: `The workflow this chat was driving was cancelled, and with it your last turn was stopped before it was finished.${CUT_OFF} Do not take the workflow or the stopped work up again by yourself — only if the human asks for it.`,
 });
 
+// ── A turn that a restart runs again ──────────────────────────────────────────────────────────────────────────────────────
+// The server died or ended in the middle of a turn: runs/resume.js sends the same input once more and takes its partial output out of the
+// history. What the turn had DONE until then stays done — files, commands, messages —, and nothing else says so to the agent.
+export const RESTARTED_TURN_SOURCE = "turn-restarted";
+export const RESTARTED_TURN = "The server restarted in the middle of this turn, and the turn now begins once more with the same input. Part of its work may already "
+  + "be done, or cut off halfway: file changes, commands, messages you sent. Check the state before you do a step a second time.";
+
+/** Earmark it for the repeated turn — at most ONE open hint per chat: a second restart says nothing new. */
+export function earmarkRestart(chatId) {
+  try {
+    if (store.openHints(String(chatId)).some((h) => h.source === RESTARTED_TURN_SOURCE)) return 0;
+  } catch { return 0; }
+  return depositHint(chatId, RESTARTED_TURN, { source: RESTARTED_TURN_SOURCE });
+}
+
 /** A turn's input with its preamble — kept apart from the typed text. */
 export const withHints = (preamble, text) => (preamble ? `${preamble}\n\n---\n\n${text}` : text);
 

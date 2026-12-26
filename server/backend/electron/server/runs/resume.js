@@ -12,6 +12,7 @@ import { MAX_RESUME_ATTEMPTS, causeFromRunKind, compacting, running } from "./st
 import { startRun } from "./do-run.js";
 import { fireHooks } from "./hooks.js";
 import { clearAwayOnlyReadable, scheduleAutoContinue, sweepAutoContinues } from "./auto-continue.js";
+import { earmarkRestart } from "./hints.js";
 import { onlyReadable } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
 import { targetResumptionDropped } from "./post-run.js";
@@ -145,6 +146,7 @@ function resumeInterruptedWork() {
     if (asked && openAskOf(r.chatId)?.requestId !== asked) resolveNotices({ id: r.chatId, requestId: asked, kinds: ["question"] });
     try { store.bumpActiveRunAttempts(r.chatId); } catch {}
     store.addMessage(r.chatId, "meta", JSON.stringify({ resumed: true, at: Date.now() }));
+    earmarkRestart(r.chatId); // the agent learns that it may meet its own half-done work
     sse(r.chatId, { type: "harness", subtype: "run_resumed" });
     // No await: start all runs again in parallel (as in normal operation).
     // The announcements of the interrupted run go along as inputs — under the cause "resumption", NOT "user":

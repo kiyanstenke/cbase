@@ -3,12 +3,14 @@
 //
 //   (1) rows only: which rows behind the input say nothing, and which end it (nothing the model has not read may vanish)
 //   (2) after a crash, with a monitor that ended with the server
+//       and at every provider the agent is told that part of the turn may already be done, once, also after a second crash
 //   (3) after a usage limit at the first request, continued twice
 //   (4) a command step of a graph workflow
 //
 // Counter-tests (sabotage in providers/transcript.js rowsOfTheInput ⇒ red):
 //   `resumed` not among the rows of a repetition      => (1) (2)
 //   the `limit` row not among them                    => (1) (3)
+//   resume.js: earmarkRestart not called / hints.js: a second one deposited => (2)
 //   do-run.js: the wording of an attempt nobody answered not deleted => (3)
 //   the command row of a workflow not among them      => (1) (4)
 //   do-run.js: the hints of a turn parked without an answer consumed => (3)
@@ -16,12 +18,14 @@
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { depositHint } from "../electron/server/runs/hints.js";
+import { RESTARTED_TURN, depositHint } from "../electron/server/runs/hints.js";
 import { buildTranscript } from "../electron/server/providers/transcript.js";
-import { plan, withProviders } from "./chat-tree-harness.mjs";
+import { PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
 
 const LIMIT = "You've hit your session limit. Try again in 2 hours.";
 const times = (text, word) => text.split(word).length - 1;
@@ -49,20 +53,29 @@ test("(1) the rows behind an input that is sent again", () => {
   assert.deepEqual(texts(row("user", "TWO"), sent, row("assistant", "HALF"), limit, limit), ["[date]\n\nTWO", "HALF"]);
 });
 
-test("(2) a crash: the repeated turn stands in the request once, also with a monitor", async () => {
-  await withProviders(async ({ chatAt, call, turns, gate, crash, waitForQuiet, waitForTruthy }) => {
-    const c = await chatAt("openrouter");
-    await call("POST", `/api/chats/${c.id}/message`, { text: `FIRST-MESSAGE ${plan([["tool", "cbase_monitor", { command: "sleep 600", description: "watch", report: "end" }], ["say", "A1"]])}` });
+for (const p of PROVIDERS) test(`(2) ${p}: a crash — the repeated turn stands in the request once and knows what it is`, async () => {
+  await withProviders(async ({ chatAt, call, turns, gate, crash, root, waitForQuiet, waitForTruthy }) => {
+    const c = await chatAt(p);
+    const send = (text) => call("POST", `/api/chats/${c.id}/message`, { text });
+    await send(`FIRST-MESSAGE ${plan([["tool", "cbase_monitor", { command: "sleep 600", description: "watch", report: "end" }], ["say", "A1"]])}`);
     await waitForTruthy(async () => (await call("GET", `/api/chats/${c.id}/log`)).body.some((r) => r.role === "assistant" && r.text === "A1"), "the first turn");
-    await call("POST", `/api/chats/${c.id}/message`, { text: `CRASHES ${plan([["gate", "g"], ["say", "A2"]])}` });
-    await gate.reached("g");
-    await crash();
+    await send(`CRASHES ${plan([["gate", "g"], ["say", "A2"]])}`);
+    for (let i = 0; i < 2; i++) {
+      await gate.reached("g");
+      fs.rmSync(path.join(root, "gates", "g.waiting"));
+      await crash();
+    }
     gate.open("g");
-    await waitForTruthy(() => turns().filter((t) => t.text.includes("CRASHES")).length === 2, "the repetition");
+    await waitForTruthy(() => turns().filter((t) => t.text.includes("CRASHES")).length === 3, "the repetition");
     await waitForQuiet();
-    const again = turns().filter((t) => t.text.includes("CRASHES"))[1];
-    assert.equal(times(again.sees, "CRASHES"), 1, again.sees.slice(-1500));
-    assert.equal(times(again.sees, "FIRST-MESSAGE"), 1, "what was before it stands there");
+    await send(`NEXT ${plan([["say", "A3"]])}`);
+    await waitForQuiet();
+    const all = turns().filter((t) => t.text.includes("CRASHES"));
+    assert.deepEqual(all.map((t) => times(t.text, RESTARTED_TURN)), [0, 1, 1]);
+    assert.equal(times(turns().at(-1).text, RESTARTED_TURN), 0, "only the repeated turn");
+    if (p !== "openrouter") return; // a CLI's session holds what it had begun; the look-back has it taken out
+    for (const t of all) assert.equal(times(t.sees, "CRASHES"), 1, t.sees.slice(-1500));
+    assert.equal(times(all.at(-1).sees, "FIRST-MESSAGE"), 1, "what was before it stands there");
   }, { childProcess: true });
 });
 
