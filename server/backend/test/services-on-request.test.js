@@ -3,7 +3,7 @@
 //       row on the same port. What nobody asked for is still reported, both ways.
 //   (2) A pass that probed before the stop does not overwrite what the stop has set.
 //   (3) Removing a project or its workspace ends the services cbase started for it, without reporting a failed start; a process that only
-//       carries the number of an old entry is left alone.
+//       carries the number of an old entry is left alone. The project goes at once, not only when its services have ended.
 //   (4) The start command has one limit, on creating and on changing.
 // COUNTER-TESTS (each shown red once):
 //   services.js with `result` in stopService returning `r` only       => (1) red ("down")
@@ -13,6 +13,7 @@
 //   … runMonitorPass without the look at `touched`                   => (2) red
 //   projectDelete resp. DELETE /api/workspaces without endRunsOfProject => (3) red, each its own case
 //   endRunsOfProject deleting the entries only at the end            => (3) red (a failed start is reported)
+//   projectDelete waiting for the services before the rows           => (3) red (the project is still in the list)
 //   endRunsOfProject with `r.pid` instead of startGroupAlive         => (3) red (the foreign process is gone)
 //   projects/routes.js POST with checkCommandSyntax alone            => (4) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/services-on-request.test.js
@@ -22,6 +23,7 @@ import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 
+import * as store from "../electron/server/store.js";
 import { START_COMMAND_MAX } from "../electron/server/projects/routes.js";
 import { checkNow, getMonitorEvents, setProcessStartSeam, setRebuildMarker, startMonitor, stopMonitor, stopService } from "../electron/server/services.js";
 import { waitForTruthy } from "./agent-harness.mjs";
@@ -110,6 +112,28 @@ for (const what of ["project", "workspace"]) {
     assert.deepEqual(events(), [], "no failed start");
   }, { exitCode: 3 }));
 }
+
+test("(3) the project is gone before its service has ended", () => withServer(async ({ base, wsPath, projPath }) => {
+  const ws = await makeWorkspace(base, "W", wsPath);
+  const project = await makeProject(base, ws.id, projPath);
+  const [ready, asked, go] = ["ready", "asked", "go"].map((f) => path.join(wsPath, f));
+  // Ends only once `go` is there.
+  fs.writeFileSync(path.join(projPath, "s.js"), `const fs = require("fs");
+process.on("SIGTERM", () => { fs.writeFileSync(${JSON.stringify(asked)}, ""); setInterval(() => { if (fs.existsSync(${JSON.stringify(go)})) process.exit(0); }, 20); });
+setInterval(() => {}, 1000);
+fs.writeFileSync(${JSON.stringify(ready)}, "");`);
+  const service = await json(`${base}/api/project-services`, { method: "POST", body: JSON.stringify({ projectId: project.id, name: "slow", startCommand: `exec "${process.execPath}" s.js` }) });
+  const { body: { pid } } = await json(`${base}/api/projects/${project.id}/services/${service.body.id}/start`, { method: "POST", body: "{}" });
+  try {
+    await waitForTruthy(() => fs.existsSync(ready), "the service runs");
+    const removed = json(`${base}/api/workspaces/${ws.id}/projects/${project.id}`, { method: "DELETE" });
+    await waitForTruthy(() => fs.existsSync(asked), "the service was asked to end");
+    const there = store.getProject(project.id);
+    fs.writeFileSync(go, "");
+    assert.equal((await removed).status, 200);
+    assert.ok(!there, "the project still stood while its service was ending");
+  } finally { try { process.kill(-pid, "SIGKILL"); } catch { /* gone already */ } }
+}));
 
 test("(3) a process that only has the number of an old entry is not touched", () => world(async ({ ws, project, port, start, send }) => {
   await start();
