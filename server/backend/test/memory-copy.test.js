@@ -86,6 +86,8 @@ async function copyWithChat(ctx, b) {
   assert.ok(inst && instanceIsCopy(inst), "the instance of the copy can be resolved");
   return inst;
 }
+// What was READ from the files of the copy: the background asks its git for the overview whenever it likes (a slow machine: in the middle of a test).
+const readInCopy = (b) => b.fd.calls().filter((a) => a.args[0] === "exec" && a.args.includes(b.copy) && a.args.includes("read")).map((a) => a.args.slice(-3).map((x) => x.slice(0, 200)));
 const execInCopy = (b) => b.fd.calls().filter((a) => a.args[0] === "exec" && a.args.includes(b.copy)).length;
 const broken = (b) => {
   const cfg = path.join(b.fd.dir, "config.json");
@@ -307,11 +309,11 @@ test("(8) workflow({scriptPath}) of a running workflow reads in the pinned insta
     await writeInCopy(b, p("wf/both.js"), script("CopyRevision"));
     inCopy(b, b.s.path, "rm", "-f", "wf/only-main.js");
     // Run in the main: the version of the main, also the file the copy deleted; never a call in the copy.
-    const before = execInCopy(b);
+    const before = readInCopy(b);
     const inMain = hostWorkflow(ctx.chat.id, { instanceIdentifier: mainIdentifier });
     assert.ok((await inMain({ scriptPath: p("wf/both.js") })).script.includes("MainRevision"), "the run in the main read the version of the copy");
     assert.ok((await inMain({ scriptPath: p("wf/only-main.js") })).script.includes("OnlyInMain"), "the run in the main did not find the file of the main");
-    assert.equal(execInCopy(b), before, "the run in the main asked the copy");
+    assert.deepEqual(readInCopy(b), before, "the run in the main asked the copy");
     // Run without instance (null): in B as before.
     assert.ok((await hostWorkflow(ctx.chat.id, { instanceIdentifier: null })({ scriptPath: p("wf/both.js") })).script.includes("MainRevision"));
     // Opposite direction: run in a copy that no longer exists => closed (EOUTSIDE), never the main.
@@ -337,13 +339,13 @@ test("(9) a run started in the main calls workflow({scriptPath}) after the chat 
     await copyWithChat(ctx, b);
     await writeInCopy(b, p("wf/both.js"), script("CopyRevision"));
     inCopy(b, b.s.path, "rm", "-f", "wf/only-main.js");
-    const before = execInCopy(b);
+    const before = readInCopy(b);
     start.go();
     await waitForTruthy(() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(start.body.scriptPath), "result.json"), "utf8")).status; } catch { return false; } }, "the result of the run");
     const res = JSON.parse(fs.readFileSync(path.join(path.dirname(start.body.scriptPath), "result.json"), "utf8"));
     assert.equal(res.status, "finished", JSON.stringify(res).slice(0, 600));
     assert.deepEqual(res.returnValue, ["MainRevision", "OnlyInMain"], "the sub-workflow did not come from the instance of the run (main)");
-    assert.equal(execInCopy(b), before, "the run in the main asked the copy");
+    assert.deepEqual(readInCopy(b), before, "the run in the main asked the copy");
   });
 });
 
