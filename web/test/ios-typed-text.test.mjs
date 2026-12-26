@@ -3,7 +3,8 @@
 //   (1) Chat/ChatArtifactSheets.swift, the text sheet: only a stored text closes it; a refusal stands in the sheet, however often it says the
 //       same words, and whatever the chat's own error line holds (ChatViewModel+Artifacts.swift `uploadArtifacts`)
 //   (2) Chat/ChatViewModel+Assignments.swift `attach`: what was chosen holds Send until the last file is there, whatever it takes to fetch it
-//       (a photo from iCloud); a file that cannot be read or is empty is named, as is one of an upload into the project (Code/CodePane.swift)
+//       (a photo from iCloud); a file that cannot be read or is empty is named, as is one of an upload into the project (Code/CodePane.swift);
+//       a photo that could not be fetched stays named there too, after the rest is up and the folder read anew
 //   (3) Kit/PlainTyping.swift: where code is written the keyboard replaces nothing (`--`, `"`), corrects nothing and capitalizes nothing.
 //       Text reading; on the keyboard itself: LateAnswersUITests/testCodeIsKeptAsTyped
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
@@ -91,10 +92,20 @@ ${cut(assignments, "    func attach<Choice>(", "    /// An image as an attachmen
     var uploading: Bool { attaching > 0 }
 }
 extension CodeBrowserModel {
-${cut(code, "    func upload(_ urls: [URL], into dir", "    /// Put photos from the system picker").replace("private func", "func")}
+${cut(code, "    func upload(_ urls: [URL], into dir", "    /// After an upload, reload").replace("private func", "func")}
+}
+@MainActor func pickPhotos(_ selected: [Photo], _ target: String, _ model: CodeBrowserModel) async {
+    await Task { @MainActor in
+${cut(code, "                var items: [(name: String, data: Data)] = []", "\n            }\n        }\n")}
+    }.value
 }`;
 const FILE_HOST = `${SHIMS}
 struct Attachment { let name: String; var file = "", mime = "", size = 0 }
+struct Photo {
+    struct Kind { let preferredFilenameExtension: String? }
+    let bytes: String?, supportedContentTypes = [Kind(preferredFilenameExtension: "heic")]
+    func loadTransferable(type: Data.Type) async throws -> Data? { guard let bytes else { throw Refused(text: "offline") }; return Data(bytes.utf8) }
+}
 struct Read: Decodable { struct Item: Decodable { let path: String }; let files: [Item] }
 enum PastedText { static func matches(name: String) -> Bool { false } }
 @MainActor final class Client {
@@ -142,6 +153,12 @@ const FILE_DRIVER = (dir) => `
     let c = CodeBrowserModel()
     await c.upload([URL(fileURLWithPath: ${JSON.stringify(dir)})])
     out["folder"] = c.client.sent.map { $0.split(separator: "/").dropFirst().joined(separator: "/") }.sorted() + c.error.components(separatedBy: "\\n").sorted()
+    func photosInto(_ bytes: [String?]) async -> String {
+        let c = CodeBrowserModel(); c.error = "older"
+        await pickPhotos(bytes.map { Photo(bytes: $0) }, "", c)
+        return "\\(c.client.sent.count) \\(c.error)"
+    }
+    out["photos"] = [await photosInto(["a", nil, "b"]), await photosInto([nil]), await photosInto(["a"])]
     print(String(decoding: try JSONEncoder().encode(out), as: UTF8.self))
 }
 try await main()
@@ -150,6 +167,7 @@ const LEFT_OUT = ["a.txt,b.txt", "\"empty.txt\" is empty and was left out.", "\"
 const FILES = {
   photo: ["true ", "true one", "false one", "no two"], files: LEFT_OUT, draft: LEFT_OUT,
   folder: ["a.txt", "b.txt", "empty.txt", "\"closed.txt\" could not be read.", "\"locked\" could not be read."],
+  photos: ["2 Could not load photo (is it only in iCloud?).", "0 Could not load photo (is it only in iCloud?).", "1 "],
 };
 /** Real files: two texts, an empty one, one nobody may read, and a folder nobody may enter. */
 function files(rules) {
@@ -181,6 +199,7 @@ test("counter-tests (2): the silent ways are caught", () => {
     ["else { unread.append(job.url.lastPathComponent); continue }", "else { continue }"],
     ["                        unread.append(place.lastPathComponent)\n", "                        _ = place\n"],
     ["            say(unread: unread)\n", ""],
+    ["                if items.count < selected.count, model.error.isEmpty { model.error = missing }", ""],
   ]);
 });
 

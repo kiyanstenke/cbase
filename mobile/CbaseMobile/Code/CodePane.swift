@@ -1055,15 +1055,18 @@ struct CodeSidebar: View {
             guard !selected.isEmpty else { return }
             Task {
                 var items: [(name: String, data: Data)] = []
+                let missing = L("Could not load photo (is it only in iCloud?).")
                 for (index, item) in selected.enumerated() {
                     guard let data = try? await item.loadTransferable(type: Data.self) else {
-                        model.error = L("Could not load photo (is it only in iCloud?).")
+                        model.error = missing
                         continue
                     }
                     let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                     items.append(("Photo-\(Int(Date().timeIntervalSince1970))-\(index + 1).\(ext)", data))
                 }
                 await model.uploadPhotos(items, into: target)
+                // The folder read anew after the upload takes the line away.
+                if items.count < selected.count, model.error.isEmpty { model.error = missing }
             }
         }
     }
