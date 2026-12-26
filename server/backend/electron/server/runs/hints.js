@@ -136,11 +136,17 @@ export const earmarkLimited = (chatId) => earmarkOnce(chatId, LIMITED_TURN, LIMI
 // Its message stands in the history, but the session the next turn has does not hold it (runs/do-run.js withoutAnswer): the provider refused it
 // — then it is not sent again —, or the process died and an earlier session goes on.
 export const LOST_INPUT_SOURCE = "turn-lost";
-export const REFUSED_INPUT = "The message before this one is missing here: the provider refused it, so you never read it, and it is not sent to you again. The human still "
-  + "sees it in the chat. If the next message refers to it, say so and ask what it was about — do not guess.";
+export const REFUSED_INPUT = "What was written to you right before this message is missing here: the provider refused it, so you never read it, and it is not sent to you "
+  + "again. The human still sees it in the chat. If the next message refers to it, say so and ask what it was about — do not guess.";
 export const lostInput = (chatId) => "Your last turn broke off before you said a word, and the message it was for may be missing here. The human still sees it in the chat. If the "
   + `next message refers to something you do not know, read it with cbase_agents_list, view 'chat', chatId "${chatId}" — do not guess.`;
-export const earmarkLostInput = (chatId, { refused = false } = {}) => earmarkOnce(chatId, refused ? REFUSED_INPUT : lostInput(chatId), LOST_INPUT_SOURCE);
+/** One open hint, always a NEW one: the turn that failed may carry one itself, which goes with it. → true: it did, or one stood open. */
+export function earmarkLostInput(chatId, { refused = false } = {}) {
+  const before = store.openHints(String(chatId)).some((h) => h.source === LOST_INPUT_SOURCE);
+  withdrawHints(chatId, [LOST_INPUT_SOURCE]);
+  depositHint(chatId, refused ? REFUSED_INPUT : lostInput(chatId), { source: LOST_INPUT_SOURCE });
+  return before;
+}
 
 // At most ONE open hint of a source per chat.
 function earmarkOnce(chatId, text, source) {

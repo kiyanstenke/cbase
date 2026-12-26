@@ -720,6 +720,7 @@ test("(7) error of a converted project: the message ends at once — hint (once 
           const duplicate = soFar.filter((e) => e.type === "harness" && e.subtype === "run_error" && TEXT.test(String(e.stderr || "")));
           assert.deepEqual(duplicate, [], "the same text once more as run_error — twice in the open chat");
           assert.equal(await waitRow(ctx), null, "error does not wait");
+          assert.equal(store.getChat(ctx.chat.id).forkPending, true, "the next turn gets the message as text (runs/input-lost.js; without the call in endVisible: red)");
         });
       } finally { await stream.stop(); }
       await ctx.waitForQuiet();

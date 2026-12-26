@@ -22,6 +22,7 @@ import { LIMITED_TURN, LIMITED_TURN_SOURCE, hintFence, withHints } from "./hints
 import { announcementsFrom } from "./human-input.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { releaseTurn } from "./instance.js";
+import { inputLost } from "./input-lost.js";
 
 
 // ── Auto-continue at the usage limit ─────────────────────────────────────────
@@ -530,6 +531,7 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
     try { store.addMessage(chat.id, "hint", text); stands = true; } catch (e) { console.error("[project] hint:", e?.message || e); }
     sse(chat.id, stands ? { type: "harness", subtype: "run_aborted", reason: "project" } : { type: "harness", subtype: "run_error", stderr: text });
     if (resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the abort stands */ } }
+    try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the message stays readable in the chat */ }
     fireHooks("afterRunFailed", { chat, code: "project", aborted: false });
     fireHooks("beforeRunBroadcast", { chat, error: text.slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
     // The queue goes on — started by clearAwayGateWithoutTurn, which doRun calls right after: ONE place for holding,
@@ -601,6 +603,7 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   releaseTurn(chat.id, { ran: false });
   abortedRuns.delete(chat.id);
   if (thrown && resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the throw stands */ } }
+  if (thrown) { try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* likewise */ } }
   if (thrown) fireHooks("beforeRunBroadcast", { chat, error: String(error || T("Start failed")).slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
   // A parked run is persisted by its WAIT ROW, not by active_runs. doRun has written that row before the gate:
   // resumeInterruptedWork starts exactly the runs from active_runs, so it would be started a second time next to the

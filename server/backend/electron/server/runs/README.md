@@ -82,6 +82,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `completionNotice.js`, `message-marker.js`, `monitor-notice.js` | The forms of system notices under the user role: completion notice, agent message, monitor notice. |
 | `monitors.js`, `wakeup.js` | Owners of monitors and of the wakeup per chat — both outlive the turn; the wakeup and a persistent monitor also a restart (the monitor starts again with the same id and log; a crash loop is given up after `CBASE_MONITOR_RESUME_MAX` attempts with one notice). A persistent monitor has no total event cap, only the throttle. |
 | `hints.js` | The silent hint to the next turn; the words after a turn that was stopped (`STOPPED_TURN`, deposited at the abort in `do-run.js` unless the result had come; a scheduled run does not read them); the words in front of a turn a restart runs again (`RESTARTED_TURN`) or one that goes on after the usage limit struck in its middle (`LIMITED_TURN`, by the wait row's `payload.begun`); the words after a message the model never got (`earmarkLostInput`). /clear withdraws all of them (`CONVERSATION_SOURCES`). |
+| `input-lost.js` | A turn that ended before its input reached the model (its process died, it was stopped before the session was there, its start threw or the project lock ended it): the next turn gets the conversation as text or the notice that a message may be missing, and the hints the input carried once more. |
 | `human-input.js` | ONE reading of what the human typed in this turn; the announcement `/workflow:<short name>`; the observer of the turns inside a run (`setTurnStepObserver`): a run carries several, and no hook fires between two. |
 | `tree.js` | What a run carries of its chat's family: the fixed part for the system prompt, the digest in front of a turn's input, its watermark (forgotten when the provider compacts, also in the middle of a run, and after cbase's own compaction). A leaf with a setter, filled by `../chats/tree.js`. |
 | `agenda-block.js` | Who keeps the agenda, and the fenced block that brings it into a turn without a resumed session. |
@@ -158,7 +159,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   (`fork-history.js`), and a hint row tells the person. Every other failure keeps it — except a session
   nobody ever answered in whose input the provider refused (`do-run.js:withoutAnswer`, `../providers/input-refused.js`): it holds
   nothing else, and the next turn learns that a message is missing. After an overload, a network or sign-in error, the usage limit
-  or a dead process the message is not lost: the session stays, or the next turn gets the conversation as text.
+  or a dead process the message is not lost: the session stays, or the next turn gets the conversation as text (`input-lost.js`).
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`
   (owner per chat) and `completionNotice.js` through `queue.js:deliverUserPrompt` (cause `agent`).
 - Where does a runtime file of a chat live? → `runtime-location.js:locationFor`/`locationForChat`.

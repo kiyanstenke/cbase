@@ -46,7 +46,8 @@ import { observeBackground, backgroundWork } from "./background.js";
 import { afterCompactionAttachment } from "./after-compaction.js";
 import { staysInArchive, fetchBack } from "./archive.js";
 import { offeringNames } from "../../mcp/offering.js";
-import { SESSION_TRANSFER_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction, earmarkLimited, earmarkLostInput } from "./hints.js";
+import { SESSION_TRANSFER_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction, earmarkLimited, earmarkLostInput, withdrawHints } from "./hints.js";
+import { inputLost } from "./input-lost.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
@@ -223,6 +224,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   let waitPhaseYield = null; // likewise here, because the finally block removes it from runWaitPhaseYield
   let handedOff = false; // the resume retry hands the run to a recursive doRun call
   let hintIds = []; // the silent hints this turn carries (runs/hints.js)
+  let hintsUnread = false; // … and its input never reached the model: they stay open (runs/input-lost.js)
   let modelAnswered = false; // did the model give one answer in this run? (see keepSession)
   const inputsUnanswered = []; // this run's input rows (see handleRunEvent) behind the model's last answer
   let providerMonitorStart = null;
@@ -1081,8 +1083,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     //            session, which is kept — also where the memory was elsewhere, it went into this session with the input. Should the CLI not
     //            have it, `sessionMissing` below starts the next turn with the conversation as text.
     //   died     The process ended without a word from the provider. A session opened for this turn is kept as well, but where the memory is
-    //            elsewhere it may be empty: without a session the next turn gets the conversation as text (`forkPending`), and one that
-    //            goes on with an earlier session learns that a message may be missing.
+    //            elsewhere it may be empty (./input-lost.js).
+    // The hints of an input that is not in the next turn's session stay open. Refused twice in a row they go: they may be the reason.
     const withoutAnswer = ({ limited }) => {
       const now = store.getChat(chat.id);
       if (!now || providerForChat(now) !== providerId) return;
@@ -1093,10 +1095,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (sessionKept && now.claudeSessionId === liveSession) store.updateChat(chat.id, { claudeSessionId: chat.claudeSessionId || null });
         // … and no history that goes out as text carries it again: a marker behind its rows (providers/transcript.js).
         store.addMessage(chat.id, "input", JSON.stringify({ refused: inputFrom ? store.countMessages(chat.id, ["user"], inputFrom - 1) : 1 }));
-        earmarkLostInput(chat.id, { refused: true });
+        hintsUnread = !earmarkLostInput(chat.id, { refused: true });
       } else if (liveSession && (resultFailed || res.providerError)) keepSession(true);
-      else if (!now.claudeSessionId) store.updateChat(chat.id, { forkPending: 1 });
-      else if (now.claudeSessionId !== liveSession || liveSession === chat.claudeSessionId) earmarkLostInput(chat.id);
+      else hintsUnread = inputLost(chat.id, { provider: providerId, live: liveSession === chat.claudeSessionId ? "" : liveSession });
     };
 
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
@@ -1474,7 +1475,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // ended the process or what it was waiting for), not in a chat whose graph workflow goes on by its own steps (a cancelled one
       // does not), and not in a chat deleted meanwhile.
       const through = !turnActive && !resultFailed && res.turnOpen !== true && currentTurn(chat.id) === turnDone;
+      // Stopped before the session was there, or while the memory still stood elsewhere: the message is in no session.
+      if (!modelAnswered && !through && !inputsUnanswered.length) hintsUnread = inputLost(chat.id, { provider: providerId, live: liveSession });
       if (STOPPED_TURN[abortedBy] && !through && store.getChat(chat.id) && (abortedBy === "workflow" || !store.workflowOpenFor(chat.id))) {
+        withdrawHints(chat.id, [STOPPED_TURN_SOURCE]); // the last stop counts
         depositHint(chat.id, STOPPED_TURN[abortedBy], { source: STOPPED_TURN_SOURCE });
       }
       // A deliberate abort ends the turn — the parked continuation is moot: fireAutoContinueInner pushed the row six
@@ -1583,6 +1587,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     }
   } catch (e) {
     scheduleError = scheduleError || String(e?.message || e).slice(0, 300);
+    if (!modelAnswered && !inputsUnanswered.length) { try { hintsUnread = inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the throw stands */ } }
     // A continuation that throws here clears its run row like an error without a limit — otherwise it would stand 6 h
     // ahead (fireAutoContinueInner), the chat would count as parked that long, every message only queued.
     if (resumption && !scheduleParked) { try { clearAwayRunRow(chat.id); } catch {} }
@@ -1656,8 +1661,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // that continuation.
       if (!atServerEnd) {
         if (!scheduleParked || modelAnswered) {
-          hintsConsumed(hintIds);
-          digestSeen(chat.id);
+          if (!hintsUnread) { hintsConsumed(hintIds); digestSeen(chat.id); }
         }
         try { store.clearActiveRun(chat.id); } catch {}
       }

@@ -16,6 +16,7 @@
 //   provider through `kid(…, { model: MODEL[provider] })`. Only Claude has `background` and `failstay`, OpenRouter no `die`.
 //   A verdict of a graph workflow is answered by the first [pattern, answer] of `verdicts([…])` its prompt matches, otherwise with "ok".
 //   The prompts of Claude's oneshots stand in oneshots.jsonl.
+//   If the file hold-start lies there, a CLI waits at the gate "start" before its first word: no session is known yet.
 //   A subagent or workflow agent answers FINDING, behind the gate {GATE:name} of its task; a compaction waits at the
 //   gate "summary" if the file hold-summary lies there.
 //   Every turn is written down in turns.jsonl: `{ p, text, system }` — the input as the model gets it and its instructions (Codex has
@@ -36,6 +37,7 @@ export const plan = (steps) => `PLAN=${Buffer.from(JSON.stringify(steps)).toStri
 
 const CLAUDE = fakeClaude({ main: `
   const sid = arg("--resume") && !argv.includes("--fork-session") ? arg("--resume") : "s-" + process.pid; // a resumed session keeps its id
+  if (fs.existsSync(path.join(LOCATION, "hold-start"))) await gate("start");
   say({ type: "system", subtype: "init", session_id: sid });
   fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "claude", pid: process.pid, model: arg("--model"), mode: arg("--permission-mode"), effort: arg("--effort"), text, system: arg("--append-system-prompt"), sees: arg("--append-system-prompt") + "\\n" + text, resume: arg("--resume") || null, fork: argv.includes("--fork-session") }) + "\\n");
   // The instructions of a scheduled occurrence stand in the system prompt.
@@ -142,6 +144,7 @@ const mcp = (name, args) => new Promise((resolve, reject) => {
 });
 const gate = (name) => { const f = path.join(LOCATION, "gates", name); fs.writeFileSync(f + ".waiting", String(process.pid)); return new Promise((r) => { const t = setInterval(() => { if (fs.existsSync(f)) { clearInterval(t); r(); } }, 20); }); };
 (async () => {
+  if (fs.existsSync(path.join(LOCATION, "hold-start"))) await gate("start");
   say({ type: "thread.started", thread_id: thread });
   say({ type: "turn.started" });
   const answer = (t) => { line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: t }] } }); say({ type: "item.completed", item: { id: "a" + n++, type: "agent_message", text: t } }); };

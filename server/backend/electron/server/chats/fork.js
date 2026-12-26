@@ -56,7 +56,7 @@ export function forkChat(chat, { child = null } = {}) {
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
     provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",
     ...(child ? { ...child.run, instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
-  }), { claudeSessionId: parentSession, forkPending: parentSession || !branches ? 1 : 0, contextSummary: parent.contextSummary || (branches ? "" : summaryBefore(id)), goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
+  }), { claudeSessionId: parentSession, forkPending: parentSession || !branches || parent.forkPending ? 1 : 0, contextSummary: parent.contextSummary || (branches ? "" : summaryBefore(id)), goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
   store.dropOpenLoginCards(forked.id, id); // an open sign-in card belongs to the original, whose agent waits
   // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own. Not into a
   // child chat — like the target (goal) above: the child has its own task; the parent's goal and plan would let the goal

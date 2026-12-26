@@ -12,6 +12,11 @@
 //   (5) a Codex chat forked while its message is still unanswered: the fork knows it; a message is dropped only as part of the input
 //       itself, however many it is made of
 //   (6) what the providers' wordings mean
+//   (7) stopped, or stopped for the next message, before the CLI has named its session; a fork stopped before its first word
+//   (8) every provider: the start itself throws (a project out of order: project-lock.test.js (7))
+//   (9) what else stood in front of a lost input (runs/hints.js) comes again, but not what spoke of that input; a second refusal in a row
+//       drops it, and says itself again
+//   (10) a Claude chat without a session is forked: the fork gets the conversation as text
 //
 // Counter-tests (sabotage ⇒ red):
 //   do-run.js withoutAnswer: withdraw for every failure                         => (1), (2)
@@ -20,13 +25,23 @@
 //   do-run.js: no marker for a refused input / transcript.js: marker not read   => (4)
 //   transcript.js rowsOfTheInput: `from` ignored                                => (3), (5)
 //   queue.js: inputFrom not handed on                                           => (3), (5)
+//   do-run.js endAborted / the catch: inputLost out                             => (7), (10) / (8)
+//   do-run.js finally: the hints always consumed                                => (8), (9)
+//   hints.js earmarkLostInput: none while one is open                           => (9)
+//   input-lost.js: withdrawHints out / do-run.js endAborted: withdrawHints out   => (9) / (7)
+//   do-run.js withoutAnswer: the hints kept after every refusal                 => (9)
+//   fork.js: `parent.forkPending` out                                           => (10)
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
 import { isInputRefused } from "../electron/server/providers/input-refused.js";
 import { buildTranscript } from "../electron/server/providers/transcript.js";
 import { summaryMessage } from "../electron/server/runs/compaction-baseline.js";
+import { depositHint, earmarkRestart } from "../electron/server/runs/hints.js";
+import { registerRunKind, runKindDefault } from "../electron/server/runs/hooks.js";
 import { PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
 
 const OVERLOAD = "API Error: 529 Overloaded";
@@ -172,5 +187,126 @@ test("(6) which wordings refuse the input", () => {
     "Error: turn/start failed: Input exceeds the maximum length of 1048576 characters.", "API Error: 413 Request too large", "something nobody has ever read"]) assert.equal(isInputRefused(t), true, t);
   for (const t of ["", OVERLOAD, 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}', "API Error: Connection error.", "Invalid API key · Please run /login",
     "stream disconnected before completion: error sending request", "exceeded retry limit, last status: 429 Too Many Requests", "unexpected status 503 Service Unavailable", "Failed to authenticate. API Error: 401",
-    'unexpected status 400 Bad Request: {"detail":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}', "We're currently experiencing high demand"]) assert.equal(isInputRefused(t), false, t);
+    'unexpected status 400 Bad Request: {"detail":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}', "We're currently experiencing high demand", "Reconnecting... 2/5",
+    "API Error: 400 This organization has been disabled."]) assert.equal(isInputRefused(t), false, t);
+});
+
+const LOST = 'source="turn-lost"';
+/** A message whose CLI stands before its first word. */
+const held = async (ctx, id, text) => {
+  const hold = path.join(ctx.root, "hold-start");
+  for (const f of ["start", "start.waiting"]) fs.rmSync(path.join(ctx.root, "gates", f), { force: true });
+  fs.writeFileSync(hold, "");
+  await words(ctx, id, text, [["say", "ok"]]);
+  await ctx.gate.reached("start");
+  fs.rmSync(hold);
+};
+
+for (const p of ["claude", "codex"]) {
+  test(`(7) ${p}: a turn stopped before its session is known`, async () => {
+    await withProviders(async (ctx) => {
+      const { call, chatAt, waitForQuiet } = ctx;
+      for (const how of ["stop", "control"]) {
+        const chat = await chatAt(p);
+        for (const [message, next] of [[`EARLY-${how}`, `NEXT-${how}`], [`LATER-${how}`, `LAST-${how}`]]) {
+          await held(ctx, chat.id, message);
+          if (how === "control") await words(ctx, chat.id, next, [["say", "ok"]]);
+          assert.equal((await call("POST", `/api/chats/${chat.id}/${how}`, {})).status, 200);
+          await waitForQuiet();
+          if (how === "stop") await words(ctx, chat.id, next, [["say", "ok"]]);
+          await waitForQuiet();
+          const t = turnOf(ctx, next);
+          assert.equal(count(t.text, 'source="turn-stopped"'), 1);
+          if (message.startsWith("EARLY")) assert.deepEqual([t.resume, count(t.sees, message), t.text.includes(LOST)], [null, 1, false], t.sees.slice(-900));
+          else assert.deepEqual([Boolean(t.resume), t.text.includes(LOST)], [true, true], t.text.slice(-900));
+        }
+      }
+      const twice = await chatAt(p);
+      for (const w of ["ONE", "TWO"]) {
+        await held(ctx, twice.id, `${w}-STOPPED`);
+        await call("POST", `/api/chats/${twice.id}/stop`, {});
+        await waitForQuiet();
+      }
+      await words(ctx, twice.id, "THEN", [["say", "ok"]]);
+      await waitForQuiet();
+      const then = turnOf(ctx, "THEN");
+      assert.deepEqual(["ONE-STOPPED", "TWO-STOPPED", 'source="turn-stopped"'].map((w) => count(then.sees, w)), [1, 1, 1]);
+      // Once the session is there, it has the message: nothing is said to be missing. A fork begins again at its source, without it.
+      const chat = await chatAt(p);
+      await words(ctx, chat.id, "ZERO", [["say", "ok"]]);
+      await waitForQuiet();
+      const fork = (await call("POST", `/api/chats/${chat.id}/fork`, {})).body;
+      for (const [id, missing] of [[chat.id, false], [fork.id, p === "claude"]]) {
+        await words(ctx, id, `HALF-${missing}`, [["gate", id]]);
+        await ctx.gate.reached(id);
+        await call("POST", `/api/chats/${id}/stop`, {});
+        await waitForQuiet();
+        await words(ctx, id, `ON-${id}`, [["say", "ok"]]);
+        await waitForQuiet();
+        const t = turnOf(ctx, `ON-${id}`);
+        assert.equal(t.text.includes(LOST), missing);
+        if (p === "codex") assert.ok(t.sees.includes(`HALF-${missing}`));
+      }
+    });
+  });
+}
+
+for (const p of PROVIDERS) {
+  test(`(8) ${p}: a turn that never started`, async () => {
+    await withProviders(async (ctx) => {
+      const { chatAt, waitForQuiet } = ctx;
+      const chat = await chatAt(p);
+      let full = true;
+      registerRunKind(`test-full-${chat.id}`, (c) => { if (full) throw new Error("no space left on device"); return runKindDefault(c); }, { detects: (c) => c.id === chat.id });
+      depositHint(chat.id, "WORTH-KNOWING", { source: "monitor" });
+      for (const [message, next] of [["FIRST-WORD", "SECOND-WORD"], ["THIRD-WORD", "FOURTH-WORD"]]) {
+        full = true;
+        await words(ctx, chat.id, message, [["say", "ok"]]);
+        await waitForQuiet();
+        assert.ok(!turnOf(ctx, message), "nothing reached the model");
+        full = false;
+        await words(ctx, chat.id, next, [["say", "ok"]]);
+        await waitForQuiet();
+        const t = turnOf(ctx, next);
+        const known = message === "FIRST-WORD" || p === "openrouter"; // as text, or in the look-back
+        assert.deepEqual([t.sees.includes(message), t.text.includes(LOST)], [known, !known], t.text.slice(-900));
+        assert.equal(t.text.includes("WORTH-KNOWING"), message === "FIRST-WORD", "read once, by the first turn that ran");
+      }
+    });
+  });
+}
+
+test("(9) what stood in front of a lost input comes again", async () => {
+  await withProviders(async (ctx) => {
+    const { chatAt, waitForQuiet } = ctx;
+    const next = async (id, text, steps) => { await words(ctx, id, text, steps); await waitForQuiet(); const t = turnOf(ctx, text).text; return [count(t, LOST), t.includes("WORTH-KNOWING")]; };
+    for (const p of ["claude", "codex"]) {
+      const chat = await chatAt(p);
+      depositHint(chat.id, "WORTH-KNOWING", { source: "monitor" });
+      assert.deepEqual(await next(chat.id, `ONE-${p}`, [["fail", REFUSED]]), [0, true]);
+      assert.deepEqual(await next(chat.id, `TWO-${p}`, [["fail", REFUSED]]), [1, true]);
+      assert.deepEqual(await next(chat.id, `THREE-${p}`, [["say", "ok"]]), [1, false], "it may be what was refused; that messages are missing is still said");
+      assert.deepEqual(await next(chat.id, `FOUR-${p}`, [["die"]]), [0, false]);
+      depositHint(chat.id, "WORTH-KNOWING", { source: "monitor" });
+      earmarkRestart(chat.id);
+      assert.deepEqual(await next(chat.id, `FIVE-${p}`, [["die"]]), [1, true]);
+      assert.deepEqual(await next(chat.id, `SIX-${p}`, [["say", "ok"]]), [1, true]);
+      assert.deepEqual(["FIVE", "SIX"].map((w) => turnOf(ctx, `${w}-${p}`).text.includes('source="turn-restarted"')), [true, false], "that spoke of the lost input");
+      assert.deepEqual(store.openHints(chat.id), []);
+    }
+  });
+});
+
+test("(10) a Claude chat without a session is forked", async () => {
+  await withProviders(async (ctx) => {
+    const { call, chatAt, waitForQuiet } = ctx;
+    const chat = await chatAt("claude");
+    await held(ctx, chat.id, "ONLY-IN-THE-CHAT");
+    await call("POST", `/api/chats/${chat.id}/stop`, {});
+    await waitForQuiet();
+    const fork = (await call("POST", `/api/chats/${chat.id}/fork`, {})).body;
+    await words(ctx, fork.id, "IN-THE-FORK", [["say", "ok"]]);
+    await waitForQuiet();
+    assert.equal(count(turnOf(ctx, "IN-THE-FORK").sees, "ONLY-IN-THE-CHAT"), 1);
+  });
 });
