@@ -597,3 +597,19 @@ test("the start removes the trial containers an earlier run left behind — by n
     assert.deepEqual(gw.calls().filter((l) => /^(rm|stop|volume rm) ?/.test(l)), ["rm cbase-trial-u1", "rm cbase-trial-u2"]);
   } finally { await gw.end(); }
 });
+
+test("the harness: a port another test took in between is no failure of this one, any other end of the gateway is", async () => {
+  const gw = await prepareSetup(), other = net.createServer().listen(0, "127.0.0.1");
+  try {
+    await new Promise((r) => { if (other.listening) r(); else other.once("listening", r); });
+    const taken = other.address().port, asked = [];
+    gw.choosePort = async () => { asked.push(asked.length ? await freePort() : taken); return asked.at(-1); };
+    await gw.start();
+    assert.equal(asked.length, 2);
+    assert.equal(gw.port, asked[1]);
+    assert.equal((await fetch(`${gw.base}/gw/info`)).status, 200);
+    await gw.drain();
+    gw.choosePort = async () => 70000;
+    await assert.rejects(() => gw.start(), /ended before starting/);
+  } finally { other.close(); await gw.end(); }
+});

@@ -262,11 +262,16 @@ export async function prepareSetup({ env = {}, before = null } = {}) {
       }
       return true;
     },
+    /** Between looking for a free port and listening on it another test may take it: then once more, on another one. */
+    choosePort: freePort,
     async start() {
+      for (;;) try { return await gw.startOnce(); } catch (e) { if (!e.portTaken) throw e; }
+    },
+    async startOnce() {
       let spawned;
       beforeTheSpawn = new Promise((r) => { spawned = r; });
       try {
-        gw.port = await freePort();
+        gw.port = await gw.choosePort();
         gw.base = `http://127.0.0.1:${gw.port}`;
         subprocess = spawn(process.execPath, ["--import", WITH_ITS_PARENT, INDEX], {
           env: {
@@ -301,7 +306,7 @@ export async function prepareSetup({ env = {}, before = null } = {}) {
         };
         subprocess.stdout.on("data", on);
         subprocess.stderr.on("data", on);
-        ended.then((e) => { clearTimeout(emergencyBrake); reject(new Error(`Gateway ended before starting (${JSON.stringify(e)}):\n${log}`)); });
+        closed.then((e) => { clearTimeout(emergencyBrake); reject(Object.assign(new Error(`Gateway ended before starting (${JSON.stringify(e)}):\n${log}`), { portTaken: /listen EADDRINUSE/.test(log.slice(from)) })); });
       });
     },
     // Waits until `check()` is true (e.g. a row in gateway.db, read in the test process) — or the gateway ends (then false).
