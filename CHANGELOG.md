@@ -55,6 +55,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - iOS: a message waits for photos and files that are still being fetched, and files that cannot be read are named instead of left out silently.
 - iOS: changing one setting of a chat no longer resets the others to an older state.
 - iOS: notifications are held back only for the chat that is actually on screen.
+- Stopping a service by its port can no longer hit a process cbase itself runs in when the machine is too busy to answer in time.
 - The bell counts new entries correctly after switching accounts or servers, and keeps what was seen per account (web and iOS).
 - A chat no longer looks as if it were running when a limit or another gate holds the turn a message should begin (web and iOS).
 - Desktop app: the keys for back and forward in the browser go exactly one page.

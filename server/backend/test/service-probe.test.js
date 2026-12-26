@@ -267,12 +267,13 @@ test("stop and log via the fake docker: `db` of A stops only a-db-1, B keeps run
 // got SIGTERM).
 const SERVICES_URL = new URL("../electron/server/services.js", import.meta.url).href;
 
-test("stop at the port in B: the own process, its parent and its grandparent get no signal, a foreign listener does", async () => {
+const stopAtThePort = async ({ ps = true } = {}) => {
   const w = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-n25-"));
   const list = path.join(w, "listener.txt");
   const bin = path.join(w, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "lsof"), `#!/bin/sh\ncat '${list}'\n`, { mode: 0o755 });
+  if (!ps) fs.writeFileSync(path.join(bin, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   // A generation removes itself from the list on SIGTERM and notes the hit.
   const drop = `const fs = require("node:fs");
     const drop = (who) => { fs.writeFileSync(${JSON.stringify(w)} + "/hit-" + who, "1");
@@ -308,14 +309,17 @@ test("stop at the port in B: the own process, its parent and its grandparent get
     assert.deepEqual(hit, [], "SIGTERM to the own process or an ancestor");
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w, "stopper-end.json"), "utf8")), { code: 0, signal: null });
     const r = JSON.parse(fs.readFileSync(path.join(w, "result.json"), "utf8"));
-    assert.deepEqual(r, { killed: [foreign.pid], stopped: true }, "the foreign listener falls");
-    assert.equal((await foreignEnd).signal, "SIGTERM");
+    assert.deepEqual(r, { killed: ps ? [foreign.pid] : [], stopped: true }, ps ? "the foreign listener falls" : "nobody is hit");
+    if (ps) assert.equal((await foreignEnd).signal, "SIGTERM");
   } finally {
     process.off("SIGTERM", itself);
     try { process.kill(foreign.pid, "SIGKILL"); } catch { /* gone */ }
     fs.rmSync(w, { recursive: true, force: true });
   }
-});
+};
+test("stop at the port in B: the own process, its parent and its grandparent get no signal, a foreign listener does", () => stopAtThePort());
+// A busy machine whose `ps` did not answer in time: the grandparent stood in the list like a stranger, and got the signal.
+test("stop at the port in B with the own line unknown: nobody gets a signal", () => stopAtThePort({ ps: false }));
 
 // ── a failed syntax check is not a syntax error ─────────────────────────────────────────────────────────────────────────
 // `spawnSync` does not throw if the check itself fails — it returns `r.error` (ETIMEDOUT under load, EAGAIN, E2BIG). Its message

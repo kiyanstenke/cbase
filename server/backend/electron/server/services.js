@@ -222,30 +222,30 @@ function groupAlive(pgid) {
 }
 
 // Our own process and its ancestors up to before pid 1: no signal ever goes to them from the stop of a service. The stop at the
-// port hit EVERY listener — a service on 7718 ended the app itself with its stop. `ps` only if anybody listens at the port at all;
-// if it fails, our own process and its parent remain.
+// port hit EVERY listener — a service on 7718 ended the app itself with its stop. `ps` only if anybody listens at the port at all.
+// `null` = unknown (`ps` failed, or a busy machine did not answer in time): then the line above the parent cannot be told from others.
 function ownLine() {
   const line = new Set([process.pid, process.ppid]);
   return new Promise((resolve) => {
-    execFile("ps", ["-A", "-o", "pid=,ppid="], { timeout: 5000 }, (err, stdout) => {
-      if (!err) {
-        const parent = new Map();
-        for (const row of String(stdout || "").split("\n")) {
-          const [pid, ppid] = row.trim().split(/\s+/).map(Number);
-          if (Number.isInteger(pid) && Number.isInteger(ppid)) parent.set(pid, ppid);
-        }
-        for (let p = parent.get(process.ppid); Number.isInteger(p) && p > 1 && !line.has(p); p = parent.get(p)) line.add(p);
+    execFile("ps", ["-A", "-o", "pid=,ppid="], { timeout: 30_000 }, (err, stdout) => {
+      if (err) return resolve(null);
+      const parent = new Map();
+      for (const row of String(stdout || "").split("\n")) {
+        const [pid, ppid] = row.trim().split(/\s+/).map(Number);
+        if (Number.isInteger(pid) && Number.isInteger(ppid)) parent.set(pid, ppid);
       }
+      for (let p = parent.get(process.ppid); Number.isInteger(p) && p > 1 && !line.has(p); p = parent.get(p)) line.add(p);
       resolve(line);
     });
   });
 }
-// The listeners at the port a stop may hit: without pid 1 and without our own line (ownLine).
+// The listeners at the port a stop may hit: without pid 1 and without our own line (ownLine). `null` = the line is unknown: a stop then
+// hits nobody, the service stays, and the stop says so.
 async function foreignListener(port) {
   const pids = (await pidsOnPort(port)).filter((pid) => pid > 1);
   if (!pids.length) return pids;
   const line = await ownLine();
-  return pids.filter((pid) => !line.has(pid));
+  return line && pids.filter((pid) => !line.has(pid));
 }
 
 // PIDs that LISTEN on a port (macOS/lsof). Empty array if nothing listens.
@@ -781,7 +781,7 @@ export async function serviceNeedsRow(projectId, service, { instance = MAIN, pro
   if (service.port == null || portShared || !(await portOccupied(projectId, service.port, { instance }))) return false;
   // Someone answers there. It counts only if a stop would reach it: a listener of someone else (cbase itself, another user) stays
   // whether the row exists or not, and would hold the row forever.
-  if (!target) return (await foreignListener(service.port)).length > 0;
+  if (!target) { const foreign = await foreignListener(service.port); return foreign && foreign.length > 0; }
   let answered = true;
   const pids = await pidsOnPortIn(target, service.port, async (command) => {
     const r = await inInstance(target, command);
@@ -1006,7 +1006,7 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   killGroup("SIGTERM");
   // Never our own process and none of its ancestors (foreignListener).
   if (p != null) {
-    for (const pid of await foreignListener(p)) {
+    for (const pid of (await foreignListener(p)) ?? []) {
       try {
         process.kill(pid, "SIGTERM");
         killed.add(pid);
@@ -1021,7 +1021,7 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   // Hard-kill the survivors.
   killGroup("SIGKILL");
   if (p != null) {
-    for (const pid of await foreignListener(p)) {
+    for (const pid of (await foreignListener(p)) ?? []) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
