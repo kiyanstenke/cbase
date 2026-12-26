@@ -16,8 +16,15 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   does not see it. An image file is read by its content, whatever its name says. Before, one such image could fail the whole message.
 - When one of several uploaded files fails, the others are uploaded all the same, and one message names what is missing and why (web).
 - Attachments keep their names, and a message whose attachment is gone is refused with the file's name instead of being sent without it.
-- iOS: a text typed as an artifact stays in its sheet when saving fails twice for the same reason, and the message names every file that could
-  not be uploaded.
+- iOS: a text typed as an artifact stays in its sheet with the reason when saving fails, and a message names every file that could not be uploaded.
+- iOS: a sheet in which you typed something can no longer be pulled away by accident; its close button asks before the text is discarded.
+- iOS: the keyboard no longer turns "--" into a dash or straight quotes into curly ones where code is written: MCP arguments and variables,
+  credentials, the code editor, the terminal's command line and artifacts.
+- iOS: a message waits for photos and files that are still being fetched, and files that cannot be read are named instead of left out silently.
+- iOS: changing one setting of a chat no longer resets the others to an older state.
+- iOS: notifications are held back only for the chat that is actually on screen.
+- The bell counts new entries correctly after switching accounts or servers, and keeps what was seen per account (web and iOS).
+- A chat no longer looks as if it were running when a limit or another gate holds the turn a message should begin (web and iOS).
 - Desktop app: the keys for back and forward in the browser go exactly one page.
 
 ## [0.16.0] - 2026-12-26
