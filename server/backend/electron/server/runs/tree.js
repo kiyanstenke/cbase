@@ -9,7 +9,7 @@
 //                                 chat's last turn. → `{ text, carried() }` or null; `carried` once the turn really begins with it.
 //   digestSeen(chatId)            the turn that carried it is over: only now does its watermark count — a turn that dies with the
 //                                 server is repeated and carries the same digest again.
-//   treeForgotten(chatId)         the provider compacted the session: what earlier digests and reports said is gone from the context —
+//   treeForgotten(chatId)         the session was compacted, by the provider or by cbase (post-run.js): what earlier digests and reports said is gone from the context —
 //                                 the next digest, in the same run or the next one, says the tree's state again.
 // Unset or throwing: nothing is carried (logged), the run goes on.
 

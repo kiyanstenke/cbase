@@ -28,6 +28,8 @@ import { startLock } from "./project-lock.js";
 import { doRun } from "./do-run.js";
 import { turnWaitsForPerson, withdrawLogins } from "./logins.js";
 import { historyBoundary } from "./history-boundary.js";
+import { COMPACTION_SOURCE, CONVERSATION_SOURCES, withdrawHints } from "./hints.js";
+import { treeForgotten } from "./tree.js";
 import { turnEvent, turnWithoutHuman } from "./human-input.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 
@@ -275,6 +277,7 @@ const spoken = (x) => SPOKEN.includes(x.role);
 // in the HTTP handler — a workflow runs on the server and has no client that could intercept `/clear` or `/compact` for it.
 function clearChatContext(chat) {
   const id = chat.id;
+  withdrawHints(id, CONVERSATION_SOURCES); // the fresh session would read about work and a summary it does not know
   // Already empty? Then there is nothing to clear. Two `/clear` in a row (two nodes, no turn in between) would otherwise
   // leave two dividers in the history and claim twice an effect that happened once.
   {
@@ -419,6 +422,10 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
       ...(keep ? { keep } : {}), ...(raw.truncated ? { truncated: true } : {}), ...(transcript ? { transcript } : {}),
       attachments: attachmentRefs(section, previous.attachments),
     });
+    // The next session knows the tree's child chats only as far as the summary names them: the next digest says it all again — before the
+    // finally below starts the queue. An open hint about the provider's own compaction speaks of the session that is gone.
+    treeForgotten(id);
+    withdrawHints(id, [COMPACTION_SOURCE]);
     sse(id, { type: "harness", subtype: "compacted", chars: summary.length, auto, percent, ...(change ? { switch: true } : {}) });
     return { ok: true, chars: summary.length };
   } catch (e) {

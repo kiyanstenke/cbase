@@ -122,6 +122,7 @@
     "turn-settings.test.js",
     "unanswered-turn.test.js",
     "turn-limited.test.js",
+    "context-boundary.test.js",
     "ask-restart.test.js",
     "codex-input.test.js",
     "questions.test.js",
