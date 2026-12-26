@@ -60,9 +60,9 @@ function agentEffortSetting(key) {
 }
 /**
  * The model of a task nobody chose one for. The defaults above are names of Claude: Codex maps them, OpenRouter refuses them (its
- * ids are vendor/model). With OpenRouter active its own default model stands in; without one the model of `chat` (its provider
- * answers in this chat), otherwise "" — nothing is guessed from the catalog. A default from the environment that names a vendor or
- * a provider ("vendor/model", "provider::model") stays.
+ * ids are vendor/model). With OpenRouter active its own default model stands in; without one the provider of `chat` (it answers in
+ * this chat): Claude and Codex with the default above, the cheap one, OpenRouter with the chat's model. Otherwise "" — nothing is
+ * guessed from the catalog. A default from the environment that names a vendor or a provider ("vendor/model", "provider::model") stays.
  * @param {string} key
  * @param {{provider?: string, model?: string} | null} [chat]
  * @returns {string}
@@ -73,7 +73,7 @@ function autoModelFor(key, chat = null) {
   const own = defaultModelFor("openrouter");
   if (own || !chat) return own;
   const provider = providerForChat(chat);
-  const model = chat.model || defaultModelFor(provider);
+  const model = provider === "openrouter" ? chat.model : preset;
   return model ? `${provider}::${model}` : "";
 }
 /**

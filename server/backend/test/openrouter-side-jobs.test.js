@@ -5,6 +5,7 @@
 // Sabotages these tests were seen red with:
 //   - settings/agent-models.js autoModelFor returns the preset at once → all four jobs are refused, the title stays the cut message;
 //   - autoModelFor without the chat (`own || !chat` → `true`) → without a default model the title and the goal check are refused again;
+//   - autoModelFor with the chat's own model for every provider → the check of a Claude or Codex chat runs on its large model;
 //   - runs/post-run.js title, goal without `autoModelFor(…, chat)` → the same;
 //   - runs/post-run.js goalGateAfterRun: `throw e` instead of the row → a goal nobody checks and nobody mentions;
 //   - runs/post-run.js judgeGoal: "in German" fixed → the note of the check is German in an English interface.
@@ -12,8 +13,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { summaryOnDemand } from "../electron/server/communication/retrieval.js";
-import { getConnector, registerConnector } from "../electron/server/providers/index.js";
-import { agentModelFor } from "../electron/server/settings/agent-models.js";
+import { getConnector, registerConnector, resolveModelRef } from "../electron/server/providers/index.js";
+import { AGENT_MODEL_DEFAULTS, agentModelFor } from "../electron/server/settings/agent-models.js";
 import { doneJudgeModel } from "../electron/server/workflows/driver.js";
 import * as store from "../electron/server/store.js";
 import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
@@ -78,7 +79,7 @@ test("OpenRouter active, no job chosen: title, goal check, summary and filing ru
   });
 });
 
-test("OpenRouter active without a default model: a job about a chat takes the chat's model, whatever its provider", async () => {
+test("OpenRouter active without a default model: a job about a chat takes the chat's provider", async () => {
   await withEndpoint(async (ctx) => {
     const { call, asked } = ctx;
     await call("POST", "/api/provider", { provider: "openrouter" });
@@ -88,7 +89,11 @@ test("OpenRouter active without a default model: a job about a chat takes the ch
     assert.equal(goals.at(-1)?.achieved, true);
     assert.deepEqual([...new Set(asked)], ["m2"]);
     assert.equal(doneJudgeModel({}, chat), "openrouter::m2", "the check of a workflow step");
-    assert.equal(doneJudgeModel({}, { provider: "claude", model: "claude-sonnet-5-5" }), "claude::claude-sonnet-5-5");
+    // A chat of Claude or Codex: its provider with the cheap default of the job, not the chat's own (large) model.
+    const cheap = AGENT_MODEL_DEFAULTS.workflow;
+    assert.equal(doneJudgeModel({}, { provider: "claude", model: "claude-opus-5-5" }), `claude::${cheap}`);
+    assert.equal(doneJudgeModel({}, { provider: "codex", model: "gpt-5.6-sol" }), `codex::${cheap}`);
+    assert.notEqual(resolveModelRef(`codex::${cheap}`).model, "", "Codex knows what that stands for");
     assert.equal(agentModelFor("title"), "", "without a chat nothing is guessed");
   });
 });
