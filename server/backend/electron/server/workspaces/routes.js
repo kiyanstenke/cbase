@@ -47,6 +47,7 @@ import { deleteProjectbox, projectDelete } from "../projectbox/erase.js";
 // ONE truth about open work when deleting.
 import { deleteObstacles, deleteLock } from "../runs/archive.js";
 import { projectboxOps } from "../projectbox/ops.js";
+import { endRunsOfProject } from "../services.js";
 import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
 import { workspaceDeleteLock } from "../projectbox/idle.js"; // holds starts in ALL chats
 import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, gitAccessResponse } from "../projectbox/git-assignment.js";
@@ -191,6 +192,8 @@ export async function coreWorkspaceRoutes(ctx) {
               if (box.fields?.projectContainer || boxNew.fields?.projectContainer) box.fields = together(boxNew.fields?.projectContainer || []);
               allProjects = [...allProjects, ...fresh];
             }
+            // The services cbase started for them in B — with the rows the only handle for stopping them goes.
+            await Promise.all(allProjects.map((pr) => endRunsOfProject(pr.id)));
             // From here to the closing path no more await. The safeguard: what began during the docker steps despite the
             // lock holds up now — the project containers are then already gone (`projectContainer` says so), the rows stay,
             // a second attempt deletes without docker. The chats stay too: without an instance row their next turn looks

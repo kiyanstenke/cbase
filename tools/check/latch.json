@@ -439,6 +439,7 @@
     "server-end-marker.test.js",
     "server-message-queue.test.js",
     "service-probe.test.js",
+    "services-on-request.test.js",
     "sessionBeginning.test.js",
     "compaction-baseline.test.js",
     "settings-values.test.js",

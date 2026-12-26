@@ -391,11 +391,14 @@ test("main seam: status routes, stop, log and a monitor pass hit only a-db-1 —
       await json(`${base}/api/projects/${A.p.id}/services/${A.svc.id}/log`);
       assert.deepEqual(fd.calls().filter((a) => a.args[0] === "logs").map((a) => a.args.at(-1)), ["a-db-1"], "docker logs only for A's container");
 
-      // Two passes (the monitor reports an outage only after two failed probes): exactly ONE "down", for A.
-      await json(`${base}/api/services/check`, { method: "POST" });
+      // The stop was asked for and is no outage (services-on-request.test.js). Behind cbase's back it is one: two passes (the monitor
+      // reports it only after two failed probes), exactly ONE "down", for A.
+      const check = async (what) => { execFileSync(fd.bin, [what, "a-db-1"]); forgetDockerStatus(); await json(`${base}/api/services/check`, { method: "POST" }); };
+      await check("start");
+      await check("stop");
       await json(`${base}/api/services/check`, { method: "POST" });
       const ev = (await json(`${base}/api/services/events?since=${seq}`)).events;
-      assert.deepEqual(ev.map((e) => [e.kind, e.projectId]), [["down", A.p.id]], JSON.stringify(ev));
+      assert.deepEqual(ev.map((e) => [e.kind, e.projectId]), [["up", A.p.id], ["down", A.p.id]], JSON.stringify(ev));
     });
   } finally {
     process.env.PATH = pathPrior;
@@ -507,9 +510,6 @@ test("main seam: stop and log hit only the container on the line (dir via the ro
       const status = async () => (await json(`${base}/api/projects/${p.id}/services`)).services.find((s) => s.id === svc.id).status.running;
       assert.equal(await status(), true);
 
-      // Monitor: the first pass remembers the state.
-      await json(`${base}/api/services/check`, { method: "POST" });
-      const { seq } = await json(`${base}/api/services/events`);
 
       const r = await json(`${base}/api/projects/${p.id}/services/${svc.id}/stop`, { method: "POST" });
       assert.deepEqual(r, { killed: ["audit-x-1"], stopped: true }, "only audit-x-1 — neither the sibling nor the superseded one");
@@ -520,6 +520,13 @@ test("main seam: stop and log hit only the container on the line (dir via the ro
       await json(`${base}/api/projects/${p.id}/services/${svc.id}/log`);
       assert.deepEqual(fd.calls().filter((a) => a.args[0] === "logs").map((a) => a.args.at(-1)), ["audit-x-1"], "docker logs only for audit-x-1");
 
+      // An outage nobody asked for: the monitor sees the service up, then its container goes behind cbase's back.
+      execFileSync(fd.bin, ["start", "audit-x-1"]);
+      forgetDockerStatus();
+      await json(`${base}/api/services/check`, { method: "POST" });
+      const { seq } = await json(`${base}/api/services/events`);
+      execFileSync(fd.bin, ["stop", "audit-x-1"]);
+      forgetDockerStatus();
       // Rebuild marker: two passes (an outage counts only after two failed probes) — with the marker NO "down".
       setRebuildMarker(p.id, true);
       try {

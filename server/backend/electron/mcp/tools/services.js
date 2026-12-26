@@ -105,7 +105,7 @@ const serviceTools = [
       projectId: str("project ID (from cbase_projects_list)"),
       name: str("service name, e.g. frontend"), port: int("host port (1-65535) or omit"),
       kind: str("backend|frontend|db|cache|queue|worker|infra|other"), container: str("Docker container (optional)"),
-      tech: str("technology (optional)"), startCommand: str("start command (optional)"), description: str("(optional)"),
+      tech: str("technology (optional)"), startCommand: str("start command (optional, at most 2000 characters)"), description: str("(optional)"),
     }, ["projectId", "name"]),
     handler: async (a) => api("POST", "/api/project-services", {
       projectId: await assertInScope(a.projectId), name: a.name, port: a.port ?? null, kind: a.kind,
@@ -114,7 +114,7 @@ const serviceTools = [
   },
   {
     name: "cbase_service_update",
-    description: "Corrects the port or start command of a registered service so that the apps view is right without a new scan — e.g. AFTER you have really resolved a conflict. id from cbase_ports_list. Set `port` to the host port now actually used and/or `startCommand` to the command that starts the service with the new port (e.g. `docker compose -f docker-compose.yml -f docker-compose.cbase.yml up -d web`). The stored start command belongs to the project, not to your session: do not bend it for an intermediate state. If you do anyway, the answer names the displaced command in `replacedStartCommand` — then restore it at the end; the history is in cbase_service_command_history. A command over 300 characters is rejected instead of shortened.",
+    description: "Corrects the port or start command of a registered service so that the apps view is right without a new scan — e.g. AFTER you have really resolved a conflict. id from cbase_ports_list. Set `port` to the host port now actually used and/or `startCommand` to the command that starts the service with the new port (e.g. `docker compose -f docker-compose.yml -f docker-compose.cbase.yml up -d web`). The stored start command belongs to the project, not to your session: do not bend it for an intermediate state. If you do anyway, the answer names the displaced command in `replacedStartCommand` — then restore it at the end; the history is in cbase_service_command_history. A command over 2000 characters is rejected instead of shortened.",
     inputSchema: obj({
       id: int("service id from cbase_ports_list"),
       port: int("new host port (1-65535)"),

@@ -863,6 +863,7 @@ export function startSimple({ projectId, service, cwd, projectName = "", workspa
   };
   RUNS.set(run.key, run);
   persist();
+  onRequest(true, { projectId, serviceId: service.id, ...service, instance });
 
   // Make failed starts VISIBLE (bell) instead of silently dissolving in the log. Deliberate stopping (stopService removes the RUNS
   // entry or kills by signal) reports nothing.
@@ -942,6 +943,7 @@ export function recordAgentRun({ projectId, service, chatId, instance = MAIN }) 
   };
   RUNS.set(run.key, run);
   persist();
+  onRequest(true, { projectId, serviceId: service.id, ...service, instance });
   return run;
 }
 
@@ -955,7 +957,8 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   const killed = new Set();
   // A relocated project stops in the project container (inner daemon, process group and port there).
   const target = targetOf(projectId, instance);
-  if (target) return stopInInstance(target, { k, run, projectId, serviceId, p, container, projectPath, instance, dir });
+  const result = (r) => { if (r.stopped) onRequest(false, { projectId, serviceId, port: p, container, dir, instance }); return r; };
+  if (target) return result(await stopInInstance(target, { k, run, projectId, serviceId, p, container, projectPath, instance, dir }));
 
   if (container) {
     // Only containers of THIS project: the stop of `db` in A used to halt `b-db-1` of B too.
@@ -977,7 +980,7 @@ export async function stopService({ projectId, serviceId, port, container = "", 
       RUNS.delete(k);
       persist();
       const stillRunning = runningNames(serviceHits(await dockerContainer(), container, choice)).length > 0;
-      return { killed: targets, stopped: !stillRunning };
+      return result({ killed: targets, stopped: !stillRunning });
     }
     // otherwise: native case — end it below via process group/port
   }
@@ -1030,7 +1033,7 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   RUNS.delete(k);
   persist();
   const stillOpen = p != null ? await checkPort(p) : group ? pidAlive(group) : false; // a foreign pid is not "our service still runs"
-  return { killed: [...killed], stopped: !stillOpen };
+  return result({ killed: [...killed], stopped: !stillOpen });
 }
 
 // A stop purely via the port is gone: no path in the product called it, and it hit every listener without exception. The port part
@@ -1658,7 +1661,27 @@ export function setRebuildMarker(projectId, enabled) {
 }
 export const rebuildMarkerStands = (projectId) => rebuildMarkers.has(String(projectId ?? ""));
 let notifyFn = null; // (event) => boolean  (true = delivered natively, then no in-app toast)
-const monState = new Map(); // key -> { up: boolean, downStrikes: number }
+const monState = new Map(); // key -> { up: boolean, downStrikes: number, expected?: boolean, touched?: number }
+let monClock = 0;
+// The key of a service in the monitor: that of its row (store.listMonitoredServices), for a copy with the instance behind it.
+const monitorKey = (row, instance) => (copyNameOf(instance) === null ? row : `${row}@${instance}`);
+// A service somebody starts or stops THROUGH cbase is no outage and no recovery: a stop marks it as down, and the first "reachable" after a
+// start (`expected`) is not reported. The other services of the project on the same port or container go along. `touched`: a pass that
+// probed before this may not overwrite it. A service that counts as up keeps its state on a start — if it does not come back, that is an
+// outage. During a layout rebuild nothing changes here (the monitor does not check, and its state decides afterwards what is reported).
+function onRequest(up, { projectId, serviceId, port = null, container = "", dir = "", instance = MAIN }) {
+  if (rebuildMarkers.has(String(projectId ?? ""))) return;
+  const own = `project:${serviceId}`;
+  let rows = [];
+  try { rows = getTargetsFn?.() ?? []; } catch { /* only this service then */ }
+  const beside = (Array.isArray(rows) ? rows : []).filter((t) => String(t.projectId) === String(projectId) && t.key !== own
+    && ((port != null && t.port === port) || (container && t.container === container && (t.dir || "") === (dir || "")))).map((t) => t.key);
+  for (const row of [own, ...beside]) {
+    const k = monitorKey(row, instance);
+    if (up && monState.get(k)?.up) continue;
+    monState.set(k, { up: false, downStrikes: 0, expected: up || row !== own, touched: ++monClock });
+  }
+}
 const monEvents = []; // ring buffer of the latest events
 let eventSeq = 0;
 const DOWN_STRIKES = 2;
@@ -1716,7 +1739,7 @@ function targetsPerInstance(targets) {
     const pid = String(t.projectId ?? "");
     if (!pid) continue;
     if (!perProject.has(pid)) perProject.set(pid, copiesTargets(pid).map((z) => z.instance));
-    for (const instance of perProject.get(pid)) out.push({ ...t, key: `${t.key}@${instance}`, instance });
+    for (const instance of perProject.get(pid)) out.push({ ...t, key: monitorKey(t.key, instance), instance });
   }
   return out;
 }
@@ -1768,6 +1791,7 @@ function persistEvents() {
 }
 
 async function runMonitorPass(seedOnly = false) {
+  const began = monClock;
   let targets = [];
   try {
     targets = targetsPerInstance((await getTargetsFn?.()) || []);
@@ -1802,6 +1826,7 @@ async function runMonitorPass(seedOnly = false) {
       monState.set(t.key, { up: running, downStrikes: 0 }); // first contact: only remember, do not report
       continue;
     }
+    if (prev.touched > began) continue; // started or stopped on request while this pass was probing
     if (seedOnly) {
       prev.up = running;
       prev.downStrikes = 0;
@@ -1811,7 +1836,8 @@ async function runMonitorPass(seedOnly = false) {
       prev.downStrikes = 0;
       if (!prev.up) {
         prev.up = true;
-        recordEvent("up", t); // was down, is reachable again
+        if (!prev.expected) recordEvent("up", t); // was down, is reachable again
+        prev.expected = false;
       }
     } else if (prev.up) {
       prev.downStrikes += 1;
@@ -1896,25 +1922,39 @@ export function nativeRuns(projectId) {
     .sort((a, b) => String(a.serviceId).localeCompare(String(b.serviceId)));
 }
 
+// `targets`: [{ serviceId, pid }], confirmed as our own by the caller. The TERM goes out before the first await. → whom only the cap hit
+async function endGroups(projectId, targets, graceMs) {
+  const group = (pid, sig) => { try { process.kill(-pid, sig); return true; } catch { return false; } };
+  for (const l of targets) group(l.pid, "SIGTERM");
+  const until = Date.now() + Math.max(0, graceMs);
+  while (targets.some((l) => groupAlive(l.pid)) && Date.now() < until) await delay(50);
+  return targets.filter((l) => groupAlive(l.pid)).map((l) => {
+    console.warn(`[services] native service ${l.serviceId} of project ${projectId} still lives after ${graceMs} ms (cap) — SIGKILL to the group`);
+    group(l.pid, "SIGKILL");
+    return l.serviceId;
+  });
+}
+
+/** The project is being removed: end what cbase started for it in B and forget all its runs — the rows with the stop button go, and a
+ *  process left behind would hold its port with nobody to stop it. Only groups that are PROVABLY the entry's, in every mode (a pid from
+ *  before a restart may be somebody else's); never whatever listens on the port. Not covered: what an agent started itself
+ *  (recordAgentRun) and containers in B's own Docker. */
+export async function endRunsOfProject(projectId, { graceMs = 5_000 } = {}) {
+  const runs = [...RUNS.values()].filter((r) => String(r.projectId) === String(projectId));
+  const ended = endGroups(projectId, runs.filter(startGroupAlive).map((r) => ({ serviceId: r.serviceId, pid: r.pid })), graceMs);
+  for (const r of runs) RUNS.delete(r.key); // before they end: an exit code ≠ 0 would be reported as a failed start
+  if (runs.length) persist();
+  await ended;
+}
+
 export async function endNativeRuns(projectId, serviceIds, { graceMs = 5_000 } = {}) {
   const pid0 = String(projectId ?? "");
   const intended = new Set((Array.isArray(serviceIds) ? serviceIds : []).map(String));
   // The verdict "own group" falls ONCE, here in nativeRuns (start time), and applies to TERM and KILL: afterwards only whether the GROUP
   // lives counts — its leader is often gone after the TERM, a member that ignores TERM is not.
   const targets = nativeRuns(projectId).filter((l) => intended.has(String(l.serviceId)));
-  const group = (pid, sig) => { try { process.kill(-pid, sig); return true; } catch { return false; } };
-  for (const l of targets) group(l.pid, "SIGTERM");
-  const until = Date.now() + Math.max(0, graceMs);
-  while (targets.some((l) => groupAlive(l.pid)) && Date.now() < until) await delay(50);
-  const hart = [];
-  for (const l of targets) {
-    if (groupAlive(l.pid)) {
-      console.warn(`[services] relocation: native service ${l.serviceId} of project ${projectId} still lives after ${graceMs} ms (cap) — SIGKILL to the group`);
-      group(l.pid, "SIGKILL");
-      hart.push(l.serviceId);
-    }
-    RUNS.delete(key(projectId, l.serviceId));
-  }
+  const hart = await endGroups(projectId, targets, graceMs);
+  for (const l of targets) RUNS.delete(key(projectId, l.serviceId));
   const open = [];
   for (const r of [...RUNS.values()]) {
     if (String(r.projectId) !== pid0 || r.instance) continue;

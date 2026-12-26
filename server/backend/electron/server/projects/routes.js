@@ -101,6 +101,16 @@ function anchorHint(situation) {
   return T`Created, but without an anchor: the project container is not running and was not started${error ? ` (${error})` : ""}. Once it runs, anchor it with cbase_context_verify.`;
 }
 
+// The start command of a service as it may be stored — ONE rule for creating and changing: a longer one accepted on creation could never be
+// edited again. Length limit WITH a message: truncating silently stores a command ending mid-word, in the worst case a different command.
+// The number also stands in the descriptions of cbase_service_add and cbase_service_update (server/backend/electron/mcp/tools/services.js).
+export const START_COMMAND_MAX = 2000;
+function startCommandError(cmd) {
+  if (cmd.length > START_COMMAND_MAX) return T`Start command is ${cmd.length} characters, ${START_COMMAND_MAX} are allowed. Please shorten it — truncating silently would change the command.`;
+  const syntax = checkCommandSyntax(cmd);
+  return syntax ? T`Start command has a syntax error: ${syntax}` : null;
+}
+
 // The instance of a service call (start, stop, log) from `?instance`, three-valued like the tunnel (tunnel.js) — a missing
 // field is no statement:
 //   missing                   main: every call without it, byte-identical.
@@ -269,14 +279,11 @@ export async function serviceGlobalRoutes(ctx) {
             }
             if (typeof b.name === "string" && b.name.trim()) fields.name = b.name.trim().slice(0, 100);
             if (typeof b.startCommand === "string") {
-              // Length limit WITH a message: truncating silently stores a command ending mid-word, and a truncated command
-              // is in the worst case a different command.
-              if (b.startCommand.length > 300) return send(res, 400, { error: T`Start command is ${b.startCommand.length} characters, 300 are allowed. Please shorten it — truncating silently would change the command.` });
-              fields.startCommand = b.startCommand;
               // Syntax gate: do not store broken commands at all — the user sees the error at once, an agent
               // (cbase_service_update) gets it as the response and corrects it.
-              const synErr = checkCommandSyntax(fields.startCommand);
-              if (synErr) return send(res, 400, { error: T`Start command has a syntax error: ${synErr}` });
+              const wrong = startCommandError(b.startCommand);
+              if (wrong) return send(res, 400, { error: wrong });
+              fields.startCommand = b.startCommand;
             }
             // The description is the service's operating manual and must stay correctable: otherwise a description and the
             // start command next to it can contradict each other with no way to fix it.
@@ -1078,8 +1085,8 @@ export async function servicePortRoutes(ctx) {
           if (!Number.isInteger(port) || port < 1 || port > 65535) return send(res, 400, { error: T`Invalid port: ${b.port}` });
         }
         {
-          const synErr = checkCommandSyntax(String(b.startCommand || ""));
-          if (synErr) return send(res, 400, { error: T`Start command has a syntax error: ${synErr}` });
+          const wrong = startCommandError(String(b.startCommand || ""));
+          if (wrong) return send(res, 400, { error: wrong });
         }
         return send(res, 201, store.addProjectService(projectId, {
           name, kind: String(b.kind || "other"), port,

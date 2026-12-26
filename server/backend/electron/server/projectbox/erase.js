@@ -120,6 +120,7 @@ import { bringAlongNames } from "./names.js";
 import { T } from "../i18n.js";
 import { abortOuterLoop } from "../outerloop/abort.js";
 import { forgetUpload } from "../runtime/upload-stamp.js";
+import { endRunsOfProject } from "../services.js";
 import { removeArchiveFiles } from "./setup/archive.js";
 
 /** The states in which nothing is deleted: an unsecured step belongs to its flow. Also `clearAway` — the clearing-away path of a copy
@@ -657,6 +658,7 @@ export async function projectDelete({ workspaceId, projectId, project = null, pu
   if (project && String(project.workspaceId) !== String(workspaceId)) return { status: 404, body: { error: "project not found" } };
   const box = await deleteProjectbox([projectId], { purge, sessionsToB: true, way: "project" });
   if (box.response) return box.response;
+  await endRunsOfProject(projectId); // its services in B: with the rows the only handle for stopping them goes
   // The running outer-loop runs of the project agents end BEFORE their rows (deleting ends them, no 409) — rows to "aborted", cores
   // silent; the rows are taken by store.deleteProject.
   abortOuterLoop({ agentIds: store.outerLoopAgentsOf(workspaceId).filter((a) => a.projectId === projectId).map((a) => a.id), reason: T("Project deleted") });

@@ -76,6 +76,15 @@ iOS offer "Stop" on `running || holdsStart`. Guards `server/backend/test/project
 **Removing a service** (`DELETE /api/project-services/:id`, `routes.js:serviceRemove`): only when nothing of it runs in any instance
 (`services.js:serviceNeedsRow`) — the row is the one handle for stopping. 409 `SERVICE_RUNNING` `{ instances }`, or
 `SERVICE_UNKNOWN` when an instance does not answer. Guard `server/backend/test/project-instances-pill.test.js` (9).
+Removing the whole project (`../projectbox/erase.js:projectDelete`) or its workspace ends what cbase started for it in the backend
+(`services.js:endRunsOfProject`: only process groups that are provably its own). **Limit:** a process an agent started itself and a
+container in the backend's own Docker keep running — cbase has no process group for them, and it never ends whatever listens on a port.
+Guard `server/backend/test/services-on-request.test.js` (3).
+
+**The monitor** (`services.js:runMonitorPass`) reports what nobody asked for: a start or stop through cbase sets its state itself
+(`onRequest`) and is no "Service back up" or "Service unreachable". Guard `server/backend/test/services-on-request.test.js` (1)(2).
+
+**The start command** has one limit, `routes.js:START_COMMAND_MAX`, on creating and on changing. Guard the same file (4).
 
 **Services per instance:** start, stop and log read `?instance=<projectId>/<instance>` (`serviceInstance`): missing or empty
 = main (unlike the tunnel, where empty means B), `<id>/main` = main, a copy only with the ops marker and a row. No

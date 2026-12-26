@@ -922,7 +922,7 @@ export const DE = {
   "Staging folder not removed: {}": "Bereitstellung nicht entfernt: {0}",
   "Start command": "Startbefehl",
   "Start command has a syntax error: {}": "Startbefehl hat einen Syntaxfehler: {0}",
-  "Start command is {} characters, 300 are allowed. Please shorten it — truncating silently would change the command.": "Startbefehl ist {0} Zeichen lang, erlaubt sind 300. Bitte kürzen — stumm abschneiden würde den Befehl verändern.",
+  "Start command is {} characters, {} are allowed. Please shorten it — truncating silently would change the command.": "Startbefehl ist {0} Zeichen lang, erlaubt sind {1}. Bitte kürzen — stumm abschneiden würde den Befehl verändern.",
   "Start failed": "Start fehlgeschlagen",
   "Start failed: {}": "Start fehlgeschlagen: {0}",
   "Start failed: {} ({})": "Start fehlgeschlagen: {0} ({1})",
