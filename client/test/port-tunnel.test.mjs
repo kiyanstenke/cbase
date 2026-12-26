@@ -10,7 +10,7 @@
 //   (7) no tunnel outlives its local connection: not when the forward is stopped, not when the client moves to another server, and none is
 //       opened for a connection that went while the ticket was on its way
 //
-// Sabotages, each seen red: destroy in place of `sock.end()` ⇒ (1); `end` for every close ⇒ (2); the first error listener dropped ⇒ (3);
+// Sabotages, each seen red: destroy in place of `sock.end()` ⇒ (1); `end` for every close ⇒ (2); the first error listener dropped ⇒ (3), on macOS;
 // EACCES treated like a taken port ⇒ (4); no look at 65535 ⇒ (5);
 // `forgetForwards` dropped, or without the binds under way ⇒ (6), for every connect ⇒ (6); the tunnel not closed with its socket ⇒ (7),
 // no look at the socket after the ticket ⇒ (7).
@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import nodeNet from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildWorld, loadMainProcess, untilWindow } from "./shell-harness.mjs";
@@ -114,9 +115,10 @@ test("(3) a reset while the ticket is on its way is no error of the client", asy
   local.write("GET / HTTP/1.1\r\n\r\n");
   local.resetAndDestroy();
   await once(local, "close");
-  await connections(0); // an uncaught error would have failed this test before
+  // Nobody reads from the connection before the ticket is there. macOS tells of the reset all the same, Linux only when it is read again.
+  if (os.type() === "Darwin") await connections(0); // `process.platform` is the harness's
   go();
-  await new Promise((r) => setImmediate(r));
+  await connections(0); // an uncaught error would have failed this test before
 });
 
 /** node:net with a system that refuses the ports below 1024 on 127.0.0.1, as macOS does. */
