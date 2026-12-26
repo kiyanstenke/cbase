@@ -23,6 +23,7 @@ One tool rolls out every part of cbase: the web UI, the backend in the user cont
 ./deploy status          # measure only: what runs where, what deviates
 ./deploy check           # the gate, nothing is rolled out
 ./deploy all             # web → server → client
+./deploy all --gateway   # the gateway too: needed for 0.16, see "Gateway"
 ```
 
 `./deploy` is a thin shell wrapper around `tools/deploy/deploy.mjs`, a Node script without dependencies. It does not replace the
@@ -71,6 +72,55 @@ from the configuration), followed by `systemctl --user daemon-reload`. It does n
 and rolls out no code. The first `./deploy server --gateway` brings the gateway code; starting the unit is your decision. `init`
 refuses an existing root or unit; with `--force` it only completes the folders and moves an existing unit aside as
 `<unit>.bak-<release>`. Nothing is ever deleted.
+
+### The address of the web page
+
+The password vault opens in a browser only over https and under a host name: the browser hands out its key with a passkey, and passkeys exist
+nowhere else. `http://localhost:7719` on the server itself works too, `http://127.0.0.1:7719` or an address in the local network does not.
+The passkey has to come from a password manager that supports the "PRF" extension; without one, open the vault in the desktop or the iOS app.
+Those need neither. Everything else in the web page works at any address.
+
+### The vault key
+
+The gateway keeps a key in `<root>/secrets/vault-key` (`GW_VAULT_KEY_FILE`, 32 bytes, mode 600), created when the first user sets up a
+password vault. With it the database holds nothing a thief can open: standing copies of logins and the way into a vault by password
+are sealed with it.
+
+- **Back it up, and not together with `<root>/data`.** Whoever has both copies has every login with a standing permission.
+- If the file is missing or another one, the gateway says so at every start, creates no new one, and switches standing permissions off; vaults
+  then open only with an enrolled device or a passkey, and nobody can set up a new one. Put the right file back, a restart is not needed.
+- If it goes away or changes **while the gateway runs**, the log says so within a minute, every hour, and once more when the gateway is told to stop. What is stored still opens, nothing new is sealed.
+  Put the file back before the next restart.
+- Before the first start of 0.16 there has to be a copy of `<root>/data/gateway.db`: accounts move to a sign-in without a readable password,
+  and an older gateway cannot sign them in any more. `./deploy … --gateway` makes it (see "Gateway"); without the tool, make it yourself while
+  the gateway is stopped.
+
+Two losses need a step of yours, with the gateway stopped. Both commands say first, in numbers, what they cost, and change nothing without
+`--yes`; they refuse while the gateway has the database open.
+
+```sh
+systemctl --user stop cbase-gateway.service
+export GW_DATA=<root>/data GW_VAULT_KEY_FILE=<root>/secrets/vault-key       # as in the unit
+node <root>/gateway/vault-recovery.js give-up-key      # or: after-restore
+```
+
+**The key file is lost for good** (`give-up-key`). As long as anything in the database is sealed with the lost key, nobody on this server can set
+up a vault. The command gives that key up: standing permissions end, and no vault opens by password any more. Who has an enrolled device or a
+passkey opens the vault with it and stores the password anew. **A vault without either is lost with every login in it**; the command names
+the accounts, their owners delete the vault and begin again. After that the gateway makes a new key by itself. It refuses while the file in
+place is the right one. The warning at the start of the gateway names the command with the paths of your installation.
+
+**An older `gateway.db` was put back** (`after-restore`), always before the gateway starts on it. What was taken from someone after the backup is
+in it again. The command ends every session, the notifications to every phone and every standing permission, and makes every device fetch its
+vault as a whole. The rest you have to tell the people with an account, because their apps will not:
+
+- logins, and the places where each may be used, are those of the day of the backup;
+- a device or passkey that was taken out since is in the list again and has to be taken out again;
+- the sign-in password is the one of that day.
+
+Accounts that were locked or deleted since are back too, and public file links that were withdrawn work again: look through both. Without this
+command nothing of the above ends, and the apps that remember a newer state report that the server went back to an older one. If the
+key file does not fit the backup either, run `give-up-key` afterwards.
 
 ## Rollout checkout
 
@@ -125,7 +175,8 @@ binary. It is maintainer-only and not part of the public tree.
     --skip-tests        skip the checks
     --quick             checks without the test suites
     --recheck           run the suites even if a full gate was green on the same working tree within the hour
-    --gateway           roll out the gateway code too (restart: open SSE streams break)
+    --gateway           roll out the gateway code too (restart: open SSE streams break); without it `server` and `all` stop when
+                        the gateway on the host is too old for this backend
     --settle <s>        post-observation after the container swap (default 150, 0 = off)
     --cron-window-ignore
                         server / all / rollback server only: bypass the cleanup-cron guard
@@ -135,7 +186,8 @@ binary. It is maintainer-only and not part of the public tree.
 
 Rollback-only switches (`rollback server` only; each bypasses exactly one *unknown* count, see "Rollback lock"):
 `--rollback-without-relocation`, `--rollback-without-copy`, `--rollback-without-episodes`, `--rollback-without-lfs`,
-`--rollback-without-layout`, `--rollback-without-instance-stopped`, `--rollback-without-bridge-cbp`. On any other command these switches are an error rather than
+`--rollback-without-layout`, `--rollback-without-instance-stopped`, `--rollback-without-bridge-cbp`, `--rollback-without-login-waiting`; and
+`--rollback-locks-out-vaults`, which accepts what "Rollback" says about the web page. On any other command these switches are an error rather than
 silently doing nothing; the same holds for `--cron-window-ignore` outside `server`, `all` and `rollback server`.
 
 Options of `mobile --tests`: `--only <id>`, `--runs <n>`, `--wait <s>` (default 600 there) and `--force` (see below). They belong
@@ -229,6 +281,8 @@ Knobs for other machines (for example a clone with few cores):
 - The tree `electron/server/` inside the built `app.asar` must equal the working tree. The hash is over the tree, not one file: all
   `*.js` recursively, sorted by relative path, sha256 over `<relpath>\n<sha256(content)>\n`. The same recipe is used for the image,
   `current/` on the server and the running container.
+- A built client bundle is installed only when its fuses, the hash of `app.asar` in Info.plist and the helper of the vault window are as set
+  (`tools/check/lib/electron-fuses.mjs`; why: `client/README.md`, "The vault window").
 - The Electron version in the built client bundle must equal `client/node_modules/electron`. A version jump alone is a reason to
   rebuild; unknown on either side is never "equal".
 - Every Mach-O file in the built bundle is checked with `codesign -v --strict` (recognized by magic bytes, not by extension), plus the
@@ -324,7 +378,36 @@ possible the rollback aborts before removing the container; `--force` bypasses a
 `cbase Client.app.previous-<release>`; the last three are kept.
 
 **Limit:** a rollback restores code, not data. The user volume stays as it is, and database migrations do not run backwards. If a
-migration changed the schema, the old code may not work with it.
+migration changed the schema, the old code may not work with it. The gateway stays as it is, code and database.
+
+### Back to a version before 0.16
+
+0.16 changed how accounts sign in, so backend and web page, the gateway, and its database belong together. What each half does alone:
+
+| Goes back | What happens |
+|---|---|
+| backend and web page (`rollback server`) | The old page sends the readable password, and the new gateway refuses that for every account with a password vault: these people cannot sign in on the web or in the desktop app, and the page only says that the login failed. All others can. The rollback **stops before the swap and names the accounts**; `--rollback-locks-out-vaults` goes on, `--force` and `--yes` do not |
+| the gateway code | Nobody who has signed in since the update can sign in again until an administrator sets a new password for them. Whoever is signed in stays so |
+| the gateway code and the database from before | Everyone signs in with the password of that day. What the gateway stored since is gone: vaults with their logins, new accounts, changed passwords, file links |
+| the database alone | See "The vault key": run `after-restore` before the gateway starts |
+
+The whole way back. Before it, have the sign-ins that workflows wait for answered or declined (`./deploy status` counts them): the older gateway
+cannot do that, and the rollback lock stops for them. Then the gateway first, so that the old page meets the old gateway. `<copy>` is the pair the
+rollout of 0.16 put aside (see "Gateway"), `<root>/backups/gateway-<date>-<time>` and the same name with `.db`:
+
+```sh
+systemctl --user stop cbase-gateway.service
+cd <root>
+mv gateway backups/gateway-from-0.16 && cp -a <copy> gateway
+mv data/gateway.db backups/gateway-from-0.16.db                   # keep it: the vaults are in it
+install -m 600 <copy>.db data/gateway.db
+systemctl --user start cbase-gateway.service
+./deploy rollback server                                          # in the rollout checkout
+```
+
+An app or a browser of 0.16 that has seen the account sign in the new way does not send its password in readable form; it says so and offers
+"Forget this server". Going forward again: roll out with `--gateway`. To have the vaults back, put `gateway-from-0.16.db` in place while the
+gateway is stopped and run `after-restore` on it.
 
 ### Rollback lock
 
@@ -341,9 +424,11 @@ each swap:
 | layout | `layout` | layouts under rebuild | `--rollback-without-layout` |
 | stopped instances | `instance-stopped` | stopped instances, stops in progress | `--rollback-without-instance-stopped` |
 | bridge prefix `cbp-` | `bridge-cbp` | converted projects | `--rollback-without-bridge-cbp` |
+| sign-ins in workflows | `login-waiting` | open workflow runs whose step waits for a sign-in or for the agents it left | `--rollback-without-login-waiting` |
 
 - A **known** count above 0 locks, and nothing bypasses it, not even `--force`. The way out is to repair forward, to roll back to a
-  release that knows the capability, or to clear the state (for example start the stopped instances first).
+  release that knows the capability, or to clear the state (for example start the stopped instances first, or answer or decline the
+  sign-in a workflow waits for: an older release would skip that step). An ordinary deploy does not wait for such a sign-in.
 - An **unknown** count (container stopped, backend silent, field missing) is first read from the database in the home volume through
   a read-only throwaway container. If it stays unknown, only the axis' own switch bypasses it; with the switch you assert that the
   state does not exist there.
@@ -385,7 +470,18 @@ remove it. `status` compares hashes, not timestamps:
 The last five releases stay. Of the candidate images, `current` and the three most recent activations are always kept, plus the two
 youngest others. If the activation history cannot be read, nothing is pruned.
 
-**Gateway.** It is touched only with `--gateway`, and restarted with
+**Gateway.** It is touched only with `--gateway`. **0.16 has to be rolled out with it** (`./deploy all --gateway`): its backend offers
+agents sign-ins that only a gateway of 0.16 can confirm or decline. `server` and `all` without `--gateway` therefore stop before the gate
+when the gateway on the host speaks an API level below 3 (`GET /gw/info`, or its code when it does not answer), and name the right call;
+where only the code differs, they warn.
+
+Before the code is replaced, the tool puts the old code and a copy of the gateway's database aside, as one pair with one name:
+`backups/gateway-<date>-<time>/` and `backups/gateway-<date>-<time>.db` (made by SQLite while the gateway runs, readable for its owner alone).
+If the database cannot be copied, nothing is replaced. The last five pairs stay; copies of the code alone, from before 0.16, are left
+as they are. A copy holds what the database holds, a standing permission that was switched off later included: put none of them beside a
+copy of the vault key, and put the pair of an update aside if you want to be able to go back for longer.
+
+The gateway is restarted with
 `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart cbase-gateway.service`, never with `kill` + `nohup` (two gateways would
 fight over the port). Without a unit the tool falls back to restarting the process with the environment taken from the running one.
 A gateway restart breaks open SSE streams.

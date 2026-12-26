@@ -6,6 +6,95 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A password vault for website logins, one per account ("Logins" in the settings of the web and iOS apps, a window of its own in the
+  desktop app). Logins are encrypted on your devices; the server sees only the website and the user name. The vault opens with your cbase
+  password, with Face ID or Touch ID in the apps, and with a passkey in the browser. The browser needs https and a host name for that
+  (`http://localhost:7719` works, `127.0.0.1` does not) and a password manager whose passkeys can open the vault; otherwise use the apps. If you
+  forget the password and no device or passkey opens the vault any more, the logins are lost.
+- Agents can ask for a sign-in (`cbase_login`). A card in the chat names the website and the agent's reason; you confirm a login from the
+  vault, type one, do it yourself in the agent's browser, or decline. cbase types the login into the page, and the agent never sees it. If you
+  are not in the chat, you get a notice, and the agent waits. The card says when the website asks for a second step, when a field is too short
+  for the password, and when it is not clear whether the sign-in worked. In a browser in which a certificate warning was clicked away nothing is
+  typed. When a cookie banner covers the form, the agent is told to close it first. All of this works in chats of Claude, Codex and OpenRouter.
+- You choose for each login in which workspaces and projects agents may ask for it. A standing permission lets a login be used without asking;
+  it is only for websites over https, has limits per hour and day, a log and a notice for each use. The switch says what it means: the server can then read this login, and any
+  of your agents that runs commands there could get at it.
+- One-time codes: a login can keep the key for them. cbase then fills in the code, or shows it for copying.
+- Import logins from a CSV file of Chrome, Safari, Firefox, 1Password, Bitwarden or any other table (web). Whatever does not get into the
+  vault is named before you are told to delete the file.
+- Chats, agents, workflows and scheduled jobs show that they wait for your sign-in.
+- Chats of every provider can be forked. Where a session cannot be branched off (Codex, or a child chat or subagent at another provider), the
+  conversation comes along as text, cut to what fits, and says what is missing.
+- The apps notice when a server names another account than yours, shows an older state of the vault, or a vault with another key, and say so.
+- For operators: `vault-recovery.js` gives up a vault key file that is lost for good, and puts the vaults right after an older `gateway.db`
+  was restored. Both commands first say what they cost.
+
+### Changed
+
+- The web, desktop and iOS apps of this version sign in with a proof derived from the password; the password itself no longer reaches the
+  server. An account moves over at its next sign-in with a new app. This is API level 3; older apps go on signing in.
+- Breaking: an account with a password vault no longer accepts sign-ins from apps before 0.16.0 or with the readable password. Update the apps
+  before you set up the vault; setting it up says so.
+- Breaking: an older gateway cannot sign in an account that has moved over. Keep a copy of `gateway.db` before the update, and back up the new
+  vault key file apart from the database (DEPLOY.md, "The vault key").
+- Breaking: this version has to be rolled out with `--gateway`; `server` and `all` stop when the gateway on the host is too old for the
+  backend. A gateway rollout now keeps a copy of `gateway.db` with the old code.
+- `rollback server` stops before it would lock accounts with a password vault out of the web and desktop app, and while a workflow step waits
+  for a sign-in that the older release does not know.
+- Signing out ends the push notices of that phone also when its own request for that is lost, and so does a session that runs out.
+- After a sign-in by cbase an agent's connection to its browser is renewed. It is told so once and goes on in a tab of its own.
+- In the desktop app, changing the password and deleting the account happen in the app's own window, not in the page of the server.
+- An open dialog has the page to itself: nothing behind it can be clicked or takes the keyboard. A question that comes up by itself waits until
+  the open dialog is closed, and Escape in a menu closes only the menu.
+- Building the desktop app needs Apple's command line tools; it runs on macOS 13 and later.
+
+### Deprecated
+
+- Signing in with the readable password (API levels 1 and 2).
+
+### Removed
+
+- The streamed browser has no debugging port any more. Agents reach it through the server, each with a ticket for its own chat.
+- Extensions in the streamed browser, and access of agents to Chrome's own pages (`chrome://`).
+
+### Fixed
+
+- "Upload files as artifacts" and the other file pickers send the chosen files again in Chromium-based browsers and the desktop app.
+- A background agent that finished before the call that started it had its result line stayed in the chat without a result, although it had
+  reported.
+- A workflow step waits for an agent it continues from an earlier step, and stopping or cancelling the workflow stops that agent too.
+- A workflow step whose agent was cut off by a server restart runs again instead of being judged without that work.
+- A scheduled run that continues after a restart no longer closes the question it asked itself.
+- Moving a project to another workspace closes only the browsers of that project's chats.
+- Quitting the streamed browser from its own menu no longer loses the saved tabs, and stopping the server no longer waits for a browser that is
+  still starting.
+- A browser set to continue where you left off opened every saved tab twice.
+- The desktop app no longer draws while its window is hidden, and the ring at an agent's open task turns only while the agent works. Together
+  they kept a processor core busy for hours while an agent only waited for a timer.
+- The log and the summary of a workflow step keep the answer of its last turn, not of the first one.
+- OpenRouter: an agent of a dynamic workflow that waits for the usage limit keeps its task when the server restarts. An agent that ends without
+  a word after waiting is asked once more instead of counting as done.
+- OpenRouter: stopping a chat or an agent, or "send now", ends a tool call that is still open at once, and its tool servers no longer stay behind.
+- OpenRouter: a resumed agent no longer reads the same message twice, nor does a chat the report of its background agent.
+- OpenRouter: reports of child chats, task lists, messages to other chats and other tools of the conversation no longer wait for an approval
+  card, and they work in plan mode, as with Claude and Codex. Tools that change, run or delete something ask as before.
+- OpenRouter: after a stop the next turn knows that the last one was cut off, and "today" follows the time zone of the scheduled job or workspace.
+- Codex: role, report rule and tool names are back after the session was compacted in the middle of a run. With every provider the state of
+  the chat tree is told again after a compaction.
+- A child chat of Claude that failed tells the parent chat why instead of "Exit 1: (no stderr)"; the same holds for scheduled jobs.
+- iOS: a refusal from the account's container no longer signs you out.
+- A request to the gateway with a body that is no valid JSON is answered with 400.
+
+### Security
+
+- The gateway stores accounts as proofs: a stolen `gateway.db` alone opens no account and no vault.
+- While cbase signs in to a website, no agent, viewer or other tab is connected to that browser. Afterwards nothing in the tab's history can send
+  the login again. What this protects and where it ends: SECURITY.md, "The password vault".
+- The packed desktop app refuses to start with switches that log or redirect its traffic, and pages of the server cannot read the clipboard while a
+  value copied from the vault may still be on it.
+
 ## [0.15.1] - 2026-12-25
 
 ### Changed

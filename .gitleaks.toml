@@ -27,4 +27,19 @@ regexes = [
   '''^pw-secret-0815$''',
   # server/backend/test/only-three-provider.test.js: an OpenRouter-shaped key that must never reach the output
   '''^sk-or-v1-secret-0815$''',
+  # server/gateway/vault-vectors.json, vault-device.mjs and the vault tests: the seed of the test vectors of RFC 6238 (appendix B) in
+  # base32, and the fixed keys the vectors are computed from
+  '''^(GEZDGNBVGY3TQOJQ){1,6}(GEZA|GEZDGNA)?$''',
+  '''^QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8$''',
+  '''^C2VGpVpkFYmeSEtcCEFm-OJ9W8QMSZhay-0tynItTBU$''',
+  '''^jDdwHVvyZGjyhUkWS9MzV4idsSUQIo9ERFb3dz8tCiY$''',
+  '''^cH8TRFxv0KmdPuPg-xmnIlF_NDuvmG7FzsDczTBuZzc$''',
+  '''^mIWcklWQHJqB85J2a_wzZfhsKqt6kLqwAwYAMNcBEQQ$''',
+  '''^t7_Heyih6F7lS_vfdWevG2rR0LHVqOq_qxkgod8ukOU$''',
+  # server/gateway/vault-vectors.json: a password the rule accepts
+  '''^summer2024winter2025$''',
+  # the made-up passwords of the vault and sign-in tests: client/test/vault-de*.test.mjs, web/test/fixtures/{vault,login}-*.mjs,
+  # web/test/ios-login-gateway.test.mjs, server/backend/test/login-harness.mjs, mobile/test-fixtures/chat-gateway/vault-gateway.mjs
+  '''^placeholder-(13|boss-2|secret-1|secret-7Q|third-3|typed-2)$''',
+  '''^(placeholder/two|vault/placeholder)$''',
 ]

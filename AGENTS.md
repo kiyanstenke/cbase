@@ -48,6 +48,9 @@ Not valid: "the code is obviously right", "a comment explains it", "the type pre
 6. **An intermediate layer that is only cheaper** (a derived flag, a label route). It must do more than save, or it is the next bug.
 7. **A number that ages silently.** A number in a test title or a comment never turns red. Numbers belong in the printed
    diagnostic line (`t.diagnostic`), not in the title.
+8. **A provider that has siblings.** Whatever an agent does or receives (a tool, a wake, a wait, a line in the prompt) has to work in chats of
+   Claude, Codex AND OpenRouter, also when they are mixed in one tree of chats and in subagents, workflow steps and scheduled jobs. Test it
+   with the fake of each provider; where a provider cannot do it, the app says so.
 
 ### How a latch is built here
 

@@ -9,6 +9,7 @@ dist/
 
 # Gateway runtime data and the staged docker build context of the backend image
 server/gateway/data/
+server/gateway/secrets/
 server/backend/build-context/
 
 # Build artifacts

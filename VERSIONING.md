@@ -45,8 +45,9 @@ Semantic Versioning needs a public interface. For cbase it is:
 - **the database at rest**: data written by one version must be readable by the next.
 
 Not part of it: the user interface, the tool catalogue the agents see, and the pinned provider CLI and Electron versions. They
-change in any release. (The web and desktop clients load their interface from the server they talk to, so they always match it;
-only the iOS app and third-party clients can drift apart from a server.)
+change in any release. (The web and desktop clients load their interface from the server they talk to, so they always match it.
+Three can drift apart from a server: the iOS app, third-party clients, and **the vault window of the desktop app**, which brings its own
+pages and its own client for the routes under `/gw/vault` and for signing in, so that a server cannot change them.)
 
 ## 4. API level
 
@@ -60,6 +61,9 @@ The HTTP API carries its own compatibility number, the **API level**, in one pla
 - Level 1 is exactly what the iOS app 0.2.0 uses; it is frozen.
 - Level 2 requires `enabled` where a project hides or adopts something of its workspace (agents, MCP servers, credentials, skills,
   workflows, knowledge).
+- Level 3 signs in with a proof derived from the password instead of the password itself. The gateway still accepts the readable
+  password of levels 1 and 2 — except for an account with a password vault, where it is refused. A client names level 3 only once it
+  sends the proof.
 
 The backend reports it at `GET /api/version` (`version`, `api`), the gateway at `GET /gw/info` (`version`, `build`, `commit`,
 `release`, `api`, `gatewayVersion`). The backend knows no build id (see section 2); the build id of a rollout comes from the
@@ -75,19 +79,21 @@ User-Agent: CbaseMobile/0.3.0
 ```
 
 The parts are the app version, the build number and the API level the app speaks. A request **without** the header counts as
-API level 1 and is served. Third-party clients are welcome to send the same header with their own name.
+API level 1 and is served. The vault window of the desktop app names itself in the same way, with the level it speaks. Third-party clients are welcome to send the same header with their own name.
 
 ## 6. Degrading in both directions
 
 - **Server too new for the app** (the app's level is below the server's `oldest`): the app says that this server needs a newer
   app and links to the store. It judges this on every fresh `/gw/info` (connecting, signing in, opening Settings), not only at
-  launch. The server itself refuses no client by its level.
+  launch. The server itself refuses no client by its level. The vault window of the desktop app compares in the same way when it opens, and
+  says that the app has to be updated.
 - **Server too old for the app** (the server's `level` is below what the app would like): the app keeps working and quietly says
   that some features are unavailable.
 
 ## 7. Deprecation window
 
-`oldest` rises no earlier than **90 days** after an app that speaks the new level is available in the store, and only after the
+`oldest` rises no earlier than **90 days** after an app that speaks the new level is available in the store and a desktop app whose vault window speaks it is
+released, and only after the
 switch-off was announced under **"Deprecated"** in the changelog of an earlier release.
 
 ## 8. Bump rules

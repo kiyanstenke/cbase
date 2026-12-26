@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # cbase for iOS: privacy policy
 
-Last updated: 23 November 2026
+Last updated: 26 December 2026
 
 cbase for iOS is a client for a cbase server that you, your organisation or someone you trust runs ("your server"). The
 developer of the app does not operate a service for it, and the app itself sends nothing to the developer.
@@ -26,16 +26,36 @@ The app contains no analytics, no tracking, no advertising and no third-party SD
 or for anyone else. If you opt in on your device, Apple may share anonymous crash and usage statistics with app developers; this
 is Apple's own feature, controlled in the iOS settings under Privacy & Security > Analytics & Improvements.
 
+Your password itself is not sent to a server of version 0.16 or newer, only a proof that you know it (an account from before sends it once
+more, at its first sign-in there).
+
+## Logins in the password vault
+
+If you set up the password vault, the app encrypts your logins on your device before it sends them. Your server stores them, but it can read
+neither passwords, notes nor the keys for one-time codes. It can read which websites and user names there are, and when a login was used. If you
+give a login a standing permission, your server keeps a copy of its password, and of its one-time code key if you choose so, that it can read.
+
+Your server also keeps a log of the vault for up to 180 days. An entry has the time and what happened, and for a login that was used the website, the
+user name, the chat and the agent that asked, the name of the device you approved it on, and whether it worked. It never holds a password or a code.
+
+You can open the vault with Face ID or Touch ID. Face ID and Touch ID are handled by iOS; the app never receives your face or fingerprint data.
+
 ## On your device
 
 The app keeps on your device what it needs to work: the server address, your session with the server, your preferences, and
 drafts of messages you have not sent yet. This data stays on the device; deleting the app removes it.
 
+For the password vault it also keeps which state of the vault it saw last, the name and the account you signed in with last, and which of your logins
+have a standing permission, so that a server cannot claim something else without you noticing. If you use Face ID or Touch ID, it keeps half of a key in the iOS
+keychain and the other half with the app's data. Deleting the app removes that second half, which makes the first one useless. Neither is part of a backup. Logins are not
+stored on the device.
+
 ## Notifications
 
 If you allow notifications, the app registers your device's push token with your server. Your server then sends notifications
 through the Apple Push Notification service (APNs). A notification may contain the title of a chat and a short excerpt of
-its content, for example a question an agent asks you. You can turn notifications off at any time in the iOS settings.
+its content, for example a question an agent asks you. When an agent uses a login with a standing permission, a notification names the website and
+the user name of that login. You can turn notifications off at any time in the iOS settings.
 
 ## Your server and AI providers
 
@@ -46,7 +66,9 @@ to that part.
 ## Deleting your data
 
 You can delete your account in the app under Settings > Account > Delete account (or Profile > Account). This
-removes from your server the account, its workspaces, chats, projects and provider logins.
+removes from your server the account, its workspaces, chats, projects, provider logins and password vault.
+Copies of the server's database that the operator keeps, among them those an update of the server puts aside, still hold the account and the
+encrypted logins until the copies are removed.
 You can also ask the operator of your server to delete it. Deleting the app removes the data kept on your device.
 
 ## Children

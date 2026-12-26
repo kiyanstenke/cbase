@@ -80,7 +80,8 @@ a user's container fails.
 The gateway listens on `127.0.0.1:7719`. Its log prints a **setup token** (also stored in `<GW_DATA>/setup-token`,
 by default `server/gateway/data/setup-token`, unless you set `GW_SETUP_TOKEN`).
 
-1. Open `http://127.0.0.1:7719`, enter the setup token and create the admin account.
+1. Open `http://localhost:7719`, enter the setup token and create the admin account. (Not `127.0.0.1`: the password vault needs a host name,
+   and https from any other machine — [DEPLOY.md](DEPLOY.md#the-address-of-the-web-page).)
 2. Under **Settings → Providers**, sign in to Claude or Codex, or add an OpenRouter key. The Codex browser sign-in works from the
    macOS desktop app; from a browser or iPhone run `codex login --device-auth` in a cbase terminal.
 3. Create a workspace, add a project, start a chat.

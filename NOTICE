@@ -9,6 +9,16 @@ This product includes material from third parties. The attributions, licenses an
 web/public/THIRD_PARTY_NOTICES.txt, including code ported from microsoft/vscode (MIT License, Copyright (c) Microsoft Corporation).
 Each ported file carries a header comment that names its origin.
 
+The password vault uses two word lists: the EFF Large Wordlist (Electronic Frontier Foundation, Creative Commons Attribution 4.0
+International), changed as follows: dice numbers removed, the hyphens of four words removed, "meadow" added for the word that then
+stood twice; and the list 10k-most-common of SecLists (MIT License, Copyright (c) 2018 Daniel Miessler), brought into lower case,
+letters and digits alone, at least four characters. They are server/gateway/vault-words.txt and
+server/gateway/vault-common-passwords.txt, and the same two files in web/public and mobile/CbaseMobile/Models.
+
+To tell two websites apart cbase uses the rules of the Public Suffix List (https://publicsuffix.org, Mozilla Public License 2.0), brought
+into another form by tools/public-suffixes.mjs: server/backend/electron/server/vault/public-suffixes.txt. That file stays under the
+Mozilla Public License 2.0.
+
 The iOS app bundles the fonts Inter (Copyright 2020 The Inter Project Authors), Geist (Copyright 2024 The Geist Project Authors)
 and Manrope (Copyright 2018 The Manrope Project Authors), unmodified variable fonts from https://github.com/google/fonts, under the
 SIL Open Font License 1.1. The license texts ship next to them in mobile/CbaseMobile/Fonts/.
