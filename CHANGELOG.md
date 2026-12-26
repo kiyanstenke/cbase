@@ -120,7 +120,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   Switching to a branch that no longer exists no longer discards changes in a folder of the same name.
 - Git: "Sync Changes" works when both sides have new commits. It merges, unless you have configured Git otherwise, and stops at a conflict.
 - Git: with more than 300 changed files, "Commit" commits only what is staged, and the view says how many more files there are. When "Commit &
-  Push" cannot push, it says that the commit was made, and saving the login retries only the push.
+  Push" cannot push, it says that the commit was made, and saving the login retries only the push. Sync goes on with
+  the push after the login, and a message typed while a commit runs is kept.
 - Removing a project or workspace stops the services cbase started for it, so their ports are free again.
 - Starting, stopping or relocating a service or an instance yourself no longer reports it as unreachable. A service's start command may have up to
   2,000 characters.
@@ -131,9 +132,39 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   workflow as failed with the reason instead of as done.
 - A scheduled run that sets a wakeup to look again later stays open until then, also over a server restart, and reports the real result.
 - A message waiting for the usage limit is no longer lost when a workflow that waited for its lock starts in the same chat.
+- Notifications arrive again after an update, a container restart or a reboot of the server without somebody opening cbase first, and notices
+  that were missed while the connection was down are no longer skipped.
+- Whoever uses cbase every day stays signed in; until now everybody was signed out 30 days after signing in.
+- Public links: documents with many images, and links opened by a whole office, show all their images.
+- Desktop, port forwarding: a slow reader gets the whole answer, services on ports below 1024 can be forwarded, and stopping a forward or
+  connecting to another server closes its open connections.
+- With the idle stop switched on, a restart of the gateway no longer puts containers to sleep right away.
+- Pressing Enter while a file is still uploading no longer sends the message without it. A file dropped on a new chat is attached instead of
+  being opened by the browser, and pasting text or cells that also carry a picture keeps the text.
+- The reason of a failed turn stays in the chat after a reload.
+- A skill or path whose name begins like a built-in command (`/clear-cache`) no longer runs that command. `/compact` during a turn says why it
+  cannot run, and pressing Enter twice on `/goal` sets the goal once.
+- A question card that a workflow waits for can be answered after a reload, also in long runs.
+- A chat no longer stays "running" after an answer to a workflow that starts no turn, or while a message waits for the project's container.
+  Stop no longer hangs when no turn is running.
+- A queued message you take back returns with its attachments, and "Paste text as an artifact" keeps the text when the upload fails or you
+  decline to overwrite.
+- The web chat no longer shows the report or state of another subagent when Codex reuses a call id.
+- A note dropped on the workspace page is filed in the workspace it was written in, and text typed while it is being filed stays.
+- Unsaved text on the Files page is still there after the page was reloaded, and uploading into the explorer asks before it replaces files (web).
+- A notification in the bell opens the chat in its own workspace (web and iOS).
+- In the workflow editor, list, account and number fields can be typed into normally.
+- Sheets for scheduled tasks, skills, subagents, instructions, context entries and credentials ask before they discard what you typed, and a
+  double click on Save no longer creates an entry twice.
 
 ### Security
 
+- The gateway looks up the port of a user's container before every connection and before the password vault opens a request, delivers a value or
+  asks for an outcome, and drops a container that names another user. After a restart of the docker daemon it could otherwise have listened to,
+  and answered, another user's container.
+- Locking an account also removes its phones from the notifications; an unlocked account no longer sends to a lost phone.
+- Desktop: a second window sends foreign links to the default browser like the first one, and only the server's own pages get camera, microphone,
+  location and notifications.
 - The gateway stores accounts as proofs: a stolen `gateway.db` alone opens no account and no vault.
 - While cbase signs in to a website, no agent, viewer or other tab is connected to that browser. Afterwards nothing in the tab's history can send
   the login again. What this protects and where it ends: SECURITY.md, "The password vault".
