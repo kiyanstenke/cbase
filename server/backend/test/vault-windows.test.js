@@ -45,7 +45,11 @@ async function pair(s, url, script, { from = `${LOGIN}/empty`, gesture = false }
   assert.equal(exceptionDetails, undefined, exceptionDetails?.exception?.description);
   a.close();
   const ask = async (expression) => evaluate(s.cdp, await attach(s, opener.targetId), expression);
-  return { opener, ask, tab: { targetId: child.targetId, sessionId: await attach(s, child.targetId) }, close: async () => { for (const id of [child.targetId, opener.targetId]) await s.cdp.send("Target.closeTarget", { targetId: id }).catch(() => {}); } };
+  return { opener, ask, tab: { targetId: child.targetId, sessionId: await attach(s, child.targetId) }, close: async () => {
+    const ours = [child.targetId, opener.targetId];
+    for (const targetId of ours) await s.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+    await waitFor(async () => !(await pages(s)).some((id) => ours.includes(id)), "both are gone: Chromium answers before"); // the next case counts the pages
+  } };
 }
 // `step` waits a moment in some way, and then every field is read.
 const LOOP = (step) => `window.got = []; window.runs = 0; void (async () => { const cells = new Int32Array(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer);
