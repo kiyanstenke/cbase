@@ -283,6 +283,8 @@ export function tokenGap(error) {
   if (m) { const d = Number(m[1]) - Number(m[2]); return d > 0 ? d : undefined; }
   m = t.match(/maximum context length is (\d+) tokens[\s\S]*?(?:requested about|resulted in|requested) (\d+) tokens/i);
   if (m) { const d = Number(m[2]) - Number(m[1]); return d > 0 ? d : undefined; }
+  m = t.match(/exceeds the maximum length of (\d+) characters[\s\S]*?"actual_chars":(\d+)/i); // counted in characters
+  if (m) { const d = Number(m[2]) - Number(m[1]); return d > 0 ? Math.ceil(d / CHARACTERS_PER_TOKEN) : undefined; }
   return undefined;
 }
 

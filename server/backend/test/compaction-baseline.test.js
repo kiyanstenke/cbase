@@ -97,6 +97,9 @@ test("Truncation on \"Prompt is too long\": gap, else 20 %, at least one, never 
   assert.equal(v.isPromptTooLong(new Error("prompt is too long")), true);
   assert.equal(v.isPromptTooLong(new Error("This model's maximum context length is 1000 tokens")), true);
   assert.equal(v.isPromptTooLong("Codex ran out of room in the model's context window. Start a new thread"), true);
+  // Codex counts characters and says so before anything is sent (measured at 0.179.0).
+  const codex = 'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {"input_error_code":"input_too_large","max_chars":1048576,"actual_chars":1448576}';
+  assert.deepEqual([v.isPromptTooLong(codex), v.tokenGap(new Error(codex))], [true, 100_000]);
   assert.equal(v.isPromptTooLong(new Error("rate limit")), false);
   assert.equal(v.isPromptTooLong("HTTP 429 — too many tokens per minute"), false, "a rate, not a length: the same request goes through later");
 });

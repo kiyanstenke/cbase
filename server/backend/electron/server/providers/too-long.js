@@ -8,6 +8,7 @@ const TOO_LONG_PATTERN = [
   /maximum context length/i,                            // OpenAI-compatible (OpenRouter)
   /exceeds the context window/i,                        // OpenAI (Codex)
   /ran out of room in the model.s context window/i,     // Codex-CLI
+  /input exceeds the maximum length of \d+/i,           // Codex-CLI, before anything is sent
   /input (?:is )?too long|too many (?:input )?tokens/i, // further OpenAI-compatible providers
 ];
 // "Too many tokens per minute" is a rate: the same request goes through later.

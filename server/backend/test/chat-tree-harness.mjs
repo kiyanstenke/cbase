@@ -75,7 +75,7 @@ const CLAUDE = fakeClaude({ main: `
 ` });
 
 // ── Codex ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// `codex exec --json …` and `exec … resume <thread>`: the prompt is the last argument, the cbase server stands in `-c mcp_servers.cbase.*`
+// `codex exec --json …` and `exec … resume <thread>`: the prompt is the last argument or, with `-` there, stdin; the cbase server stands in `-c mcp_servers.cbase.*`
 // (values it may not show come from the environment, `env_vars`), the thread is its rollout under CODEX_HOME.
 const CODEX = `#!/usr/bin/env node
 const fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process");
@@ -85,7 +85,14 @@ try { fs.writeFileSync(path.join(LOCATION, "pids", String(process.pid)), "codex"
 const argv = process.argv.slice(2);
 if (!argv.includes("--json")) { const o = argv.indexOf("-o"); if (o >= 0) fs.writeFileSync(argv[o + 1], "ok"); process.exit(0); }
 const say = (o) => console.log(JSON.stringify(o));
-const text = argv[argv.length - 1];
+const last = argv[argv.length - 1];
+// Like the real CLI: a text that begins with a dash is an unknown option, "-" alone stands for stdin.
+if (last !== "-" && last.startsWith("-")) { process.stderr.write("error: unexpected argument '" + last.slice(0, 2) + "' found\\n"); process.exit(2); }
+const text = last === "-" ? fs.readFileSync(0, "utf8") : last;
+if (text.length > 1048576) {
+  process.stderr.write("Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: " + JSON.stringify({ input_error_code: "input_too_large", max_chars: 1048576, actual_chars: text.length }) + "\\n");
+  process.exit(1);
+}
 const at = argv.indexOf("resume");
 const thread = at >= 0 ? argv[at + 1] : "thread-" + process.pid + "-" + Date.now().toString(36);
 const folder = path.join(process.env.CODEX_HOME, "sessions", "2026", "12", "25");
@@ -100,7 +107,7 @@ line({ type: "response_item", payload: { type: "message", role: "user", content:
 const rows = fs.readFileSync(rollout, "utf8").trim().split("\\n").map((l) => JSON.parse(l));
 const sees = rows.slice(rows.findLastIndex((r) => r.type === "compacted") + 1).map((r) => (r.payload && r.payload.content || []).map((c) => c.text).join("")).join("\\n");
 const isSub = /SUBAGENT of cbase|WORKFLOW AGENT of cbase/.test(text.split("[END SYSTEM-DEFAULTS]")[0]);
-fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "codex", ...(isSub ? { sub: true } : {}), text, system: "", sees, resume: at >= 0 ? thread : null, bytes: Buffer.byteLength(text) }) + "\\n");
+fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "codex", ...(isSub ? { sub: true } : {}), text, system: "", sees, resume: at >= 0 ? thread : null, bytes: Buffer.byteLength(text), argument: Buffer.byteLength(last) }) + "\\n");
 const cfg = { env: {}, args: [] };
 for (let i = 0; i < argv.length; i++) {
   const m = argv[i] === "-c" && /^mcp_servers\\.cbase\\.([^=]+)=([\\s\\S]*)$/.exec(argv[i + 1]);
@@ -148,6 +155,7 @@ const gate = (name) => { const f = path.join(LOCATION, "gates", name); fs.writeF
     else if (what === "say") { said = true; answer(a); }
   }
   if (!said) answer("noted");
+  if (argv.includes("-o")) fs.writeFileSync(argv[argv.indexOf("-o") + 1], "SUMMARY-OF-CODEX"); // a oneshot
   say({ type: "turn.completed", usage: { input_tokens: 9, output_tokens: 4 } });
   process.exit(0);
 })();

@@ -15,7 +15,7 @@ import { CODEX_TOOL_NAME, mcpToolName } from "../contract.js";
 import { EFFORT_LEVELS, effortFallback } from "../../workflows.js";
 // `end()` can throw EPIPE too if the CLI is already gone — so the Codex path also closes the child's stdin through
 // the helper (see providers/kind-stdin.js).
-import { closeStdin } from "../kind-stdin.js";
+import { closeStdin, writeStdin } from "../kind-stdin.js";
 import { reportConsumption } from "./consumption.js";
 // The prefix of a run (defaults + tool names), only if the thread does not carry it (see the header there).
 import { codexInput } from "./codex-prefix.js";
@@ -827,6 +827,21 @@ export function codexRateLimitSnapshot({ threadId = "", codexHome = "" } = {}) {
   } catch { return null; }
 }
 
+// How a text reaches `codex exec`: as its last argument, or over stdin with `-` in its place. Two texts cannot be an argument: Linux
+// takes at most 128 KiB (MAX_ARG_STRLEN, its closing zero byte included) for ONE and fails the start with E2BIG — the history of a
+// compaction, a conversation that comes along as text, a long paste —, and the CLI reads one that begins with a dash as an option
+// ("unexpected argument '- '"). Measured at 0.179.0 for `exec` and `exec resume`: over stdin 420 KB arrive verbatim, in the request
+// and in the rollout, blanks at the end included.
+const ARGUMENT_MAX = 128 * 1024 - 1;
+export function codexInputOf(text) {
+  const t = String(text ?? "");
+  return t.startsWith("-") || Buffer.byteLength(t, "utf8") > ARGUMENT_MAX ? { argument: "-", stdin: t } : { argument: t, stdin: null };
+}
+/** Hands the child what did not go as its argument, and closes its stdin either way. */
+function handOver(child, { stdin }) {
+  if (stdin === null) closeStdin(child); else writeStdin(child, stdin, { close: true });
+}
+
 // ── One-shot (runOnce counterpart) ────────────────────────────────────────────
 // Uses `-o <file>` (the last agent response lands in the file). The read-only sandbox suffices for the prompt
 // functions (classification/title read files at most).
@@ -852,7 +867,7 @@ export function buildCodexOnceArgs({ prompt, outFile, model = "", effort = "", c
   const level = effort ? mapEffort(effort, m) : "";
   if (level) args.push("-c", `model_reasoning_effort=${JSON.stringify(level)}`);
   if (cwd) args.push("-C", cwd);
-  args.push(prompt);
+  args.push(codexInputOf(prompt).argument);
   return args;
 }
 
@@ -910,7 +925,7 @@ export function runOnceCodex(prompt, { cwd, timeoutMs = 90_000, model, effort = 
     const child = spawn(codexBin(), args, { cwd, env: cleanCodexEnv() });
     let err = "";
     const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("Timeout")); }, timeoutMs);
-    closeStdin(child);
+    handOver(child, codexInputOf(prompt));
     // The stream (`--json`) is only searched for `turn.completed` — the result comes from outFile. A oneshot is a
     // FRESH thread with one turn: the cumulative state (header of this file, `codexCum`) IS the consumption of this
     // call here; `cached_input_tokens` is a subset of `input_tokens`, so already the contract "input including cache".
@@ -1065,10 +1080,10 @@ export function buildCodexChatArgs(spec) {
   return args;
 }
 
-// The prompt is ONE argument of `codex exec`, and Linux takes at most 128 KiB (MAX_ARG_STRLEN) for one, its closing zero byte
-// included — a longer one fails the start with E2BIG. It carries the block of codex-prefix.js as well.
-export const CODEX_INPUT_MAX = 128 * 1024 - 1;
-/** How many bytes still fit beside `spec.input`, with the block in front (separators: 256 bytes to spare). */
+// More characters than this in one input the CLI refuses (measured at 0.179.0: "Input exceeds the maximum length of 1048576
+// characters", nothing goes out). It carries the block of codex-prefix.js as well.
+export const CODEX_INPUT_MAX = 1_048_576;
+/** How much still fits beside `spec.input`, with the block in front (separators: 256 to spare); a byte counts as a character here. */
 export function codexInputRoom(spec) {
   const { text } = codexInput(spec, String(spec.input || ""));
   return CODEX_INPUT_MAX - Buffer.byteLength(text, "utf8") - 256;
@@ -1355,7 +1370,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // carries them — the revision is missing in the new thread). Only reported; a replacement would be a second
       // model call.
       withoutBlockResumed = inputValue.prefix && !inputValue.sent ? resumed : null;
-      args.push(inputValue.text);
+      const handed = codexInputOf(inputValue.text);
+      args.push(handed.argument);
       let child;
       // `spec.instance`: every turn process of this run in the same instance; without it a plain start. With it the
       // LFS environment — its shell inherits it (Codex 0.153.1 and 0.162.1 do not strip KEY/TOKEN/SECRET;
@@ -1372,7 +1388,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         return;
       }
       currentChild = child;
-      closeStdin(child); // the prompt comes as an argument — close stdin right away
+      handOver(child, handed);
       child.stdout.on("data", (d) => {
         buf += d.toString();
         let idx;

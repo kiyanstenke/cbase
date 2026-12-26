@@ -87,6 +87,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   that goes on after a restart no longer says that the next one begins.
 - A refused or failed file change, and one still waiting for your approval, no longer counts as "created one file".
 - Python: finding references or renaming right after a file was created no longer waits ten seconds now and then.
+- Codex: compacting a long chat and sending a long paste no longer fail on Linux with "spawn E2BIG", and a message that begins with a
+  dash (a list, for example) is no longer refused by the Codex CLI. A conversation longer than one input of Codex drops its oldest
+  rounds and is compacted all the same.
 - Codex: role, report rule and tool names are back after the session was compacted in the middle of a run. With every provider the state of
   the chat tree is told again after a compaction.
 - A child chat of Claude that failed tells the parent chat why instead of "Exit 1: (no stderr)"; the same holds for scheduled jobs.
