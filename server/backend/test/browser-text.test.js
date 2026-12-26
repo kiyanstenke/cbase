@@ -7,27 +7,40 @@
 // (c) Against REAL Chromium: the text arrives complete in a textarea, a password field, an editable element, an iframe and an iframe of
 // another website, in the tab the keyboard goes to — while every tab claims the focus —, a paste is a paste for the page and arrives
 // once, the page sees nothing of the probe, a busy page gets its text, one that hangs is waited for once, and nothing stays open.
+// (d) The lock of the browser (browsers.js lockBrowser) in the middle of a text: once it has the browser, nothing of the text, of what waits
+// behind it or of its keys arrives any more, and neither does it after the unlock, in the field that has the focus then.
+//
+// (e) Nor what xdotool has pressed already and still waits in the X server or in Chrome: the lock is handed over only when a page has heard that nothing is
+// left, also when the focus is in Chrome's own interface; an old probe does not count; if nobody hears one there is no lock, and the next one asks again.
 //
 // Counter-tests, (a): `text` back as an argument of `xdotool type` ⇒ "in a process argument" red; without `busy = true` ⇒ hangs at "the
 // second probe"; without `moved()` in drain ⇒ hangs at "asked again", in moved() itself ⇒ the same; `before === moves` struck ⇒ "moved
 // meanwhile" hangs; outsideMs ignored ⇒ "believed for a while" red; rest() ending the channel at once ⇒ "the button is released" red;
 // rest() that does not wait for that end ⇒ "the next viewer" red; without `await channelDone()` in deliver ⇒ "overtook" red; no UTF8 in the
 // env, or control characters typed as they are ⇒ red; line breaks flattened for a page, too ⇒ "keys" red; without onCut ⇒ "tell" red.
+// abort() without `if (aborted) return` in deliver, without the mark in `write`, without emptying the queue, not waiting for the xdotool
+// or for the step in `hand` ⇒ "abort" red, without the kill ⇒ it hangs there; without the cap ⇒ hangs at the step that never ends, the cap
+// answering true ⇒ red; without `afterQuiet` ⇒ "abort in a project container" red.
 // (b): `?? "page"` → `?? "unknown"` ⇒ "never a second time" red; a failing frame without its own catch ⇒ "vanished" red; `check` without
 // `inTime` ⇒ "listened too late" red, without the answers of the frames ⇒ "navigated" red, without the targets of now ⇒ "a new tab" red,
 // without `await settled()` ⇒ "still on its way" red; "again" answered as "unknown" ⇒ red; the farewell without `cbaseTurn` ⇒ "late
 // farewell" red; without `hung` ⇒ "waited for once" red; end() not waiting for the answers ⇒ "the session went before the answers" red.
+// One of the two steps not through `hand` ⇒ "no longer the caller's" red; without `over` ⇒ "another try" red.
 // (c): the first tab instead of the one that heard the probe ⇒ red; the probe not kept from the page ⇒ "the page saw" red; frames of the
-// first level only ⇒ "nested iframe" red; no "iframe" in WITH_FIELDS ⇒ "another website" red; every session ended whether `ready` or not
-// ⇒ hangs at "takes a text again"; no paste event ⇒ "an editor" and "a terminal" red; Input.insertText after it ⇒ "a terminal" red
-// ("twice"); without the look whether anything takes text ⇒ "canvas" red; without
-// `caret()`, or `contains` alone in it ⇒ "the focus has left" red, without the comparison with `el` ⇒ "textarea" red; busyMs = probeMs ⇒ "busy" red; sessionEnded struck in the CDP
-// client ⇒ hangs at "a session that ends"; wireTargets without one of its `moved()` ⇒ hangs at "a tab that
-// came"/"a page that loaded"/"a tab that went"; a new input per viewer (browsers.js stopCapture) ⇒ "two viewers" red.
+// first level only ⇒ "nested iframe" red; no "iframe" in WITH_FIELDS ⇒ "another website" red; every session ended whether `ready` or not ⇒
+// hangs at "takes a text again"; no paste event ⇒ "an editor" and "a terminal" red; Input.insertText after it ⇒ "a terminal" red
+// ("twice"); without the look whether anything takes text ⇒ "canvas" red; without `caret()`, or `contains` alone in it ⇒ "the focus has
+// left" red, without the comparison with `el` ⇒ "textarea" red; busyMs = probeMs ⇒ "busy" red; `forget` struck in the gate ⇒ hangs at "a
+// session that ends"; wireTargets without one of its `moved()` ⇒ hangs at "a tab that came"/"a page that loaded"/"a tab that went"; a new
+// input per viewer (browsers.js stopCapture) ⇒ "two viewers" red.
+// (d): lockBrowser without `abort()`, with `close()` instead, or keeping `s.input` ⇒ red or hangs at "the next text".
+// (e): lockBrowser without `allArrived`, silence taken for an answer, `used` always false ⇒ "handed over" red; without `toFront` ⇒ "Chrome's own interface" red; the
+// same word each time, or any probe enough ⇒ "an old probe" red; `s.unproven` taken back although nobody heard ⇒ "the next one asks again" red; always asked ⇒ "nobody
+// typed" red; without `letGo` ⇒ refused with "another tab hangs"; without `ended` ⇒ it asks for ever.
 //
 // Run:  node --test server/backend/test/browser-text.test.js
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -35,8 +48,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KEYS_TEXT_MAX, createInput } from "../electron/server/browser-display.js";
-import { DEADLINES, PROBE_KEY, insertAtFocus } from "../electron/server/browser-text.js";
-import { TEXT_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium } from "../electron/server/browsers.js";
+import { DEADLINES, PROBE_KEY, WORD_LENGTH, inputArrived, insertAtFocus } from "../electron/server/browser-text.js";
+import { TEXT_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, lockBrowser, readViewerMessage, resolveChromium } from "../electron/server/browsers.js";
+import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
+import { setInProjectSeam } from "../electron/server/runtime/inProject.js";
+import { fakeDocker } from "./fake-docker.mjs";
 
 const CHROMIUM = resolveChromium();
 const UMLAUTS = "Stra\u00dfe \u00c4rger \u20ac \u6f22 \u{1f600}";
@@ -252,6 +268,86 @@ test("(a) a paste of up to TEXT_MAX characters is read, whatever is in it; no ot
   assert.equal(readViewerMessage(JSON.stringify({ t: "key", key: "a".repeat(70_000) })), null);
 });
 
+test("(a) abort: nothing arrives any more — not what waits, not the text whose page lets go, not the rest of one being typed", async () => {
+  const x = await fakeXdotool();
+  try {
+    let arrived = null, press = null, asked = 0;
+    const input = createInput({ display: ":7", insert: (_what, keyboard) => { asked++; ({ press } = keyboard); return new Promise((r) => { arrived = r; }); } });
+    input.send({ t: "down", x: 0, y: 0, b: 0 });
+    input.send({ t: "text", text: "\u00e4" });
+    input.send({ t: "key", key: "Enter" });
+    input.send({ t: "text", text: "\u00fc" });
+    await input.abort();
+    assert.ok(x.log.at(-1).end, "it resolves once the channel has ended");
+    press();
+    arrived("unknown"); // its sessions were cut: the text would be typed into whatever has the focus now
+    input.send({ t: "key", key: "Enter" });
+    // Another channel, started afterwards: once its line is there, one of the first would have been too.
+    const next = createInput({ display: ":8", insert: async () => "elsewhere" });
+    next.send({ t: "key", key: "Escape" });
+    await until("the other channel", () => x.input.includes(KEY("Escape")));
+    next.close();
+    await until("its end", () => x.log.at(-1).end);
+    assert.deepEqual([x.input, x.calls.length, asked], [["mousemove 0 0", "mousedown 1", "mouseup 1", KEY("Escape")], 2, 1]);
+
+    const dir = process.env.PATH.split(path.delimiter)[0];
+    const other = createInput({ display: ":7", insert: async () => "elsewhere" });
+    fs.writeFileSync(path.join(dir, "xdotool"), `#!/bin/sh\n: > ${path.join(dir, "typing")}\nexec sleep 1000\n`, { mode: 0o755 });
+    other.send({ t: "text", text: "\u00f6" });
+    await until("a text is being typed", () => fs.existsSync(path.join(dir, "typing")));
+    await other.abort(); // it would never end by itself
+
+    // The page is just being given the text: that step is waited for, the next one does not begin.
+    let given = null, keyboard = null;
+    const third = createInput({ display: ":7", insert: (_what, k) => { keyboard = k; return k.hand(() => new Promise((r) => { given = r; })); } });
+    third.send({ t: "text", text: "\u00e4" });
+    assert.equal(keyboard.over(), false);
+    const order = [];
+    const over = third.abort().then(() => order.push("aborted"));
+    await new Promise((r) => setImmediate(r)); // an abort that does not wait is through by now
+    order.push("given");
+    given("page");
+    await over;
+    assert.deepEqual(order, ["given", "aborted"], "it waits for the step on its way");
+    assert.deepEqual([keyboard.over(), keyboard.hand(() => assert.fail("a step after the abort"))], [true, null]);
+    // A step that never ends is not waited for for ever, and whoever asked hears that it may still arrive.
+    const fourth = createInput({ display: ":7", abortMaxMs: 50, insert: (_what, k) => k.hand(() => new Promise(() => {})) });
+    fourth.send({ t: "text", text: "\u00e4" });
+    assert.equal(await fourth.abort(), false);
+    const fifth = createInput({ display: ":7", insert: async () => "page" });
+    fifth.send({ t: "text", text: "\u00e4" });
+    assert.equal(await fifth.abort(), true);
+  } finally { await x.end(); }
+});
+
+test("(a) abort in a project container: over is what types there, not its docker client", async () => {
+  const x = await fakeXdotool();
+  const docker = await fakeDocker();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-text-box-")), pidFile = path.join(root, "typing");
+  const prior = { ...process.env };
+  Object.assign(process.env, { CBASE_CONTAINER: "1", CBASE_DIND: "1", CBASE_DOCKER_BIN: docker.bin });
+  setInProjectSeam({ kind: dockerKind, program: dockerProgram, processLocation: () => path.join(root, "processes"), container: (i) => i.containerId });
+  try {
+    execFileSync(docker.bin, ["run", "-d", "--name", "cbase-p-text", "cbase-projectbox:test"], { env: { ...process.env, ...docker.env } });
+    // It does not end when it is asked to, only by force, which comes later than the end of the client.
+    fs.writeFileSync(path.join(process.env.PATH.split(path.delimiter)[0], "xdotool"), `#!/bin/sh\ntrap "" TERM INT HUP PIPE\necho $$ > ${pidFile}.new; mv ${pidFile}.new ${pidFile}\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+    const input = createInput({ display: ":7", instance: { projectId: "p1", instance: "main", identifier: "p1/main", containerId: "cbase-p-text" }, abortMaxMs: 600_000, insert: async () => "elsewhere" });
+    input.send({ t: "text", text: "\u00f6" });
+    await until("a text is being typed", () => fs.existsSync(pidFile));
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    const lives = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    assert.equal(lives(), true);
+    assert.equal(await input.abort(), true);
+    assert.equal(lives(), false);
+  } finally {
+    setInProjectSeam(null);
+    for (const k of ["CBASE_CONTAINER", "CBASE_DIND", "CBASE_DOCKER_BIN"]) if (prior[k] === undefined) delete process.env[k]; else process.env[k] = prior[k];
+    docker.cleanUp();
+    await x.end();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 // A CDP that answers from a table; `never` leaves a question open. `hears`: a frame that has the focus hears the key.
 const never = () => new Promise(() => {});
 function scriptedCdp(answers = {}, { hears = true } = {}) {
@@ -359,10 +455,25 @@ const page = (port) => `<!doctype html><body>
 <iframe id="other" src="http://localhost:${port}/frame"></iframe>
 <script>window.keys = []; for (const n of ["keydown", "keyup"]) document.addEventListener(n, (e) => keys.push(n + " " + e.key), true);</script></body>`;
 
+test("(b) a browser that is no longer the caller's: the page gets nothing, and is not asked again", async () => {
+  const LONG = { listenMs: 60_000, probeMs: 60_000, busyMs: 60_000, insertMs: 60_000, endMs: 20 };
+  const given = (c) => c.sent.filter((m) => /^Runtime.evaluate \(\(text|^Input.insertText/.test(m)).length;
+  // Taken away before the first step, between the two, not at all.
+  for (const steps of [0, 1, 2]) {
+    const c = scriptedCdp();
+    let left = steps;
+    await insertAtFocus(c, T, { ...c.keyboard, hand: (step) => (left-- > 0 ? step() : null) }, LONG);
+    assert.equal(given(c), steps, "no longer the caller's");
+  }
+  const c = scriptedCdp({ "Runtime.evaluate": (p) => (/^\(\(text/.test(p.expression) ? Promise.reject(new Error("Session with given id not found.")) : undefined) });
+  assert.equal(await insertAtFocus(c, T, { ...c.keyboard, over: () => true }, LONG), "unknown");
+  assert.equal(attached(c), 1, "another try");
+});
+
 // A loaded machine may take seconds where the product gives up after half of one, and says "unknown", rightly. So the real browser is
 // asked with deadlines nothing here depends on; BUSY only has to be shorter than `compute` below.
 const PATIENT = { listenMs: 60_000, probeMs: 60_000, busyMs: 600_000, insertMs: 60_000 };
-const BUSY = { ...PATIENT, listenMs: 1000, probeMs: 1000 };
+const BUSY = { ...PATIENT, arriveMs: 600_000, listenMs: 1000, probeMs: 1000 };
 test("a busy page gets more time than one question takes", () => {
   assert.ok(DEADLINES.busyMs > 3 * (DEADLINES.listenMs + DEADLINES.probeMs), JSON.stringify(DEADLINES));
 });
@@ -469,7 +580,7 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
     for (let i = 0; i < 5; i++) await insert("\u00e4");
     await until("nothing stays open", () => cdp.pending.size === 0);
     const over = await attach(other.targetId);
-    const open = assert.rejects(cdp.send("Runtime.evaluate", { expression: "new Promise(() => {})", awaitPromise: true }, over), /Session ended/, "a session that ends takes its open questions along");
+    const open = assert.rejects(cdp.send("Runtime.evaluate", { expression: "new Promise(() => {})", awaitPromise: true }, over), /CDP session closed/, "a session that ends takes its open questions along");
     await cdp.send("Target.detachFromTarget", { sessionId: over });
     await until("a session that ends", () => cdp.pending.size === 0);
     await open;
@@ -546,6 +657,221 @@ test("(c) against real Chromium: the text arrives complete where the keyboard go
     t.diagnostic(`Chromium ${(await cdp.send("Browser.getVersion")).product}`);
   } finally {
     if (id) closeBrowser(id);
+    if (proc) await new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) r(); else proc.once("exit", r); });
+    web.closeAllConnections();
+    web.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+// The X side for a browser without a display: what a line of xdotool does to the tab that has the keyboard. Over the gate's own line, which works during a lock, too.
+async function pressIn(s, targetId, line) {
+  const [, shift, key] = /(shift\+)?(\S+)$/.exec(line);
+  const char = /^U[0-9A-F]{4}$/.test(key) ? String.fromCodePoint(parseInt(key.slice(1), 16)) : "";
+  const send = (method, params, sessionId) => s.cdp.request(s.cdp.own, method, params, sessionId);
+  if (s.cdp.locked && !s.unproven) return; // the last probes, when a lock has its proof: this session would be one too many then
+  let sessionId = fingers.get(s);
+  if (!s.cdp.owners.has(sessionId)) { // the first key, or a lock has ended it
+    ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
+    fingers.set(s, sessionId);
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+  }
+  const what = { key: char || key, modifiers: shift ? 8 : 0, ...(key === PROBE_KEY ? { code: key, windowsVirtualKeyCode: 19 } : {}) };
+  await send("Input.dispatchKeyEvent", { type: char ? "keyDown" : "rawKeyDown", ...what, ...(char ? { text: char } : {}) }, sessionId);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...what }, sessionId);
+}
+const fingers = new WeakMap();
+
+test("(d) a browser that is locked in the middle of a text: nothing of it arrives any more, not after the unlock either", { skip: !CHROMIUM ? "Chromium missing" : false }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-text-"));
+  let started = 0;
+  const web = http.createServer((q, res) => { if (q.url === "/started") started++; res.writeHead(200, { "Content-Type": "text/html" }); res.end("<!doctype html><textarea id=area></textarea><input id=next>"); });
+  await new Promise((r) => web.listen(0, "127.0.0.1", r));
+  let id = "", proc = null, press = () => {}, pressing = Promise.resolve();
+  const x = await fakeXdotool({ onLine: (line) => { if (line.endsWith(PROBE_KEY)) pressing = pressing.then(() => press(line)).catch(() => {}); } });
+  try {
+    id = (await ensureUserBrowser({ scopeKey: `test:text:${path.basename(root)}`, profileDir: path.join(root, "profile"), label: "Text", workspaceId: "ws-test" })).id;
+    const s = getBrowser(id);
+    ({ proc } = s);
+    s.display = ":7";
+    const viewer = await attachDisplay(id, { send() {}, sendBinary() {}, buffered: () => 0, close() {} });
+    const { targetId } = await s.cdp.send("Target.createTarget", { url: `http://127.0.0.1:${web.address().port}/` });
+    const over = async (line) => {
+      const { sessionId } = await line.send("Target.attachToTarget", { targetId, flatten: true });
+      return async (expression) => (await line.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
+    };
+    const values = "[area.value, next.value]";
+    // The page says that it has begun, and is busy for longer than all of this takes.
+    const work = `(() => { const q = new XMLHttpRequest(); q.open("GET", "/started", false); q.send(); const t = performance.now(); while (performance.now() - t < 1500); })()`;
+    for (const [what, busy, text, limits] of [
+      ["the question where the focus is", `setTimeout(() => ${work})`, { text: "\u00e4", paste: true }, BUSY],
+      ["the page is taking a paste", `area.addEventListener("paste", () => ${work}, { once: true })`, { text: "a\u00e4\nb", paste: true }, BUSY],
+      ["the same, and nobody waits for its answer", `area.addEventListener("paste", () => ${work}, { once: true })`, { text: "a\u00e4\nb", paste: true }, { ...BUSY, insertMs: 50 }],
+      ["the page is taking what was typed, and nobody waits", `area.addEventListener("beforeinput", () => ${work}, { once: true })`, { text: "\u00e4" }, { ...BUSY, insertMs: 50 }],
+    ]) {
+      const page = await over(s.cdp);
+      await until("the page", () => page("document.readyState === 'complete' && !!document.getElementById('next')"));
+      const { sessionId } = s.tabs.get(targetId);
+      await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+      press = (line) => pressIn(s, targetId, line);
+      s.textDeadlines = limits;
+      await page("area.value = next.value = ''; area.focus()");
+      const before = started;
+      await page(`void ${busy}`);
+      viewer.input({ t: "text", ...text });
+      viewer.input({ t: "key", key: "Enter" });
+      viewer.input({ t: "text", text: "behind \u00fc", paste: true });
+      await until(what, () => started > before);
+
+      const lock = await lockBrowser(id);
+      const locked = await over(lock.cdp);
+      const [had] = await locked("next.focus(), [area.value]");
+      assert.ok(["", text.text].includes(had), `${what}: ${had}`);
+      const lines = x.input.length;
+      viewer.input({ t: "text", text: "meanwhile" });
+      await lock.unlock();
+
+      // The next text goes the same way and arrives, alone: whatever was left would have been there before it.
+      await until("its tab again", () => s.tabs.get(targetId).sessionId);
+      const again = await over(s.cdp);
+      await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, s.tabs.get(targetId).sessionId);
+      s.textDeadlines = BUSY;
+      viewer.input({ t: "text", text: "\u00f6" });
+      await until("the next text", async () => (await again(values))[1].includes("\u00f6"));
+      assert.deepEqual(await again(values), [had, "\u00f6"], what);
+      assert.deepEqual([...new Set(x.input.slice(lines))], [KEY(PROBE_KEY)], `${what}: keys`);
+      assert.ok(!x.input.includes(KEY("Return")), `${what}: the key behind it`);
+    }
+    viewer.close();
+  } finally {
+    if (id) { getBrowser(id).display = null; closeBrowser(id); }
+    await x.end();
+    if (proc) await new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) r(); else proc.once("exit", r); });
+    web.closeAllConnections();
+    web.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("(e) it stops asking a browser that has ended", async () => {
+  let pressed = 0;
+  const cdp = { ended: () => pressed > 0, send: async (method) => { if (method === "Target.getTargets") return { targetInfos: [] }; throw new Error("closed"); } };
+  assert.equal(await inputArrived(cdp, { press: () => { pressed += 1; }, settled: async () => {} }, { ms: 3_600_000 }), false);
+  assert.equal(pressed, 1);
+});
+test("(e) a lock waits until what was typed before it has arrived", { skip: !CHROMIUM ? "Chromium missing" : false }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-text-"));
+  const web = http.createServer((_q, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<!doctype html><textarea id=area autofocus></textarea>"); });
+  await new Promise((r) => web.listen(0, "127.0.0.1", r));
+  // The X server's queue: `allowed` lines of it go on to where the focus is, one after the other.
+  const waiting = [];
+  let allowed = 0, going = false, inChrome = false, s = null, targetId = "", proc = null, held = null;
+  const flow = async () => {
+    if (going) return;
+    going = true;
+    while (waiting.length && allowed > 0) { allowed--; const line = waiting.shift(); if (!inChrome) await pressIn(s, targetId, line).catch(() => {}); }
+    going = false;
+  };
+  const allow = (n) => { allowed = n; void flow(); };
+  const x = await fakeXdotool({ onLine: (line) => { waiting.push(line); void flow(); } });
+  try {
+    const { id } = await ensureUserBrowser({ scopeKey: `test:text:${path.basename(root)}`, profileDir: path.join(root, "profile"), label: "Text", workspaceId: "ws-test" });
+    s = getBrowser(id);
+    ({ proc } = s);
+    s.display = ":7";
+    const patient = { arriveMs: 600_000 };
+    s.textDeadlines = patient;
+    const viewer = await attachDisplay(id, { send() {}, sendBinary() {}, buffered: () => 0, close() {} });
+    ({ targetId } = await s.cdp.send("Target.createTarget", { url: `http://127.0.0.1:${web.address().port}/` }));
+    const read = async (line, expression = "area.value") => {
+      const { sessionId } = await line.send("Target.attachToTarget", { targetId, flatten: true });
+      try { return (await line.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value; } finally { await line.send("Target.detachFromTarget", { sessionId }); }
+    };
+    await until("the page", () => read(s.cdp, "document.readyState === 'complete' && document.activeElement?.id === 'area'"));
+    const settled = () => until("its tabs again", () => [...s.tabs.values()].every((t) => t.sessionId));
+    const probes = () => waiting.filter((l) => l.endsWith(PROBE_KEY)).length;
+    await settled();
+
+    const nobody = x.calls.length;
+    await (await lockBrowser(id)).unlock();
+    assert.equal(x.calls.length, nobody, "nobody typed: nothing is pressed");
+    await settled();
+
+    viewer.input({ t: "text", text: "abc" });
+    await until("pressed", () => waiting.length === 3);
+    let handed = false;
+    const taking = () => lockBrowser(id).then((l) => { handed = true; held = l; return l; });
+    const locking = taking();
+    await until("it asks, or is there", () => handed || probes() >= WORD_LENGTH);
+    assert.equal(handed, false, "handed over although three keys are still on their way");
+    allow(Infinity);
+    let lock = await locking;
+    assert.equal(await read(lock.cdp), "abc", "all there before the lock is");
+    const { targetInfos } = await lock.cdp.send("Target.getTargets");
+    assert.ok(!targetInfos.some((t) => t.attached), "its sessions are gone");
+    const pressed = x.input.length;
+    viewer.input({ t: "text", text: "meanwhile" });
+    await lock.unlock();
+    await settled();
+    assert.equal(x.input.length, pressed, "what is typed during the lock goes nowhere");
+
+    // Nobody hears it: the focus is in Chrome's own interface, until the page in front gets it.
+    inChrome = true;
+    const request = s.cdp.request;
+    s.cdp.request = (who, method, ...rest) => { if (method === "Page.bringToFront") inChrome = false; return request.call(s.cdp, who, method, ...rest); };
+    viewer.input({ t: "text", text: "d" });
+    lock = await lockBrowser(id);
+    assert.deepEqual([inChrome, await read(lock.cdp)], [false, "abc"], "Chrome's own interface had it");
+    await lock.unlock();
+    delete s.cdp.request;
+    await settled();
+
+    // It never arrives: no lock, and the next one asks again although nobody has typed since.
+    allow(0);
+    s.textDeadlines = { arriveMs: 1_500 };
+    viewer.input({ t: "text", text: "e" });
+    await until("pressed", () => waiting.length > 0);
+    for (const next of ["", ", and the next one asks again"]) await assert.rejects(lockBrowser(id), { code: "BROWSER_BUSY" }, `no lock${next}`);
+    await settled();
+    // An old probe arrives in front of what was typed after it.
+    const old = waiting.length;
+    viewer.input({ t: "text", text: "f" });
+    await until("behind the old ones", () => waiting.length === old + 1);
+    s.textDeadlines = patient;
+    handed = false;
+    const again = taking();
+    await until("it asks, or is there", () => handed || probes() >= old - 1 + WORD_LENGTH);
+    allow(old);
+    await until("the old ones are through", () => allowed === 0 && !going);
+    const asked = probes();
+    await until("it asks once more, or is there", () => handed || probes() >= asked + WORD_LENGTH);
+    assert.equal(handed, false, `an old probe proves nothing: ${JSON.stringify([old, asked, waiting.map((l) => l.slice(28)), s.unproven])}`);
+    allow(Infinity);
+    lock = await again;
+    assert.equal(await read(lock.cdp), "abcef");
+    await lock.unlock();
+    await settled();
+
+    // Another tab hangs: its listener never says goodbye, and must not stay attached.
+    const { targetId: hung } = await s.cdp.send("Target.createTarget", { url: `http://localhost:${web.address().port}/`, background: true });
+    await until("the other tab", () => s.tabs.get(hung)?.sessionId && s.tabs.get(hung).url.includes("localhost"));
+    await s.cdp.send("Runtime.evaluate", { expression: "setTimeout(() => { for (;;); }); 1" }, s.tabs.get(hung).sessionId);
+    allow(0);
+    viewer.input({ t: "text", text: "g" });
+    await until("pressed", () => waiting.length === 1);
+    handed = false;
+    const last = taking();
+    await until("it asks, or is there", () => handed || probes() >= WORD_LENGTH);
+    allow(Infinity);
+    lock = await last;
+    assert.equal(await read(lock.cdp), "abcefg");
+    await lock.unlock();
+    viewer.close();
+  } finally {
+    allow(Infinity);
+    await held?.unlock();
+    if (s) { s.display = null; closeBrowser(s.id); }
+    await x.end();
     if (proc) await new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) r(); else proc.once("exit", r); });
     web.closeAllConnections();
     web.close();

@@ -39,6 +39,8 @@ by the domain folders — here are only rows.
 | Removal of the stored "Adjust" instructions and the model choice of its app agent at every start (idempotent) | `adjust-removed.js` |
 | Scheduled: jobs (`scheduled_jobs`), job runs (`scheduled_runs`) | `scheduled.js` |
 | Timeline (append-only) | `timeline.js` |
+| Which user rows no person typed (`messages_fts_unattended`), when one was typed that waited in the queue (`messages_fts_typed`), and `personWrote`: has a person written there since. `copyRowMarks` takes the marks along into a fork | `person-rows.js` |
+| Sign-ins agents wait for (`login_requests`) what became of each delivery (`login_outcomes`), and for which other chat a chat works right now (`login_origins`) — never a value | `login-requests.js` |
 | Account, usage events (`usage_events`: source, agent, cost and its origin), provider access (the one row `openrouter` in `providers`), model migration | `account.js`, `provider.js`, `model-migration.js` |
 | Project containers: instances (`project_instances`), relocation journal (`project_relocations`), setup of a new project (four tables), layout, stack copies (`stack_copies`), preview links | `project-instances.js`, `project-relocations.js`, `project-setup.js`, `project-layout.js`, `stack-copies.js`, `preview-links.js` |
 

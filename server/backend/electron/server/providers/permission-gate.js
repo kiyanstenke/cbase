@@ -26,6 +26,8 @@ const TOOL_RISK = {
 
 const READ_MCP = new Set([
   "mcp__cbase__cbase_ask",
+  // Asking a person to sign in is a question too: whether anything is filled in is decided at its card.
+  "mcp__cbase__cbase_login",
   // Loading a guide is reading — from the stock the user maintains themselves. As "external" an approval card would
   // come before every skill.
   "mcp__cbase__cbase_skill",

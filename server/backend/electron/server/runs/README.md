@@ -72,7 +72,10 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `hooks.js` | Hook registry: run kinds, event hooks (`HOOK_KINDS`), switches (`SWITCHES_KINDS`), `observeHooks` for the golden harness. |
 | `permissions.js`, `approvals.js`, `approval-ruling.js` | Remembered rules and `requestPermission`; the waiting room of open approvals with ownership per agent; the ruling line of a card. |
 | `ask.js`, `question-history.js` | Question cards (cbase_ask); when a card closes in the history and what the agent reads about it. |
-| `agents.js` | Owner of the subagents per chat: spec factory, core, live agents, caps, parking, stop, orphans, consumption. |
+| `agents.js` | Owner of the subagents per chat: spec factory, core, live agents, caps, parking, stop, consumption. |
+| `agent-restart.js` | The subagents after a restart: orphaned, or a parked one picked up again. |
+| `logins.js` | The sign-ins agents wait for (`../vault/`), as far as runs, workflows and schedules know them: does the chat wait for a person, did this turn ask for it, nobody waits any more, an agent is back. |
+| `agent-traces.js` | What an agent leaves behind outside its output file (MCP configuration, browser profile, Playwright configs): their names (`profileOf`, `agentMcpFile`, `agentTraces`) and the clean-up at its end (`cleanUpAgent`). |
 | `agent-set.js`, `call-blocks.js` | A subagent's toolset (a child never gets more than its parent agent); which call block belongs to a subagent start. |
 | `background.js` | Open background work of a chat, with sources set from `server.js`. |
 | `completionNotice.js`, `message-marker.js`, `monitor-notice.js` | The forms of system notices under the user role: completion notice, agent message, monitor notice. |
@@ -110,7 +113,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 - **`/api/runs/active`:** `busy` is true as soon as a run OR a live background agent exists (an agent that outlives its
   turn has no journal; a swap would lose its work). Running dynamic workflows do NOT count in `busy` — they have a journal
-  and resume after the restart — but are listed. A waiting wakeup counts in neither. A new item of open work needs its
+  and resume after the restart — but are listed. A sign-in that is being filled in counts, one that waits for a person does not. A waiting wakeup counts in neither. A new item of open work needs its
   row in `routes.js:openWork` and its subtest in `server/backend/test/quiet.test.js`. A new field is visible from a
   project network only once it is in the fence's allow list (`projectbox/fence.js`).
 - **Gate order in `doRun`:** fetch back from the archive, then the project lock, then the credit gate — all behind

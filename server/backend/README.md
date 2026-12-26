@@ -124,6 +124,7 @@ Every folder under `electron/server/` has its own README (terms, the three quest
 | `communication/`, `agenda/`, `timeline/` | agent-to-agent messages, per-chat agenda, timeline |
 | `providers/` | Claude, Codex, OpenRouter adapters and the model catalog |
 | `projectbox/` (+ `layout/`, `setup/`), `stacks/` | project containers, project setup and layout, stack copies |
+| `vault/` | sign-ins an agent waits for: tool, card, requests of the gateway, waking (its README has the table of who waits how) |
 | `devtools/`, `preview/`, `toolchain/`, `lsp/`, `gitView/` | browser/DevTools, preview links, toolchain and approval marks, language servers, git overview |
 | `runtime/`, `store/` | HTTP/SSE serving, process watch, request origin and file access; the SQLite schema and per-topic store modules |
 | `../mcp/` | the cbase MCP server, its tool groups (`tools/`) and the gate for external coding MCP servers |

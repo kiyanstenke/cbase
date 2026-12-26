@@ -74,6 +74,7 @@ contract (`contract.js`), not a byte proof.
   comes from `runs/permissions.js`), `monitor-runtime.js` (monitors for all providers; throttle for every monitor, the total event cap only for one with a time limit — a persistent watch has none; a kept `taskId` for the resume after a restart, `runs/monitors.js`), `transcript.js` (persisted
   history → neutral messages; the memory of every stateless provider), `hook-run.js`.
 - `agent-runtime.js` — the provider-neutral **subagent core**; the owner per chat is `../runs/agents.js`. Details below.
+- `agent-image.js` — what the store keeps of a subagent, and the record a picked-up one begins with.
 - `model-choice.js` — a model an agent names for work it starts ("provider::model" or a bare name) → `{ provider, model }`; ONE rule for
   subagents and child chats (`../chats/child-chats.js`).
 - `agent-consumption.js` — how the core counts ONE agent (leaf): the live counter, the sum over all turns, the open amount since the

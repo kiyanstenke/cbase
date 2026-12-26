@@ -19,10 +19,16 @@
 //                  does NOT wait: there the start fails with a reason. Also applies with auto-continue switched off —
 //                  it is not a limit.
 //
+//   "login"        An agent waits for a sign-in (vault/). It parks the same way, without a date, and holds nobody else: this leaf
+//                  does not count it.
+//
 // With auto-continue off nothing parks (run.js decides): `agent()` yields null, and `log()` names the agent.
 //
 // A leaf without imports: the wakeup comes from the caller (runs/agents.js setParkWakeup — the same set as the wakeups
 // of parked agents, so `wakeParkedNow` in tests wakes here too, and the server end switches it off).
+
+/** The reasons under which an AGENT stands parked, with its image in the journal: from it a restart picks the agent up again. */
+export const PARKED = Object.freeze(["limit", "login"]);
 
 // Everyone waiting at the gate in this process (one server, one user) — the gate's switch is global.
 const gateWaiting = new Set();

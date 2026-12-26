@@ -18,12 +18,13 @@
 //       project, DELETE of the own project, project switch of the chat, agent of a neighbour chat, language service on a
 //       neighbour file, tunnel, event stream, unknown), /api/runs/active from outside open as before; without operation mark
 //       nothing changes.
-//   (7) Both upgrade paths: /api/tunnel and /api/browsers/:id/devtools — from the project network 401/403, from outside as before
-//       (101 and echo); the browser of the own project works, the neighbour's does not. An error IN the verdict rejects (403)
+//   (7) Both upgrade paths: /api/tunnel and /api/browsers/cdp/<ticket> — from the project network 401/403, from outside as before
+//       (101 and echo); a ticket of a run in the own instance works, one of the neighbour's or of B does not, and an
+//       instance's ticket works nowhere else, not even on B's loopback. An error IN the verdict rejects (403)
 //       instead of letting the upgrade listener throw (a throw there takes the process down). Every opened WebSocket is closed in
 //       the finally BEFORE server.close() — otherwise a failed expectation turns into a hang. Also: dot segments (`..`, `%2e%2e`)
-//       and `%2f` in the raw path of an upgrade are 400 in scope — the fence judged the normalized address, the proxy connected to
-//       the browser from the raw one; a "filtered" row does not apply to an upgrade (403).
+//       and `%2f` in the raw path of an upgrade are 400 in scope — the fence judges the normalized address, the listener reads the
+//       browser from the raw one; a "filtered" row does not apply to an upgrade (403).
 //   (8) The cbase MCP in the project container: the MCP file carries token and address, `cbase_projects_list` sees only the own
 //       project and gets the second text block, `cbase_project_delete`/`cbase_chat_set_project` fail as "Unknown tool": with a
 //       token the MCP server does not offer what the fence always rejects (mcp/visibility.js FENCE_LOCKED, guard
@@ -56,7 +57,7 @@
 //   instead of 401); connectors/codex.js in the old state => (9) red (token in argv); mcp/lib.js and mcp/cbase-mcp.js in the old
 //   state => (8) red (neighbour project visible); runs/do-run.js without `...backendAccessFor(instance)` => (8) and (9) red (no
 //   token in the MCP file); fence.js without the catch around the upgrade verdict => (7) red (the throw goes through). Dot segments
-//   and `%2f` in fence.js => (7) red with "…/../../../../<A>/devtools/page/1: HTTP/1.1 101 Switching Protocols" and "{"ok":true}"
+//   and `%2f` in fence.js => (7) red with "…/../<stream of B>: HTTP/1.1 101 Switching Protocols" and "{"ok":true}"
 //   for the filtered row; lsp/limit.js `checkEdit` without the check of the places outside => (10) red (the places outside fell
 //   away silently and the rest was written); lsp/ without the read limit of the host => (10) red at definition, the rename then 403
 //   "1 of 2 files … writes nothing" (the pre-check holds alone, not partially); mcp/lib.js => (8) red (the hint hangs on an unfiltered
@@ -68,8 +69,7 @@
 //   `withoutMarker`). A row "project-create" with `mcp: true` whose tool is gone => seam guard red ("mcp rows without call").
 //   The copy needs server/backend/cbase-wrapper (fake-docker.mjs), otherwise every turn hangs in the container.
 //
-// No clock: waiting is on gates, files and states (waitForTruthy, no deadline); the scanner of the agent browsers ticks every 3 s —
-// waiting is until the browser is in the list.
+// No clock: waiting is on gates, files and states (waitForTruthy, no deadline).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -91,17 +91,21 @@ import { backendAccessFor, setBackendAccess } from "../electron/server/runs/back
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { WRAPPER_PATH } from "../electron/server/runtime/inProject.js";
 import { attachTunnel } from "../electron/server/tunnel.js";
+import { ensureAgentBrowser, listBrowsers } from "../electron/server/browsers.js";
+import { expireBrowserTicket, issueBrowserTicket } from "../electron/server/browser-tickets.js";
+import { instanceIdentifierOf } from "../electron/server/runs/instance.js";
 import { allLocations, locationFor, playwrightProfileRoot } from "../electron/server/runs/runtime-location.js";
 import { DIRS } from "../electron/server/app-state.js";
 import { mountRules } from "../electron/server/projectbox/creation.js";
 import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, writeGitProjects, createGitAccessKey, gitAccessKeyPath } from "../electron/server/projectbox/git-assignment.js";
 import { projectLocked, projectIdle, projectLocks } from "../electron/server/projectbox/idle.js";
 import { LOCATION, fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
-import { fakeDocker, secondLoopback } from "./fake-docker.mjs";
+import { fakeDocker } from "./fake-docker.mjs";
+import { FAKE_CHROMIUM_PATH } from "./fake-chromium.mjs";
 import { mcpApiCalls } from "./fence-seam.mjs";
 
 const require = createRequire(import.meta.url);
-const { WebSocket, WebSocketServer } = require("ws");
+const { WebSocket } = require("ws");
 
 const TESTDIR = path.dirname(new URL(import.meta.url).pathname);
 const REPO = path.resolve(TESTDIR, "..", "..", "..");
@@ -195,9 +199,8 @@ const allWsShut = async () => { for (const w of [...openWs]) await shut(w); };
 
 // Two converted projects A and B in the test's workspace, each with a container in the fake docker and an instance row (gateway
 // 127.0.0.1: the test server listens only there; the networks 10.230.5.0/24 and 10.230.6.0/24), plus a chat per project and one
-// without project. The projects are created BEFORE the operation mark (as in real life), the instances after. `ipA`: a reachable
-// address for A's instance (the second loopback) when a test needs its browser.
-async function twoProjects(ctx, fd, { ipA = null } = {}) {
+// without project. The projects are created BEFORE the operation mark (as in real life), the instances after.
+async function twoProjects(ctx, fd) {
   const { base, ws } = ctx;
   const project = async (name) => {
     const filePath = path.join(ctx.root, "workspace", name);
@@ -219,7 +222,7 @@ async function twoProjects(ctx, fd, { ipA = null } = {}) {
     const name = `cbase-p-${p.id}`;
     containerStart(fd, name);
     return store.createProjectInstance({ projectId: p.id, state: "ready", convertedAt: Date.now(), containerId: name,
-      subnet: `10.230.${n}.0/24`, gateway: "127.0.0.1", ip: n === 5 && ipA ? ipA : `10.230.${n}.2`, bridge: `cbp-${n}`, hostname: `cbp-${n}` });
+      subnet: `10.230.${n}.0/24`, gateway: "127.0.0.1", ip: `10.230.${n}.2`, bridge: `cbp-${n}`, hostname: `cbp-${n}` });
   };
   const iA = instance(A, 5);
   const iB = instance(B, 6);
@@ -485,16 +488,13 @@ function testView(root) {
   const chats = { cA: { id: "cA", projectId: "pA" }, cB: { id: "cB", projectId: "pB" }, cO: { id: "cO", projectId: null }, cKind: { id: "cKind", projectId: null }, cKindB: { id: "cKindB", projectId: null } };
   const starts = { cKind: { chatId: "cA" }, cKindB: { chatId: "cB" } };
   const services = { dA: { id: "dA", projectId: "pA" }, dB: { id: "dB", projectId: "pB" } };
-  // Every browser carries its debug host — the IP of its instance or 127.0.0.1 (B). `brAinB`/`brAgAinB` are A's sessions that still run
-  // in B (started before the move): key and chat match, the container does not.
-  const browser = { brA: { scopeKey: "proj:pA", kind: "user", debugHost: "10.230.5.2" }, brB: { scopeKey: "proj:pB", kind: "user", debugHost: "10.230.6.2" }, brAgA: { kind: "agent", chatId: "cA", scopeKey: "agent:chat-cA:1", debugHost: "10.230.5.2" }, brAgB: { kind: "agent", chatId: "cB", scopeKey: "agent:chat-cB:1", debugHost: "10.230.6.2" }, brWs: { kind: "user", scopeKey: "w1", debugHost: "127.0.0.1" },
-    brAinB: { scopeKey: "proj:pA", kind: "user", debugHost: "127.0.0.1" }, brAgAinB: { kind: "agent", chatId: "cA", scopeKey: "agent:chat-cA:2", debugHost: "127.0.0.1" } };
+  const tickets = { tkA: { chatId: "cA", instance: "pA/main" }, tkB: { chatId: "cB", instance: "pB/main" }, tkInB: { chatId: "cA", instance: "" } };
   return {
     pA, pB,
     view: {
       project: (id) => projects[id] || null, chat: (id) => chats[id] || null, graphStartOfChild: (id) => starts[id] || null,
       service: (id) => services[id] || null,
-      browser: (id) => browser[id] || null,
+      ticket: (v) => tickets[v] || null,
       // every chat of this view lives in the main of its project (the copy is checked by fence-instance.test.js)
       instanceForChat: (c, location) => ({ instance: {}, identifier: `${location?.projectId || c.projectId}/main`, locked: false }),
     },
@@ -545,18 +545,11 @@ test("checks in scope: parameter, query, fixing, body — against a test view", 
     no("POST", "/api/channels/kA/messages", { chatId: "cA", text: "x" }, /no row in the fence table/);
     no("GET", "/api/chats?workspaceId=w2");
     no("GET", "/api/chats/cA/artifacts/x?chatId=cB");
-    // Browser: the project's and the agent browsers of its chats.
-    yes("GET", "/api/browsers/brA/devtools/json");
-    yes("GET", "/api/browsers/brAgA/devtools/page/1");
-    no("GET", "/api/browsers/brB/devtools/json");
-    no("GET", "/api/browsers/brAgB/devtools/json");
-    no("GET", "/api/browsers/brWs/devtools/json");
-    no("GET", "/api/browsers/missing/devtools/json");
-    // A session in B is never an instance's browser — not under `proj:pA`, nor as the agent browser of a chat of A (started before the
-    // move); without the instance's IP there is none.
-    no("GET", "/api/browsers/brAinB/devtools/json", undefined, /does not run in its container/);
-    no("GET", "/api/browsers/brAgAinB/devtools/page/1", undefined, /does not run in its container/);
-    assert.match(PARAMETER.browser({ ...view, P: "pA", W: "w1", K: "pA/main", IP: null }, "brA"), /does not run in its container/, "an instance without IP has no browser");
+    // A browser: only with the ticket of a run in THIS instance — not of the neighbour, not of a run in B (also of a chat of A).
+    yes("GET", "/api/browsers/cdp/tkA");
+    for (const t of ["tkB", "tkInB", "missing"]) no("GET", `/api/browsers/cdp/${t}`, undefined, /not a browser ticket of this instance/);
+    // The former DevTools proxy has no row any more.
+    no("GET", "/api/browsers/brA/devtools/json", undefined, /no row in the fence table/);
     // Fixing: if the value is missing it is added; another one is 403.
     const fixed = yes("GET", "/api/workspaces/w1/effective-skills");
     assert.equal(fixed.url.searchParams.get("projectId"), "pA");
@@ -960,64 +953,29 @@ test("language service from the project container: only under the project folder
   }
 });
 
-test("upgrade paths: /api/tunnel and DevTools — from the project network 401/403, from outside as before (101 and echo)", async () => {
+test("upgrade paths: /api/tunnel and the browser gate — from the project network 401/403, from outside as before (101 and an answer)", async () => {
   const fd = await fakeDocker();
   setFenceSource(testSource);
-  // An echo service for the tunnel and a fake DevTools (HTTP /json/version + WebSocket, CDP answers, otherwise echo).
+  // An echo service for the tunnel; for the tickets a stand-in for Chromium, one browser per ticket.
   const echoService = net.createServer((s) => s.pipe(s));
   await new Promise((r) => echoService.listen(0, "127.0.0.1", r));
-  const devtools = http.createServer((req, res) => {
-    if (req.url === "/json/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${devtools.address().port}/devtools/browser/fake` }));
-      return;
-    }
-    res.writeHead(404); res.end();
-  });
-  const cdp = new WebSocketServer({ server: devtools });
-  const cdpEcho = (sock) => sock.on("message", (d) => {
-    let m = null;
-    try { m = JSON.parse(String(d)); } catch { /* echo */ }
-    sock.send(m && m.id !== undefined && m.method ? JSON.stringify({ id: m.id, result: {} }) : String(d));
-  });
-  cdp.on("connection", cdpEcho);
-  await new Promise((r) => devtools.listen(0, "127.0.0.1", r));
-  // The browser of a chat of A must run in the INSTANCE of A (debug host = its IP) — a browser in B is never its. A second fake
-  // DevTools on the second loopback plays the Chromium in A's container.
-  const IP_A = await secondLoopback();
-  const devtoolsA = http.createServer((req, res) => {
-    if (req.url === "/json/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${devtoolsA.address().port}/devtools/browser/fake` }));
-      return;
-    }
-    res.writeHead(404); res.end();
-  });
-  const cdpA = new WebSocketServer({ server: devtoolsA });
-  cdpA.on("connection", cdpEcho);
-  await new Promise((r) => devtoolsA.listen(0, IP_A, r));
+  const chromiumBefore = process.env.CBASE_CHROMIUM;
+  process.env.CBASE_CHROMIUM = FAKE_CHROMIUM_PATH;
   try {
     await withAgentsServer(async (ctx) => {
       const { base } = ctx;
       const wsBase = base.replace("http://", "ws://");
-      const P = await twoProjects(ctx, fd, { ipA: IP_A });
-      // The agent browsers: the one of B's chat in the flat profile root (B), the one of A's chat in A's runtime folder — there the
-      // server's scanner asks for the instance's IP in operation (projectbox/browser-network.js).
-      const root = playwrightProfileRoot(allLocations()[0]);
-      const rootA = playwrightProfileRoot(locationFor({ projectId: P.A.id, converted: true }));
+      const P = await twoProjects(ctx, fd);
+      // A run of A's chat in A's instance, one of B's chat in its instance, one of the chat without a project in B. Where the browser itself
+      // runs is not the question here (projectbox-network-paths-browser.test.js).
+      const run = (chatId, instance) => issueBrowserTicket({ chatId, instance, open: () => ensureAgentBrowser({
+        profileDir: path.join(ctx.root, `chat-${chatId}`), chatId, window: { w: 800, h: 600 }, prepare: () => fs.mkdirSync(path.join(ctx.root, `chat-${chatId}`), { recursive: true }),
+      }) });
+      const ticket = { a: run(P.cA.id, instanceIdentifierOf(P.iA)), b: run(P.cB.id, instanceIdentifierOf(P.iB)), o: run(P.cO.id, "") };
       try {
-        fs.mkdirSync(path.join(root, `chat-${P.cB.id}`), { recursive: true });
-        fs.writeFileSync(path.join(root, `chat-${P.cB.id}`, "DevToolsActivePort"), `${devtools.address().port}\n/devtools/browser/fake`);
-        fs.mkdirSync(path.join(rootA, `chat-${P.cA.id}`), { recursive: true });
-        fs.writeFileSync(path.join(rootA, `chat-${P.cA.id}`, "DevToolsActivePort"), `${devtoolsA.address().port}\n/devtools/browser/fake`);
-        const browser = await withEnvironment(ops(fd), () => waitForTruthy(async () => {
-          const l = (await json(`${base}/api/browsers`)).browsers;
-          const a = l.find((b) => b.chatId === P.cA.id);
-          const b = l.find((x) => x.chatId === P.cB.id);
-          return a && b ? { a, b } : null;
-        }, "agent browser of A (in the instance) and B in the list"));
         const tunnel = `${wsBase}/api/tunnel?port=${echoService.address().port}`;
-        const dt = (id) => `${wsBase}/api/browsers/${id}/devtools/page/1`;
+        const gate = (t) => `${wsBase}/api/browsers/cdp/${t}`;
+        const ask = async (r) => JSON.parse(await echo(r.ws, JSON.stringify({ id: 1, method: "Browser.getVersion" }))).result.userAgent;
 
         await withEnvironment(ops(fd), async () => {
           const header = (source, token) => ({ ...(source ? { [SOURCE_HEADER]: source } : {}), ...(token ? { [TOKEN_HEADER]: token } : {}) });
@@ -1030,29 +988,34 @@ test("upgrade paths: /api/tunnel and DevTools — from the project network 401/4
           const t101 = await wsAttempt(tunnel, header(null, null));
           assert.equal(t101.status, 101, JSON.stringify(t101));
           assert.equal(await echo(t101.ws, "through the tunnel"), "through the tunnel");
-          // DevTools: the browser of a chat of the own project works, the neighbour's does not; without token 401.
-          assert.equal((await wsAttempt(dt(browser.a.id), header(NETWORK_A))).status, 401);
-          assert.equal((await wsAttempt(dt(browser.b.id), header(NETWORK_A, P.tA))).status, 403);
-          assert.equal((await wsAttempt(dt("0000"), header(NETWORK_A, P.tA))).status, 403, "unknown is 403, not 404");
-          const own = await wsAttempt(dt(browser.a.id), header(NETWORK_A, P.tA));
+          // The browser gate: the ticket of a run in the own instance works, everybody else's does not; without token 401.
+          assert.equal((await wsAttempt(gate(ticket.a), header(NETWORK_A))).status, 401);
+          assert.equal((await wsAttempt(gate(ticket.b), header(NETWORK_A, P.tA))).status, 403, "the neighbour's");
+          assert.equal((await wsAttempt(gate(ticket.o), header(NETWORK_A, P.tA))).status, 403, "of a run in B");
+          assert.equal((await wsAttempt(gate("0".repeat(32)), header(NETWORK_A, P.tA))).status, 403, "unknown is 403, not 404");
+          assert.equal((await wsAttempt(gate(ticket.a), header(null, null))).status, 403, "the ticket of an instance is worth nothing on B's loopback");
+          assert.equal(listBrowsers().length, 0, "none of the refused started a browser");
+          const own = await wsAttempt(gate(ticket.a), header(NETWORK_A, P.tA));
           assert.equal(own.status, 101, JSON.stringify(own));
-          assert.equal(await echo(own.ws, "devtools-probe"), "devtools-probe");
-          const outsideB = await wsAttempt(dt(browser.b.id), header(null, null));
-          assert.equal(outsideB.status, 101, "from outside as before");
-          // Dot segments and encoded slashes: the fence judged the normalized address (A's browser — allowed), the proxy connected to the
-          // browser from the RAW one (B); the third lands normalized on /api/projects (filtered, without browser) and went through too.
-          // In scope now 400.
+          assert.match(await ask(own), new RegExp(`chat-${P.cA.id}$`));
+          const outside = await wsAttempt(gate(ticket.o), header(null, null));
+          assert.equal(outside.status, 101, "a run in B, without token");
+          assert.match(await ask(outside), new RegExp(`chat-${P.cO.id}$`));
+          // Dot segments and encoded slashes: the fence judges the normalized address (A's ticket — allowed), the listener reads the raw
+          // one (a browser of B). In scope 400.
           const port = new URL(base).port;
+          const inB = listBrowsers().find((b) => b.chatId === P.cO.id).id;
           for (const raw of [
-            `/api/browsers/${browser.b.id}/devtools/browser/fake/../../../../${browser.a.id}/devtools/page/1`,
-            `/api/browsers/${browser.b.id}/devtools/browser/fake/%2e%2e/%2E%2E/%2e%2e/%2e%2e/${browser.a.id}/devtools/page/1`,
-            `/api/browsers/${browser.b.id}/devtools/browser/fake/../../../../../projects`,
-            `/api/browsers/${browser.a.id}/devtools/page%2f1`,
+            `/api/browsers/${inB}/stream/../../cdp/${ticket.a}`,
+            `/api/browsers/${inB}/../cdp/${ticket.a}`,
+            `/api/browsers/${inB}/%2e%2e/cdp/${ticket.a}`,
+            `/api/browsers/cdp/${ticket.o}/../../../projects`,
+            `/api/browsers%2fcdp/${ticket.a}`,
           ]) {
             const r = await rawUpgrade(port, raw, header(NETWORK_A, P.tA));
-            assert.equal(r.status, 400, `${raw}: ${r.first} — the proxy slipped past a verdict about another address`);
+            assert.equal(r.status, 400, `${raw}: ${r.first} — the listener slipped past a verdict about another address`);
           }
-          assert.equal((await rawUpgrade(port, `/api/browsers/${browser.a.id}/devtools/page/1`, header(NETWORK_A, P.tA))).status, 101, "the same path without dots: the own browser");
+          assert.equal((await rawUpgrade(port, `/api/browsers/cdp/${ticket.a}`, header(NETWORK_A, P.tA))).status, 101, "the same path without dots: the own browser");
           // Every upgrade path goes through the fence first; an unknown one is ended. Before, for a path with the BEGINNING "/api/tunnel"
           // both listeners returned silently — the socket stayed open without an answer. (On the old state this test therefore does not
           // end: rawUpgrade waits for `close` without deadline.)
@@ -1067,8 +1030,8 @@ test("upgrade paths: /api/tunnel and DevTools — from the project network 401/4
           assert.equal(filtered.ok, false, JSON.stringify(filtered));
           assert.equal(filtered.status, 403);
           assert.match(filtered.reason, /allowed/);
-          // The HTTP side of the same family (proxyDevtools) behind the same verdict.
-          assert.equal((await request(base, `/api/browsers/${browser.b.id}/devtools/json/version`, { source: NETWORK_A, token: P.tA })).status, 403);
+          // The same address without an upgrade is no route.
+          assert.equal((await request(base, `/api/browsers/cdp/${ticket.b}`, { source: NETWORK_A, token: P.tA })).status, 403);
         });
         // Without operation mark from the "project network" without token — as before.
         await withEnvironment(withoutOps, async () => {
@@ -1078,8 +1041,7 @@ test("upgrade paths: /api/tunnel and DevTools — from the project network 401/4
       } finally {
         // BEFORE the harness's server.close(): an open socket would hold it.
         await allWsShut();
-        fs.rmSync(path.join(root, `chat-${P.cB.id}`), { recursive: true, force: true });
-        fs.rmSync(path.join(rootA, `chat-${P.cA.id}`), { recursive: true, force: true });
+        for (const c of [P.cA, P.cB, P.cO]) expireBrowserTicket(c.id);
       }
     }, { claude: fenceClaude });
 
@@ -1103,14 +1065,7 @@ test("upgrade paths: /api/tunnel and DevTools — from the project network 401/4
   } finally {
     await allWsShut();
     setFenceSource(null);
-    for (const c of cdp.clients) c.terminate();
-    cdp.close();
-    devtools.closeAllConnections?.();
-    await new Promise((r) => devtools.close(r));
-    for (const c of cdpA.clients) c.terminate();
-    cdpA.close();
-    devtoolsA.closeAllConnections?.();
-    await new Promise((r) => devtoolsA.close(r));
+    if (chromiumBefore === undefined) delete process.env.CBASE_CHROMIUM; else process.env.CBASE_CHROMIUM = chromiumBefore;
     echoService.close();
     fd.cleanUp();
   }

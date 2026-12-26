@@ -14,10 +14,13 @@ import { broadcast, sse } from "../runtime/sse.js";
 import { autocompactPercent, clearChatContext, compactChatContext, compactionDue, switchChatProvider, unsummarized } from "../runs/post-run.js";
 import { defaultModelFor } from "../account/providers.js";
 import { dismissAsk } from "../runs/ask.js";
+import { withdrawLogins } from "../runs/logins.js";
+import { stopStep } from "./step-work.js";
 import { doRun } from "../runs/do-run.js";
 import { isLimitError, clearAwayJudgeRow, parkJudge, drainQueue } from "../runs/auto-continue.js";
 import { sandboxed } from "../runs/sandboxing.js";
-import { compacting, running, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
+import { stepTurnInterrupted } from "../runs/background.js";
+import { MAX_RESUME_ATTEMPTS, compacting, running, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { onceBooking } from "../runs/booking.js";
 // The job of every node turn carries what is earmarked for the graph run.
@@ -73,6 +76,7 @@ function beginWorkflow(chatArg, workflow, input = "", opts = {}) {
   // openAskOf) and would halt the first step of the new workflow right away — with the foreign
   // question, logged as the question of THIS step.
   dismissAsk(chat.id, "workflow-start");
+  withdrawLogins(chat.id, ""); // likewise a sign-in an earlier turn waits for
   const run = store.startWorkflowRun({
     id: runId, chatId: chat.id, workflowId: workflow.id, workflowName: workflow.name,
     input, total, cursor: wf.initialCursor(graph, input, opts),
@@ -112,6 +116,7 @@ function finishWorkflow(chatId, status, note = "") {
   // still counts as open on the server at all (sticky in openAskOf). The clients collapse it at
   // the same point (row kind='end').
   dismissAsk(chatId, `run-${status}`);
+  if (before) stopStep(chatId, { done: status === "done" });
   // A step that was still open at the end would otherwise stay without duration and result
   // forever.
   if (before) closeRunStep(before, { ok: false, error: status === "cancelled" ? "aborted" : status });
@@ -617,7 +622,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
         detail: { command, native: false },
       });
       runStepStart.set(chatId, { rowId: commandRow, at: Date.now(), kind: "command", runId: run.id });
-      store.addMessage(chatId, "user", command);
+      store.rowUnattended(store.addMessage(chatId, "user", command)); // the workflow's line, not a person's
       sse(chatId, { type: "harness", subtype: "user_message", text: command, attachments: [] });
       workflowNote(chatId, { kind: "command", step, title: node.title || "", command, native: false });
       emitWorkflowRun(chatId, store.getWorkflowRun(chatId));
@@ -787,6 +792,27 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
   finishWorkflow(chatId, "failed", T("The workflow is going in circles."));
 }
 
+/** The step was cut off by the end of the server as often as is allowed. */
+const giveUpStep = (chatId, attempts) => finishWorkflow(chatId, "failed", T`Gave up after ${attempts} attempts — the step could not be resumed.`);
+/**
+ * Run the step the chat stands at once more, with the same job: its turn was over, but the server fell while its agents still worked. What a
+ * restart does with a turn that held for them (runs/resume.js) — no new visit, the same row in the step log, given up after as many attempts;
+ * the hint about the agents goes along.
+ */
+function repeatStep(chat, run) {
+  const row = [...store.listRunSteps(run.id)].reverse().find((s) => s.kind === "step" || (s.kind === "command" && !s.detail?.native));
+  const job = row?.detail?.prompt || (row?.detail?.command ? resolveSkillSlash(chat, row.detail.command) || row.detail.command : "");
+  const repeated = Number(row?.detail?.repeated) || 0;
+  if (repeated >= MAX_RESUME_ATTEMPTS) { giveUpStep(chat.id, MAX_RESUME_ATTEMPTS); return; }
+  store.finishRunStep(row.id, { durationMs: row.durationMs, detail: { repeated: repeated + 1 } });
+  stepTurnInterrupted(chat.id);
+  store.updateWorkflowRun(chat.id, { status: "running", cursor: wf.clearPending(run.cursor), question: "", note: "" });
+  runStepStart.set(chat.id, { rowId: row.id, at: row.at, runId: run.id });
+  emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
+  doRun(chat, withEarmarked(chat, job), { parentSince: Number(run.startedAt) || null })
+    .catch((e) => console.error("[workflow] repeating the step failed:", e?.message || e));
+}
+
 // Two hooks of the limit side (registered in server.js).
 // afterLimitCancel/"workflow-end": the wait row has been discarded, and a workflow that hung on it has failed (a
 // "running" workflow without a driver only holds its lock).
@@ -805,4 +831,4 @@ function workflowContinueHook({ chat }) {
   driveWorkflow(chat.id).catch((e) => console.error("[limit] Workflow", chat.id, "failed:", e?.message || e));
 }
 
-export { beginWorkflow, doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, jsonObject, judgeNodeDone, providerDue, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };
+export { beginWorkflow, doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, giveUpStep, jsonObject, judgeNodeDone, providerDue, repeatStep, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };

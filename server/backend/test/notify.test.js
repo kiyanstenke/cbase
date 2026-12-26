@@ -23,8 +23,8 @@ test("Vocabulary: kinds, defaults and the mapping of the bell kind", () => {
   // window days lie between the two halves.
   assert.equal(notifications.defaultOf("limit"), true);
   assert.equal(notifications.isChatKind("limit"), true);
-  assert.deepEqual(notifications.CHAT_KINDS, ["question", "approval", "review", "finished", "workflow", "trigger", "limit"]);
-  assert.deepEqual(notifications.SCHEDULE_KINDS, ["schedule", "question", "approval"]);
+  assert.deepEqual(notifications.CHAT_KINDS, ["question", "approval", "login", "review", "finished", "workflow", "trigger", "limit"]);
+  assert.deepEqual(notifications.SCHEDULE_KINDS, ["schedule", "question", "approval", "login"]);
   assert.equal(notifications.kindOfKind("approval"), "approval");
   // Only two bell kinds deviate; anything unknown falls back to `info` and does not pass through.
   assert.equal(notifications.kindOfKind("question"), "question");

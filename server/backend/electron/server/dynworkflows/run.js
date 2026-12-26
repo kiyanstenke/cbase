@@ -49,7 +49,7 @@ import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { instanceOfTheChat, readInRuntimeFolder, readInTheInstance } from "../runs/runtime-limit.js";
 import { FINISHED_RESULT_MAX, FINISHED_MARKER } from "../runs/completionNotice.js";
 import { depositHint } from "../runs/hints.js";
-import { backgroundEnds } from "../runs/background.js";
+import { backgroundChanged, backgroundEnds } from "../runs/background.js";
 import { ownServerEnd } from "../runs/server-end.js";
 import { managerLocked, managerLockText } from "../runs/manager-lock.js";
 import { readJob, writeRuling, graphStep, createCard, readCard, nodeOpens, keywordInTurn } from "./approval.js";
@@ -62,7 +62,9 @@ import { capCountsNow, createStagger, runSlots } from "./cap.js";
 import { FAILED_ATTEMPTS_MAX, FOLLOW_UP, STRUCTURE_FRAME, openOutput, withoutResultText, checkSchema } from "./structured.js";
 import { budgetOfTheTurn, potFor } from "./budget.js";
 import { sizesWarning } from "./size.js";
-import { createProviderPark } from "./parking.js";
+import { PARKED, createProviderPark } from "./parking.js";
+import { withdrawLogins } from "../runs/logins.js";
+import { LOGIN } from "../providers/agent-image.js";
 import { jobWithMessages, earmarkParked, reportLeftBehind, deliverAfterStart, messagesFromJournal, setRunAccess, reportUndelivered, takeAhead, aheadFromJournal, reportAheadLeft, undeliveredRow } from "./message.js";
 import { reminderChatClosed } from "./reminder.js";
 import { TREE_EVENT, RUNS_CAP, treeView } from "./tree.js";
@@ -576,16 +578,25 @@ function checkSize(run2) {
 // Did the WHOLE run end around its agents (stop, deletion, script error, server end)? Whoever was still working then did not fail.
 const cutOff = (run2) => run2.stopped || run2.silenced || run2.serverEnd || run2.closed;
 
+/** The sign-ins this run's agents wait for end, except those of `keep`. */
+function dropLogins(run2, keep = null) {
+  // Also what is answered and never reached its agent (loginsToTell): withdrawLogins settles both.
+  for (const l of [...store.openLogins(run2.chatId), ...store.loginsToTell().filter((r) => r.chatId === run2.chatId)]) if (l.dynRun === run2.runId && l.agentId && !keep?.has(l.agentId)) withdrawLogins(run2.chatId, l.agentId);
+}
+
 function closeCore(run2) {
   // Waiting calls drop out, occupied slots go back to the other runs, no stagger clock remains.
   run2.closed = true;
   run2.slots.close();
   run2.stagger.close();
   run2.park.close();
+  // One parked before the restart and not called again since: nobody waits for its sign-in any more. The living ones end below.
+  if (!run2.serverEnd) dropLogins(run2);
   const ctl = run2.ctl;
   run2.ctl = null;
   if (!ctl) return;
   if (run2.silenced) ctl.silence();
+  if (run2.serverEnd) ctl.depositHalt(); // interrupted, not ended: whoever waits for a sign-in goes on waiting after the restart
   try { ctl.close(); } catch (e) { console.error("[dynworkflow] core:", e?.message || e); }
 }
 
@@ -635,28 +646,35 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   if (!journalNew) {
     for (const e of old) {
       if (!e?.key) continue;
-      if (e.kind === "waiting" && e.reason === "limit" && e.image?.agentId) parkInJournal.set(e.key, e.image);
-      else if (e.kind === "started" && e.resumed && parkInJournal.has(e.key)) parkInJournal.set(e.key, { ...parkInJournal.get(e.key), parkedUntil: e.at || 1, resetsAt: 0 });
+      if (e.kind === "waiting" && PARKED.includes(e.reason) && e.image?.agentId) parkInJournal.set(e.key, e.image);
+      else if (e.kind === "started" && e.resumed && parkInJournal.has(e.key)) parkInJournal.set(e.key, { ...parkInJournal.get(e.key), parkedUntil: e.at || 1, resetsAt: 0, parkReason: "" });
       else if (e.kind === "started" || e.kind === "result" || e.kind === "failed") parkInJournal.delete(e.key);
     }
+    // Whoever was in the middle of its turn begins anew, as another agent: its sign-in is asked for anew too.
+    dropLogins(run2, new Set([...parkInJournal.values()].map((image) => String(image.agentId))));
   }
   // An agent's image at every sign of life (the core's deposit): the transition to "parked" is written to the journal
-  // as "waiting" with reason "limit" and the image (the restart picks it up from that), frees its slot under the caps
-  // and holds new agents of THIS provider; the transition back is written as "started" (continued) and takes a slot
+  // as "waiting" with its reason and the image (the restart picks it up from that), frees its slot under the caps
+  // and, at a limit, holds new agents of THIS provider (one that waits for a sign-in holds nobody); the transition back is written as "started" (continued) and takes a slot
   // again — without waiting for it (the process is already running; the cap may be exceeded briefly for that).
   run2.onImage = (image) => {
     const m = /^dynwf:[^:]+:(\d+)$/.exec(String(image?.parentToolUseId || ""));
     const e = m ? run2.entries.get(Number(m[1])) : null;
     if (!e || e.end || run2.closed) return;
-    if (image.state === "parked" && !e.parked) {
+    // Also from one reason to the other: answered by a person, but the usage limit stands in the way. And when only the answer came while it
+    // waits for the limit: a restart knows of it from this image alone.
+    const answers = (image.supplyLater || []).filter((x) => x.login).length;
+    if (image.state === "parked" && (!e.parked || e.reason !== (image.parkReason || "limit") || answers !== e.answers)) {
       e.parked = true;
+      e.answers = answers;
       e.agentId = String(image.agentId || "");
-      journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason: "limit", provider: image.provider, agentId: e.agentId,
+      const reason = e.reason = image.parkReason || "limit";
+      journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason, provider: image.provider, agentId: e.agentId,
         until: Number(image.parkedUntil) || 0, resetsAt: Number(image.resetsAt) || 0, image });
       const f = e.approve;
       e.approve = null;
       f?.();
-      run2.park.parks(e.provider, e.agentId);
+      if (reason === "limit") run2.park.parks(e.provider, e.agentId);
     } else if (image.state === "running" && e.parked) {
       e.parked = false;
       run2.park.further(e.provider, e.agentId);
@@ -850,21 +868,24 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       // wakeup), and until then it occupies no slot. Not with a schema: the StructuredOutput messenger depends on a
       // reference of this server run — the agent then runs anew.
       const image = check ? null : parkInJournal.get(key);
+      if (check && parkInJournal.get(key)?.parkReason) withdrawLogins(chatId, parkInJournal.get(key).agentId);
       if (image) {
         parkInJournal.delete(key);
         e.agentId = String(image.agentId);
         e.parked = true;
+        e.answers = (image.supplyLater || []).filter((x) => x.login).length;
         let a = null;
         try { a = coreOf(run2, atEnd).pickUpParked(image); } catch (x) { console.error("[dynworkflow] park state not picked up:", x?.message || x); }
         if (a?.status === "parked") {
           // An orderly server end has booked what it had used (its image then carries no `open`), a crash has not.
           e.inPot = Math.max(0, (Number(image.usage?.output) || 0) - (Number(image.open?.output) || 0));
-          run2.park.parks(e.provider, e.agentId);
+          const reason = e.reason = image.parkReason || "limit";
+          if (reason === "limit") run2.park.parks(e.provider, e.agentId);
           start = { agentId: a.agentId };
           // Also into the journal as "waiting" in the new attempt: the tree reads from the last `launched` on, and
           // without this entry the parked agent would show as "running" after every deploy (without an agent id, hence
           // without a live record). With the image: another restart picks it up the same way.
-          journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason: "limit", provider: image.provider || e.provider, agentId: e.agentId,
+          journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason, provider: image.provider || e.provider, agentId: e.agentId,
             until: Number(image.parkedUntil) || 0, resetsAt: Number(image.resetsAt) || 0, image, pickedUp: true });
           // It continues its session: what the session knows does not go in again — only what was earmarked while parked.
           e.earmarked = [];
@@ -873,7 +894,11 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
           const already = new Set((Array.isArray(image.supplyLater) ? image.supplyLater : []).map((x) => String(x?.messageId || "")).filter(Boolean));
           const fromJournal = messagesFromJournal(old, key, { afterParking: true });
           await earmarkParked(run2, e, [...fromJournal, ...aheadTaken.filter((m) => !fromJournal.some((x) => x.id === m.id))], already);
-        } else { e.parked = false; e.agentId = ""; }
+        } else {
+          if (image.parkReason) withdrawLogins(chatId, e.agentId);
+          e.parked = false;
+          e.agentId = "";
+        }
       }
       let output = null;
       if (!start) {
@@ -993,6 +1018,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       gibSlot();
       if (e.parked) { e.parked = false; run2.park.further(e.provider, e.agentId); }
       if (run2.entries.get(n) === e) run2.entries.delete(n);
+      backgroundChanged(chatId); // perhaps all that are left wait for a person now
     });
     run2.open.add(p);
     const finished = () => { run2.open.delete(p); unanswered--; playback.done(key); checkQuiet(); };
@@ -1274,7 +1300,7 @@ export function dynWorkflowsChatClosed({ chatId }) {
  * end of work and the holding of a graph step): the running dynamic workflows of this chat (without `chatId` of all
  * chats) as rows `{ kind: "dynworkflow", chatId, runId, taskId, name, startedAt, step }`.
  * `step`: the workflow belongs to the step the chat's open graph run stands at NOW (the same run, the same step
- * number) — only then does it hold it. undefined = none.
+ * number) — only then does it hold it. `waitsFor: "login"`: every agent it has open waits for a person to sign in. undefined = none.
  */
 export function dynWorkflowsOpen({ chatId } = {}) {
   const rows = [...active.values()].filter((l) => !chatId || l.chatId === chatId).map((l) => {
@@ -1282,6 +1308,7 @@ export function dynWorkflowsOpen({ chatId } = {}) {
     return {
       kind: "dynworkflow", chatId: l.chatId, runId: l.runId, taskId: l.taskId, name: l.name, startedAt: l.startedAt,
       step: Boolean(now && now.runId === l.graph.runId && now.step === l.graph.step),
+      ...(l.entries.size && [...l.entries.values()].every((e) => e.parked && e.reason === LOGIN) ? { waitsFor: LOGIN } : {}),
     };
   });
   return rows.length ? rows : undefined;
@@ -1442,6 +1469,8 @@ function resumeValue(row) {
   // The pot survives the restart as a number: the same upper bound, the last booked consumption as the base.
   // The core opens in the instance the run BEGAN in (the identifier on the run), not in the chat's current one.
   const run2 = newRun({ ...row, resumed: true, pot: potFor({ total: row.budgetTotal, prior: row.budgetConsumed }), instanceIdentifier: identifierTheRow(row) });
+  // A step that waited for its agents without a turn goes on waiting for this run. One that is repeated does the work anew and does not.
+  if (store.stepOutlivesTurn(row.chatId) && row.startedAt >= store.openStepSince(row.chatId)) run2.graph = graphStep(row.chatId);
   active.set(row.runId, run2);
   run2.end = (async () => {
     const script = store.dynWorkflowScript(row.runId) ?? await fs.promises.readFile(row.scriptPath, "utf8");

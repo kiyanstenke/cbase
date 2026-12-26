@@ -33,11 +33,16 @@ import { skillTools } from "../electron/mcp/tools/skills.js";
 import { timelineTools } from "../electron/mcp/tools/timeline.js";
 import { taskTools } from "../electron/mcp/tools/tasks.js";
 import { childChatTools } from "../electron/mcp/tools/childchats.js";
+import { loginTools } from "../electron/mcp/tools/login.js";
 import { questionTools } from "../electron/mcp/tools/questions.js";
 
 const MCP_SCRIPT = fileURLToPath(new URL("../electron/mcp/cbase-mcp.js", import.meta.url));
 const SNAPSHOT = fileURLToPath(new URL("./fixtures/mcp-catalog.snapshot.txt", import.meta.url));
-const EXPECTED = fs.readFileSync(SNAPSHOT, "utf8").split("\n").filter(Boolean);
+const SNAPSHOT_NAMES = fs.readFileSync(SNAPSHOT, "utf8").split("\n").filter(Boolean);
+// Signing in through a person closes the catalog. Only a run with the marker CBASE_LOGIN sees it (last test); everything else here is
+// measured without the marker, so without it.
+const LOGIN = loginTools.map((t) => t.name);
+const EXPECTED = SNAPSHOT_NAMES.slice(0, -LOGIN.length);
 // The identifier of an instance "<projectId>/<instance>" (toolchain/mcp-config.js CBASE_INSTANCE): the main of a relocated project and a copy.
 const INSTANCE_MAIN = "0123456789abcdef0123456789abcdef/main";
 const INSTANCE_COPY = "0123456789abcdef0123456789abcdef/copy-k1";
@@ -54,7 +59,7 @@ const QUESTION = questionTools.map((t) => t.name);
 // tools/list per spawn: the same way the app and every test go; the entry point is never imported.
 function toolsList(env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [MCP_SCRIPT], { env: { ...process.env, CBASE_TOOLS: undefined, CBASE_TOOLSET: undefined, CBASE_SKILLS: undefined, CBASE_AGENT_DEPTH: undefined, CBASE_SCHEMA: undefined, CBASE_SKILL_WRITE: undefined, CBASE_APPROVAL: undefined, CBASE_INSTANCE: undefined, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [MCP_SCRIPT], { env: { ...process.env, CBASE_TOOLS: undefined, CBASE_TOOLSET: undefined, CBASE_SKILLS: undefined, CBASE_AGENT_DEPTH: undefined, CBASE_SCHEMA: undefined, CBASE_SKILL_WRITE: undefined, CBASE_APPROVAL: undefined, CBASE_LOGIN: undefined, CBASE_INSTANCE: undefined, ...env }, stdio: ["pipe", "pipe", "pipe"] });
     let buf = "";
     let stderr = "";
     child.stderr.setEncoding("utf8");
@@ -83,10 +88,12 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   // The order is the order of the group modules; groups that only some runs see (outer-loop, run-binding, copy tools, skill write,
   // timeline) stand at the end, so the prefix before them stays the same for every other run. A tool added, dropped or
   // moved changes the prompt prefix of every run once: update the snapshot knowingly.
-  assert.equal(EXPECTED.length, 73, "the snapshot carries 73 names");
+  assert.equal(SNAPSHOT_NAMES.length, 74, "the snapshot carries 74 names");
+  assert.deepEqual(LOGIN, ["cbase_login"]);
+  assert.deepEqual(SNAPSHOT_NAMES.slice(-LOGIN.length), LOGIN, "the sign-in tool stands at the very end");
   // The catalog itself against the snapshot: the query below loads CBASE_TOOLS = snapshot, so a NEW tool the snapshot does not
   // know would go unnoticed there.
-  assert.deepEqual([...CATALOG_NAMES], EXPECTED, "catalog.js carries exactly the names of the snapshot, in this order");
+  assert.deepEqual([...CATALOG_NAMES], SNAPSHOT_NAMES, "catalog.js carries exactly the names of the snapshot, in this order");
   assert.deepEqual(AGENDA, ["cbase_agenda", "cbase_agenda_write", "cbase_agenda_maintain"]);
   assert.deepEqual(SKILLS_WRITE, ["cbase_skill_write"]);
   assert.deepEqual(TIMELINE, ["cbase_timeline", "cbase_timeline_write"]);
@@ -100,7 +107,7 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   assert.deepEqual(EXPECTED.slice(-(SKILLS_WRITE.length + AFTER_SKILLS), -AFTER_SKILLS), SKILLS_WRITE, "the skill group stands before the timeline");
   assert.deepEqual(EXPECTED.slice(-AFTER_SKILLS, -(TASKS.length + QUESTION.length)), TIMELINE, "the timeline group stands before the task list");
   assert.deepEqual(EXPECTED.slice(-(TASKS.length + QUESTION.length), -QUESTION.length), TASKS, "the task list stands before the question tool");
-  assert.deepEqual(EXPECTED.slice(-QUESTION.length), QUESTION, "the question tool stands at the very end");
+  assert.deepEqual(EXPECTED.slice(-QUESTION.length), QUESTION, "the question tool stands before the sign-in tool");
   // Full list via CBASE_TOOLS (every group visible), CBASE_SKILLS (cbase_skill visible), CBASE_SCHEMA (the StructuredOutput
   // messenger visible) and CBASE_INSTANCE (a run in the relocated project: the copy tools visible).
   // cbase_chat_analyse is missing without the marker of an outer-loop run even in the explicit list (outerloop-visibility.test.js).
@@ -155,4 +162,16 @@ test("MCP catalog: the four copy tools stand last and only in the relocated proj
   assert.deepEqual(list.map((t) => t.name), [...coding, ...AGENDA_WITHOUT_MARKER], "without an instance the four are missing even in the explicit list");
   const withInstance = await toolsList({ CBASE_TOOLS: JSON.stringify([...coding, ...COPY_TOOLS, ...AGENDA_WITHOUT_MARKER]), CBASE_INSTANCE: INSTANCE_MAIN });
   assert.deepEqual(withInstance.map((t) => t.name), [...coding, ...COPY_TOOLS, ...AGENDA_WITHOUT_MARKER], "with an instance the list offers them");
+});
+
+test("MCP catalog: cbase_login only with the marker CBASE_LOGIN, on every level of a chat, never in the outer loop", async () => {
+  const names = async (env) => (await toolsList(env)).map((t) => t.name);
+  const all = JSON.stringify(SNAPSHOT_NAMES);
+  assert.equal((await names({ CBASE_TOOLS: all })).includes("cbase_login"), false, "without the marker not even by an explicit list");
+  assert.deepEqual((await names({ CBASE_LOGIN: "1" })).slice(-1), LOGIN, "main agent, behind everything else");
+  for (const env of [{ CBASE_AGENT_DEPTH: "1" }, { CBASE_AGENT_DEPTH: "3", CBASE_TOOLS: all }, { CBASE_WORKFLOW_AGENT: "wf-1" }]) {
+    assert.ok((await names({ ...env, CBASE_LOGIN: "1" })).includes("cbase_login"), JSON.stringify(env).slice(0, 60));
+  }
+  assert.equal((await names({ CBASE_OUTER_LOOP: "a:b", CBASE_TOOLS: all, CBASE_LOGIN: "1" })).includes("cbase_login"), false, "the outer loop only watches");
+  assert.equal((await names({ CBASE_TOOLS: JSON.stringify(["cbase_ask"]), CBASE_LOGIN: "1" })).includes("cbase_login"), false, "a list that does not name it");
 });

@@ -15,17 +15,23 @@
 //
 // The probe: Pause does nothing in Chrome or on the display. Not a modifier: Chrome takes a double Ctrl for a command of its own, X five
 // times Shift for sticky keys. The listener keeps it from the page, unless the page listens on its window too and did so first.
+import { randomInt } from "node:crypto";
+
 export const PROBE_KEY = "Pause";
 const WORLD = "cbase-text";
 // `turn` names the question a listener belongs to: the end of an old one, late, must not take the listener of the next away.
-const LISTEN = (turn) => `(() => {
+// `word`: not the first probe counts but these in a row, "P" for PROBE_KEY and "S" for the same with Shift (inputArrived).
+const LISTEN = (turn, word) => `(() => {
   globalThis.cbaseEnd?.();
   globalThis.cbaseTurn = ${turn};
+  const word = ${JSON.stringify(word)};
+  let said = "";
   globalThis.cbaseHeard = new Promise((heard) => {
     const on = (e) => {
       if (!e.isTrusted || e.key !== ${JSON.stringify(PROBE_KEY)}) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      heard(true);
+      if (e.type === "keydown" && !e.repeat) said = (said + (e.shiftKey ? "S" : "P")).slice(-word.length);
+      if (!word || said === word) heard(true);
     };
     for (const type of ["keydown", "keyup"]) addEventListener(type, on, true);
     globalThis.cbaseEnd = () => { for (const type of ["keydown", "keyup"]) removeEventListener(type, on, true); globalThis.cbaseTurn = 0; heard(false); };
@@ -101,6 +107,8 @@ const targetsOf = async (cdp) => (await cdp.send("Target.getTargets")).targetInf
 /**
  * Puts `text` where the focus is, if that is a page; `paste`: as a paste, otherwise as typed. `keyboard.press()` presses PROBE_KEY on the
  * display, behind all earlier input; `keyboard.settled()` resolves once every key pressed so far is on the display.
+ * Every step that gives the page the text goes through `keyboard.hand(step)`, which answers null when the browser is no longer the
+ * caller's; `keyboard.over()` says so before another try.
  * → "page" (it has the text, or a page took it and does not answer: never a second time), "keys" (the focused element takes no text,
  * only keys), "elsewhere" (every page listened, was there, and did not hear the key: the focus is in Chrome's own interface) or
  * "unknown" (a page could not be asked in time). Never throws. One call at a time per browser (createInput's queue).
@@ -111,13 +119,45 @@ export async function insertAtFocus(cdp, { text, paste = false }, keyboard, dead
   const left = () => Math.max(0, until - Date.now());
   for (let i = 0; i < TRIES; i++) {
     const where = await ask(cdp, { text: text.replace(/\r\n?/g, "\n"), paste }, keyboard, limits, left);
-    if (where !== "again") return where;
+    if (where !== "again" || keyboard.over?.()) return where === "again" ? "unknown" : where;
   }
   return "unknown";
 }
 
+export const WORD_LENGTH = 24;
+/**
+ * Has everything that was typed arrived? The end of xdotool proves nothing: what it pressed may still wait in the X server and in Chrome's own queue, on a
+ * machine under load for seconds. A page that hears a probe does, all keys come in one order; a word of WORD_LENGTH, another with each call, because
+ * old probes may still be on their way in front of what was typed after them (repeated ones contain some three dozen other words, so it is a long one). Silence never counts here: with the focus in Chrome's own
+ * interface nobody hears it, so then the page in front gets the focus (`Page.bringToFront`) and the key is pressed again, for `ms`. → true, or false: nobody
+ * knows. Its sessions may still be open then.
+ */
+export async function inputArrived(cdp, keyboard, { ms }) {
+  const until = Date.now() + ms, left = () => Math.max(0, until - Date.now());
+  const word = randomInt(2 ** WORD_LENGTH).toString(2).padStart(WORD_LENGTH, "0").replace(/./g, (bit) => "PS"[bit]);
+  while (left() && !cdp.ended()) {
+    if (await ask(cdp, { word }, keyboard, DEADLINES, left) === "page") return true;
+    await within(toFront(cdp), left());
+    await new Promise((r) => { setTimeout(r, Math.min(50, left())); });
+  }
+  return false;
+}
+// The page that is shown, or if that one does not answer any other that does. Nobody emulates the focus while this asks (the browser is locked).
+async function toFront(cdp) {
+  const pages = (await cdp.send("Target.getTargets")).targetInfos.filter((t) => t.type === "page");
+  const seen = await Promise.all(pages.map(async ({ targetId }) => {
+    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    const r = await within(cdp.send("Runtime.evaluate", { expression: "document.visibilityState", returnByValue: true }, sessionId), DEADLINES.listenMs);
+    return { sessionId, state: r?.result?.value };
+  }).map((p) => p.catch(() => ({}))));
+  const page = seen.find((x) => x.state === "visible") || seen.find((x) => x.state);
+  if (page) await cdp.send("Page.bringToFront", {}, page.sessionId);
+  for (const { sessionId } of seen) if (sessionId) cdp.send("Target.detachFromTarget", { sessionId }).catch(() => {});
+}
+
 // One question: listen, press, hear — or find out what the silence means.
-async function ask(cdp, { text, paste }, { press, settled }, { listenMs, probeMs, insertMs, endMs }, left) {
+// Without a text it only says where the focus is.
+async function ask(cdp, { text, paste, word = "" }, { press, settled, hand = (step) => step() }, { listenMs, probeMs, insertMs, endMs }, left) {
   const turn = ++turns;
   let over = false, tell = null;
   const heard = new Promise((r) => { tell = r; });
@@ -132,7 +172,7 @@ async function ask(cdp, { text, paste }, { press, settled }, { listenMs, probeMs
       // A frame that is just going away (an ad, a navigation) must not take the others along; `check` sees whether it is gone.
       await Promise.all(framesOf(frameTree).map((frameId) => (async () => {
         const { executionContextId: contextId } = await cdp.send("Page.createIsolatedWorld", { frameId, worldName: WORLD }, ear.sessionId);
-        await evaluate(ear, contextId, LISTEN(turn));
+        await evaluate(ear, contextId, LISTEN(turn, word));
         ear.frames.set(frameId, contextId);
         // Not awaited: it answers when the key arrives or the listener ends.
         ear.answers.push(evaluate(ear, contextId, "cbaseHeard", { awaitPromise: true })
@@ -166,11 +206,11 @@ async function ask(cdp, { text, paste }, { press, settled }, { listenMs, probeMs
   };
   // → "page", "keys", "unknown" (refused), or "again": the page went away before it was asked.
   const put = async ({ ear, contextId }) => {
-    const took = await within(evaluate(ear, contextId, `(${TAKE})(${JSON.stringify(text)}, ${paste})`)
-      .then((r) => r.result?.value ?? "insert", (e) => (/^(Cannot find context|Session with given id)/.test(e?.message) ? "again" : "done")), insertMs);
+    const took = await hand(() => within(evaluate(ear, contextId, `(${TAKE})(${JSON.stringify(text)}, ${paste})`)
+      .then((r) => r.result?.value ?? "insert", (e) => (/^(Cannot find context|Session with given id)/.test(e?.message) ? "again" : "done")), insertMs));
     if (took === "keys" || took === "again") return took;
     if (took !== "insert") return "page";
-    return (await within(cdp.send("Input.insertText", { text }, ear.sessionId).then(() => "page", () => "unknown"), insertMs)) ?? "page";
+    return (await hand(() => within(cdp.send("Input.insertText", { text }, ear.sessionId).then(() => "page", () => "unknown"), insertMs))) ?? "page";
   };
   try {
     const targets = await within(targetsOf(cdp), left());
@@ -185,11 +225,11 @@ async function ask(cdp, { text, paste }, { press, settled }, { listenMs, probeMs
     }
     await within(Promise.all([...ears.values()].map((ear) => ear.listening)), Math.min(listenMs, left()));
     const inTime = !hung && [...ears.values()].every((ear) => ear.ready);
-    press();
+    press(word);
     // A page that was busy hears the key late: it is listened to until the silence is explained.
     const place = await within(heard, probeMs) ?? await within(Promise.race([heard, check(inTime).then((deaf) => ({ deaf }))]), left());
     if (!place) return "unknown";
-    if (place.ear) return await put(place);
+    if (place.ear) return text === undefined ? "page" : await put(place);
     if (place.deaf) return "elsewhere";
     return hung ? "unknown" : "again"; // a tab known to hang is not waited for a second time
   } finally {

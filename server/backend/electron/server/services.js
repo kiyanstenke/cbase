@@ -1674,6 +1674,7 @@ function pushEvent(partial) {
   } catch {
     // Without a verdict it stays at the previous behavior (deliver) — a broken setting must not swallow the notification.
   }
+  if (ev.neverPush) ev.push = false;
   // Focus-dependent delivery: notifyFn (main.js) shows the native macOS notification when the app is UNFOCUSED and reports that back —
   // then no double in-app toast.
   try {
@@ -1726,12 +1727,13 @@ function targetsPerInstance(targets) {
 // chat would then be ONE notice.
 // `requestId`: the identifier of the question card this notice belongs to — resolveNotices finds it again by it once the card is closed.
 // `instance`: the copy in which a service failed to start — set only for a copy, otherwise the field is absent.
-export function recordNotice({ kind = "info", title, body = "", chatTitle = "", chatId = null, projectId = null, projectName = null, workspaceId = null, collapseId = null, requestId = null, instance = null, alwaysPush = false } = {}) {
+export function recordNotice({ kind = "info", title, body = "", chatTitle = "", chatId = null, projectId = null, projectName = null, workspaceId = null, collapseId = null, requestId = null, instance = null, alwaysPush = false, neverPush = false } = {}) {
   // `alwaysPush`: the caller has a switch of its own for this notice — it goes to the phone whatever the kind's choice says
   // (workflows/run-state.js pushVerdictForNote).
+  // `neverPush`: the phones hear of it in another way already.
   // `chatTitle` is the BARE name of the chat — it stands at the top of the lock screen, where the bell title ("Question: Foo") would
   // cut off the name for every longer chat.
-  return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}) });
+  return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}), ...(neverPush ? { neverPush: true } : {}) });
 }
 
 // Mark a question/review notice as resolved once its card is closed — answered or dismissed. Until then

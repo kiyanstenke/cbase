@@ -396,6 +396,15 @@ export function deleteWorkflowRun(id) {
 }
 export const listRunSteps = (runId) =>
   db.prepare("SELECT * FROM workflow_run_steps WHERE run_id = ? ORDER BY id ASC").all(runId).map(mapRunStep);
+/** Since when the graph step runs that this chat's open run stands at (0 = no open run, or no step yet). A turn that repeats the step keeps it. */
+const openStepSince = (chatId) => Number(db.prepare(`SELECT s.at FROM workflow_run_steps s JOIN workflow_runs r ON r.id = s.run_id
+  WHERE r.chat_id = ? AND ${workflowOpenSql("r.status")} AND s.kind IN ('step', 'command') ORDER BY s.id DESC LIMIT 1`).get(String(chatId))?.at) || 0;
+/** Is the turn of the open step over, and the step waits for a sign-in or for the agents it left? Then a restart repeats no turn of it. */
+const OUTLIVES_TURN = `${workflowOpenSql("status")} AND (json_extract(cursor, '$.agentsLeft') = 1 OR json_extract(cursor, '$.pending.kind') = 'agent_login')`;
+const stepOutlivesTurn = (chatId) => Boolean(db.prepare(`SELECT 1 FROM workflow_runs WHERE chat_id = ? AND ${OUTLIVES_TURN} LIMIT 1`).get(String(chatId)));
+/** How many open runs stand at such a step. A release before 0.16 takes the next message for the step's answer and goes on without its
+ *  work: the rollback lock counts them (runs/routes.js `loginWaiting`; the deploy tool's LOGIN_WAITING_SCRIPT asks the same). */
+const stepsOutlivingTurn = () => Number(db.prepare(`SELECT COUNT(*) AS n FROM workflow_runs WHERE ${OUTLIVES_TURN}`).get().n);
 export const lastRunStepId = (runId) => {
   const r = db.prepare("SELECT id FROM workflow_run_steps WHERE run_id = ? ORDER BY id DESC LIMIT 1").get(runId);
   return r ? Number(r.id) : null;
@@ -403,4 +412,4 @@ export const lastRunStepId = (runId) => {
 
 // Wrapper export: the term "open" belongs to the data layer of these runs but is needed outside (runs/, workflows/,
 // chats/) — hence it goes out via the facade. Guard: server/backend/test/workflow-open.test.js.
-export { CHAT_DELETED_NOTE, WORKFLOW_OPEN, workflowOpen, workflowOpenFor, workflowOpenSql };
+export { CHAT_DELETED_NOTE, WORKFLOW_OPEN, openStepSince, stepOutlivesTurn, stepsOutlivingTurn, workflowOpen, workflowOpenFor, workflowOpenSql };

@@ -68,7 +68,6 @@ export const TABLE = [
   { file: "server/projects/routes.js", call: "store.projectInstance", count: 2, reason: "Relocation display of an instance of the project (state `relocation`): the instance stands as an argument; plus the lock of the service start in a copy that is not `ready` (COPY_NOT_READY) — the instance is the explicitly chosen `?instance=` (serviceInstance, checked), none of a chat" },
   { file: "server/projects/instance-fields.js", call: "store.projectInstance", count: 1, reason: "Display of the services pill: the identifier `<project>/<instance>` comes from the resource row of EVERY instance of the project (identifierParts), not from a chat — no instance of a chat is looked for, only name, DNS, chat and state of this row are read" },
   { file: "server/projectbox/cleanUp.js", call: "store.instanceFor", count: 1, reason: "Name of the project container of MAIN for clean-up and deletion — a copy has its name from containerName" },
-  { file: "server/projectbox/browser-network.js", call: "runInstance", count: 2, reason: "Agent scan: the root of the project (main) as the basis; the profile of a chat resolves the source setBrowserChatInstance (instanceNameForChat), its copy is looked up per instance" },
   { file: "server/projectbox/services.js", call: "runInstance", count: 1, reason: "Seam of the services: `instanceFor(projectId, instance)` gets the instance as an argument; without it main" },
   { file: "server/projectbox/services.js", call: "store.projectInstance", count: 1, reason: ROW_THIS_INSTANCE },
   { file: "server/projectbox/setup/procedure.js", call: "store.projectInstance", count: 8, reason: SETUP_MAIN },
@@ -277,7 +276,6 @@ export const CONNECTIONS = [
   { file: "server/stacks/state.js", pattern: "copyTransition(prior, after, { returnPathAtServerEnd });", purpose: "move-in, wake call, move-out at the setter (the announcement of the way back goes along)" },
   { file: "server/projectbox/idle.js", pattern: "const i = instanceForChat(String(chatId ?? \"\"), String(projectId ?? \"\"));", purpose: "the lock asks the instance of the chat" },
   { file: "server/server.js", pattern: "setInstanceForChat(instanceNameForChat);", purpose: "lock and idle per identifier" },
-  { file: "server/server.js", pattern: "setBrowserChatInstance(instanceNameForChat);", purpose: "the profiles of a chat belong to its instance" },
   { file: "server/server.js", pattern: "kind: copyKind", purpose: "the source of the child chats" },
   { file: "server/server.js", pattern: "copiesWakeRestartGrace();", purpose: "the lost wake call in the restart grace" },
 ];

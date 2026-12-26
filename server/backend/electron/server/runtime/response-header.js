@@ -1,10 +1,8 @@
 // Response headers of an instance — a leaf with no imports.
 //
-// Whatever B passes on to the user's browser lives under the cbase origin. The DevTools UI of a project browser comes from B
-// (projectbox/devtools-ui.js); only the WebSocket comes out of the project container — and its response (101 or an error) is the
-// one header block the container still writes. A browser accepts cookies from a WebSocket handshake response too. So every
-// response that comes from an instance, or is served for an instance session, loses the headers with which a response SETS or
-// triggers something on the user's side:
+// A container must never SET or trigger anything on the user's side under the cbase origin, also not in the answer to a WebSocket
+// handshake (a browser accepts cookies from it). The backend passes no such answer on any more since its DevTools proxy is gone; the
+// functions stay as the other half of the gateway's, whose guard compares the two. The lines:
 //   set-cookie, set-cookie2      overwrite the session (fixation) or plant a cookie under the cbase origin
 //   clear-site-data              sign the user out, clear cbase's storage and cache
 //   refresh                      a redirect the page itself does not contain

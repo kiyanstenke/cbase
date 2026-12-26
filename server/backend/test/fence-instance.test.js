@@ -8,7 +8,7 @@
 //   (1) chatInstance (pure, against a test view): the chat lies in the project AND in the token's instance. A copy token with the
 //       chat of main and a main token with the chat of the copy (child chats included) are NO; a living run of the chat in the
 //       token's instance is YES; "cannot be determined" (locked copy, throwing source, view without the question) is NO.
-//       (1b) browser: `proj:<id>` belongs to main, `proj:<id>@copy-<name>` to the copy, an agent browser to the chat OF the instance.
+//       (1b) a browser ticket counts only in the instance its run is in — whatever its chat.
 //   (2) targetInstance (devtools/routes.js): with a token the token's instance, a ?chat must lie in it (else 403); a fence value
 //       without a check, without an instance or for another project is 403, never main; without a token the chat's binding,
 //       otherwise main as before. (2b) fenceContext carries identifier and instance (frozen).
@@ -93,15 +93,11 @@ const chatsTheView = {
 function view({ binding = {}, runs = [], withoutQuestion = false } = {}) {
   const identifier = { cH: KH, cK: KK, cKind: KK, cKindH: KH, ...binding };
   const starts = { cKind: { chatId: "cK" }, cKindH: { chatId: "cH" } };
-  // Every browser carries the debug host of its instance (`forIdentifier` sets the IP of the token).
-  const browser = {
-    brH: { scopeKey: "proj:pA", kind: "user", debugHost: IP_H }, brK: { scopeKey: "proj:pA@copy-k1", kind: "user", debugHost: IP_K }, brB: { scopeKey: "proj:pB", kind: "user", debugHost: "10.230.6.2" },
-    brAgH: { kind: "agent", chatId: "cH", scopeKey: "agent:chat-cH:1", debugHost: IP_H }, brAgK: { kind: "agent", chatId: "cK", scopeKey: "agent:chat-cK:1", debugHost: IP_K },
-  };
+  const tickets = { tkH: { chatId: "cH", instance: KH }, tkK: { chatId: "cK", instance: KK }, tkRun: { chatId: "cK", instance: KH }, tkB: { chatId: "cB", instance: "pB/main" }, tkInB: { chatId: "cH", instance: "" } };
   return {
     project: (id) => ({ pA: { id: "pA", workspaceId: "w1", path: "/ws/pA" }, pB: { id: "pB", workspaceId: "w1", path: "/ws/pB" } })[id] || null,
     chat: (id) => chatsTheView[id] || null, graphStartOfChild: (id) => starts[id] || null,
-    browser: (id) => browser[id] || null,
+    ticket: (v) => tickets[v] || null,
     ...(withoutQuestion ? {} : {
       instanceForChat: (c) => {
         const k = identifier[c.id];
@@ -113,9 +109,7 @@ function view({ binding = {}, runs = [], withoutQuestion = false } = {}) {
     runInInstance: (chatId, k) => runs.some(([c, kk]) => c === chatId && kk === k),
   };
 }
-const IP_H = "10.230.5.2";
-const IP_K = "10.230.7.2";
-const per = (s, K) => ({ ...s, P: "pA", W: "w1", K, IP: K === KK ? IP_K : IP_H });
+const per = (s, K) => ({ ...s, P: "pA", W: "w1", K });
 
 // ── (1) chatInstance: the chat lies in the project AND in the token's instance ─────────────────────────────────────────────────
 test("(1) chatInstance: only a chat of the token's instance; the copy token not the main chat, the main token not the copy chat", () => {
@@ -145,18 +139,14 @@ test("(1) chatInstance: only a chat of the token's instance; the copy token not 
   assert.match(check(view({ binding: { cH: null } }), KH, "cH"), /instance other than/);
 });
 
-test("(1b) the browser check is about the instance: proj:<id> to main, proj:<id>@copy-<name> to the copy; an agent browser to the chat OF the instance", () => {
-  const b = (K, id) => PARAMETER.browser(per(view(), K), id);
-  assert.equal(b(KH, "brH"), null);
-  assert.equal(b(KK, "brK"), null);
-  assert.match(b(KK, "brH"), /not a browser of this instance/, "the project browser of main with the copy token");
-  assert.match(b(KH, "brK"), /not a browser of this instance/, "the project browser of the copy with the main token");
-  assert.equal(b(KH, "brAgH"), null);
-  assert.equal(b(KK, "brAgK"), null);
-  assert.match(b(KK, "brAgH"), /not a browser of this instance/);
-  assert.match(b(KH, "brAgK"), /not a browser of this instance/);
-  for (const K of [KH, KK]) assert.match(b(K, "brB"), /not a browser of this instance/);
-  assert.match(b(KH, "missing"), /not a browser/);
+test("(1b) a browser ticket counts in the instance of its run: main's not in the copy, the copy's not in main", () => {
+  const t = (K, id) => PARAMETER.ticket(per(view(), K), id);
+  assert.equal(t(KH, "tkH"), null);
+  assert.equal(t(KK, "tkK"), null);
+  assert.equal(t(KH, "tkRun"), null, "a run in main whose chat has moved into the copy since");
+  for (const [K, id] of [[KK, "tkH"], [KH, "tkK"], [KK, "tkRun"], [KH, "tkB"], [KK, "tkB"], [KH, "tkInB"], [KK, "tkInB"], [KH, "missing"]]) {
+    assert.match(t(K, id), /not a browser ticket of this instance/, `${id} with the token of ${K}`);
+  }
 });
 
 // cbase_agent_send from a project network. The sender is the chat in the path (`:chat`, already the instance); the body names the

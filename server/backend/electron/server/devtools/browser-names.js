@@ -1,9 +1,9 @@
-// Name and workspace of an agent browser from its profile folder — the `describeProfile` of the scanner in browsers.js
-// (startAgentScan, registered in server.js). The scanner only knows the folder; who owns it is in the database:
+// Name and workspace of an agent browser from its profile folder — the `describeProfile` of browsers.js
+// (setAgentBrowserNames, registered in server.js), which only knows the folder; who owns it is in the database:
 //   • "chat-<chatId>"                  → the chat's main agent: chat title, the chat's workspace
 //   • "chat-<chatId>-agent-<agentId>"  → a subagent (its description, else its name) or an agent of a dynamic workflow
 //                                        (its `label` in the tree, else "<workflow> #n"); the chat's workspace
-//   • otherwise                        → a workspace pool: its name, the workspace itself
+// The browser of a workspace's login stock (a `claude` the human starts by hand) is not B's and in no list.
 // Without the second form a subagent's browser would show under its raw folder name and WITHOUT a workspace, and be
 // missing from every list filtered by workspace. The chat view computes its own short name
 // (web/src/lib/browser-choice.ts); this one is for lists ACROSS chats.
@@ -24,14 +24,10 @@ export function agentName(chatId, agentId) {
   return "";
 }
 
-/** `describeProfile` for startAgentScan: `{ label, workspaceId }` or `null` (unknown chat). */
+/** For setAgentBrowserNames: `{ label, workspaceId }` or `null` (unknown chat). */
 export function describeProfile(dirName) {
   const { chatId, agentId } = profileParts(dirName);
-  if (chatId) {
-    const chat = store.getChat(chatId);
-    if (!chat) return null;
-    const label = agentId ? agentName(chatId, agentId) || T("Subagent") : chat.title || T("Chat");
-    return { label, workspaceId: chat.workspaceId };
-  }
-  return { label: store.getWorkspace(dirName)?.name || dirName, workspaceId: dirName };
+  const chat = chatId ? store.getChat(chatId) : null;
+  if (!chat) return null;
+  return { label: agentId ? agentName(chatId, agentId) || T("Subagent") : chat.title || T("Chat"), workspaceId: chat.workspaceId };
 }

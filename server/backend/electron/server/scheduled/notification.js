@@ -18,7 +18,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { OFF } from "../notify.js";
 import { recordNotice, resolveNotices } from "../services.js";
-import { openAskOf } from "../runs/ask.js";
+import { waitsForPerson } from "../runs/logins.js";
 import { runCause } from "../runs/state.js";
 
 /** Is a scheduled turn running in this chat right now (cause "schedule" in a job chat)? */
@@ -31,7 +31,7 @@ export function runEndNotification(a, run, { status, reason = "", short = "", ag
   const chat = run?.chatId ? store.getChat(run.chatId) : null;
   if (!chat) return null;
   if (chat.notify?.schedule === OFF) return null;
-  if (openAskOf(chat.id)) return null;
+  if (waitsForPerson(chat.id)) return null;
   const name = chat.title || T("Scheduled task");
   return recordNotice({
     kind: "schedule", chatId: chat.id, chatTitle: name, workspaceId: a.workspaceId, projectId: chat.projectId || null,

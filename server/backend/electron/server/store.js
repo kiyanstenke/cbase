@@ -39,6 +39,8 @@ export * from "./store/child-chats.js";
 export * from "./store/chat-family.js";
 export * from "./store/questions.js";
 export * from "./store/notes.js";
+export * from "./store/login-requests.js";
+export * from "./store/person-rows.js";
 export { slugifyTitle } from "./store/_util.js";
 
 // ── The registration list of the schemas ─────────────────────────────────────────────────────────
@@ -79,6 +81,8 @@ import { initChildChatSchema } from "./store/child-chats.js";
 import { initChatFamilySchema } from "./store/chat-family.js";
 import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
+import { initLoginRequestsSchema } from "./store/login-requests.js";
+import { initPersonRowsSchema } from "./store/person-rows.js";
 
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
 // `schedule_id`, `schedule_run_id` its ALTER carried are created by the chat schema in store/db.js since), "channel-hooks-cleared"
@@ -249,3 +253,11 @@ registerSchema("questions", initQuestionsSchema);
 // The code map's notes on functions: table `code_notes` (store/notes.js), bound to no order (only CREATE TABLE). Without this line
 // every note route would answer 500 (no such table), and deleting a project or a workspace would throw (store/workspaces.js).
 registerSchema("notes", initNotesSchema);
+// The sign-ins agents wait for: tables `login_requests` and `login_outcomes` (store/login-requests.js), bound to no order (only
+// CREATE TABLE). Without this line no agent's end of turn could be judged (runs/agents.js asks whether it waits for a sign-in), every
+// chat list and every archiving would fail, and deleting a chat would throw (chats/erase.js).
+registerSchema("login-requests", initLoginRequestsSchema);
+
+// Which user rows no person typed: table `messages_fts_unattended` and its trigger (store/person-rows.js). AFTER "chat-search", whose
+// table it asks beside it. Without this line every line of a scheduled run would lift a person's refusal of a sign-in.
+registerSchema("person-rows", initPersonRowsSchema);

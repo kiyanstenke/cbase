@@ -78,7 +78,7 @@ const BEFORE_REPAIR = {
   "projectbox/cli-home.js": beforeFn("export function prefillHome(target, before) {", 'writeAtomic(target, JSON.stringify(before, null, 2) + "\\n", 0o600);'),
   "projectbox/instance.js": beforeFn("async function creation(mounts) {", 'for (const m of mounts) if (m.condition === "create") fs.mkdirSync(m.source, { recursive: true });'),
   "providers/agent-runtime.js": beforeFn("function writeOutputFile(rec, text) {", "fs.mkdirSync(path.dirname(rec.outputFile), { recursive: true });", "fs.writeFileSync(rec.outputFile, text);"),
-  "runs/agents.js": beforeFn("export function cleanUpAgent(chatId, agentId, { rm = fs.rmSync } = {}) {", "for (const p of agentTraces(chatId, agentId)) rm(p, { recursive: true, force: true });"),
+  "runs/agent-traces.js": beforeFn("export function cleanUpAgent(chatId, agentId, { rm = fs.rmSync } = {}) {", "for (const p of agentTraces(chatId, agentId)) rm(p, { recursive: true, force: true });"),
   "runs/outputs.js": beforeFn("export function createOutputLocation(dir) {", "fs.mkdirSync(dir, { recursive: true });"),
   "runs/runtime-location.js": beforeFn("function move(from, to) {", "if (!fs.existsSync(to)) {", "  fs.mkdirSync(path.dirname(to), { recursive: true });", "  rename(from, to);", "  return;", "}"),
   "runs/session-transfer.js": beforeFn("function copyFile(from, to) {", "fs.mkdirSync(path.dirname(to), { recursive: true });", 'fs.copyFileSync(from, to + ".move");'),
@@ -92,7 +92,7 @@ const SHEET = "runs/runtime-write.js";
 // The files that write into a runtime folder (see the head of runtime-write.test.js).
 const REQUIRED = [
   "browser-profiles.js", "browsers.js", "captures.js", "chats/routes.js", "dynworkflows/approval.js",
-  "dynworkflows/run.js", "projectbox/cli-home.js", "projectbox/instance.js", "providers/agent-runtime.js", "runs/agents.js", "runs/outputs.js", "runs/runtime-location.js",
+  "dynworkflows/run.js", "projectbox/cli-home.js", "projectbox/instance.js", "providers/agent-runtime.js", "runs/agent-traces.js", "runs/outputs.js", "runs/runtime-location.js",
   "runs/session-transfer.js", "toolchain/mcp-config.js", "toolchain/playwright.js", "workflows/graph-background.js",
   "workflows/graph-start.js",
 ];
@@ -255,6 +255,9 @@ const ALLOWED = [
   { file: "toolchain/mcp-config.js", fn: "writeWorkspaceMcpJson", kind: "b-location",
     rows: ["fs.writeFileSync(path.join(wsPath, \".mcp.json\"), JSON.stringify(cfg, null, 2));"],
     reason: "the root of the workspace — project folders and runtime folders are mounted, never the workspace root" },
+  { file: "toolchain/mcp-config.js", fn: "renewWorkspaceMcpJson", kind: "b-location",
+    rows: ["fs.writeFileSync(file, JSON.stringify(cfg, null, 2));"],
+    reason: "the same file; only a regular one is read and written, a link is left alone" },
   { file: "workflows/graph-start.js", fn: "copyAttachments", kind: "g2-branch", behind: "(inLocation = copyInRuntimeFolder(source, dest, { onlyIfMissing: true })) === \"present\"",
     rows: ["fs.mkdirSync(target, { recursive: true });", "fs.copyFileSync(source, dest);"],
     reason: "child chat without a runtime folder (old path), behind `if (!inLocation)`" },

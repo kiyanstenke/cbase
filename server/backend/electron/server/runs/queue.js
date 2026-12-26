@@ -41,7 +41,7 @@ const publicPendingInputs = (chatId) => (pendingRunInputs.get(chatId) || []).map
 // (runs/completionNotice.js). Likewise an agent's message (cause "message", form in runs/message-marker.js): not the
 // human's input — the human cannot discard it (cancelRunInput 409), and the clients show it as a card, not a user
 // bubble.
-const systemNotice = (x) => (x?.cause || "user") === "agent" || x?.cause === "message" || isCompletionNotice(x?.display) || isMessage(x?.display);
+const systemNotice = (x) => (x?.cause || "user") === "agent" || x?.cause === "message" || x?.cause === "login" || isCompletionNotice(x?.display) || isMessage(x?.display);
 // Server and clients recognise a row's kind by its START alone (completion notice, agent message). If the HUMAN types
 // or pastes a text that begins like one, it would be a card instead of their bubble, not discardable in the queue
 // (409) and not in the index — so an input with cause "user" gets a space in front at ONE place (deliverUserPrompt):
@@ -101,7 +101,13 @@ function bundleWithdraw(queue, block) {
 function emitPendingInputs(chatId) {
   sse(chatId, { type: "harness", subtype: "message_queue", queued: publicPendingInputs(chatId) });
 }
+// The row of an entry that leaves the queue. It is written now, but a person may have typed it long before.
+function writeInputRow(chatId, entry) {
+  const id = store.addMessage(chatId, "user", entry.display, Date.now(), entry.attachments, entry.cause);
+  if (entry.typedAt) store.rowTyped(id, entry.typedAt);
+}
 function enqueueRunInput(chatId, entry) {
+  if ((entry.cause || "user") === "user") entry.typedAt = Date.now();
   const queue = pendingRunInputs.get(chatId) || [];
   queue.push(entry);
   pendingRunInputs.set(chatId, queue);
@@ -112,7 +118,7 @@ function enqueueRunInput(chatId, entry) {
 // Hand a user contribution to a chat: if a turn is running it is queued (and injected at once in an open monitor wait
 // phase); otherwise it starts a new run. ONE place for both paths, so the semantics do not drift apart.
 // `cause`: where the turn comes from — "user" (default), "event", "schedule" (job run), "agent" (completion notice),
-// "message" (an agent's or another chat's message, runs/message-marker.js).
+// "message" (an agent's or another chat's message, runs/message-marker.js), "login" (a sign-in is over, vault/waking.js).
 // `silent`: the caller has already written the message into the history as a row of its own — then NO
 // user row and no user_message event is created, neither now nor at a later injection/takeover from the queue.
 // `causeSpecified`: the cause as the CALLER named it — never filled in. The run goes on by `cause` (missing ⇒ "user");
@@ -213,7 +219,7 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     // at the next tool boundary (it stands in the next model request behind the tool result, ONE result). Codex and the
     // loop engine reject an injection mid-turn — then it stays queued and goes at the result as a turn of its own
     // (injectNextRunInput; alone, headerBundle bundles only "user").
-    const midTurn = cause === "agent" || (cause === "message" && toolLimit);
+    const midTurn = cause === "agent" || cause === "login" || (cause === "message" && toolLimit);
     if (midTurn && injectable && !runOverruled.has(id) && injectEntry(id, entry)) {
       return { ok: true, queued: false, injected: true, position: 0, queue: publicPendingInputs(id), entryId: null };
     }
@@ -294,13 +300,24 @@ function injectEntry(chatId, entry) {
   // In the wait phase the pickup begins a new turn; mid-turn (tool boundary) it belongs to that turn.
   if (wasPresent) turnBegins(chatId, [inputOf(entry)]);
   else pickedUpInTurn(chatId, [inputOf(entry)]);
-  if (!entry.silent) store.addMessage(chatId, "user", entry.display, Date.now(), entry.attachments, entry.cause);
+  if (!entry.silent) writeInputRow(chatId, entry);
   sse(chatId, {
     type: "harness", subtype: "message_injected", id: entry.id, text: entry.display, silent: entry.silent === true,
     attachments: entry.attachments || [], queued: publicPendingInputs(chatId), systemNotice: true,
   });
   if (wasPresent) sse(chatId, { type: "harness", subtype: "run_busy", monitors: [] });
   return true;
+}
+/** Takes the entries of this cause out of a chat's queue: nothing is to begin for them any more. → what they would have said */
+function withdrawQueued(chatId, cause) {
+  const queue = pendingRunInputs.get(chatId) || [];
+  const out = queue.filter((e) => e.cause === cause);
+  if (!out.length) return [];
+  bundleWithdraw(queue, out);
+  if (!queue.length) pendingRunInputs.delete(chatId);
+  persistRunInputs(chatId);
+  emitPendingInputs(chatId);
+  return out.map((e) => e.prompt);
 }
 /**
  * Does the completion notice of `taskId` already stand in this chat — in its history or still in its queue? For whoever makes up
@@ -405,7 +422,7 @@ function injectNextRunInput(chatId) {
     // The event is NOT suppressed: besides the text it carries the new queue and the turn boundary at which the
     // clients close the previous answer bubble. With `silent` the clients leave out exactly the bubble (web
     // `startInjectedTurn`, iOS the same branch).
-    if (!entry.silent) store.addMessage(chatId, "user", entry.display, Date.now(), entry.attachments, entry.cause);
+    if (!entry.silent) writeInputRow(chatId, entry);
     sse(chatId, {
       type: "harness",
       subtype: "message_injected",
@@ -448,7 +465,7 @@ function takeNextRunInput(chatId) {
   cardsHintDeposit(chatId, block);
   for (const entry of block) {
     if (entry.silent) continue;
-    store.addMessage(chatId, "user", entry.display, Date.now(), entry.attachments, entry.cause);
+    writeInputRow(chatId, entry);
     sse(chatId, {
       type: "harness",
       subtype: "user_message",
@@ -542,7 +559,7 @@ async function controlNow(chat) {
     cardsHintDeposit(id, including);
     for (const e of including) {
       if (e.silent) continue;
-      store.addMessage(id, "user", e.display, Date.now(), e.attachments, e.cause);
+      writeInputRow(id, e);
       sse(id, { type: "harness", subtype: "user_message", text: e.display, attachments: e.attachments || [] });
     }
     const prompt = including.map((e) => e.prompt).filter(Boolean).join("\n\n");
@@ -555,4 +572,4 @@ async function controlNow(chat) {
   return { ok: true, sent: including.length, queue: publicPendingInputs(id) };
 }
 
-export { amendReport, cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, noticeStands, takeNextRunInput };
+export { amendReport, cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, noticeStands, takeNextRunInput, withdrawQueued };

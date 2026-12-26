@@ -32,6 +32,7 @@ import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
 import { counterFold, openFromImage, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
+import { LOGIN, parkedGoesOn, pasteboardImage, recordFromImage, supplyLaterFromImage } from "./agent-image.js";
 import { createStallWatchdog, realClock } from "./stall-watchdog.js";
 import { AGENT_DEPTH_MAX, remainingDepth } from "../../mcp/visibility.js";
 import { EFFORT_LEVELS, effortSavable } from "../workflows.js";
@@ -42,9 +43,12 @@ import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { OUTPUT_WAIT_MAX_MS, mainAgentWaitMs, foregroundDeadline, foregroundDeadlines } from "./agent-wait.js";
 import { cpuWaitFrom } from "../../mcp/cpu-saver.js"; // "save computing power"
 export { OUTPUT_WAIT_MAX_MS, MAIN_AGENT_WAIT_DEFAULT_MS, MCP_WAIT_EDGE_MS, FOREGROUND_DEFAULT_MS, mainAgentWaitMs, foregroundDeadline, foregroundDeadlinesNow } from "./agent-wait.js";
+// How long until the gate is asked again that kept an answered agent from resuming and named no time itself.
+const GATE_AGAIN_MS = 5 * 60_000;
 const DEFAULT_WAIT_MS = OUTPUT_WAIT_MAX_MS;
 const MAX_WAIT_MS = OUTPUT_WAIT_MAX_MS;
 // The input with which a parked subagent resumes its session after the reset.
+const RESUMPTION_AFTER_LOGIN = "The sign-in you waited for is over. Look at the page again and continue your task.";
 const RESUMPTION_AFTER_LIMIT = "The usage limit has been reset. Continue your task exactly where you were interrupted, and report at the end as required.";
 
 // ── Stall deadline ────────────────────────────────────────────────────────────────────────────────────────────
@@ -281,6 +285,9 @@ export function createAgentRuntime({
   // `{ dueAt, resetsAt }` = park at the limit and resume at `dueAt`, `{ note }` = fail with this sentence in the
   // report, `null` = no limit. Without the callback the agent just fails.
   atLimit = null,
+  // Does this agent wait for a sign-in (or is owed the answer to one)? `(agentId) => boolean`, asked at the end of every turn. Then it
+  // does not end but PARKS without a date: no process, no alarm; `answer` resumes it (vault/ wakes it once a person has answered).
+  waitsForLogin = () => false,
   // The alarm of the resumption — from the owner, so that it hangs on the SERVER RUN and not on this module. Returns a
   // function that switches it off again.
   wakeup = (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
@@ -329,46 +336,6 @@ export function createAgentRuntime({
   let closed = false;
 
   // ── Store ─────────────────────────────────────────────────────────────────────
-  // The state in the table: an ended one is `finished` (failed and stopped included — status and originator stand
-  // beside it), a parked one `parked`, everything else `running`. "orphaned" is only set by the restart (runs/agents.js).
-  const stateOf = (rec) => (rec.settled ? "finished" : rec.status === "parked" ? "parked" : "running");
-  // What a resumption needs, and no more: the history goes row by row (row), runtime things (child, waiters, alarm,
-  // counters) not at all. The session: the last turn's, otherwise the one the running turn already reported.
-  const pasteboardImage = (rec) => ({
-    agentId: rec.agentId, name: rec.name, type: rec.type, description: rec.description, prompt: rec.prompt,
-    provider: rec.provider, model: rec.model, ...(rec.effort ? { effort: rec.effort } : {}), sessionId: rec.sessionId || rec.sessionLive || "",
-    state: stateOf(rec), status: rec.status, stoppedOf: rec.stoppedOf || "",
-    background: rec.background, inheritContext: rec.inheritContext, cwd: rec.cwd, worktree: rec.worktree || null,
-    ...(rec.worktreeRepo ? { worktreeRepo: rec.worktreeRepo } : {}),
-    ...(rec.instance ? { instance: rec.instance } : {}), // only with an instance — without, the image stays byte-equal
-    parentToolUseId: rec.parentToolUseId, outputFile: rec.outputFile, tools: rec.tools ?? null, skills: rec.skills,
-    ...(rec.outputMissing ? { outputMissing: rec.outputMissing } : {}), // only if the file is missing — otherwise the image stays byte-equal
-    systemPrompt: rec.systemPrompt, depth: rec.depth, parentAgent: rec.parentAgent, parentSet: rec.parentSet ?? null, ...(rec.mcp ? { mcp: rec.mcp } : {}),
-    startedAt: rec.startedAt, endedAt: rec.endedAt, text: rec.text, error: rec.error, notes: rec.notes,
-    toolUses: rec.toolUses, usage: rec.usage, billing: rec.billing,
-    // A parked one carries when it continues: from that the restart sets its alarm again (pickUp). Only on a parked
-    // one — every other row stays as it was.
-    ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0, parkAttempts: rec.parkAttempts, ...(typeof rec.parkMeasured === "boolean" ? { parkMeasured: rec.parkMeasured } : {}), ...supplyLaterImage(rec) } : {}),
-    // The not yet booked consumption of a PARKED one (its turn ended at the limit, booking happens at its end) —
-    // otherwise a crash would lose it. Only then; every other image stays byte-equal. If its core closes with the
-    // server, the owner books it and takes it out of the stored image in ONE write (runs/agents.js bookConsumption).
-    ...(rec.status === "parked" && rec.open ? { open: rec.open } : {}),
-  });
-  // What a PARKED one still gets supplied later — only the messages to workflow agents (with `messageId`,
-  // dynworkflows/message.js): a message promised for after its turn lived only in memory and was lost by a restart
-  // during parking — the journal cannot tell whether it already went into the session in an earlier turn. Without
-  // such entries the image stays byte-equal.
-  function supplyLaterImage(rec) {
-    const list = (rec.supplyLater || []).filter((e) => e?.messageId).map((e) => ({
-      messageId: String(e.messageId), from: e.from === "human" ? "human" : "agent", raw: String(e.raw ?? ""), text: String(e.text ?? ""),
-      ...(e.onResumption === true ? { onResumption: true } : {}),
-    }));
-    return list.length ? { supplyLater: list } : {};
-  }
-  const supplyLaterFromImage = (image) => (Array.isArray(image?.supplyLater) ? image.supplyLater : []).filter((e) => e?.messageId).map((e) => ({
-    kind: "message", messageId: String(e.messageId), from: e.from === "human" ? "human" : "agent", raw: String(e.raw ?? ""), text: String(e.text ?? ""),
-    ...(e.onResumption === true ? { onResumption: true } : {}),
-  }));
   function create(rec) {
     if (!deposit?.remember) return;
     try { deposit.remember(pasteboardImage(rec)); } catch (e) { console.error("[agent] store:", e?.message || e); }
@@ -394,7 +361,7 @@ export function createAgentRuntime({
       skills: rec.skills.map((s) => s.name),
       status: rec.status,
       // Only on a parked agent (status "parked"): when it continues and when the window is reset.
-      ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0 } : {}),
+      ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0, ...(rec.parkReason ? { waitsFor: rec.parkReason } : {}) } : {}),
       background: rec.background,
       cwd: rec.cwd,
       worktree: rec.worktree ? rec.worktree.dir : "",
@@ -537,6 +504,8 @@ export function createAgentRuntime({
 
   // The end of a turn: without an instance exactly settle, in the same tick; with instance and worktree first worktreeBeforeEnd.
   function turnEnd(rec) {
+    if (rec.status === "parked") return undefined; // at the gate, with an answer (run)
+    if (!rec.killRequested && !closed && !rec.settled && waitsForLogin(rec.agentId)) return park(rec, { reason: LOGIN });
     const finished = () => settle(rec, rec.killRequested ? "stopped" : "completed");
     const prior = worktreeBeforeEnd(rec);
     return prior ? prior.then(finished) : finished();
@@ -862,8 +831,10 @@ export function createAgentRuntime({
     // (still "parked") nobody learned it before the turn end — a workflow kept its provider's new agents waiting that long.
     const parkedBefore = rec.status === "parked";
     rec.status = "running";
+    rec.turnNumber = (rec.turnNumber || 0) + 1;
     if (parkedBefore) {
       rec.parkedUntil = 0;
+      rec.parkReason = "";
       rec.resetsAt = 0;
       create(rec);
       try { onStatus(publicRec(rec)); } catch { /* see park */ }
@@ -1017,12 +988,16 @@ export function createAgentRuntime({
   // `completion`: from here no turn accepts anything any more — a message waits for the end.
   // Supplying later is a NEW process: it asks the credit gate like a start. If the gate is closed, the agent ends with
   // the report of its turn, and what was supplied goes to the main agent via settle — with the reason. The override
-  // ("start anyway") is carried by the entry that brought it (send), otherwise the core's applies.
+  // ("start anyway") is carried by the entry that brought it (send), otherwise the core's applies. Only with the answer to its sign-in it
+  // parks instead: it stopped for exactly that.
   async function run(rec, input) {
     await drive(rec, input);
     while (rec.supplyLater.length && !rec.killRequested && !closed) {
-      const locked = await gateVerdict(rec, rec.supplyLater.some((e) => e.overruled === true) ? true : undefined);
-      if (locked) { rec.supplyLaterReason = locked; break; }
+      const locked = await gateVerdict(rec, rec.supplyLater.some((e) => e.overruled === true) ? true : undefined, { times: true });
+      // The answer to its sign-in is not lost with its turn: it waits for the limit like one that was answered while it was parked.
+      // Looked for only now: it can come while the gate is being asked for another message.
+      if (locked && rec.supplyLater.some((e) => e.login) && !rec.killRequested && !closed) return waitAtGate(rec, locked);
+      if (locked) { rec.supplyLaterReason = locked.text ?? locked; break; }
       if (rec.killRequested || closed) break;
       const n = rec.supplyLater.splice(0).map((e) => e.text).join("\n\n");
       rowValue(rec, { role: "user", text: n });
@@ -1129,14 +1104,17 @@ export function createAgentRuntime({
 
   // Parking: no process, no report, an alarm. The agent stays alive (not settled) — it counts as open background
   // work, keeps a holding turn open and occupies its slot under the chat's cap.
-  function park(rec, { dueAt, resetsAt = 0, measured }) {
+  // With `reason` (LOGIN: it waits for a person) there is no date and no alarm: `answer` resumes it. `atGate`: no request of its own hit
+  // the limit, so this is no attempt.
+  function park(rec, { dueAt, resetsAt = 0, measured, reason = "", atGate = false }) {
     rec.completion = false; // the resumption after the reset takes along what was supplied later (run)
     rec.status = "parked";
     rec.child = null;
-    rec.parkedUntil = Number(dueAt) || Date.now();
+    rec.parkReason = reason;
+    rec.parkedUntil = reason ? 0 : Number(dueAt) || Date.now();
     rec.resetsAt = Number(resetsAt) || 0;
     rec.parkMeasured = measured;
-    rec.parkAttempts += 1;
+    if (!reason && !atGate) rec.parkAttempts += 1;
     // Whoever waits for the report (foreground call, cbase_agent_output) does not sit out the waiting time — they
     // learn now that the report only comes after the reset, and by itself (delivered like a background report).
     // A foreground agent is a background one from here: its waiting call returns, so nobody waits for it any more —
@@ -1144,7 +1122,7 @@ export function createAgentRuntime({
     const switched = toBackground(rec, "parking");
     for (const w of rec.waiters.splice(0)) w(parked(rec));
     wakeupOff(rec);
-    alarm(rec);
+    if (!reason) alarm(rec);
     create(rec);
     // One event per transition: if the switch has already reported, parking does not report again.
     if (!switched) { try { onStatus(publicRec(rec)); } catch { /* the display must not topple parking */ } }
@@ -1157,7 +1135,7 @@ export function createAgentRuntime({
     const early = rec.resetsAt > (rec.earlyReset || 0) + 60_000;
     rec.wakeupOff = wakeup(Math.max(0, rec.parkedUntil - Date.now()), (how) => {
       if (how?.early) rec.earlyReset = rec.resetsAt;
-      further(rec);
+      if (rec.supplyLater.some((e) => e.login)) void furtherAfterLogin(rec); else further(rec);
     }, early ? { provider: rec.provider, model: rec.model, measured: rec.parkMeasured } : null);
   }
 
@@ -1166,13 +1144,16 @@ export function createAgentRuntime({
   function further(rec) {
     rec.wakeupOff = null;
     if (rec.settled || closed || rec.killRequested) return;
-    rec.resumed = true; // it stands parked until its turn begins (drive)
+    const { parkReason } = rec;
+    rec.resumed = !parkReason; // it stands parked until its turn begins (drive)
     try {
       // With a session: resume where it stood. Without (the limit already hit the first request): the same task again.
       // What was earmarked for it while parked (control) hangs on THIS input — not as a turn of its own afterwards.
       const earmarked = rec.supplyLater.filter((e) => e.onResumption === true);
       if (earmarked.length) rec.supplyLater = rec.supplyLater.filter((e) => e.onResumption !== true);
-      const input = [rec.sessionId ? RESUMPTION_AFTER_LIMIT : rec.lastInput, ...earmarked.map((e) => e.text)].join("\n\n");
+      // Whoever waited for a person resumes with the answer alone, that is what it stopped for (`atGate`: the limit only came after it).
+      const lead = !rec.sessionId ? [rec.lastInput] : !parkReason && !earmarked.some((e) => e.atGate) ? [RESUMPTION_AFTER_LIMIT] : earmarked.length ? [] : [RESUMPTION_AFTER_LOGIN];
+      const input = [...lead, ...earmarked.map((e) => e.text)].join("\n\n");
       // Without a session this input IS the task: if it parks again before the first answer, the next resumption takes
       // it including the messages just appended — they are already out of `supplyLater`. Like the restart in drive.
       if (!rec.sessionId) rec.lastInput = input;
@@ -1194,9 +1175,44 @@ export function createAgentRuntime({
         .catch((e) => fail(rec, e))
         .catch((e) => console.error("[agent] resumption not completed:", e?.message || e));
     } catch (e) {
-      fail(rec, new Error(`Resumption after the usage limit failed: ${e?.message || e}`))
+      fail(rec, new Error(`Resumption after ${parkReason ? "the sign-in" : "the usage limit"} failed: ${e?.message || e}`))
         .catch((err) => console.error("[agent] resumption not completed:", err?.message || err));
     }
+  }
+
+  // The answer to a sign-in is there: resume. Like every new process it asks the credit gate. If that is closed, no person is needed any
+  // more: it is parked at the limit like any other agent — counted as work, with an alarm at the reset — and keeps the answer (in the
+  // store too) for its resumption, which asks the gate again.
+  async function furtherAfterLogin(rec) {
+    rec.wakeupOff = null;
+    let locked = null;
+    try { locked = await gateVerdict(rec, undefined, { times: true }); } catch { locked = {}; }
+    if (rec.settled || closed || rec.killRequested || rec.status !== "parked" || rec.wakeupOff) return;
+    if (locked) waitAtGate(rec, locked); else further(rec);
+  }
+  /** It has the answer to its sign-in, but no new process may start: parked until the reset, or until the gate is asked again. */
+  function waitAtGate(rec, { resetsAt = 0 } = {}) {
+    // What it resumes with is that answer alone — unless it had hit the limit before the answer came.
+    if (rec.status !== "parked" || rec.parkReason === LOGIN) for (const e of rec.supplyLater) if (e.login) Object.assign(e, { onResumption: true, atGate: true });
+    const reset = Number(resetsAt) > Date.now() ? Number(resetsAt) : 0;
+    park(rec, { resetsAt: reset, dueAt: reset || Date.now() + GATE_AGAIN_MS, atGate: true });
+  }
+
+  /**
+   * The answer to the sign-in this agent asked for. It is not lost: a running agent gets it into its turn or behind it, one parked at
+   * the usage limit with its resumption, one that waits for exactly this resumes with it. `null` ⇒ the agent no longer lives.
+   */
+  async function answer(id, text) {
+    const rec = find(id);
+    if (!rec) return null;
+    // Its turn ends right now: then it parks (waitsForLogin counts an answer not delivered yet).
+    if (!rec.settled && rec.completion && rec.status !== "parked") { try { await rec.done; } catch { /* its turn is over */ } }
+    if (rec.settled || rec.killRequested || closed) return null;
+    if (rec.status !== "parked") return readjust(rec, text, { login: true });
+    rec.supplyLater.push({ kind: "message", login: true, onResumption: true, text });
+    create(rec);
+    if (rec.parkReason === LOGIN && !rec.wakeupOff) void furtherAfterLogin(rec);
+    return "earmarked";
   }
 
   /** Result of a finished (or failed) subagent — 1:1 the fields of the Claude CLI. */
@@ -1366,7 +1382,11 @@ export function createAgentRuntime({
     ...running(rec),
     status: "parked",
     parkedUntil: rec.parkedUntil,
-    note: `The subagent is at the usage limit of its provider (${rec.provider}) and resumes by itself at ${new Date(rec.parkedUntil).toISOString()}`
+    ...(rec.parkReason ? { waitsFor: rec.parkReason } : {}),
+    note: rec.parkReason ? "The subagent waits until a person has answered its sign-in request, and nobody knows when. It resumes by itself, and its"
+      + " report is then delivered to you as a new message. End your turn now or work on something else — do not poll, do not sleep, do not"
+      + " start it anew, and do not ask for the sign-in yourself."
+      : `The subagent is at the usage limit of its provider (${rec.provider}) and resumes by itself at ${new Date(rec.parkedUntil).toISOString()}`
       + ". Its report is then delivered to you automatically as a new message. End your turn now"
       + " or work on something else — do not poll, do not sleep, do not start it anew.",
   });
@@ -1474,6 +1494,7 @@ export function createAgentRuntime({
       parkedUntil: 0,
       resetsAt: 0,
       parkAttempts: 0,
+      parkReason: "", // LOGIN = waits for a person, without a date
       lastInput: prompt,
       resumed: false,
       // Readjusting: messages delivered after the running turn as a resumption (see run), whether no turn accepts
@@ -1601,8 +1622,8 @@ export function createAgentRuntime({
   // The credit gate before a NEW process (start, resumption, supplying later) for this agent's provider and model.
   // `overruled` undefined = the core's override (runs/agents.js). → error text or null; without a promise answer no
   // microtask of delay.
-  function gateVerdict(rec, overruled) {
-    const response = startGate({ provider: rec.provider, model: rec.model, ...(overruled === undefined ? {} : { overruled }),
+  function gateVerdict(rec, overruled, extra = {}) {
+    const response = startGate({ ...extra, provider: rec.provider, model: rec.model, ...(overruled === undefined ? {} : { overruled }),
       ...(rec.instance ? { instance: rec.instance } : {}) }); // the instance of ITS image (see start)
     return response && typeof response.then === "function" ? response : Promise.resolve(response || null);
   }
@@ -1674,6 +1695,7 @@ export function createAgentRuntime({
       if (!rec.settled) return send(args, { overruled, parentAgent });
     }
     rec.settled = false;
+    rec.begunAt = Date.now(); // from now on it works for whoever continued it (runs/background.js)
     rec.killRequested = false; // one stopped by the agent resumes
     rec.stoppedOf = "";
     rec.completion = false;
@@ -1802,90 +1824,26 @@ export function createAgentRuntime({
     const agentId = String(image?.agentId || "");
     if (!agentId) throw new Error("pickUp: agentId is missing");
     if (agents.has(agentId)) return publicRec(agents.get(agentId));
-    const rows = Array.isArray(image.rows) ? image.rows.map((r) => ({ role: String(r.role), text: String(r.text ?? "") })) : [];
-    const rec = {
-      agentId,
-      name: String(image.name || agentId),
-      type: String(image.type || "general-purpose"),
-      description: String(image.description || ""),
-      prompt: String(image.prompt || ""),
-      background: true,
-      inheritContext: Boolean(image.inheritContext),
-      // An orphaned one stood in the middle of its work — for the resumption it counts like an ended one, the reason
-      // is in the report; a finished one keeps its status.
-      status: image.state === "orphaned" ? "stopped" : String(image.status || "completed"),
-      startedAt: Number(image.startedAt) || Date.now(),
-      endedAt: Number(image.endedAt) || Date.now(),
-      provider: String(image.provider || parentProvider),
-      // An old image carries "" without a model — it then ran with its provider's default. It resumes with that.
-      model: String(image.model || "") || String(defaultModel(String(image.provider || parentProvider)) || ""),
-      effort: effortSavable(image.effort).kind === "level" ? image.effort : "",
-      cwd: String(image.cwd || cwd),
-      // The instance of its image, not that of the core picking it up (resume and orphan notice hit the same one).
-      instance: typeof image.instance === "string" && image.instance ? image.instance : null,
-      worktree: image.worktree || null,
-      // An image from the server end carries the repo only in the worktree — without this fallback a cleaned-up
-      // worktree agent would not be resumable after a restart.
-      worktreeRepo: String(image.worktreeRepo || image.worktree?.repo || ""),
-      sessionId: String(image.sessionId || ""),
-      sessionLive: "",
-      text: String(image.text || ""),
-      stderr: "",
-      turnError: "",
-      error: image.state === "orphaned" ? "Interrupted by a restart of cbase." : String(image.error || ""),
-      notes: String(image.notes || ""),
-      rows,
-      toolUses: Number(image.toolUses) || 0,
-      usage: { input: 0, output: 0, cached: 0, ...(image.usage || {}) },
-      billing: image.billing === "metered" || metered(String(image.provider || parentProvider)) ? "metered" : "subscription",
-      tally: createUsageTally(),
-      waiters: [],
-      front: null,
-      deadlineMs: 0,
-      settled: true,
-      child: null,
-      killRequested: false,
-      wakeupOff: null,
-      parkedUntil: 0,
-      resetsAt: 0,
-      parkAttempts: 0,
-      lastInput: String(image.prompt || ""),
-      resumed: false,
-      supplyLater: [],
-      supplyLaterReason: "",
-      // See control: a picked-up one already had processes.
-      controlled: [],
-      beforeStart: [],
-      firstProcess: true,
-      completion: false,
-      stoppedOf: String(image.stoppedOf || ""),
-      parentToolUseId: String(image.parentToolUseId || `agent:${agentId}`),
-      outputFile: String(image.outputFile || ""),
-      outputMissing: String(image.outputMissing || ""),
-      tools: Array.isArray(image.tools) ? image.tools.map(String) : null,
-      skills: Array.isArray(image.skills) ? image.skills : [],
-      systemPrompt: String(image.systemPrompt || ""),
-      depth: Math.max(1, Number(image.depth) || 1),
-      parentAgent: String(image.parentAgent || ""),
-      parentSet: image.parentSet ?? null, mcp: mcpOfTheType(image),
-      pickedUp: true,
-    };
+    const rec = recordFromImage(agentId, image, { parentProvider, cwd, defaultModel, metered });
     rec.forward = makeForward(rec);
     rec.done = Promise.resolve();
     const until = Number(image.parkedUntil) || 0;
-    if (image.state === "parked" && until > 0) {
+    const reason = image.parkReason === LOGIN ? LOGIN : "";
+    if (parkedGoesOn(image)) {
       rec.settled = false;
       rec.status = "parked";
       rec.endedAt = 0;
       rec.error = "";
       rec.parkedUntil = until;
+      rec.parkReason = reason;
       rec.resetsAt = Number(image.resetsAt) || 0;
       rec.parkMeasured = typeof image.parkMeasured === "boolean" ? image.parkMeasured : undefined;
       rec.parkAttempts = Math.max(1, Number(image.parkAttempts) || 1);
       rec.supplyLater = supplyLaterFromImage(image); // see pasteboardImage
       // Its not yet booked consumption (see pasteboardImage) — booked at its end, with what comes after.
       rec.open = openFromImage(image.open, rec.billing);
-      alarm(rec);
+      if (!reason) alarm(rec);
+      else if (!waitsForLogin(agentId)) void furtherAfterLogin(rec); // answered before the end, but it had not resumed yet
     }
     agents.set(agentId, rec);
     return publicRec(rec);
@@ -1915,6 +1873,7 @@ export function createAgentRuntime({
     send,
     message: messageValue,
     control,
+    answer,
     output,
     stop,
     restart,
@@ -1932,11 +1891,13 @@ export function createAgentRuntime({
     // view stays byte-equal.
     instanceOf: (id) => find(id)?.instance || null,
     // What a child inherits from this agent — not part of the report: depth, requested tools, the set it was started
-    // with itself, its parent agent, provider, model and call block (stream for Codex).
+    // with itself, its parent agent, provider, model and call block (stream for Codex). `begunAt`: when it was last started or, finished,
+    // continued. `turn`: the number of its turn in this server run.
     origin: (id) => {
       const rec = find(id);
       return rec ? { agentId: rec.agentId, depth: rec.depth, tools: rec.tools ? [...rec.tools] : null, parentSet: rec.parentSet, parentAgent: rec.parentAgent, mcp: rec.mcp || null,
-        provider: rec.provider, model: rec.model || "", effort: rec.effort || "", parentToolUseId: rec.parentToolUseId, settled: rec.settled } : null;
+        provider: rec.provider, model: rec.model || "", effort: rec.effort || "", parentToolUseId: rec.parentToolUseId, settled: rec.settled,
+        begunAt: rec.begunAt || rec.startedAt, turn: rec.turnNumber || 0 } : null;
     },
     // Correct a subagent's call block afterwards (confirmation of a provisional Codex assignment,
     // runs/call-blocks.js). From then on its events carry the new block.

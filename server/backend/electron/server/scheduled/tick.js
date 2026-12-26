@@ -13,6 +13,7 @@
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { wallTimeText } from "../cron.js";
+import { parkedGoesOn } from "../providers/agent-image.js";
 import { broadcast } from "../runtime/sse.js";
 import { pendingRunInputs } from "../runs/state.js";
 import { graphNoticeOwed } from "../workflows/graph-background.js";
@@ -112,12 +113,12 @@ export function scheduledAtStart() {
 }
 
 // Does work this run waits for go on after the restart? Its own graph workflow, the chat's graph workflows in the background, its
-// dynamic workflows (their journal), a subagent parked at the limit — and a completion notice that already stands in the queue or is
+// dynamic workflows (their journal), a subagent parked at the limit or for a sign-in — and a completion notice that already stands in the queue or is
 // still owed: its workflow ended when the server fell, the restart hooks make up for it. A subagent that was running is orphaned: nobody brings its report any more. A persistent monitor is not waited for (run.js).
 function workGoesOn(l) {
   return workflowGoesOn(l) || store.graphRunsOpenOf(l.chatId).length > 0
     || store.dynRunsInChat(l.chatId, 50).runs.some((r) => r.status === "running" || r.status === "interrupted")
-    || store.subagentsOf(l.chatId).some((a) => a.state === "parked" && Number(a.parkedUntil) > 0)
+    || store.subagentsOf(l.chatId).some(parkedGoesOn)
     || (pendingRunInputs.get(l.chatId) || []).some((e) => e.cause === "agent")
     || graphNoticeOwed(l.chatId) || store.dynNoticesOwed().some((r) => r.chatId === l.chatId);
 }

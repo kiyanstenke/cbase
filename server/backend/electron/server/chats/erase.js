@@ -34,7 +34,7 @@
 import { closeMonitors } from "../runs/monitors.js";
 import { closeWakeup } from "../runs/wakeup.js";
 import { killTerminalsByTag } from "../terminal.js";
-import { userBrowserOpen } from "../browsers.js";
+import { chatBrowsersRunning } from "../browsers.js";
 import { closeChatBrowser } from "../devtools/user-browser.js";
 import * as store from "../store.js";
 import * as artifactStore from "../artifacts.js";
@@ -119,6 +119,7 @@ function rowsTheChats(all, countNamed, { deleteRows = null, perChat = null } = {
     store.deletePreviousSessions(id); // the previous sessions of the chat and its subagents — read in steps 1 and 2
     store.deleteChatHints(id); // silent hints for the next turn — here, because every path goes through here
     store.deleteAgenda(id); // the chat's agenda (store/agenda.js) — it falls with it, on every path
+    store.deleteLogins(id); // the sign-ins its agents waited for (the waiting itself ended with the hook "chatClosed")
     store.deleteAgendaUpkeepChat(id); // the agenda keeper's log about this chat
   }
   return { ids, sessions, worktrees };
@@ -169,9 +170,9 @@ function tidyUp(id, worktreeEntries) {
   // lives until HERE, not until the agent ends), the browser profiles of the chat and its subagents with their
   // Playwright configs. A root-owned remainder (EACCES, root in the project container) goes to `docker exec -u root …
   // rm -rf` (projectbox/cleanUp.js), otherwise a message is logged.
-  // If the chat's browser is running, close it first and wait (its logins go back into the pools, browsers.js) — only
+  // If a browser of the chat is running, close it first and wait (its logins go back into the pools, browsers.js) — only
   // then does its profile fall with the other traces; otherwise right away.
-  if (userBrowserOpen(`chat:${id}`)) void closeChatBrowser(id).then(() => cleanUpChatRuntime(id, { rootFallback: removeAsRoot }));
+  if (chatBrowsersRunning(id)) void closeChatBrowser(id).then(() => cleanUpChatRuntime(id, { rootFallback: removeAsRoot }));
   else cleanUpChatRuntime(id, { rootFallback: removeAsRoot });
   artifactStore.removeChatArtifacts(id);
 }

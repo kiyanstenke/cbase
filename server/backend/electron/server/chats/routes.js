@@ -53,6 +53,7 @@ import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
 import { clearChatContext, unsummarized } from "../runs/post-run.js";
+import { rowsFor } from "../vault/old-clients.js";
 import { autoContinueView, parkedAfterSwitch } from "../runs/auto-continue.js";
 import { openRequests } from "../runs/permissions.js";
 import { deliverUserPrompt, publicPendingInputs } from "../runs/queue.js";
@@ -752,7 +753,7 @@ export async function coreChatRoutes(ctx) {
           const projectSwitched = "projectId" in fields && (fields.projectId || null) !== (chat.projectId || null);
           if (projectSwitched) {
             turnProjectSwitched(id, { toProject: fields.projectId || null }); // the turn's instance comparison uses this
-            void closeChatBrowser(id); // its browser restarts at the new project's location (logins from the old profile)
+            void closeChatBrowser(id, { agents: false }); // its browser restarts at the new project's location (logins from the old profile)
             // `toInstance` — if the same PATCH chooses a copy of the new project, the hint names it.
             copyProjectSwitched(id, { ofProject: chat.projectId || null, toProject: fields.projectId || null, ofInstance: chat.instance || null, toInstance: instanceAsked ? instanceNew : null });
           }
@@ -825,7 +826,11 @@ export async function coreChatRoutes(ctx) {
           return send(res, 200, { ok: true, deleted: falling.map((c) => c.id) });
         }
         // Without `window=1` the full history (old contract); with it the window with truncation — chats/log-window.js.
-        if (sub === "/log" && m === "GET") return send(res, 200, willWindow(url.searchParams) ? logWindow(id, url.searchParams) : store.listMessages(id));
+        if (sub === "/log" && m === "GET") {
+          if (!willWindow(url.searchParams)) return send(res, 200, rowsFor(req, store.listMessages(id)));
+          const part = logWindow(id, url.searchParams);
+          return send(res, 200, { ...part, rows: rowsFor(req, part.rows) });
+        }
   return NEXT;
 }
 
@@ -875,14 +880,14 @@ export async function contextChatRoutes(ctx) {
           const stats = store.messageStats(id);
           // Cache up to date? Then read nothing at all — the most common case, and it costs one row.
           if (since >= stats.lastId && since > 0) return send(res, 200, { total: stats.total, lastId: stats.lastId, rows: [] });
-          const fresh = store.listMessagesSince(id, since);
+          const fresh = rowsFor(req, store.listMessagesSince(id, since));
           return send(res, 200, { total: stats.total, lastId: stats.lastId, rows: url.searchParams.get(WINDOW_PARAM.truncate) === "1" ? truncateRows(fresh) : fresh });
         }
         // ONE row untruncated (chats/log-window.js): expanding a tool result truncated in the window.
         const rowHits = m === "GET" && /^\/log\/row\/(\d+)$/.exec(sub);
         if (rowHits) {
           const row = store.getMessageRow(id, rowHits[1]);
-          return row ? send(res, 200, row) : send(res, 404, { error: T("Row not in this chat") });
+          return row ? send(res, 200, rowsFor(req, [row])[0]) : send(res, 404, { error: T("Row not in this chat") });
         }
         // /clear: KEEP the visible history, but cut the provider session and with it the model context hard. The
         // dedicated role='clear' row is both the persistent UI marker and the transcript boundary for stateless providers.

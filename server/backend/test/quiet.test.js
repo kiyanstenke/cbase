@@ -7,8 +7,8 @@
 //     a hook not awaited), otherwise through the state the computation reads (compaction, goal gate, verdicts, wait phase,
 //     dynamic workflow). `busy` stays what it was: true only for a run and a background agent (the deploy's gate hangs on it).
 //   - The queue behind a wait row at the limit is NOT open work (it waits for the clock).
-//   - `open` carries exactly these thirteen items — a new one needs its subtest here. `projectInstances` and `outerLoop` are
-//     the only ones besides run and background agent that also make `busy`.
+//   - `open` carries exactly these fourteen items — a new one needs its subtest here. `projectInstances`, `outerLoop` and `logins`
+//     are the only ones besides run and background agent that also make `busy`.
 //   - The stream barrier: a lagging reader has everything before it after the barrier (in-process and over the IPC channel
 //     of the server process), the return value is the position behind the marker, a chat stream without a reader throws.
 //   - waitForQuiet waits across every item and throws on a route without `quiet`.
@@ -38,7 +38,7 @@ import { closeMonitors, startMonitor } from "../electron/server/runs/monitors.js
 process.env.CBASE_AGENT_IDLE_MS = String(24 * 3_600_000);
 process.env.CBASE_AGENT_TICK_MS = String(3_600_000);
 
-const ITEM = ["runs", "agents", "monitors", "dynWorkflows", "verdicts", "queue", "waitPhase", "compaction", "targetCheck", "hooks", "oneshots", "projectInstances", "outerLoop"];
+const ITEM = ["runs", "agents", "monitors", "dynWorkflows", "verdicts", "queue", "waitPhase", "compaction", "targetCheck", "hooks", "oneshots", "projectInstances", "outerLoop", "logins"];
 
 // The main agent: "{GATE}" holds the turn at the gate "main", "{AGENT}" starts a background agent whose body stands at the gate
 // "sub". The completion notice is a turn of its own and ends at once. A oneshot stands at the gate "oneshot".
@@ -95,7 +95,7 @@ test("quiet: every item of the computation makes `quiet` false — only its own 
   await withAgentsServer(async ({ base, chat, gate, waitForTruthy, waitForIdle }) => {
     reportProbeHookOn();
     const empty = await quiet(base);
-    assert.deepEqual(Object.keys(empty.open).sort(), [...ITEM].sort(), "`open` carries exactly the thirteen items — a new one needs its subtest here");
+    assert.deepEqual(Object.keys(empty.open).sort(), [...ITEM].sort(), "`open` carries exactly the fourteen items — a new one needs its subtest here");
     assert.equal(empty.busy, false);
 
     await t.test("runs + queue: a turn at the gate, a second message during the turn", async () => {
@@ -239,6 +239,18 @@ test("quiet: every item of the computation makes `quiet` false — only its own 
         const s = await onlyOpen(base, "outerLoop");
         assert.equal(s.busy, true, "an outer-loop run is busy");
       } finally { store.outerLoopRunEnd(id, { state: "aborted", error: "quiet-probe" }); }
+      await quiet(base);
+    });
+
+    await t.test("logins: a sign-in being filled in — busy; one that waits for a person is not open work", async () => {
+      const now = Date.now();
+      store.addLoginRequest({ id: "login-quiet-probe", signIn: "login-quiet-probe", chatId: chat.id, origin: "https://example.com", topOrigin: "https://example.com", purpose: "login", state: "waiting", fields: ["password"], reason: "probe", beganAt: now, createdAt: now, updatedAt: now });
+      await quiet(base);
+      store.changeLoginRequest("login-quiet-probe", { state: "filling" });
+      try {
+        const s = await onlyOpen(base, "logins");
+        assert.equal(s.busy, true, "a swap would use up what a person approved");
+      } finally { store.changeLoginRequest("login-quiet-probe", { state: "ended", ended: "withdrawn" }); }
       await quiet(base);
     });
   }, { claude });

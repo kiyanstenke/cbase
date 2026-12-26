@@ -86,8 +86,8 @@ function effortEnumerations(schema, path, out) {
 
 test("schema guard: every effort enumeration in tools/list is the level order; cbase_agent carries one", async () => {
   // With a schema: otherwise the StructuredOutput messenger is missing (it hangs on CBASE_SCHEMA alone). With CBASE_SKILL_WRITE:
-  // otherwise cbase_skill_write is missing. With the run-binding marker (visibility.js ONLY_WITH_RUN_BINDING): approval.
-  const tools = await toolsList({ CBASE_TOOLS: JSON.stringify(ALL), CBASE_TOOLSET: "question", CBASE_SKILLS: JSON.stringify(["x"]), CBASE_SCHEMA: JSON.stringify({ type: "object", properties: {} }), CBASE_SKILL_WRITE: "1", CBASE_APPROVAL: "1" });
+  // otherwise cbase_skill_write is missing. With the run-binding marker (visibility.js ONLY_WITH_RUN_BINDING): approval. With CBASE_LOGIN: the sign-in.
+  const tools = await toolsList({ CBASE_TOOLS: JSON.stringify(ALL), CBASE_TOOLSET: "question", CBASE_SKILLS: JSON.stringify(["x"]), CBASE_SCHEMA: JSON.stringify({ type: "object", properties: {} }), CBASE_SKILL_WRITE: "1", CBASE_APPROVAL: "1", CBASE_LOGIN: "1" });
   // cbase_chat_analyse stands only in an outer-loop run (marker CBASE_OUTER_LOOP); without it it is missing here too, and so is
   // cbase_agenda_maintain. CBASE_TOOLSET "question" beside the explicit list (which wins the base): the question thread's HTTP tool
   // hangs on the set's name alone (visibility.js lockedForToolset), so its schema is checked too.

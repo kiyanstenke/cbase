@@ -11,6 +11,7 @@ import { captureTools } from "./tools/captures.js";
 import { childChatTools } from "./tools/childchats.js";
 import { dynWorkflowTools } from "./tools/dynworkflows.js";
 import { graphWorkflowTools } from "./tools/graphworkflows.js";
+import { loginTools } from "./tools/login.js";
 import { outerLoopTools } from "./tools/outerloop.js";
 import { projectTools } from "./tools/projects.js";
 import { questionTools } from "./tools/questions.js";
@@ -59,6 +60,8 @@ export const TOOLS = [
   // The HTTP tool of a code map question thread: only the run of the named set "question" (visibility.js lockedForToolset); last
   // again, for the same reason, and without that set the group drops out of every tools/list.
   ...questionTools,
+  // Signing in through a person: only with the marker CBASE_LOGIN (offering.js); last again, for the same reason.
+  ...loginTools,
 ];
 
 export const CATALOG_NAMES = Object.freeze(TOOLS.map((t) => t.name));

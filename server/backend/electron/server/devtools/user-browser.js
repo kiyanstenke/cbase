@@ -9,22 +9,23 @@
 //   userBrowserApplies     whether THIS turn works in it (only the main agent of an ordinary Coding chat, no workflow step).
 //   CHAT_BROWSER_SENTENCE  the fixed sentence in the system prompt of such a turn (fixed per chat, so no cost for the cache).
 //   userBrowserForRun      at turn start: ensure the browser (starts it if it is not running), hold it, deliver the
-//                          address — or report the fallback.
+//                          ticket for it — or report the fallback.
 //   userBrowserChatRoutes  POST /api/chats/:id/browser/ensure (the view of the right chat rail and the code tabs).
-//   closeChatBrowser       archiving, deleting, project change of the chat.
+//   closeChatBrowser       archiving and deleting the chat; a project change closes only its own one.
 //
-// The address is `http://127.0.0.1:<debugPort>`: the Playwright MCP is a stdio child of the CLI, and CLI and chat browser
-// both start via `inProject(<the chat's instance>, …)` — both in the backend or both in the same project container, so
-// on the same loopback.
+// The agent's Playwright MCP reaches it through B with a ticket (browser-tickets.js, browsers.js cdpAccept). CLI and chat browser both
+// start via `inProject(<the chat's instance>, …)` — both in the backend or both in the same project container, so on the same loopback:
+// what the agent serves on localhost, its browser reaches.
 import path from "node:path";
-import { CHAT_BROWSER_CAP_CODE, ensureUserBrowser, holdForAgent, closeUserBrowser } from "../browsers.js";
+import { CHAT_BROWSER_CAP_CODE, closeAgentBrowsers, closeUserBrowser, ensureUserBrowser, holdForAgent } from "../browsers.js";
 import { chatProfileDir } from "../browser-profiles.js";
+import { issueBrowserTicket } from "../browser-tickets.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { DIRS } from "../app-state.js";
 import { recordNotice } from "../services.js";
 import { chatBrowserProfile, chatBrowserProfileElsewhere, locationForChat, playwrightProfileRoot, projectBrowserProfile } from "../runs/runtime-location.js";
-import { instanceIsCopy, instanceOfChat } from "../runs/instance.js";
+import { instanceIdentifierOf, instanceIsCopy, instanceOfChat } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
 import { playwrightProfileDir } from "../toolchain/playwright.js";
 import { NEXT, send } from "../runtime/http.js";
@@ -104,23 +105,48 @@ const hintError = (reason) => `This chat's browser could not be started for this
   + "(mcp__playwright__*) is therefore one of its own in this chat's profile — without the human's tabs, and they are not watching you. Tell "
   + "them if your task needs their browser.";
 
+// The chat was moved in the middle of the turn (another project, a copy) and its browser belongs to another place now, while the turn still
+// runs in the old one. Never two browsers for one chat, and never the agent's instead of the one the person has open.
+const ELSEWHERE = "this chat was moved to another project or copy during your turn, and its browser runs there now. Go on without the browser; "
+  + "from your next turn on you have it again.";
+// The browser of the chat as it is now; it throws if that is not where the turn's browser was. In the same place the logins may still
+// belong to another project.
+function targetNow(chatId, target) {
+  const chat = store.getChat(chatId);
+  const now = chat ? chatBrowserTarget(chat, { instance: chat.projectId ? instanceOfChat(chat, locationForChat(chat)) : null }) : null;
+  if (now?.profileDir !== target.profileDir || (instanceIdentifierOf(now.instance) || "") !== (instanceIdentifierOf(target.instance) || "")) throw new Error(ELSEWHERE);
+  return now;
+}
+
 /**
  * At turn start (runs/do-run.js, before writeMcpConfig). `null` ⇒ this turn has nothing to do with it (own profile).
- * Otherwise `{ cdpEndpoint, scopeKey, approve }` (the turn calls `approve` in its finally) or `{ error }` — then the turn
+ * Otherwise `{ ticket, scopeKey, approve }` (the turn calls `approve` in its finally and ends the ticket) or `{ error }` — then the turn
  * runs with its Playwright profile, and both model (hint in THIS turn) and human (bell) learn of it.
  */
 export async function userBrowserForRun(chat, { instance = null, toolset = "" } = {}) {
   if (!userBrowserApplies(chat, { toolset })) return null;
   let target = null;
   let hold = null;
+  let over = false;
+  // Running and held: at the start of the turn, and again whenever the agent's MCP server connects — a browser that crashed or that the
+  // human closed meanwhile comes back with the agent's next tool call.
+  const open = async () => {
+    const b = await ensureUserBrowser({ ...(hold ? targetNow(chat.id, target) : target), replace: !hold }).catch((e) => { throw e?.code === "BROWSER_ELSEWHERE" ? new Error(ELSEWHERE) : e; });
+    if (b?.error) throw new Error(String(b.error));
+    if (hold && hold.sessionId === b.id) return b.id;
+    const next = holdForAgent(target.scopeKey, chat.id, { instance });
+    if (!next) throw new Error(T("the browser closed right after starting"));
+    hold?.approve();
+    hold = next;
+    if (over) hold.approve();
+    return hold.sessionId;
+  };
   try {
     target = chatBrowserTarget(chat, { instance });
-    const b = await ensureUserBrowser(target);
-    if (b?.error) throw new Error(String(b.error));
-    hold = holdForAgent(target.scopeKey, chat.id, { instance });
-    if (!hold) throw new Error(T("the browser closed right after starting"));
+    await open();
     if (fallback.delete(chat.id)) depositHint(chat.id, HINT_AGAIN, { source: "chat-browser" });
-    return { cdpEndpoint: `http://127.0.0.1:${hold.debugPort}`, scopeKey: target.scopeKey, approve: hold.approve };
+    const ticket = issueBrowserTicket({ chatId: chat.id, instance: instanceIdentifierOf(target.instance) || "", open });
+    return { ticket, scopeKey: target.scopeKey, approve: () => { over = true; hold.approve(); } };
   } catch (e) {
     hold?.approve(); // a throw AFTER holding (e.g. when depositing the hint) would otherwise hold the browser forever
     const reason = String(e?.message || e).slice(0, 300);
@@ -141,9 +167,11 @@ export async function userBrowserForRun(chat, { instance = null, toolset = "" } 
   }
 }
 
-/** Close the chat's browser and wait (logins back in the stocks); afterwards its profile may go. Never throws. */
-export async function closeChatBrowser(chatId) {
-  try { return await closeUserBrowser(`chat:${chatId}`); } catch { return false; }
+/** Close the chat's browsers and wait (logins back in the stocks); afterwards their profiles may go. `agents`: false = only its own, not
+ *  those of its agents (the chat moves to another project; its running agents stay where they started). Never throws. → whether its own one
+ *  was running. */
+export async function closeChatBrowser(chatId, { agents = true } = {}) {
+  try { return (await Promise.all([closeUserBrowser(`chat:${chatId}`), agents && closeAgentBrowsers(chatId)]))[0]; } catch { return false; }
 }
 
 /**

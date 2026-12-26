@@ -19,8 +19,8 @@
 //   (C3) doFinalize: `manifest.json -> <B file>` => the capture ends with an error, the profile is free (no 409), nothing outside
 //        overwritten.
 //   (B1) browsers.js tab list at start: `cbase-tabs.json -> <B JSON>` => no start URL from B.
-//   (B2) browsers.js scan of an instance root: `playwright-profiles -> <profiles of B>` and `chat-y/DevToolsActivePort -> <B file>`
-//        => no request to the port a file of B names.
+//   (B2) devtools/agent-browser.js start of an agent's browser: `playwright-profiles -> <profiles of B>` and `chat-y -> <profile of B>`
+//        => no browser, nothing written in B.
 //   (K)  gone with the channels (their file deposit, channels/messages.js); the letter stays free.
 //   (F)  dynworkflows/approval.js readJob: `approvals/<id>.json -> <B JSON>` => no job.
 //   (G)  runs/system-prompt.js project memory of the main: `<project>/CLAUDE.md -> <B file>` => not in the prompt, `AGENTS.md` in the
@@ -49,7 +49,7 @@
 //                              doFinalize without try/finally (the old three-liner)                             => (C3) red
 //                              prune without `removeInRuntimeFolder`                                            => runtime-write.test.js red
 //   browsers.js               tabsRead with `readFileSync`                                                      => (B1) red
-//                              portFile with `readFileSync`/`statSync`                                          => (B2) red
+//                              ensureAgentBrowser without waiting for `prepare`                                 => (B2) red
 //   dynworkflows/approval.js  readJob with `readFileSync`                                                       => (F) red
 //   runs/system-prompt.js     project memory with `readFileSync`                                                => (G) red
 //   projectbox/cli-home.js    createCliHome: `mkdirSync` instead of createFolderInRuntimeFolder                 => (H) red
@@ -60,7 +60,7 @@
 // Dropped because the counter-test stayed GREEN (the line carried nothing): a folder reader via the descriptor in captures.js
 // listCaptures and in the scan of browsers.js — every entry goes through readManifest or portFile there anyway.
 //
-// No clock: the tests wait for files, responses and one whole pass of the scanner (`cycle()`).
+// No clock: the tests wait for files and responses.
 //
 // Run:  cd server/backend && env -u NODE_TEST_CONTEXT CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 \
 //   CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap \
@@ -79,7 +79,10 @@ import * as store from "../electron/server/store.js";
 import { readFromRuntimeFolder, openFromRuntimeFolder } from "../electron/server/runs/runtime-write.js";
 import { locationFor } from "../electron/server/runs/runtime-location.js";
 import { initCaptures, markSent, startRecording, stopRecording, takeScreenshot } from "../electron/server/captures.js";
-import { _tabsRead, startAgentScan } from "../electron/server/browsers.js";
+import { _tabsRead, attachBrowserUpgrades, getBrowser, listBrowsers } from "../electron/server/browsers.js";
+import { browserTicket, expireBrowserTicket } from "../electron/server/browser-tickets.js";
+import { agentBrowserTicket } from "../electron/server/devtools/agent-browser.js";
+import { FAKE_CHROMIUM_PATH } from "./fake-chromium.mjs";
 import { readJob } from "../electron/server/dynworkflows/approval.js";
 import { projectMemoryPrompt, projectMemoryPromptIn } from "../electron/server/runs/system-prompt.js";
 import { copyLocal, createCliHome } from "../electron/server/projectbox/cli-home.js";
@@ -387,38 +390,34 @@ test("(B1) tab list at start: `cbase-tabs.json -> B JSON` — no start URL from 
   });
 });
 
-test("(B2) scan of an instance root: `playwright-profiles -> profiles of B`, `DevToolsActivePort -> B file` — no request to a port from B", async () => {
-  const requests = [];
-  const srv = http.createServer((req, res) => { requests.push(req.url); res.writeHead(200, { "Content-Type": "application/json" }); res.end("{}"); });
-  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  const port = srv.address().port;
+test("(B2) the browser of an agent: `playwright-profiles -> profiles of B`, `chat-y -> profile of B` — no browser starts on a profile of B", async () => {
+  const saved = { CBASE_CHROMIUM: process.env.CBASE_CHROMIUM, FAKE_CHROMIUM_LOG: process.env.FAKE_CHROMIUM_LOG };
+  attachBrowserUpgrades(http.createServer()); // a server begins: with the end of the one before no browser starts any more
   try {
     await withLocation(async ({ home, location }) => {
-      // The profiles of B: an agent browser with a port file.
-      write(path.join(home, "profile", "chat-x", "DevToolsActivePort"), `${port}\n/devtools/browser/x\n`);
+      const log = path.join(home, "starts.log");
+      Object.assign(process.env, { CBASE_CHROMIUM: FAKE_CHROMIUM_PATH, FAKE_CHROMIUM_LOG: log });
+      const open = async (chatId) => {
+        const ticket = agentBrowserTicket({ chatId, workspaceId: "w1", root: location.playwrightProfiles });
+        return browserTicket(ticket).open();
+      };
+      write(path.join(home, "profile", "chat-x", "Default", "Cookies"), "cookies of B");
       reference(path.join(home, "profile"), location.playwrightProfiles);
-      const root = { root: location.playwrightProfiles, host: "127.0.0.1", identifier: "p1/main" };
-      const scan = startAgentScan(() => [root]);
-      try {
-      await scan.cycle();
-      assert.deepEqual(requests, [], "the scan asked a browser of B via the link of the root");
-      // The root real, the port file of a profile a link to a file of B.
+      await assert.rejects(open("x"), { code: "EOUTSIDE" });
       fs.rmSync(location.playwrightProfiles);
-      write(path.join(home, "port.txt"), `${port}\n`);
-      reference(path.join(home, "port.txt"), path.join(location.playwrightProfiles, "chat-y", "DevToolsActivePort"));
-      await scan.cycle();
-      assert.deepEqual(requests, [], "the scan read the port from a file of B");
-      // Counter-test: a real port file is asked.
-      fs.rmSync(path.join(location.playwrightProfiles, "chat-y", "DevToolsActivePort"));
-      write(path.join(location.playwrightProfiles, "chat-y", "DevToolsActivePort"), `${port}\n/devtools/browser/y\n`);
-      await scan.cycle();
-      assert.deepEqual(requests, ["/json/version"]);
-      } finally { scan.stop(); }
+      fs.mkdirSync(location.playwrightProfiles, { recursive: true });
+      reference(path.join(home, "profile", "chat-x"), path.join(location.playwrightProfiles, "chat-y"));
+      await assert.rejects(open("y"), { code: "EOUTSIDE" });
+      assert.equal(fs.existsSync(log), false, "a browser started on a profile of B");
+      assert.deepEqual(fs.readdirSync(path.join(home, "profile", "chat-x")), ["Default"], "nothing written there");
+      // Counter-test: a real folder.
+      await open("z");
+      assert.match(fs.readFileSync(log, "utf8"), /chat-z/);
+      const { end } = getBrowser(listBrowsers()[0].id);
+      expireBrowserTicket("z");
+      await end;
     });
-  } finally {
-    srv.closeAllConnections?.();
-    await new Promise((r) => srv.close(r));
-  }
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 });
 
 // ── (F) dynworkflows/approval.js ─────────────────────────────────────────────────────────────────────────────────

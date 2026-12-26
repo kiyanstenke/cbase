@@ -39,7 +39,7 @@ import { readMessage } from "../runs/message-marker.js";
 import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
-import { openAskOf } from "../runs/ask.js";
+import { waitsForPerson } from "../runs/logins.js";
 import { pendingPermissions } from "../runs/permissions.js";
 import { messageFrame } from "../workflows/graph-message.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
@@ -184,10 +184,11 @@ export function leavesFamily(child) {
 const cardsOf = (id) => [...pendingPermissions.values()].filter((p) => p.chatId === id);
 /** Does it stand at an approval card? One of an agent in the background holds only that agent. */
 const standsAtCard = (id) => cardsOf(id).some((p) => !p.agent?.background);
-/** Background work that goes on by itself: not an agent at an approval card, not a graph workflow that waits for a person. */
+/** Background work that goes on by itself: not an agent at an approval card, not one (or a dynamic workflow of such) that waits for a person to
+ *  sign in, not a graph workflow that waits for a person. */
 function workGoesOn(id) {
   const held = new Set(cardsOf(id).map((p) => p.agent?.id));
-  return endingWork(id).some((z) => (z.kind === "agent" ? !held.has(z.agentId) : z.kind === "graphWorkflow" && z.childChatId ? !chatRests(z.childChatId) : true));
+  return endingWork(id).some((z) => !z.waitsFor && (z.kind === "agent" ? !held.has(z.agentId) : z.kind === "graphWorkflow" && z.childChatId ? !chatRests(z.childChatId) : true));
 }
 /** Does this chat do nothing more by itself? Waiting for a person counts as resting. */
 function chatRests(id) {
@@ -287,7 +288,7 @@ function silentPart(chat) {
   const answerId = newest(["assistant"]);
   const answer = answerId > newest(["user"]) ? String(store.getMessageRow(chat.id, answerId)?.text || "").trim() : "";
   const text = [
-    openAskOf(chat.id) || standsAtCard(chat.id) ? T("It waits for an answer from the person.") : T("It has stopped working."),
+    waitsForPerson(chat.id) || store.loginOpen(chat.id) || standsAtCard(chat.id) ? T("It waits for an answer from the person.") : T("It has stopped working."),
     answer ? `${T("Its last answer")}: ${answer.length > LAST_ANSWER_MAX ? `${answer.slice(0, LAST_ANSWER_MAX)} ${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
   ].join("\n");
   return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text, refs: [], ...place(chat) };

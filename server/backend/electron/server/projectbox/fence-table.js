@@ -32,7 +32,7 @@
 // child pin — is the identifier of the token; this includes the child chats of its graph workflows and a chat from which a
 // live run is pinned in it: fence.js chatInScope/chatInstance), `:chatInProject` = a chat of its project whatever the
 // instance (pure read rows with `readInProject` only; writing checks the instance too), `:service` = a service of its
-// project, `:browser` = a browser of its project. All other names
+// project, `:ticket` = a browser ticket of a run in this instance. All other names
 // (`:entry`, `:slug`, `:key`, …) are FREE: they are in `FREE_PARAMETER`, and a name in neither list turns the guard red.
 // Only as query or enforce: `instance` = the identifier "<projectId>/<instance>" of this instance (namespace of the port
 // list; also the instance of log, start and stop of a service).
@@ -251,6 +251,9 @@ export const FENCE_TABLE = Object.freeze([
   // else 403).
   Z("chat-outer-loop-analysis", "GET", "/api/chats/:chat/outer-loop/analysis", "allowed", MCP),
   Z("chat-question", "POST", "/api/chats/:chat/ask", "allowed", MCP),
+  // cbase_login: the caller is the chat in the path (`:chat`, this instance) or the agent its body names (the route reads it from the
+  // chat's cores). The answer names no value; what a person answers with goes through other routes, which are closed below.
+  Z("chat-login", "POST", "/api/chats/:chat/login", "allowed", MCP),
   Z("chat-approval-request", "POST", "/api/chats/:chat/permission-request", "allowed", MCP),
   Z("chat-monitor", "POST", "/api/chats/:chat/monitor", "allowed", MCP),
   Z("chat-monitor-stop", "POST", "/api/chats/:chat/monitor/stop", "allowed", MCP),
@@ -309,6 +312,15 @@ export const FENCE_TABLE = Object.freeze([
     reason: "notes on functions are written only by people in the code map — agents read them through cbase_codemap",
     withoutMcp: "notes UI of the code map (web and iOS)" }),
 
+  // A sign-in an agent waits for (vault/routes.js): only the gateway opens, answers and closes a request, and only a person says
+  // "done". An agent in the container could otherwise answer its own request.
+  Z("login-gate", "*", "/api/login-gate/**", "rejected", {
+    reason: "a sign-in is answered by a person through the gateway, never from a project container",
+    withoutMcp: "the gateway's side of a sign-in (server/gateway/vault-grants.js)" }),
+  Z("chat-logins", "*", "/api/chats/:chat/logins/**", "rejected", {
+    reason: "the sign-in cards belong to the human's interface, never to a project container",
+    withoutMcp: "sign-in card in the chat (web and iOS)" }),
+
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {
     filter: "runsCounter", withoutMcp: "busy status of the gateway and the deploy — open from outside the project networks as today" }),
@@ -325,8 +337,8 @@ export const FENCE_TABLE = Object.freeze([
     reason: "the global event stream carries every chat and every project", withoutMcp: "stream of the UI" }),
   Z("tunnel", "*", "/api/tunnel", "rejected", {
     reason: "the port tunnel reached every loopback and docker-proxy port of B past the INPUT filter (tunnel.js)", withoutMcp: "port forwarding of the client" }),
-  Z("browser-devtools", "*", "/api/browsers/:browser/devtools/**", "allowed", {
-    withoutMcp: "DevTools frontend of the chat rail; only browsers of the own project (also the WS upgrade, browsers.js)" }),
+  Z("browser-cdp", "GET", "/api/browsers/cdp/:ticket", "allowed", {
+    withoutMcp: "WebSocket of the Playwright MCP server to the browser of its run (browsers.js cdpAccept); only a ticket of this instance" }),
 ]);
 
 const segments = (path) => String(path || "").split("?")[0].split("/").filter((s, i) => i > 0 || s !== "");

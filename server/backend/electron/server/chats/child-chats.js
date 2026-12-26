@@ -33,13 +33,14 @@ import { broadcast } from "../runtime/sse.js";
 import { effortSavable } from "../workflows.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
-import { running, stopRun } from "../runs/state.js";
+import { running } from "../runs/state.js";
 import { maybeAutoTitle } from "../runs/post-run.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { instanceOfChat } from "../runs/instance.js";
 import { locationForProject, worktreeRoot } from "../runs/runtime-location.js";
 import { messageFrame } from "../workflows/graph-message.js";
 import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.js";
+import { stopChat } from "../workflows/stop-chat.js";
 import { senderOf } from "../communication/sender.js";
 import { forkRefusal } from "./genus.js";
 import { forkChat } from "./fork.js";
@@ -218,9 +219,10 @@ export function stopChildChat(parent, childId, markers = {}) {
     return refused(404, T("rejected: not a child chat of this chat"), "unknown");
   }
   if (!running.has(childId)) parentStopped(childId);
-  if (!running.has(childId)) return { status: 200, body: { ok: true, stopped: false, note: T("no run is running") } };
-  stopRun(childId, { by: "parent" });
-  return { status: 200, body: { ok: true, stopped: true } };
+  const { stopped, halted, withdrawn } = stopChat(store.getChat(childId), "parent");
+  const signIn = withdrawn ? T("The sign-in it waited for was withdrawn.") : "";
+  if (stopped) return { status: 200, body: { ok: true, stopped: true, ...(signIn ? { note: signIn } : {}) } };
+  return { status: 200, body: { ok: true, stopped: halted, note: halted ? T("The workflow halts at this step.") : signIn || T("no run is running") } };
 }
 
 /** A child reports to its parent. `b` = `{ state, text, refs? }` plus the run's markers. */

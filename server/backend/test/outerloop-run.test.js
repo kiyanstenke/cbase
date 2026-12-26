@@ -46,7 +46,7 @@ import { db } from "../electron/server/store/db.js";
 import { setUpManagerMcpServer, seedOldSchema } from "./managing-old-seed.mjs";
 import { DIRS } from "../electron/server/app-state.js";
 import { setStartGate } from "../electron/server/providers/index.js";
-import { agentTraces } from "../electron/server/runs/agents.js";
+import { agentTraces } from "../electron/server/runs/agent-traces.js";
 import { costFor } from "../electron/server/account/prices.js";
 import { FENCE_LOCKED } from "../electron/mcp/visibility.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";

@@ -9,7 +9,7 @@
 //       name, first argument verbatim, count, origin of the instance. Red: a literal `null`/`undefined`/`false` as instance, a missing
 //       place, a new place without an entry. The origin is pinned in EDGES: the places where the instance of the turn comes into being
 //       and travels to the start place (object property `instance` verbatim, or a line). In addition, in the files of the start paths
-//       (providers/**, terminal.js, debug.js, browsers.js, devtools/**): every other child process (`spawn`, `spawnSync`, `execFile`,
+//       (providers/**, terminal.js, debug.js, browsers.js, browser-launch.js, devtools/**): every other child process (`spawn`, `spawnSync`, `execFile`,
 //       `exec…`, `fork`, `pty.spawn`) is in CHILDREN_ALLOWED with a reason, `node:child_process` is imported only with the names from
 //       KIND_IMPORTS, `node-pty` only in terminal.js — a new child process past inProject is red, and so is an entry without a place
 //       (the list may only shrink). Comments do not count (`views` blanks them out, strings and templates do not count as brackets).
@@ -113,11 +113,11 @@ export const START_PLACES = [
   { file: "server/debug.js", name: "inProject", first: "instance",
     origin: "debugger: debugLaunch({ instance }) ← code-route.js `inst` (= opts.instance || null) ← devtools/routes.js instanceForProject",
     lfs: false, lfsReason: "the debugger of the human, no agent shell" },
-  { file: "server/browsers.js", name: "inProject", first: "instance",
-    origin: "browser tab: launchUserBrowser({ instance }) ← ensureUserBrowser ← devtools/routes.js instanceForProject",
-    lfs: false, lfsReason: "the Chromium of the browser tab, no git" },
+  { file: "server/browser-launch.js", name: "inProject", first: "instance",
+    origin: "every streamed browser: launchBrowser({ instance }) ← browsers.js openSession `who.instance` ← launchUserBrowser ← ensureUserBrowser ← devtools/routes.js instanceForProject; ← ensureAgentBrowser ← devtools/agent-browser.js, the container of the ticket",
+    lfs: false, lfsReason: "the Chromium of a human or an agent, no git" },
   { file: "server/browser-display.js", name: "inProject", first: "instance",
-    origin: "display of a streamed browser (ffmpeg capture, xdotool input): createCapture/createInput({ instance }) ← browsers.js startCapture/attachDisplay `s.instance` ← launchUserBrowser({ instance }) resp. the scanner of the agent browsers (the instance root the profile lies in)",
+    origin: "display of a streamed browser (ffmpeg capture, xdotool input): createCapture/createInput({ instance }) ← browsers.js startCapture/attachDisplay `s.instance` ← openSession({ instance }), where the browser itself started",
     lfs: false, lfsReason: "ffmpeg and xdotool on the browser's display, no agent shell and no git" },
   // The simple service start. services.js is a leaf without a store — the instance comes through its seam.
   { file: "server/services.js", name: "inProject", first: "target",
@@ -182,6 +182,10 @@ export const EDGES = [
   { file: "server/devtools/user-browser.js", anchor: "ensureUserBrowser(chatBrowserTarget(chat, {", short: true, purpose: "the route of the chat with the instance of the chat" },
   { file: "server/devtools/user-browser.js", anchor: "const scope = userBrowserTarget({", value: "project ? instance : null", purpose: "project chat in the instance, workspace chat in B" },
   { file: "server/browsers.js", anchor: ".then(() => launchUserBrowser({", short: true, purpose: "browser tab: ensure → start (after the end of a session at the old location)" },
+  { file: "server/browsers.js", anchor: "launchBrowser({", value: "who.instance", purpose: "both kinds of browser: session → start" },
+  // The own browser of an agent: the container its ticket was issued for, read anew at every start.
+  { file: "server/devtools/agent-browser.js", anchor: "return ensureAgentBrowser({", value: "row", purpose: "the browser of an agent in the container of its run" },
+  { file: "server/toolchain/mcp-config.js", anchor: "agentBrowserTicket({", short: true, purpose: "the ticket for the container the run is in" },
   // The instance of the service detection — resolved in projects/scans.js, through scanServices to runOnce, from there with `...opt`
   // to runOnceClaude (the same line passes `projectId`/`instance` to the start gate, providers/index.js).
   { file: "server/projects/scans.js", row: "instance = instanceForProject(pid);", purpose: "detection: the instance of the project (main; only in operation and converted)" },
@@ -259,7 +263,7 @@ export const EDGES = [
 // stdio server as a child. It is itself a child of the CLI and runs in the namespace of the run (with an instance in the project
 // container, because the CLI starts there); its child inherits it. The entry holds that it stays at exactly this ONE start
 // (counter-test: a second `spawn` in the wrapper => (A1) red).
-const START_PATHS = (file) => /^server\/(providers\/|devtools\/)/.test(file) || ["server/terminal.js", "server/debug.js", "server/browsers.js", "server/services.js", "mcp/airlock.js"].includes(file);
+const START_PATHS = (file) => /^server\/(providers\/|devtools\/)/.test(file) || ["server/terminal.js", "server/debug.js", "server/browsers.js", "server/browser-launch.js", "server/services.js", "mcp/airlock.js"].includes(file);
 export const KIND_IMPORTS = {
   "server/providers/agent-runtime.js": ["spawnSync"],
   "server/providers/connectors/claude.js": ["spawn"],
@@ -898,7 +902,7 @@ async function projectInOps(ctx, fd, chat) {
   const p = await ctx.projectWithoutInstance({ name: "Shop", path: projPath });
   const name = `cbase-p-${p.id}`;
   containerStart(fd, name);
-  // With an IP like every created instance: browser tab and debugger connect there and do not even start without it (empty is not
+  // With an IP like every created instance: the debugger connects there and does not even start without it (empty is not
   // unknown). In the fake docker "the container" runs locally, its loopback IS that of B — the DNAT of the real instance is the
   // identity here, so the IP is 127.0.0.1. Otherwise the debugger would never reach the inspector, and the program would stand at
   // its --inspect-brk forever. The rewriting itself is held by projectbox-network-paths-browser.test.js.
@@ -1064,7 +1068,7 @@ setInterval(() => {}, 1 << 30);
         const b = await json(`${base}/api/projects/${p.id}/browser/ensure`, { method: "POST", body: "{}" });
         assert.match(String(b.error || ""), /Chromium ended/, JSON.stringify(b));
         assert.ok(markerExists(ctx.root, "browser"), "the Chromium did not run");
-        lfsAt(inContainer(fd, location, "Browser", "browser", (c) => c[0] === chromium), false, "Browser");
+        lfsAt(inContainer(fd, location, "Browser", "browser", (c) => c.includes(chromium)), false, "Browser");
 
         // The administration git (runtime/git-run.js) does not carry the LFS environment — the state of the git view of a repo.
         const gitPrior = execCalls(fd).length;

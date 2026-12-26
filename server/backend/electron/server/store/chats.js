@@ -16,6 +16,7 @@
 
 import { abandonWorkflowRuns, workflowOpenSql, CHAT_DELETED_NOTE } from "./workflows.js";
 import { chatSearchCauseBelongsIn, exemptChatSearch } from "./chat-search.js";
+import { copyRowMarks, rowUnattended } from "./person-rows.js";
 import { db, inOneTransaction, columnWithBackfill } from "./db.js";
 import { getSetting, setSetting } from "./workspaces.js";
 import { parseJson } from "./_util.js";
@@ -214,7 +215,7 @@ const chatIdsInWorkspace = (workspaceId) =>
  * Create a fork in ONE transaction: the chat row, the copied history and the fork marker — all or nothing. Copying
  * row by row in autocommit cost one fsync each (3,000 rows: 930 ms against 17 ms, with the event loop blocked), and
  * an error midway left half a fork without `fork_pending`. Copied are role, text and timestamp in the order of the
- * original; attachments deliberately stay with the origin. `chat`: the fields of createChat, `afterwards`: the
+ * original, and what is remembered of a row beside it (person-rows.js); attachments deliberately stay with the origin. `chat`: the fields of createChat, `afterwards`: the
  * fields of updateChat.
  */
 function createFork(ofChatId, chat, afterwards) {
@@ -222,6 +223,7 @@ function createFork(ofChatId, chat, afterwards) {
     const fork = createChat(chat);
     db.prepare(`INSERT INTO messages (chat_id, role, text, created_at)
                 SELECT ?, role, text, created_at FROM messages WHERE chat_id = ? ORDER BY id`).run(fork.id, ofChatId);
+    copyRowMarks(ofChatId, fork.id);
     return updateChat(fork.id, afterwards);
   });
 }
@@ -299,6 +301,9 @@ export function clearSessionsForProvider(providerId) {
 export function addMessage(chatId, role, text, ts = Date.now(), attachments = null, cause = undefined) {
   const write = () => db.prepare("INSERT INTO messages (chat_id, role, text, created_at, attachments) VALUES (?, ?, ?, ?, ?)")
     .run(chatId, role, text, ts, attachments?.length ? JSON.stringify(attachments) : null);
+  if (role === "user" && cause && cause !== "user" && chatSearchCauseBelongsIn(cause)) { // found by the search, but nobody typed it now
+    return inOneTransaction(() => { const id = Number(write().lastInsertRowid); rowUnattended(id); return id; });
+  }
   if (role !== "user" || chatSearchCauseBelongsIn(cause)) {
     const r = write();
     if (ROWS_IN_STREAM.has(role)) reportRow(chatId, { id: Number(r.lastInsertRowid), role, text, ts, attachments: attachments?.length ? attachments : null });
@@ -430,7 +435,7 @@ export const listOpenAsks = () =>
 // of a workflow is written right before the turn and would fall with it on the same millisecond — the history
 // then showed an answer without its step header.
 export const deleteMessagesFrom = (chatId, ts) =>
-  db.prepare("DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user')")
+  db.prepare("DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user','login')")
     .run(chatId, ts).changes;
 // A compaction in ONE transaction: the chat's fields (summary, session gone, for a provider switch provider and model) and its mark
 // in the history. A crash between them would leave a boundary without its summary, or the reverse.
@@ -438,7 +443,7 @@ const recordCompaction = (chatId, fields, mark) => inOneTransaction(() => { upda
 // The same for a LATER turn of a process (store/runs.js setActiveRunTurn): everything behind the row the turn began after — by id,
 // because the answer of the turn before may carry the same millisecond.
 const deleteMessagesAfter = (chatId, afterId) =>
-  db.prepare("DELETE FROM messages WHERE chat_id = ? AND id > ? AND role NOT IN ('workflow','user')")
+  db.prepare("DELETE FROM messages WHERE chat_id = ? AND id > ? AND role NOT IN ('workflow','user','login')")
     .run(chatId, afterId).changes;
 
 // ── Archive ──────────────────────────────────────────────────────────────────

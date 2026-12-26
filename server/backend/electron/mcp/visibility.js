@@ -185,6 +185,8 @@ export const OUTER_LOOP_LOCKED = Object.freeze([
   "cbase_task_list",
   // Child chats are started by the main agent of a coding chat.
   "cbase_child_chat",
+  // It only watches, and it has no browser a person could sign in to.
+  "cbase_login",
 ]);
 const OUTER_LOOP_LOCK = new Set(OUTER_LOOP_LOCKED);
 
@@ -209,6 +211,10 @@ export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_
 // Writing skills: the tool additionally depends on the marker CBASE_SKILL_WRITE (offering.js) — toolchain/mcp-config.js writes it
 // only for the main run of a coding chat with the switch on.
 export const SKILL_WRITE = "cbase_skill_write";
+
+// Signing in through a person: the tool additionally depends on the marker CBASE_LOGIN (offering.js) — toolchain/mcp-config.js writes
+// it only where the browser half and the vault are there (server/vault/seam.js loginOffered).
+export const LOGIN_TOOL = "cbase_login";
 
 /** Is `name` locked for a special run (marker `CBASE_ONLY_SUBAGENTS`) because only the main run of a coding chat has it? */
 export function lockedForSpecialRun(name, onlySubagents) {

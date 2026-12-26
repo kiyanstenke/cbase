@@ -9,8 +9,8 @@
 //   (2) Main seam over the fake docker: a Claude turn without an instance row runs in B in the workspace, the next one with a
 //       row in the project container with `-w <project folder>`, without the workspace root in --add-dir, with the new focus sentence.
 //   (3) projectFocusPrompt in both modes (today's sentence word for word; converted no longer).
-//   (4) playwrightMcpEntry with and without instance: `outputDir` only for a profile in a project's runtime folder, otherwise
-//       the configuration is the old form.
+//   (4) playwrightOutput: the chat's output location only for a profile in a project's runtime folder, otherwise `.playwright-mcp` in the
+//       run's working folder; without one no `outputDir`.
 //   (5) The reader with fallback: attachmentFile and foreignChatFolder find the files at the old location.
 //
 // Counter-tests: (1)/(2) with the line `if (inContainer) return inContainer.path;` struck from resolveCwd — red (cwd = workspace);
@@ -26,6 +26,7 @@ import * as store from "../electron/server/store.js";
 import { DIRS } from "../electron/server/app-state.js";
 import { SET_PORTS_IN_PROJECT, projectFocusPrompt, resolveCwd } from "../electron/server/runs/system-prompt.js";
 import { attachmentFile, foreignChatFolder, locationFor } from "../electron/server/runs/runtime-location.js";
+import { playwrightOutput } from "../electron/server/devtools/agent-browser.js";
 import { playwrightMcpEntry } from "../electron/server/toolchain/playwright.js";
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
@@ -153,30 +154,27 @@ test("(3) projectFocusPrompt: today's sentence word for word, converted the new 
   assert.deepEqual(rows(fresh).filter((z) => !z.startsWith(SET_NEW) && z !== SET_PORTS_IN_PROJECT), rows(today).filter((z) => !z.startsWith("You start")), "everything else equal");
 });
 
-test("(4) playwrightMcpEntry: outputDir only for a profile in a project's runtime folder, otherwise the old form", async () => {
+test("(4) playwrightOutput: a project's runtime folder has the chat's output location, otherwise the run's working folder as before", async () => {
   await withAgentsServer(async ({ chat }) => {
-    const entry = (userDataDir) => {
-      const e = playwrightMcpEntry("npx", { headless: true, userDataDir });
-      return { e, cfg: fs.readFileSync(e.args[e.args.indexOf("--config") + 1], "utf8") };
+    const config = (userDataDir, cwd = "") => {
+      const e = playwrightMcpEntry("npx", { headless: true, userDataDir, output: playwrightOutput(userDataDir, cwd) });
+      return JSON.parse(fs.readFileSync(e.args[e.args.indexOf("--config") + 1], "utf8"));
     };
-    // The old form, rebuilt: browser{launchOptions{headless,args}, userDataDir}, plus window size and capabilities, equal at every location.
-    const oldForm = (userDataDir) => JSON.stringify({
-      browser: { launchOptions: { headless: true, args: ["--remote-debugging-port=0"] }, contextOptions: { viewport: { width: 1440, height: 900 } }, userDataDir },
-      capabilities: ["network", "storage", "testing", "vision"],
-    }, null, 2);
-
     const flat = path.join(DIRS.data, "playwright-profiles", `chat-${chat.id}`);
-    assert.equal(entry(flat).cfg, oldForm(flat), "flat location: the same configuration as before");
+    assert.equal(config(flat, "/ws/folder").outputDir, "/ws/folder/.playwright-mcp", "flat location: where the server puts them by itself, but known here");
     const stock = path.join(DIRS.data, "playwright-profiles", "ws-1");
-    assert.equal(entry(stock).cfg, oldForm(stock), "login stock: no outputDir");
+    assert.deepEqual(config(stock), {
+      browser: { launchOptions: { headless: true, args: [] }, contextOptions: { viewport: { width: 1440, height: 900 } }, userDataDir: stock },
+      capabilities: ["network", "storage", "testing", "vision"],
+    }, "the workspace level: a browser of its own, no outputDir, no debugging port");
 
     const pLocation = locationFor({ projectId: "p7", converted: true });
     const inProject = path.join(pLocation.playwrightProfiles, `chat-${chat.id}`);
-    assert.equal(JSON.parse(entry(inProject).cfg).outputDir, path.join(pLocation.outputs, chat.id, "playwright"), "chat in a project: the chat's output location");
+    assert.equal(config(inProject, "/ws/p7").outputDir, path.join(pLocation.outputs, chat.id, "playwright"), "chat in a project: the chat's output location");
     const agent = path.join(pLocation.playwrightProfiles, `chat-${chat.id}-agent-a1`);
-    assert.equal(JSON.parse(entry(agent).cfg).outputDir, path.join(pLocation.outputs, chat.id, "playwright"), "subagent: the same output location of its chat");
+    assert.equal(config(agent, "/ws/p7").outputDir, path.join(pLocation.outputs, chat.id, "playwright"), "subagent: the same output location of its chat");
     const foreign = path.join(pLocation.root, "elsewhere", `chat-${chat.id}`);
-    assert.equal(JSON.parse(entry(foreign).cfg).outputDir, undefined, "only under a project's playwright-profiles");
+    assert.equal(config(foreign).outputDir, undefined, "only under a project's playwright-profiles");
   }, { claude });
 });
 

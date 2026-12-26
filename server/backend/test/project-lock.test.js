@@ -137,6 +137,7 @@ const DORUN_CALLER = [
   // The body of the driver is driveWorkflowIntern — driveWorkflow is the wrapper that occupies the
   // chat for the duration of the decision (runs/state.js workflowDecides); the two calls are the same.
   { key: "server/workflows/driver.js#driveWorkflowIntern", count: 2, way: "driver step (command node, work node)", proof: "(5) graph workflow" },
+  { key: "server/workflows/driver.js#repeatStep", count: 1, way: "a step whose agents' work was lost with the server, once more — the same call as a step of the driver", proof: "(4) direct doRun" },
   { key: "server/workflows/gates.js#answerWorkflow", count: 4, way: "task at a gate (stopped, completion gate, approval card, agent question)", proof: "(6) stopped step" },
   { key: "server/workflows/gates.js#gateAfterRunWithoutClaim", count: 1, way: "another round at the completion gate", proof: "(4) direct doRun" },
   { key: "server/runs/post-run.js#goalGateAfterRun", count: 1, way: "goal gate: next round", proof: "(4) direct doRun" },

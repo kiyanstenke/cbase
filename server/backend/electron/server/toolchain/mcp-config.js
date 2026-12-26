@@ -1,12 +1,14 @@
 // MCP configuration per chat/workspace/project: reserved names, server entries, writing .mcp.json (writeMcpConfig,
-// writeWorkspaceMcpJson), catalog of the built-in servers, variables (VAR_KINDS, varsBody, varsMcpRow), normalizeMcpBody.
+// writeWorkspaceMcpJson, renewWorkspaceMcpJson), catalog of the built-in servers, variables (VAR_KINDS, varsBody, varsMcpRow), normalizeMcpBody.
 
 import fs from "node:fs";
 import path from "node:path";
-import { chatProfileDir, prepareChatProfile } from "../browser-profiles.js";
+import { isDeepStrictEqual } from "node:util";
+import { chatProfileDir } from "../browser-profiles.js";
+import { agentBrowserTicket, playwrightOutput } from "../devtools/agent-browser.js";
 import { T } from "../i18n.js";
 import { BASE_URL, MCP_SCRIPT } from "../app-state.js";
-import { loginStockRoot, playwrightHeadless, playwrightMcpEntry, playwrightProfileDir } from "./playwright.js";
+import { loginStockRoot, opensPort, playwrightHeadless, playwrightMcpEntry, playwrightProfileDir } from "./playwright.js";
 import { sizeForMcp } from "../dynworkflows/size.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { senderOf, sendPermissionsOfTheRun } from "../communication/sender.js";
@@ -14,6 +16,7 @@ import { skillAgentsWrite } from "../store.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { lockedForDepth } from "../../mcp/visibility.js";
 import { LFS_STDIO_LOCK } from "../runs/lfs-environment.js";
+import { loginOffered } from "../vault/seam.js";
 import { hasFree } from "./mcp-tools.js";
 import { issue } from "./airlock-token.js";
 
@@ -88,7 +91,7 @@ const MCP_CALL_TIMEOUT_MS = 660_000;
 // workflow agent gets a coding server only with "Subagents inherit" or because its agent type brings it — `codingChoice`
 // (runs/agent-set.js codingSet, serverId → null | [tool]) then names exactly its servers, `fromType` the ids of the type; both
 // go into the run token. `onlyServer` (tool list of a definition, list per call) only cuts the remaining servers.
-function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers = [], headless, toolset = "", tools = null, skills = [], agentDepth = 0, profileKey = "", vision, timeZone = "", onlyServer = null, workflowAgent = "", outerLoop = "", structure = null, runtime = null, backendUrl = BASE_URL, token = "", instance = "", lfsLock = false, agentId = "", setProject = null, userBrowser = "", approval = false, codingChoice = null, fromType = [] } = {}) {
+function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers = [], headless, toolset = "", tools = null, skills = [], agentDepth = 0, profileKey = "", vision, timeZone = "", onlyServer = null, workflowAgent = "", outerLoop = "", structure = null, runtime = null, backendUrl = BASE_URL, token = "", instance = "", lfsLock = false, agentId = "", setProject = null, userBrowser = "", cwd = "", approval = false, codingChoice = null, fromType = [] } = {}) {
   const env = { CBASE_BASE_URL: backendUrl || BASE_URL };
   if (token) env.CBASE_TOKEN = String(token);
   // The instance identifier: the port tools ask the namespace of the project container (mcp/tools/services.js).
@@ -164,6 +167,9 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
       if (senderOf(chatId) === "coding" && skillAgentsWrite(workspaceId)) env.CBASE_SKILL_WRITE = "1";
     } catch { /* without a chat row (database closed) no marker */ }
   }
+  // Signing in through a person (cbase_login): THE switch is vault/seam.js. Whoever works in a chat has it, on every level; not the
+  // outer loop, and not a run with a named set.
+  if (chatId && !outerLoop && !toolset && loginOffered()) env.CBASE_LOGIN = "1";
   // The run binding (mcp/visibility.js lockedForRunBinding): `approval` (approvalOverMcp below) is the only run with
   // cbase_permission_prompt.
   if (approval) env.CBASE_APPROVAL = "1";
@@ -202,23 +208,22 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   }
   mcpServers.cbase = { command: process.execPath, args: [MCP_SCRIPT], env, timeout: MCP_CALL_TIMEOUT_MS };
   // npx resolved absolutely (GUI apps have a minimal PATH; claude inherits this env).
-  // Every chat browses in its OWN profile (Chromium allows only one browser per profile); without a chat (workspace level)
-  // it stays the workspace profile. `runtime` is the run's runtime folder (runs/runtime-location.js): the chat's profile
-  // lives there; the login stock stays flat. Without it the flat location (same root as the stock).
-  // `userBrowser`: the CDP address of the browser of THIS chat (scope `chat:<id>`, browsers.js) — the main run (role "main")
-  // always works in it, in the same browser as the human. Every other role (subagent, workflow, outer-loop agent) gets its
-  // own profile, even if a caller wrongly passed the address (never two agents on the same tabs). With an address no
-  // Playwright profile (no prepareChatProfile): the path only serves as the location of configuration and output.
+  // The browser itself belongs to the backend; the server gets a ticket for the one of THIS run (browser-tickets.js). `userBrowser`: the
+  // ticket for the browser of this chat, in which the main agent works together with the human (devtools/user-browser.js). Every other
+  // role (subagent, workflow agent) and a main agent without one gets its own browser on its own profile, even if a caller wrongly
+  // passed that ticket — never two agents on the same tabs. `runtime` is the run's runtime folder (runs/runtime-location.js): the
+  // profiles live there; the login stock stays flat. `cwd`: the run's working folder (devtools/agent-browser.js playwrightOutput).
+  // Without a chat (workspace level) the server starts a browser itself, on the workspace profile.
   if (!toolset && allowed("playwright")) {
     const root = runtime?.playwrightProfiles || loginStockRoot();
-    const cdpEndpoint = userBrowser && chatId && role === "main" ? String(userBrowser) : "";
+    const profileDir = chatId ? chatProfileDir(root, profileKey || chatId) : playwrightProfileDir(workspaceId);
+    const output = playwrightOutput(profileDir, cwd);
+    const ticket = !chatId ? ""
+      : userBrowser && role === "main" ? String(userBrowser)
+        : agentBrowserTicket({ chatId, agentId: agentTheFile || profileKey, profileKey, workspaceId, root, instance, output });
     mcpServers.playwright = playwrightMcpEntry(process.env.NPX_BIN || "npx", {
-      headless: headless === undefined ? playwrightHeadless() : headless,
-      userDataDir: cdpEndpoint ? chatProfileDir(root, chatId)
-        : chatId
-          ? prepareChatProfile({ root, stock: loginStockRoot(), chatId: profileKey || chatId, workspaceId })
-          : playwrightProfileDir(workspaceId),
-      cdpEndpoint,
+      headless: headless === undefined ? playwrightHeadless() : headless, userDataDir: profileDir, output,
+      ...(ticket ? { gate: { address: `${env.CBASE_BASE_URL.replace(/^http/, "ws")}/api/browsers/cdp/${ticket}`, token } } : {}),
     });
   }
   // In a project's runtime folder (`<runtime>/scratch/<chat>[.agent-<id>].mcp.json`) via the descriptor
@@ -450,6 +455,20 @@ function writeWorkspaceMcpJson(wsPath, workspaceId = "") {
   } };
   fs.writeFileSync(path.join(wsPath, ".mcp.json"), JSON.stringify(cfg, null, 2));
 }
+// At the start of the server (server.js): a `.mcp.json` from the time when the browser of a manual `claude` opened a debugging port gets
+// today's entry, the rest of the file stays. What a person changed is left alone (playwright.js opensPort).
+function renewWorkspaceMcpJson(wsPath, workspaceId) {
+  const file = path.join(wsPath, ".mcp.json");
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+  const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+  const own = { headless: playwrightHeadless(), userDataDir: playwrightProfileDir(workspaceId) };
+  if (!opensPort(cfg?.mcpServers?.playwright, own)) return false;
+  const entry = playwrightMcpEntry("npx", own); // its configuration file is written with it
+  if (isDeepStrictEqual(entry, cfg.mcpServers.playwright)) return true;
+  cfg.mcpServers.playwright = entry;
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  return true;
+}
 
 // Does this run's CLI obtain approvals via cbase_permission_prompt? Only a provider that drives its own tool loop AND lets
 // individual tools be approved (`caps.ownsAgentLoop && caps.permissionPrompt` — the Claude CLI via --permission-prompt-tool;
@@ -459,4 +478,4 @@ function approvalOverMcp(caps, permissionMode) {
   return Boolean(caps?.ownsAgentLoop && caps?.permissionPrompt) && permissionMode !== "bypassPermissions";
 }
 
-export { MCP_CALL_TIMEOUT_MS, MCP_CATALOG, RESERVED_MCP_NAMES, AIRLOCK_FIELDS, approvalOverMcp, isValidMcpName, headersChange, mcpServerToConfigEntry, normalizeMcpBody, airlockFields, varsBody, varsMcpRow, writeMcpConfig, writeWorkspaceMcpJson };
+export { MCP_CALL_TIMEOUT_MS, MCP_CATALOG, RESERVED_MCP_NAMES, AIRLOCK_FIELDS, approvalOverMcp, isValidMcpName, headersChange, mcpServerToConfigEntry, normalizeMcpBody, airlockFields, varsBody, varsMcpRow, renewWorkspaceMcpJson, writeMcpConfig, writeWorkspaceMcpJson };

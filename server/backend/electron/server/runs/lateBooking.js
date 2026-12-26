@@ -9,7 +9,7 @@
 //   • subagents still carried as `running` — from `booked_until` (the last booking, store/subagents.js subagentBooked),
 //     else from their start (a session copied from a fork carries older rows this agent never consumed).
 // NOT a PARKED subagent: its remainder is in the image (`open`) and is booked at its end (agent-runtime.js) — or, if it is not
-// resumed, when it is orphaned (runs/agents.js reportOrphaned → bookOpenImage). An orderly server end books it and empties `open`
+// resumed, when it is orphaned (runs/agent-restart.js reportOrphaned → bookOpenImage). An orderly server end books it and empties `open`
 // in the same write (store/subagents.js subagentBooked).
 // NOT booked late: the loop engine (OpenRouter — no session file; the responses carried their amounts, but the sum lay in memory)
 // and the agents of a dynamic workflow (own core, own journal).

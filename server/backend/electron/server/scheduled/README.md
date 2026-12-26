@@ -14,8 +14,8 @@ occurrence is a message to that chat (cause "schedule"), not a new chat.
 | `chat-field.js` | leaf (store and `../notify.js`): `chatJobField(chat)` (the field `job` on every row of GET /api/chats) and `JOB_NOTIFICATIONS` (the notification kinds of a job chat for PATCH /api/chats/:id) — `../chats/routes.js` reads it without pulling in the run | `../chats/routes.js`, `routes.js` |
 
 **The hooks** (registered in `server.js`): `turnStart`/"scheduled" (`scheduledTurnStart`, the real START of an occurrence: sets
-`startedAt`, reports `running` — the only place, `startRun` only reports `queued` —, closes an open question with its bell notice
-— at the start, not when queueing: while the occurrence waits, the human can still answer the card),
+`startedAt`, reports `running` — the only place, `startRun` only reports `queued` —, closes an open question with its bell notice, withdraws a sign-in
+of an earlier occurrence — at the start, not when queueing: while the occurrence waits, the human can still answer the card),
 `beforeRunBroadcast`/"scheduled-end" (`scheduledEndHook`, the run end of a turn with cause "schedule"; a parked turn ends only
 with its continuation), `end`/"scheduled" (`scheduledWorkEnd`, a run that waited for its work), `afterLimitCancel`/"scheduled-end"
 (`scheduledDismissedHook`, the parked continuation is dismissed: kind "cancel" — the human at the strip — ⇒ `aborted`; any other

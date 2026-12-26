@@ -78,7 +78,7 @@
 //   openFromRuntimeFolder(p)           → fd (the caller closes) | null outside.
 //   readFromRuntimeFolder(p, encoding)   like `readFileSync(p, encoding)` | null outside.
 //   Both with `{ maxBytes }`: larger at the descriptor ⇒ throws BEFORE reading (a huge sparse file in the runtime
-//   folder would otherwise be read whole — in the scanner every 3 s); without the option as before.
+//   folder would otherwise be read whole); without the option as before.
 // With instance and store (project folder AND runtime folder as anchors) runs/runtime-limit.js readInRuntimeFolder
 // reads.
 // Errors: `EOUTSIDE` (a part leads outside, a link at the file's place), `ENOFILE` (FIFO, device, folder), otherwise

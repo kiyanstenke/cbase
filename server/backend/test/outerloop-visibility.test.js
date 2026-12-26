@@ -78,7 +78,7 @@ test("(1) without a marker cbase_chat_analysis is missing from every run - main 
   // (cbase_task_list), the child chats (cbase_child_chat) and the question thread's HTTP tool (cbase_instance_http); named in
   // mcp-catalog.test.js.
 
-  assert.deepEqual(CATALOG_NAMES.slice(-10, -9), [ANALYSIS], "the outer-loop group sits before the agenda, skill, timeline, task-list, child-chat and question groups");
+  assert.deepEqual(CATALOG_NAMES.slice(-11, -10), [ANALYSIS], "the outer-loop group sits before the agenda, skill, timeline, task-list, child-chat, question and sign-in groups");
   assert.deepEqual([...ONLY_AGENDA_KEEPER], [MAINTAIN]);
   const list = JSON.stringify([...CATALOG_NAMES]);
   const cases = [

@@ -24,7 +24,9 @@ import test from "node:test";
 
 import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
-import { cleanUpAgent } from "../electron/server/runs/agents.js";
+import { cleanUpAgent } from "../electron/server/runs/agent-traces.js";
+import { browserTicket } from "../electron/server/browser-tickets.js";
+import { FAKE_CHROMIUM_PATH } from "./fake-chromium.mjs";
 import { setDirs } from "../electron/server/app-state.js";
 
 const CLAUDE_SUB = "claude::claude-haiku-4-5-20251001";
@@ -266,6 +268,15 @@ test("The question is asked for the provider of the SUBAGENT: a Codex subagent f
   }, { codex });
 });
 
+// The agent browses: its browser (a stand-in, fake-chromium.mjs) starts with the ticket from its MCP configuration and creates the profile.
+async function browses(dataRoot, agentId) {
+  const config = JSON.parse(fs.readFileSync(path.join(dataRoot, lanes(dataRoot, agentId).find((p) => p.includes("playwright-configs"))), "utf8"));
+  const prior = process.env.CBASE_CHROMIUM;
+  process.env.CBASE_CHROMIUM = FAKE_CHROMIUM_PATH;
+  try { await browserTicket(config.browser.cdpEndpoint.split("/").pop()).open(); }
+  finally { if (prior === undefined) delete process.env.CBASE_CHROMIUM; else process.env.CBASE_CHROMIUM = prior; }
+}
+
 test("At agent end Chromium profile and MCP file are gone, the output file stays readable; cbase_agent_send then continues and recreates both; deleting the chat takes the output file with it", async () => {
   await withGateServer(async (ctx) => {
     const { base, chat, dataRoot, gate: gateState, waitForTruthy, waitForLog, waitForIdle } = ctx;
@@ -274,7 +285,9 @@ test("At agent end Chromium profile and MCP file are gone, the output file stays
     await gateState.reached("subF");
     const [f] = await live();
     assert.ok(f?.agentId, "no living agent F");
-    // Proof that the path is entered: while F runs, it HAS a profile and an MCP file.
+    // Proof that the path is entered: while F runs, it HAS an MCP file, and a profile once it browses.
+    assert.ok(!lanes(dataRoot, f.agentId).some((p) => p.includes("playwright-profiles")), "a profile without a browser");
+    await browses(dataRoot, f.agentId);
     const during = lanes(dataRoot, f.agentId);
     assert.ok(during.some((p) => p.endsWith(".mcp.json")), `no MCP file during the run: ${JSON.stringify(during)}`);
     assert.ok(during.some((p) => p.includes("playwright-profiles")), `no Chromium profile during the run: ${JSON.stringify(during)}`);
@@ -282,19 +295,20 @@ test("At agent end Chromium profile and MCP file are gone, the output file stays
     const report = JSON.parse((await result(waitForLog, chat.id, "OP-LANG:F")).replace(/^FEHLER /, ""));
     assert.equal(report.status, "completed", JSON.stringify(report));
     await waitForIdle();
-    assert.deepEqual(lanes(dataRoot, f.agentId), [], "traces of the agent remain after the end");
+    await waitForTruthy(async () => !lanes(dataRoot, f.agentId).length, "traces of the agent remain after the end"); // the profile goes when its browser has ended
     assert.match(fs.readFileSync(report.outputFile, "utf8"), /Finding F/, "the output file named by the report is not readable");
 
     // Continuation via cbase_agent_send: it runs, and MCP file and profile are recreated for it.
     await message(base, chat.id, "OP-SEND:F:G");
     started(await result(waitForLog, chat.id, "OP-SEND:F:G"));
     await gateState.reached("subG");
+    await browses(dataRoot, f.agentId);
     const fresh = lanes(dataRoot, f.agentId);
     assert.ok(fresh.some((p) => p.endsWith(".mcp.json")) && fresh.some((p) => p.includes("playwright-profiles")), `the continuation ran without a new MCP file/profile: ${JSON.stringify(fresh)}`);
     gateState.open("subG");
     await waitForTruthy(async () => (await live()).length === 0, "Fortsetzung beendet");
     await waitForIdle();
-    assert.deepEqual(lanes(dataRoot, f.agentId), [], "traces of the agent remain after the continuation");
+    await waitForTruthy(async () => !lanes(dataRoot, f.agentId).length, "traces of the agent remain after the continuation");
     assert.match(fs.readFileSync(report.outputFile, "utf8"), /Finding G/, "the output file does not carry the continuation");
 
     // The closing path takes the output file with it.

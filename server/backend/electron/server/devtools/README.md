@@ -26,10 +26,10 @@ too and takes `confirm`). A branch switch in the middle is `OPERATION_OPEN`. `/g
 whatever is open, and where the abort would lose something it refuses with the text of the question, which these apps cannot
 answer. Guards `server/backend/test/git-operation.test.js`, `web/test/git-operation.test.mjs`.
 
-**`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`
-(`startAgentScan`, wired in `server.js`): "chat-<chatId>" is named like the chat, "chat-<chatId>-agent-<agentId>" like the
+**`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the list of `../browsers.js`
+(`setAgentBrowserNames`, wired in `server.js`): "chat-<chatId>" is named like the chat, "chat-<chatId>-agent-<agentId>" like the
 subagent (`store.readSubagent`: description, else name) or the workflow agent (`dynworkflows/run.js:dynTrees`: label, else
-"<workflow> #n"), both in the chat's workspace; a workspace profile like the workspace. The identity itself is computed by
+"<workflow> #n"), both in the chat's workspace; `null` for every other folder. The identity itself is computed by
 `../browser-profiles.js:profileParts` without the DB. Guard: `server/backend/test/browser-agent-choice.test.js`.
 
 **`user-browser.js`:** the browser of a chat — human and main agent work in it. `userBrowserTarget` computes scope, profile
@@ -38,12 +38,24 @@ and instance of the own browser of the pages (workspace `ws:<id>`; project `proj
 a chat (`chat:<id>`, profile `chat-<id>` at the chat's location, the chat's instance, stocks and initial fill).
 `userBrowserApplies` (ordinary Coding chat, full toolset, no open graph workflow), `CHAT_BROWSER_SENTENCE` (the fixed
 sentence in the system prompt), `userBrowserForRun` (at turn start in `runs/do-run.js`: ensure — starts it if it is not
-running —, hold via `browsers.js:holdForAgent` against the idle timeout, address `http://127.0.0.1:<debugPort>` for
-`writeMcpConfig` → `browser.cdpEndpoint`; if the start fails: a hint to the model in the same turn and a notification in the
-bell, the turn runs in the Playwright profile), `closeChatBrowser` (archiving, deleting, project change) and the route
+running —, hold via `browsers.js:holdForAgent` against the idle timeout, issue the ticket for `writeMcpConfig`; its `open` brings back a
+browser that crashed or was closed, but never replaces one that runs at another place because the chat was moved during the turn — the
+agent hears why; if the start fails: a hint to the model in the same turn and a notification in the bell,
+the turn gets a browser of its own), `closeChatBrowser` (archiving and deleting with the agents' browsers; a project change only the chat's own) and the route
 `POST /api/chats/:id/browser/ensure` (`userBrowserChatRoutes`, sub-slice of `chats/routes.js`; 429 at the cap, 403 for the
 token of an instance). Guards `server/backend/test/agent-user-browser.test.js`, `server/backend/test/chat-browser.test.js`,
 `web/test/chat-browser.test.mjs`, `web/test/browser-choice.test.mjs`.
+
+**`agent-browser.js`:** the browser of an agent's own — subagent, workflow agent, and a main agent outside its chat's browser; `openAgentBrowser`
+also opens it without a run, for a sign-in that waits for a person (`../vault/login-browser.js`).
+`agentBrowserTicket` issues the ticket the MCP configuration carries; the browser starts with the agent's first browser tool
+(`../browsers.js:ensureAgentBrowser`, in the container of the run) and ends with its last connection, unless somebody holds it
+(`holdBrowser`). `playwrightOutput` is the output folder of the run's MCP server. Guard
+`server/backend/test/agent-browser.test.js`; what both callers hand over: `server/backend/test/browser-seam.test.js`; starts and
+ends: `server/backend/test/browser-lifecycle.test.js`.
+
+**`BROWSER-LOCK.md`:** the lock for typing a password (`../browsers.js:lockBrowser`): interface, everything a client can leave behind and how
+that was checked, and what the user of the lock checks itself. Also why extensions stay off.
 
 **`terminal-folder.js`:** the start folder of a new terminal (`cwd` of `POST …/terminal`) — inside the root lexically and at
 its real location, checked where the shell runs. Guard `server/backend/test/terminal-folder.test.js`.
@@ -58,8 +70,7 @@ replacing — the client then resets; the first line always goes out, even empty
 
 **Routes (`routes.js`):**
 - `devtoolRoutes` (in `ROUTES`) — `/api/terminal/available`, `/api/terminal/:id` (`/exists`, `/stream`, `/input`,
-  `/resize`), `/api/browsers` and `/api/browsers/:id` (`/stream`, `/input`, `/act`) including the DevTools proxy
-  `/api/browsers/:id/devtools/*` (`proxyDevtools`), `/api/lsp` (the agents' language service, see below),
+  `/resize`), `/api/browsers` and `/api/browsers/:id` (`/stream`, `/input`, `/act`), `/api/lsp` (the agents' language service, see below),
   `/api/debug/available` and `/api/debug/:id` (`/stream`, `/command`, `/breakpoints`, `/evaluate`), `/api/pick-folder`.
 - `codeProjectRoutes` (sub-slice of `projects/routes.js:projectRoutes`, `sub` under `/api/projects/:pid`) — answers only
   `/browser/ensure` itself (profile per project, `codeRoute` does not know that) and passes everything else to
@@ -93,7 +104,8 @@ instance. A terminal with the tag of an archived chat is 409. Guards `project-lo
 **In the project container:** on the project level `routes.js` passes the instance as `opts.instance` to `codeRoute`
 (→ `debugLaunch`, `createTerminal`) and to `ensureUserBrowser`; on the workspace level it stays `null`. Without an instance
 row (or without the ops marker) every start stays a local spawn; with it `../runtime/inProject.js` starts in the container.
-Connections go via the IP of the instance (`../browsers.js`, `../debug.js`); an instance without an IP starts nothing. Guard
+The debugger connects via the IP of the instance (`../debug.js`; without an IP it starts nothing), a browser is driven through
+the `docker exec` that started it (`../browser-launch.js`). Guard
 `server/backend/test/projectbox-network-paths-browser.test.js`.
 
 **The project repo:** git tree (`/git`) and git actions do not see it — `../git.js` descends past its root and delivers the
@@ -141,13 +153,13 @@ the instance, the file must lie under the project folder, and the area of the in
 (`../lsp/limit.js`). Guard `server/backend/test/language-service-fifo.test.js`.
 
 **What does NOT live here:** the work itself — git (`../git.js`), files with root limiting (`../files.js`), terminal
-(`../terminal.js`), debugger (`../debug.js`), language service (`../lsp/`), the agent's browser (`../browsers.js`,
+(`../terminal.js`), debugger (`../debug.js`), language service (`../lsp/`), the browsers (`../browsers.js`,
 `toolchain/playwright.js`). `codeRoute` has two callers: `workspaces/routes.js:tailWorkspaceRoutes` (`root` = workspace path)
 as the LAST branch of the workspace family, and `routes.js:codeProjectRoutes` here (`root` = `proj.path`, plus
 `opts.notFound`).
 
 **Terms (→ file):** code view, git tree, git action, file tree, upload, terminal session, debug start, language service of
-the editor → `code-route.js` for BOTH levels · terminal, agent browser, DevTools proxy, LSP for agents, debugger, folder
+the editor → `code-route.js` for BOTH levels · terminal, browsers, LSP for agents, debugger, folder
 picker, VS Code tunnel → `routes.js`.
 
 **The most common questions:**

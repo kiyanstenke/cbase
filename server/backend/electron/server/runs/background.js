@@ -12,9 +12,10 @@
 // through `setGraphSource`: the open graph workflows a chat started in the background (`kind: "graphWorkflow"`,
 // workflows/graph-start.js graphRunsOpen).
 //
-// Import rules: only runs/agents.js — neither the runs cluster (cycle guard) nor a domain (runs/ stays domain-free,
+// Import rules: only the store and runs/agents.js — neither the runs cluster (cycle guard) nor a domain (runs/ stays domain-free,
 // import-direction.test.js).
-import { workEmpty, liveAgents } from "./agents.js";
+import * as store from "../store.js";
+import { workEmpty, liveAgents, observeAgents } from "./agents.js";
 // The fourth source: the live MONITORS of a chat (`kind: "monitor"`, runs/monitors.js) — they outlive their turn like a subagent
 // and therefore count like one: idle gate (a persistent one only for the gateway's idle reaper, runs/routes.js), work end (verdict and
 // "end" hooks wait), agenda keeper, runtime-location move, archive (runs/archive.js: open work, nothing runs in the archive). Deleting
@@ -32,15 +33,24 @@ export function setBackgroundSource(fn) { domainSource = typeof fn === "function
 let graphSource = null;
 export function setGraphSource(fn) { graphSource = typeof fn === "function" ? fn : null; }
 
+// The chats in which the end of the last server run cut off a graph step that is repeated now (runs/resume.js, workflows/driver.js repeatStep).
+const interrupted = new Set();
+export function stepTurnInterrupted(chatId) { interrupted.add(String(chatId)); }
+
 /**
  * The open background work, one row per live piece of work:
- * `{ kind: "agent", chatId, agentId, name, description, provider, model, startedAt }` or
- * `{ kind: "dynworkflow", chatId, runId, taskId, name, startedAt, step }` (`step`: belongs to the graph step its chat stands at
- * now — only such a one holds the turn of that step, see do-run.js holdMs) or
+ * `{ kind: "agent", chatId, agentId, name, description, provider, model, startedAt, step, waitsFor? }` (`waitsFor: "login"`: parked until
+ * a person has signed in) or
+ * `{ kind: "dynworkflow", chatId, runId, taskId, name, startedAt, step, waitsFor? }` (`waitsFor: "login"`: every agent it has open waits
+ * for that) or
  * `{ kind: "monitor", chatId, taskId, name, description, report, startedAt, persistent, resuming? }` (resuming: a persistent one
  * between two resume attempts after a restart, runs/monitors.js) or
  * `{ kind: "graphWorkflow", chatId, startId, childChatId, runId, name, startedAt }` (`chatId` is the ORCHESTRATOR that started
  * the graph workflow in the background; it runs in the child chat `childChatId`).
+ * `step`: it belongs to the graph step its chat stands at now (an agent: started, or continued after its end, since that step began). Such
+ * work holds the turn of the step (do-run.js heldByWork) and, when it outlives it, the step itself (workflows/gates.js) — unless, or until, it `waitsFor` a person.
+ * `left`: a subagent parked at the usage limit when the server ended in the middle of the step's own turn. That turn is repeated and does the
+ * work anew: the old agent holds neither it nor the step, until somebody continues it.
  * With `chatId` only those of this chat. Empty means nothing open (the sources are process state, never "unknown").
  *
  * @param {string} [chatId]
@@ -48,11 +58,14 @@ export function setGraphSource(fn) { graphSource = typeof fn === "function" ? fn
  */
 export function backgroundWork(chatId) {
   const out = [];
+  const steps = new Map(); // chatId → since when its graph step runs
+  const since = (id) => { if (!steps.has(id)) steps.set(id, store.openStepSince(id)); return steps.get(id); };
   for (const a of liveAgents()) {
     if (chatId && a.chatId !== chatId) continue;
     out.push({
       kind: "agent", chatId: a.chatId, agentId: a.agentId, name: a.name, description: a.description,
-      provider: a.provider, model: a.model, startedAt: a.startedAt,
+      provider: a.provider, model: a.model, startedAt: a.startedAt, step: Boolean(since(a.chatId)) && a.begunAt >= since(a.chatId), ...(a.waitsFor ? { waitsFor: a.waitsFor } : {}),
+      ...(a.left && interrupted.has(a.chatId) ? { left: true } : {}),
     });
   }
   const dyn = domainSource ? domainSource({ chatId }) : undefined;
@@ -88,11 +101,21 @@ export function observeBackground(chatId, fn) {
   };
 }
 
+// One observer without a turn, for all chats: the graph step whose agents outlived its turn (workflows/gates.js stepWithoutTurn).
+let everyChat = null;
+export function observeBackgroundOfAll(fn) { everyChat = typeof fn === "function" ? fn : null; }
+
+/** Whoever waits for this chat's work asks again: something went on, waits for a person now, or ended. */
+export function backgroundChanged(chatId) {
+  for (const fn of [...(observer.get(chatId) || []), ...(everyChat ? [everyChat] : [])]) {
+    try { fn(chatId); } catch (e) { console.error("[background] observer:", chatId, e?.message || e); }
+  }
+}
+observeAgents(backgroundChanged);
+
 /** A piece of this chat's background work has ended (dynworkflows/run.js). */
 export function backgroundEnds(chatId) {
-  for (const fn of [...(observer.get(chatId) || [])]) {
-    try { fn(); } catch (e) { console.error("[background] observer:", chatId, e?.message || e); }
-  }
+  backgroundChanged(chatId);
   workEmpty(chatId);
 }
 

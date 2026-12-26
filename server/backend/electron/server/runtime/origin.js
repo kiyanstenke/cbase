@@ -9,7 +9,7 @@
 //
 // THE RULE — `originVerdict(header)` → `{ ok: true }` or `{ ok: false, status: 403, reason }` (the fence's shape,
 // projectbox/fence.js). server.js asks it at EVERY entrance: in the dispatcher before anything else (also before the static
-// files) and at the gate of both upgrade paths (tunnel, DevTools) — there before the DevTools proxy strips the Origin.
+// files) and at the gate of the upgrade paths (tunnel, browser stream, browser gate).
 //   1. Host (if present; in BOTH modes): an IP literal or exactly `localhost`. Rebinding needs a DNS NAME; nobody can bend a
 //      literal. Locally never the unspecified address (0.0.0.0, ::; in server mode it is allowed, see below). Any IP literal
 //      rather than only 127.0.0.1: whoever binds the local server to an interface with CBASE_HOST calls it by that address.
@@ -21,9 +21,8 @@
 //      foreign page to the UI is rejected too (cross-site); typed in, it works.
 //   Without Origin and Sec-Fetch-Site it is not a browser — allowed: a local process reaches every local port anyway.
 //
-// Who calls a local backend: the UI itself (same origin, relative paths — web/src/lib/api/core.ts; the DevTools iframe builds
-// its ws URL from window.location.host), the MCP server (mcp/lib.js, Node fetch to 127.0.0.1: Host 127.0.0.1:<port>,
-// `sec-fetch-mode: cors`, NO Origin and NO Sec-Fetch-Site), `ws` (client tunnel: no Origin), the scripts under tools/ and the
+// Who calls a local backend: the UI itself (same origin, relative paths — web/src/lib/api/core.ts), the MCP server (mcp/lib.js, Node fetch to 127.0.0.1: Host 127.0.0.1:<port>,
+// `sec-fetch-mode: cors`, NO Origin and NO Sec-Fetch-Site), `ws` (client tunnel, the agents' Playwright MCP: no Origin), the scripts under tools/ and the
 // tests (Node, 127.0.0.1), the maintainer's browser test benches (Chrome, `Page.navigate` to 127.0.0.1 — none, then
 // same-origin). The backend has no CORS — a UI under a foreign origin never worked.
 //
@@ -32,8 +31,8 @@
 // the user's browser (the public address) through (server/gateway/proxy.js proxyRequest, index.js upgrade) — B does not know
 // its public origin, rule 2 would hit every POST. There the gateway checks (rules 2 and 3 against its own
 // address, outerShell.js sameOriginRequest; session with `SameSite=Lax`, one-time ticket), and the fence protects against the project networks.
-// Rule 1 STAYS: without it B would be open to DNS rebinding from the browsers that run inside B itself (agent and user browsers
-// without an instance: browsers.js `debugHost = HOST_B`) — their requests come from B's loopback, which the fence lets pass,
+// Rule 1 STAYS: without it B would be open to DNS rebinding from the browsers that run inside B itself (browsers
+// without an instance, browsers.js) — their requests come from B's loopback, which the fence lets pass,
 // and after the rebinding a page would reach the full API up to terminal and execution. Who calls B in server mode — each with
 // an IP literal or localhost as Host:
 //   - the gateway (proxy.js, index.js upgrade, containers.js snapshot/health/idle, push.js): `127.0.0.1:<host port>`;

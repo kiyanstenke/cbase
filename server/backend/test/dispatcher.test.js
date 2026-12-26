@@ -171,7 +171,8 @@ function request(port, { method = "GET", path: filePath, header = {}, body: body
 }
 
 // A raw upgrade handshake; returns the status line and closes the socket.
-function upgrade(port, filePath, header = {}) {
+// → the first line of the answer, with `whole` all of it.
+function upgrade(port, filePath, header = {}, { whole = false } = {}) {
   return new Promise((resolve, reject) => {
     const s = net.connect(port, "127.0.0.1", () => {
       const rows = [`GET ${filePath} HTTP/1.1`, `host: 127.0.0.1:${port}`, "upgrade: websocket", "connection: Upgrade",
@@ -185,9 +186,9 @@ function upgrade(port, filePath, header = {}) {
     s.on("data", (d) => {
       a += d;
       const i = a.indexOf("\r\n");
-      if (i >= 0) { s.destroy(); resolve(a.slice(0, i)); }
+      if (i >= 0 && !whole) { s.destroy(); resolve(a.slice(0, i)); }
     });
-    s.on("close", () => resolve(a.split("\r\n")[0] || "(no Response)"));
+    s.on("close", () => resolve((whole ? a : a.split("\r\n")[0]) || "(no Response)"));
     s.on("error", reject);
   });
 }
@@ -369,7 +370,7 @@ test("in server mode a foreign host name is 403, at the real dispatcher and at t
       const tunnel = `/api/tunnel?port=${target.address().port}`;
       assert.match(await upgrade(port, tunnel, { host: `evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name at the tunnel (server mode)");
       assert.match(await upgrade(port, tunnel, { host: `evil.example:${port}`, origin: `http://evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name with own origin at the tunnel");
-      assert.match(await upgrade(port, "/api/browsers/00000000-0000-4000-8000-000000000000/devtools/page/1", { host: `evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name at the DevTools proxy");
+      assert.match(await upgrade(port, "/api/browsers/00000000-0000-4000-8000-000000000000/stream", { host: `evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name at the browser stream");
       assert.match(await upgrade(port, tunnel, { origin: "https://cbase.example" }), /^HTTP\/1\.1 101 /, "gateway form: host 127.0.0.1, public origin");
       assert.match(await upgrade(port, tunnel, { host: "0.0.0.0:7718" }), /^HTTP\/1\.1 101 /, "Host 0.0.0.0 (BASE_URL in B)");
     });
@@ -379,7 +380,7 @@ test("in server mode a foreign host name is 403, at the real dispatcher and at t
   }
 });
 
-test("the tunnel upgrade and the DevTools proxy refuse a foreign page; a non-browser and the own UI are not refused", async () => {
+test("the tunnel and the browser upgrades refuse a foreign page; a non-browser and the own UI are not refused", async () => {
   // A target for the tunnel: without a listening port the 101 would be no proof.
   const target = net.createServer((s) => s.on("error", () => {}).end());
   await new Promise((r) => target.listen(0, "127.0.0.1", r));
@@ -390,12 +391,12 @@ test("the tunnel upgrade and the DevTools proxy refuse a foreign page; a non-bro
       assert.match(await upgrade(port, tunnel, { host: `evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name at the tunnel (rebinding)");
       assert.match(await upgrade(port, tunnel, { origin: "null" }), /^HTTP\/1\.1 403 /, "origin null at the tunnel");
       assert.match(await upgrade(port, `/api/tunnel?port=${port}`, { origin: "https://evil.example" }), /^HTTP\/1\.1 403 /, "the tunnel to the backend itself");
-      // The DevTools proxy used to drop the origin without looking at it; now the gate checks first (the id is unknown:
-      // without a check the proxy's 404 would come).
-      const dt = "/api/browsers/00000000-0000-4000-8000-000000000000/devtools/page/1";
-      assert.match(await upgrade(port, dt, { origin: "https://evil.example" }), /^HTTP\/1\.1 403 /, "foreign origin at the DevTools proxy");
-      assert.match(await upgrade(port, dt, { host: `evil.example:${port}` }), /^HTTP\/1\.1 403 /, "foreign host name at the DevTools proxy");
-      assert.match(await upgrade(port, dt), /^HTTP\/1\.1 404 /, "without origin as before (browser unknown)");
+      // The two ways to a browser (nobody has this one: without a check the 404 or 403 of the way itself would come).
+      for (const [way, path, answer] of [["stream", "/api/browsers/00000000-0000-4000-8000-000000000000/stream", /^HTTP\/1\.1 404 /], ["gate", `/api/browsers/cdp/${"0".repeat(32)}`, /not valid here/]]) {
+        assert.match(await upgrade(port, path, { origin: "https://evil.example" }, { whole: true }), /^HTTP\/1\.1 403 [^]*origin/i, `foreign origin at the ${way}`);
+        assert.match(await upgrade(port, path, { host: `evil.example:${port}` }, { whole: true }), /^HTTP\/1\.1 403 [^]*host/i, `foreign host name at the ${way}`);
+        assert.match(await upgrade(port, path, {}, { whole: true }), answer, `without origin the ${way} itself answers`);
+      }
       // Non-browser (client forwarding, ws without origin) and the own UI: 101.
       assert.match(await upgrade(port, tunnel), /^HTTP\/1\.1 101 /, "without origin");
       assert.match(await upgrade(port, tunnel, { origin: `http://127.0.0.1:${port}` }), /^HTTP\/1\.1 101 /, "own origin");

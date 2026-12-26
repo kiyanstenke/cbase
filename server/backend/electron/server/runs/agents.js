@@ -29,14 +29,13 @@ import { codexIntersectionOfTheBuiltins } from "../providers/codex-builtins.js";
 import { agentToolset, codingSet, engineAllowlist, externAllowed, workflowAgentSet } from "./agent-set.js";
 import { AGENT_DEPTH_MAX, OUTER_LOOP_REJECTION, VIEW_BY_DEPTH, WORKFLOW_AGENT_REJECTION } from "../../mcp/visibility.js";
 import * as store from "../store.js";
-import { afterRelocation, agentMcpFileIn, allLocations, removeTrace, createLocation, locationFor, locationForChat, locationForProject, playwrightProfileRoot, worktreeRoot } from "./runtime-location.js";
+import { afterRelocation, allLocations, removeTrace, createLocation, locationFor, locationForChat, locationForProject, worktreeRoot } from "./runtime-location.js";
 import { instanceFromIdentifier, instanceForProject, instanceIdentifierOf, instanceOfChat, projectFromIdentifier, switchAfterTurn } from "./instance.js";
 import { gitInProject, withOpen, worktreeTeardown } from "./git-post-work.js";
 import { backendAccessFor } from "./backend-access.js";
 import { lfsLockForStdio } from "./lfs-environment.js";
 import { agentOutputs } from "./outputs.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
-import { removeInRuntimeFolder } from "./runtime-write.js";
 import { readInRuntimeFolder } from "./runtime-limit.js";
 import { holdServerEnd } from "./server-end.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
@@ -44,14 +43,12 @@ import { sessionConfirmed, sessionForStart, sessionTransferHint } from "./sessio
 import { loadAgentHooks } from "../toolchain/profiles.js";
 import { instructionsFor } from "../toolchain/instructions.js";
 import { skillCatalog, skillsResolve, skillStock } from "../toolchain/skill-catalog.js";
-import { playwrightConfigPath, resolveChatHeadless } from "../toolchain/playwright.js";
-import { chatProfileDir } from "../browser-profiles.js";
+import { resolveChatHeadless } from "../toolchain/playwright.js";
 import { approvalOverMcp, writeMcpConfig } from "../toolchain/mcp-config.js";
-import { expiry as airlockExpiry } from "../toolchain/airlock-token.js";
 import { hasFree } from "../toolchain/mcp-tools.js";
 import { loadPermissionRules, loadWebSearchConfig, rememberPermissionRule, requestPermission } from "./permissions.js";
 import { agentCardsIntoTheBackground, clearAgentPermissions } from "./approvals.js";
-import { managerLocked } from "./manager-lock.js";
+import { agentMcpFile, cleanUpAgent, profileKeyValue, profileOf } from "./agent-traces.js";
 import { T } from "../i18n.js";
 import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeOfAgent, worktreeSection } from "./system-prompt.js";
 import { offeringOfTheEntry } from "../../mcp/offering.js";
@@ -64,6 +61,7 @@ import { fireHooks } from "./hooks.js";
 import { fireAgentHook } from "../providers/hook-run.js";
 import { observeMonitors, liveMonitors } from "./monitors.js";
 import { observeWakeup, wakeupOf } from "./wakeup.js";
+import { tellLogins, withdrawLogins } from "./logins.js";
 import { completionNotice, notDelivered } from "./completionNotice.js";
 import { defaultModelFor } from "../account/providers.js";
 import * as limits from "../limits.js";
@@ -99,6 +97,7 @@ function wakeup(ms, fn, limit = null) {
 // server) neither happens — a parked agent is then reported as orphaned.
 let withoutTurn = { openCore: null, catchUp: null };
 export function setWithoutTurn({ openCore = null, catchUp = null } = {}) { withoutTurn = { openCore, catchUp }; }
+export const connectionsWithoutTurn = () => withoutTurn;
 
 // A chat's background work became empty without a turn (the last live agent of a core without a turn ended): catch up
 // the deferred verdict. In a microtask — only AFTER the caller (stopInCore deposits the hint of its stop after the
@@ -109,6 +108,19 @@ export function setWithoutTurn({ openCore = null, catchUp = null } = {}) { witho
 // quiet state); runs/ does not import the domain side.
 let emptyObserver = null;
 export function setWorkEmptyObserver(fn) { emptyObserver = typeof fn === "function" ? fn : null; }
+// Something about an agent of a chat changed that decides who waits for whom: it parked, it goes on, or it ended without a turn. ONE
+// observer (runs/background.js), told in a microtask — by then the image, the row and the report are written. Once per chat and pass.
+let agentsObserver = null;
+const agentsChanged = new Set();
+export function observeAgents(fn) { agentsObserver = typeof fn === "function" ? fn : null; }
+function agentsChange(chatId) {
+  if (agentsChanged.has(chatId)) return;
+  agentsChanged.add(chatId);
+  queueMicrotask(() => {
+    agentsChanged.delete(chatId);
+    try { agentsObserver?.(chatId); } catch (e) { console.error("[agent] observer:", chatId, e?.message || e); }
+  });
+}
 export function workEmpty(chatId) {
   if (emptyObserver) { try { emptyObserver(chatId); } catch (e) { console.error("[agent] observer \"work empty\":", chatId, e?.message || e); } }
   if (!withoutTurn.catchUp) return;
@@ -288,7 +300,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       outerLoop: ol ? `${ol.agentId}:${ol.runId}` : "",
       // The schema of an agent(prompt, {schema}) with its reference — only then does the MCP server show the messenger.
       structure: structure?.schema && structure?.reference ? { schema: structure.schema, reference: structure.reference } : null,
-      runtime: agentLocation,
+      runtime: agentLocation, cwd: agentCwd,
       // Address and token of THIS agent's instance (that of its record); without an instance nothing.
       ...backendAccessFor(agentInstance),
       // Like the main run — only a Claude subagent with an LFS environment (runs/lfs-environment.js).
@@ -636,10 +648,19 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       .catch((e) => console.error("[agent] SubagentStop hook:", e?.message || e));
   };
   const live = new Set(); // agentId of the live subagents
+  const left = new Set(); // of those picked up at the usage limit after a restart: nobody has continued them since
   const reports = [];   // reports still to be delivered to the main agent
   // Which call block does a start belong to? Claude and the loop engine name the id explicitly (MCP `_meta`), Codex
   // does not — there the stream's open blocks decide (runs/call-blocks.js). Never a stack.
   const blocks = createCallBlocks();
+  // The calls that started an agent here and whose result line is not written yet, and what waits behind it: the report overwrites the
+  // placeholder of the call only when it comes second — written first, the finished agent stood there without a result for good.
+  const unanswered = new Set(); // block ids
+  const addenda = new Map(); // agentId → function that writes its report to its call block
+  const writeAddenda = (which = () => true) => {
+    for (const [agentId, write] of [...addenda]) if (which(agentId)) { addenda.delete(agentId); write(); }
+  };
+  const noAnswerComes = () => { unanswered.clear(); writeAddenda(); }; // the turn or the core ends: nothing is written behind a call any more
   const selected = new Map(); // block → { provisional, stream } between assignment and the core's onStart
   // Events of a PROVISIONALLY assigned subagent wait until its block confirms it — otherwise they would stand in the
   // history, in web and iOS, under a block that turns out to be the wrong one when it closes.
@@ -753,6 +774,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     atLimit: limit ? (a, errorText, { attempts, sessionId }) => agentLimitChoice({
       errorText, provider: a.provider, model: a.model, sessionId, attempts, chat: store.getChat(chatId) || chat,
     }, limit) : null,
+    waitsForLogin: (agentId) => store.agentLoginPending(chatId, agentId),
     wakeup,
     stallClock,
     // Workflow agents: 180 s, up to 5 restarts — the same watchdog, parameterised (agent-runtime.js).
@@ -772,7 +794,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // ctl.send) — the agent can live in a core of an earlier turn.
     // `instance`: the identifier the agent runs in — the lock judges by ITS project and ITS instance: without an
     // agent identifier the core's, pinned like its project.
-    startGate: ({ provider, model, overruled: free, instance: identifier }) => gateForAgent({ chatId, provider, model,
+    // `times`: the verdict as `{ text, resetsAt }` instead of its text, for one that waits for the reset (after a sign-in).
+    startGate: ({ provider, model, overruled: free, instance: identifier, times = false }) => gateForAgent({ chatId, provider, model, times,
       overruled: free === undefined ? overruled === true && !turnPast : free === true, projectId: projectOfThe(identifier),
       identifier: identifier || instanceIdentifierOf(instance), parentSince: coreSince }),
     atResumptionError: (a, reason) => {
@@ -806,7 +829,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       else { reportBackground(chatId); setIdle(ctl); } // a grandchild after the turn, a continuation
     },
     // Parked or continued: without a turn there is no tick that would notice the new status.
-    onStatus: () => { if (turnPast && !silenced) reportBackground(chatId); },
+    onStatus: () => { if (turnPast && !silenced) reportBackground(chatId); if (!silenced) agentsChange(chatId); },
     // Foreground → background (deadline or button): from now on an ordinary background agent — `/stop`
     // (stopForeground) and the turn end let it live, its report arrives as a completion notice. Only the turn's display
     // needs to learn it; without a turn (a grandchild after the turn) the owner reports the row itself.
@@ -814,6 +837,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // triggers: otherwise clearChatPermissions declines them as cards of a foreground agent.
     onSwitch: (rec) => {
       agentCardsIntoTheBackground(chatId, rec.agentId);
+      if (!silenced) agentsChange(chatId); // parking switches a foreground agent and reports nothing else
       if (switchAtTurnEnd) return; // the turn end reports ONCE for all (do-run.js finally)
       if (!turnPast) turn.atSwitch?.(rec); else if (!silenced) reportBackground(chatId);
     },
@@ -827,6 +851,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // In the AGENT's location (locationOfTheAgents) — a picked-up agent of a foreign instance has its traces in its
       // project's location. The core knows its identifier (`instanceOf`); the public image `rec` does not carry it.
       cleanUpAgent(chatId, rec.agentId, { workflowAgent: own && workflowAgent, outerLoop: ol, location: locationOfTheAgents(runLocation, instanceIdentifierOf(instance), runtime.instanceOf(rec.agentId)) });
+      // The sign-in it waited for: nobody waits any more. Not when only the server ends: a parked one is picked up again.
+      if (!depositFrom) withdrawLogins(chatId, rec.agentId);
       // Its open approval cards go with it — whether it finished, failed or was closed with the turn. Wording and
       // origin as at the turn end. A stop via ctl.stop has already declined its cards before.
       clearAgentPermissions(chatId, rec.agentId, "Run ended");
@@ -879,15 +905,20 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         // Through the TURN's distribution (display, block assignment) — it is not the run's limit evidence.
         // If the turn is over, through the own sink: row and stream as there, otherwise "status: running" would stand
         // at the block forever.
-        const addendum = {
-          type: "user",
-          message: { content: [{ type: "tool_result", tool_use_id: rec.parentToolUseId,
-            content: JSON.stringify(to, null, 2), is_error: info.report.status === "failed" }] },
+        const write = () => {
+          const addendum = {
+            type: "user",
+            message: { content: [{ type: "tool_result", tool_use_id: runtime.origin(rec.agentId)?.parentToolUseId || rec.parentToolUseId,
+              content: JSON.stringify(to, null, 2), is_error: info.report.status === "failed" }] },
+          };
+          if (turnPast) {
+            try { sink(addendum); } catch (e) { console.error("[agent] addendum not processed:", e?.message || e); }
+          } else turn.event(addendum);
         };
-        if (turnPast) {
-          try { sink(addendum); } catch (e) { console.error("[agent] addendum not processed:", e?.message || e); }
-        } else turn.event(addendum);
+        if (unanswered.has(rec.parentToolUseId)) addenda.set(rec.agentId, write); else write();
       }
+      // Its own calls get no result line any more.
+      writeAddenda((id) => runtime.origin(id)?.parentAgent === rec.agentId);
       // The FINISHED agent does not stay here: the agent bar reconstructs it from the history.
       const wasLive = live.delete(rec.agentId);
       // Without a turn the core does NOT close with the last agent: the completion notice wakes a turn, and that one
@@ -896,6 +927,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // The display learns its end all the same: otherwise it would stand as running in bar and sheet forever.
       if (turnPast) {
         if (wasLive) reportBackground(chatId);
+        if (wasLive && !depositFrom) agentsChange(chatId);
         setIdle(ctl); // the last live one is gone: the idle deadline runs from now
         // Not when the server run ends (`depositFrom`): then the work is not finished but interrupted, and the verdict
         // belongs to the restart.
@@ -1018,6 +1050,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         }
       }
       selected.set(block, { provisional, stream });
+      if (!own) unanswered.add(block);
       try {
         return await runtime.start(args, { parentToolUseId: block, outputDir: outputFolder, depth, parentSet, parentAgent, parentEffort, parentProvider, parentModel,
           // The schema of an agent(prompt, {schema}) — only a workflow run passes it.
@@ -1032,6 +1065,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // `parentAgent`: the calling agent ("" = the main agent), only from cbase_agent_send.
     send: (args, { overruled: free, parentAgent } = {}) => {
       fromInventory(args.agentId || args.to || args.name, { resume: true });
+      left.delete(runtime.get(args.agentId || args.to || args.name)?.agentId);
       return runtime.send({ ...args, parentToolUseId: null }, { overruled: free === true, ...(parentAgent === undefined ? {} : { parentAgent }) });
     },
     // Does this core's turn run under "start anyway"? The approval a start from it carries — and a continuation it sends.
@@ -1057,6 +1091,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // A message to an agent of a dynamic workflow: never a continuation of a finished one — "delivered" |
     // "after_end" | null (agent-runtime control).
     control: (id, text, entry) => runtime.control(id, text, entry),
+    // The answer to its sign-in (vault/waking.js) — see agent-runtime.js answer.
+    answer: (id, text) => runtime.answer(id, text),
     get: (id) => runtime.get(id),
     origin: (id) => runtime.origin(id),
     stallState: (id) => runtime.stallState(id),
@@ -1065,6 +1101,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     hosts: () => agentHosts(),
     close: () => {
       ownCores.delete(ctl);
+      noAnswerComes();
       // What stayed unconfirmed to the end stands under its provisional block — with a log line, not silently.
       for (const agentId of [...buffer.keys()]) gibFree(agentId, blocks.blockOf(agentId), "unconfirmed");
       return runtime.close();
@@ -1080,6 +1117,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
           if (h && !h.parentAgent && runtime.get(agentId)?.background !== true) runtime.intoTheBackground(agentId, "turn-end");
         }
       } finally { switchAtTurnEnd = false; }
+      noAnswerComes();
       turnPast = true;
     },
     // The background event of the turn this core hangs on (null without a turn) — see reportBackground.
@@ -1108,6 +1146,9 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         runtime.reattach(agentId, block);
         if (confirmed) gibFree(agentId, block);
       }
+      if (!unanswered.delete(toolUseId) || !addenda.size) return;
+      // Behind the line that is being written right now, in the history and in the stream.
+      queueMicrotask(() => writeAddenda((id) => !unanswered.has(runtime.origin(id)?.parentToolUseId)));
     },
     // Pick up a PARKED agent from the records (only in a core without a turn, see coreWithoutTurn in do-run.js):
     // afterwards it stands parked and live in the core, with its wakeup — as before the restart. Returns the public
@@ -1119,12 +1160,17 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       if (Number.isFinite(began) && began > 0) coreSince = Math.min(coreSince, began);
       if (a.status === "parked") {
         live.add(a.agentId);
+        if (!a.waitsFor) left.add(a.agentId);
         reportBackground(chatId);
+        tellLogins(chatId, a.agentId); // answered while it was away
       }
       setIdle(ctl);
       return a;
     },
+    leftBehind: (id) => left.has(id),
     liveCount: () => live.size,
+    // Those that work: one that waits for a person to sign in has no process and holds nobody (runs/do-run.js heldByWork).
+    workingCount: () => [...live].filter((agentId) => !runtime.get(agentId)?.waitsFor).length,
     // Continuable agents of this core: every one it knows — a finished one or one stopped by the agent continues via
     // cbase_agent_send (one stopped by the human declines there but stays known).
     knownCount: () => runtime.list().length,
@@ -1156,7 +1202,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
           status: a.status || "running",
           // Parked at the usage limit: when it continues and when the window resets — ONLY on a parked agent (a running
           // agent's row stays byte-identical, golden `subagent`).
-          ...(a.status === "parked" ? { parkedUntil: a.parkedUntil || 0, resetsAt: a.resetsAt || 0 } : {}),
+          ...(a.status === "parked" ? { parkedUntil: a.parkedUntil || 0, resetsAt: a.resetsAt || 0, ...(a.waitsFor ? { waitsFor: a.waitsFor } : {}) } : {}),
           startedAt: a.startedAt || 0,
           tokens: a.tokens || 0,
           tokenKind: a.tokenKind || "only_output",
@@ -1181,62 +1227,6 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     open.add(ctl);
   } else ownCores.add(ctl);
   return ctl;
-}
-
-// A subagent's browser profile — also its identifier in the MCP environment (CBASE_PROFILE_KEY). The cbase MCP
-// server's permission prompt sends it along; runs/routes.js reads the requesting agent from it.
-// Web and iOS rely on the scheme "<chat>-agent-<agentId>" (a web test is bound to EXACTLY this line). An outer-loop
-// run has its OWN profile `<chat>-outerloop-<agentId>-<runId>` — it is no subagent of the chat, and
-// browser-profiles.js never reads a name without "-agent-" as a subagent browser.
-const profileKeyValue = (chatId, agentId) => `${chatId}-agent-${agentId}`;
-const outerLoopProfile = (chatId, ol) => `${chatId}-outerloop-${ol.agentId}-${ol.runId}`;
-const profileOf = (chatId, agentId, outerLoop = null) => (outerLoop ? outerLoopProfile(chatId, outerLoop) : profileKeyValue(chatId, agentId));
-
-// What a subagent leaves behind outside the output file: its MCP configuration (agentSpecFactory), its Chromium
-// profile with the two Playwright configs (toolchain/mcp-config.js → prepareChatProfile). One list — whoever adds a
-// trace enters it here.
-// An agent's MCP configuration — `<chat>.agent-<id>.mcp.json`, for a workflow agent
-// `<chat>.agent-<id>.workflow.mcp.json`. The name is in the Claude CLI's command line (`--mcp-config`) and is the
-// PROCESS MARKER there by which the deploy's oneshot detection tells a workflow agent from a subagent (the deploy
-// waits for subagents, not for workflows; Codex carries the marker as `mcp_servers.cbase.env.CBASE_WORKFLOW_AGENT=…`).
-// Prefix and suffix stay so the closing path (chat deletion) catches both forms. The folder is the core's runtime
-// folder (`location`; without it the chat's current one) — the name stays the same everywhere.
-// An outer-loop run: `<chat>.outerloop-<agentId>-<runId>.mcp.json` — does not match the workflow-agent pattern, the
-// deploy counts it as busy (it has no journal).
-export const agentMcpFile = (chatId, agentId, { workflowAgent = false, outerLoop = null, location = locationForChat(chatId) } = {}) =>
-  agentMcpFileIn(location, chatId, agentId, { workflowAgent, outerLoop });
-
-export function agentTraces(chatId, agentId, { workflowAgent = false, outerLoop = null, location = locationForChat(chatId) } = {}) {
-  const profile = chatProfileDir(playwrightProfileRoot(location), profileOf(chatId, agentId, outerLoop));
-  return [
-    agentMcpFile(chatId, agentId, { workflowAgent, outerLoop, location }),
-    profile,
-    playwrightConfigPath(profile, true),
-    playwrightConfigPath(profile, false),
-  ];
-}
-
-/**
- * Clean up at the agent's end. If a trace fails (ENOTEMPTY: a child — Chromium, the MCP server — still writes into
- * it), that is WARNED, not hidden and not thrown: the agent's end does not depend on the cleanup.
- * @returns {string[]} the warnings (empty = all gone)
- */
-// Default for `rm`: in the runtime folder — the project container still runs at the agent's end and mounts it rw — via
-// pinned folders (runs/runtime-write.js; a recursive `fs.rmSync` is a rimraf over path names and would follow a part
-// the container swaps for a link in between), otherwise fs.rmSync.
-const removeAgentLane = (p, o) => { if (!removeInRuntimeFolder(p)) fs.rmSync(p, o); };
-export function cleanUpAgent(chatId, agentId, { rm = removeAgentLane, warn = console.warn, workflowAgent = false, outerLoop = null, location = locationForChat(chatId) } = {}) {
-  airlockExpiry(chatId, agentId); // this agent's run token of the Coding MCP airlock
-  const warnings = [];
-  for (const p of agentTraces(chatId, agentId, { workflowAgent, outerLoop, location })) {
-    try { rm(p, { recursive: true, force: true }); }
-    catch (e) {
-      const w = `[agent] ${chatId}: cleanup of ${agentId} incomplete — ${p} (${e?.code || e?.message || e})`;
-      warnings.push(w);
-      try { warn(w); } catch { /* the warning must not topple the end */ }
-    }
-  }
-  return warnings;
 }
 
 /**
@@ -1355,16 +1345,17 @@ export function cleanUpWorktreesInRuntimeFolder(chatId, supply, { rootFallback =
 // instead of the project the chat carries by now. Without a project the field is missing.
 // `identifier`: the instance for it — only with a project, and only if it belongs to it.
 // `parentSince`: since when the core's work has been running (openAgents `coreSince`) — only the "layout" lock reads it.
-async function gateForAgent({ chatId, provider, model, overruled, projectId = null, identifier = null, parentSince = null }) {
+async function gateForAgent({ chatId, provider, model, overruled, projectId = null, identifier = null, parentSince = null, times = false }) {
   const withIdentifier = projectId && identifier && projectFromIdentifier(identifier) === String(projectId);
   const u = await startGateVerdict({ provider, model: model || "", chatId, purpose: "agent", overruled,
     ...(projectId ? { projectId } : {}), ...(withIdentifier ? { identifier } : {}), ...(Number.isFinite(parentSince) ? { parentSince } : {}) });
   if (u && u.ok === true) return null;
+  const verdict = (text) => (times ? { text, resetsAt: Number(u?.window?.resetsAt || u?.resetsAt) || 0 } : text);
   // The per-project lock answers at the same gate with its own reason (relocation, start, error, server end).
-  if (u?.project) return String(u.text || "");
+  if (u?.project) return verdict(String(u.text || ""));
   const window = u?.window?.label || u?.window?.group || "?";
   const percent = typeof u?.percent === "number" ? u.percent : 100;
-  return T`Credit gate: ${window} is at ${percent} % (threshold ${limits.START_GATE_PERCENT} %) — no subagent started (${provider}). Do not retry: the gate admits no new agent until the reset. The human can switch the credit gate off or release a turn with “Start anyway”.`;
+  return verdict(T`Credit gate: ${window} is at ${percent} % (threshold ${limits.START_GATE_PERCENT} %) — no subagent started (${provider}). Do not retry: the gate admits no new agent until the reset. The human can switch the credit gate off or release a turn with “Start anyway”.`);
 }
 
 // Who owns an approval card? `null` = the main run, otherwise `{ id, background }`. Searched in ALL open cores of the
@@ -1739,17 +1730,19 @@ export function tickNow() {
 }
 
 // The live subagents of ALL open cores, each with its chat — the source of the ONE query for open background work
-// (runs/background.js). Rows like `rows()`, plus `chatId`.
+// (runs/background.js). Rows like `rows()`, plus `chatId`, `begunAt` (last started or continued) and `left` (picked up at the usage limit).
 export function liveAgents() {
   const out = [];
-  for (const k of open) for (const z of k.rows()) out.push({ chatId: k.chatId, ...z });
+  for (const k of open) for (const z of k.rows()) out.push({ chatId: k.chatId, begunAt: k.origin(z.agentId)?.begunAt || z.startedAt, left: k.leftBehind(z.agentId), ...z });
   return out;
 }
 
 // Subagents die WITH the turn — if its run kind holds (default, runs/hooks.js `hold`). If it does not (`leaveAlive`),
-// a core with live agents stays open and closes itself after the last one. Only remove the own instance: on a resume
+// a core with live agents stays open and closes itself after the last one. `onlyLiving`: a turn that holds leaves its core only to agents
+// that wait for a person, and only as long as one of them lives — a finished one is picked up from the records by the turn that continues
+// it, so that this turn holds for it. Only remove the own instance: on a resume
 // retry the recursive run has already entered its core before this finally runs.
-export function closeAgents(chatId, ctl, { leaveAlive = false } = {}) {
+export function closeAgents(chatId, ctl, { leaveAlive = false, onlyLiving = false } = {}) {
   if (!ctl) return;
   // Older cores without a turn and without a live agent: they only stood open so a later turn reaches their agents
   // (see onFinish). The turn ending now was that opportunity.
@@ -1757,7 +1750,7 @@ export function closeAgents(chatId, ctl, { leaveAlive = false } = {}) {
   // (otherwise an agent whose completion notice woke the turn in between would be unreachable afterwards). The idle
   // cleanup handles the rest.
   for (const k of [...open]) {
-    if (k === ctl || k.chatId !== chatId || k.inTurn() || k.liveCount() > 0 || k.knownCount() > 0) continue;
+    if (k === ctl || k.chatId !== chatId || k.inTurn() || k.liveCount() > 0 || (k.knownCount() > 0 && !livingOnly.has(k))) continue;
     idleFrom(k);
     try { k.close(); } catch {}
     open.delete(k);
@@ -1765,7 +1758,8 @@ export function closeAgents(chatId, ctl, { leaveAlive = false } = {}) {
   }
   // If the run kind does not hold, the core stays open even with only FINISHED agents: the next turn continues them
   // via cbase_agent_send. It is closed with the chat (closeAgentsOfTheChat) or the server.
-  if (leaveAlive && (ctl.liveCount() > 0 || ctl.knownCount() > 0)) {
+  if (leaveAlive && (ctl.liveCount() > 0 || (ctl.knownCount() > 0 && !onlyLiving))) {
+    if (onlyLiving) livingOnly.add(ctl);
     ctl.releaseFromTurn();
     setIdle(ctl); // without a live agent the idle deadline starts now
     return;
@@ -1789,6 +1783,11 @@ export function closeAgents(chatId, ctl, { leaveAlive = false } = {}) {
 export function coreWithAgent(chatId, agentId) {
   const cores = coresOf(chatId).reverse();
   return cores.find((k) => k.alive(agentId)) || cores.find((k) => k.get(agentId)) || null;
+}
+
+/** The core a LIVING agent runs in, a workflow agent's too (its run has a core of its own). `null` ⇒ it does not live. */
+export function coreOfLiving(chatId, agentId) {
+  return [...coresOf(chatId), ...[...ownCores].filter((k) => k.chatId === chatId)].find((k) => k.alive(agentId)) || null;
 }
 
 /**
@@ -1845,6 +1844,7 @@ export function idleDeadline() {
 }
 const idleClocks = new Map(); // core → timeout
 const inactive = (k) => open.has(k) && !k.inTurn() && k.liveCount() === 0;
+const livingOnly = new WeakSet(); // cores a turn that holds left behind (closeAgents `onlyLiving`)
 
 function idleFrom(k) {
   const t = idleClocks.get(k);
@@ -1855,6 +1855,8 @@ function idleFrom(k) {
 // After every change of a core without a turn: inactive ⇒ the deadline runs (set once, not extended); otherwise off.
 function setIdle(k) {
   if (!inactive(k)) return idleFrom(k);
+  // While a turn runs, that one closes it at its end (closeAgents): it may be about to continue the agent that just ended here.
+  if (livingOnly.has(k)) setImmediate(() => { if (inactive(k) && !coresOf(k.chatId).some((other) => other.inTurn())) coreClose(k); });
   if (idleClocks.has(k)) return;
   const t = setTimeout(() => { idleClocks.delete(k); if (inactive(k)) coreClose(k); }, idleDeadline());
   t.unref?.();
@@ -1883,96 +1885,5 @@ export function closeCoresOfTheProject(projectId) {
 export function idleNow() {
   let n = 0;
   for (const k of [...open]) if (inactive(k)) { coreClose(k); n++; }
-  return n;
-}
-
-// ── Orphaned after a restart ──────────────────────────────────────────────────────────────────────────────────
-// A subagent still recorded as running (or parked) when the server starts was running when the last server run ended
-// — crash, swap with --force or an orderly end (see agentsAtServerEnd). Unlike a dynamic workflow it is NOT continued:
-// it becomes "orphaned", and its chat learns it as a silent hint (runs/hints.js) in the next turn — no turn, no queue
-// entry. The main agent decides whether to continue it via cbase_agent_send (fromInventory). The marking is
-// conditional (only running ⇒ orphaned): a second restart reports none twice. Registered as the restart hook in
-// server.js — a throw is a [hooks] line there.
-export const orphanedText = (a) => `orphaned: ${a.agentId} — The subagent "${a.name || a.description || a.agentId}" (${a.provider}`
-  + `${a.model ? `/${a.model}` : ""}) was still running when cbase restarted and was ended in the middle of its work. It is`
-  + ` not continued on its own. If the subtask is still needed, cbase_agent_send with agentId "${a.agentId}"`
-  + " continues it with its previous context — its report then arrives as a system message under the same agentId. What it"
-  + " had until the restart is in its output file.";
-
-//
-// A PARKED one with a stored continuation time is NOT orphaned: it is picked up from the records in a core without a
-// turn (withoutTurn.openCore, one per chat) and keeps parking there — it counts as open background work as before, and
-// its wakeup continues it (immediately if the time has passed). A parked one WITHOUT a continuation time cannot be
-// guessed: it is reported as orphaned, as is every one whose pick-up fails.
-//
-// Then the deferred verdicts: a chat whose last turn ended with open background work has none after the restart
-// (orphaned means ended) — its verdict comes now, exactly once.
-//
-// The subagent of a MANAGER chat (runs/manager-lock.js) is LEFT as it is: not picked up (its core would run past the
-// lock with the run-kind default — `bypassPermissions`, full catalog), not orphaned, no hint. The idle gate does not count one left standing: `agents`/`busy` of /api/runs/active
-// read only LIVE cores, never the records.
-function parkedPickUp(a, cores) {
-  if (a.state !== "parked" || !(Number(a.parkedUntil) > 0) || !withoutTurn.openCore) return false;
-  const chat = store.getChat(a.chatId);
-  if (!chat || managerLocked(chat)) return false;
-  try {
-    let core = cores.get(a.chatId);
-    if (!core) {
-      core = withoutTurn.openCore(a.chatId);
-      if (!core) return false;
-      cores.set(a.chatId, core);
-    }
-    const image = store.readSubagent(a.chatId, a.agentId) || a;
-    return core.pickUpParked(image).status === "parked";
-  } catch (e) {
-    console.error(`[agent] parked subagent ${a.agentId} not picked up again:`, e?.message || e);
-    return false;
-  }
-}
-
-// The not yet booked consumption of a PARKED one that is not picked up again: its last turn ended at the limit, a
-// parked one is booked only at its end (agent-runtime.js deposit image `open`) — orphaned it has none any more, and
-// runs/lateBooking.js skips parked ones because their rest is in the image. Without this booking the turn before
-// parking would be missing forever. An orderly server end has booked it already and taken `open` out of the image
-// (bookConsumption) — then there is nothing left here. Exactly once: only if orphaning succeeded (conditional), and an orphaned image
-// carries its `open` into no continuation. The same shape as bookConsumption in the core.
-function bookOpenImage(a) {
-  const u = a?.open;
-  if (!u || typeof u !== "object") return false;
-  if (!u.input && !u.output && !u.cached && !(Array.isArray(u.generations) && u.generations.length)) return false;
-  const metered = a.billing === "metered";
-  store.addUsageEvent({
-    chatId: a.chatId, runId: "", step: 0, agentId: a.agentId, provider: a.provider, model: a.model || "",
-    ...(metered ? meteredBooking(u) : subscriptionBooking(u)), kind: "sub", secs: 0, upstream: metered ? u.upstream || "" : "",
-  });
-  return true;
-}
-
-export function reportOrphaned() {
-  let n = 0;
-  let parked = 0;
-  const cores = new Map(); // chatId → core without a turn of this restart
-  const chats = new Set();
-  for (const a of store.runningSubagents()) {
-    // If it lives in THIS process, it is not orphaned (never in production: a restart is a new process).
-    if (coreWithAgent(a.chatId, a.agentId)?.alive(a.agentId)) continue;
-    if (managerLocked(store.getChat(a.chatId))) continue; // stays untouched (see above)
-    if (parkedPickUp(a, cores)) { parked++; continue; }
-    if (!store.orphanSubagent(a.chatId, a.agentId)) continue;
-    if (a.state === "parked") {
-      try { bookOpenImage(a); } catch (e) { console.error(`[agent] consumption of the parked ${a.agentId} not booked:`, e?.message || e); }
-    }
-    n++;
-    if (!store.getChat(a.chatId)) continue; // a chat deleted past the closing path gets no hint
-    depositHint(a.chatId, orphanedText(a), { source: "agent-orphaned" });
-    chats.add(a.chatId);
-  }
-  if (n) console.log(`[agent] ${n} orphaned subagent(s) reported after the restart`);
-  if (parked) console.log(`[agent] ${parked} parked subagent(s) picked up again after the restart`);
-  if (withoutTurn.catchUp) {
-    for (const chatId of chats) {
-      try { withoutTurn.catchUp(chatId); } catch (e) { console.error("[agent] deferred verdict not caught up:", chatId, e?.message || e); }
-    }
-  }
   return n;
 }

@@ -11,7 +11,7 @@
 //     `queue.js deliverUserPrompt` and `takeNextRunInput`, `resume.js resumeInterruptedWork` (also the wait row and the workflow
 //     run: nothing touched), `auto-continue.js fireAutoContinueInner`, `do-run.js doRun`. Plus the restart of the runs outside doRun:
 //     `dynworkflows/run.js dynWorkflowsRestartGrace` gives up a dynamic workflow, `workflows/graph-start.js` redeem discards a graph
-//     start — instead of continuing. `runs/agents.js reportOrphaned` lets a manager chat's subagent STAND (not resumed, not orphaned,
+//     start — instead of continuing. `runs/agent-restart.js reportOrphaned` lets a manager chat's subagent STAND (not resumed, not orphaned,
 //     no hint).
 //   · Archive and auto-archive (`store/chats.js` takes only `kind = 'normal'`), the start migrations that write chats
 //     (`account/model-migration.js`, `chats/auto-gone.js`), the kind's folders (`chats/routes.js chatFolderRoutes`).

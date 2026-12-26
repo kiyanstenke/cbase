@@ -16,7 +16,7 @@
 //   (3) Lists: a manager chat — a special chat too — stays unarchived in the DB and appears in NO list of the clients
 //       and agents: not in the chat list (every archive page), not in the overview and the search of cbase_agents_list; the view
 //       "chat" is 403. A coding chat as control. (The dock of the app agents — /api/agent-chats — is gone; the route is 404.)
-//   (4) The follow-up start of the subagents (runs/agents.js reportOrphaned): a subagent of a manager chat STAYS — a parked one is
+//   (4) The follow-up start of the subagents (runs/agent-restart.js reportOrphaned): a subagent of a manager chat STAYS — a parked one is
 //       not adopted into a core without a turn, a running one is not orphaned, no hint; its rows in `subagents` and `chat_hints`
 //       are byte-equal, and the idle gate (/api/runs/active `agents`) does not count it. A coding chat as control: its parked one
 //       is adopted (lives, is in the gate), its running one is orphaned with a hint.
@@ -51,7 +51,8 @@ import { areaMatches } from "../electron/server/outerloop/activation.js";
 import { dynWorkflowsRestartGrace } from "../electron/server/dynworkflows/run.js";
 import { newRunId, newTaskId } from "../electron/server/dynworkflows/journal.js";
 import { graphStartsRestartGrace } from "../electron/server/workflows/graph-start.js";
-import { stopBackgroundAgents, reportOrphaned } from "../electron/server/runs/agents.js";
+import { stopBackgroundAgents } from "../electron/server/runs/agents.js";
+import { reportOrphaned } from "../electron/server/runs/agent-restart.js";
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 
 // The fake CLI records per run what it got (text, resumed session) — counting goes via these files.

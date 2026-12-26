@@ -173,9 +173,9 @@ export function treeView({ run, journal, events, live = new Map(), cap = null })
       label: typeof start.label === "string" ? start.label : "",
       phase: es.find((e) => e.phase !== null && e.phase !== undefined)?.phase ?? null,
       status,
-      // What a waiting agent waits for (cap · stagger · limit when parked at the usage limit · credit-gate · project ·
+      // What a waiting agent waits for (cap · stagger · limit when parked at the usage limit · login for a sign-in · credit-gate · project ·
       // storage) and, for "cap", the kind from the journal (run · user) — the number lives on the run.
-      ...(status === "waiting" ? { reason: rec?.status === "parked" ? "limit" : (wait?.reason || ""), ...(wait?.cap ? { cap: wait.cap } : {}) } : {}),
+      ...(status === "waiting" ? { reason: rec?.status === "parked" ? (rec.waitsFor || "limit") : (wait?.reason || ""), ...(wait?.cap ? { cap: wait.cap } : {}) } : {}),
       provider: start.provider || "",
       model: start.model || "",
       effort: start.effort || "",

@@ -20,6 +20,7 @@ import { countTerminalsByTag, killTerminalsByTag } from "../terminal.js";
 import { closeChatBrowser } from "../devtools/user-browser.js";
 import { reportArchive, openWork } from "../runs/archive.js";
 import { dismissAsk } from "../runs/ask.js";
+import { withdrawLogins } from "../runs/logins.js";
 
 
 /**
@@ -51,6 +52,7 @@ export function chatArchive(chatId, { reason = "user", dismissQuestion = false }
     const onlyQuestion = open.length === 1 && open[0].reason === "question";
     if (!(dismissQuestion === true && onlyQuestion)) return { archived: false, open };
     dismissAsk(chatId, "archive");
+    withdrawLogins(chatId, "");
   }
   // Before the write: the active descendants the trigger `chats_archive_takes_children` takes along (store/child-chats.js).
   const children = store.chatDescendantIds(chatId);

@@ -1,6 +1,6 @@
 // The full-display stream of a browser. Every streamed browser runs HEADFUL on a virtual X display of its own (/usr/bin/
-// cbase-display-run: Xvfb + openbox) — the user's own browsers (browsers.js launchUserBrowser) and the agents' Playwright browsers
-// (toolchain/playwright.js). B captures that display with ffmpeg x11grab at a fixed DISPLAY_FPS as H.264 (one encoder per browser,
+// cbase-display-run: Xvfb + openbox) — the browsers of humans and of agents alike (browser-launch.js).
+// B captures that display with ffmpeg x11grab at a fixed DISPLAY_FPS as H.264 (one encoder per browser,
 // shared by all its viewers) and injects the viewers' input with xdotool. The viewer sees Chrome's OWN interface — tabs, address
 // bar, menus, dialogs. This replaced the CDP screencast (JPEG per frame, acknowledgements, image stages, a video encoder per viewer):
 // that path gave a page that animates by itself one image per 200 ms, so hover effects came at a few frames per second.
@@ -205,28 +205,38 @@ export const typeArgs = (text) => ["type", "--clearmodifiers", "--delay", String
 // How long "the focus is in Chrome's own interface" is believed without asking again (each question costs half a second there). A click
 // or a key may move the focus, and so may a page (`moved`); what moves it without a sign is caught by the time.
 export const OUTSIDE_MS = 2_000;
+const ABORT_MS = 300; // then an xdotool that still types is killed
+/** Longer than this nobody waits for the end of one (a project container whose docker does not answer): then it may still type. */
+export const ABORT_MAX_MS = 5_000;
 
 /** The input channel of a display, ONE for all its viewers and for as long as the browser lives: send(event) for every client event;
  *  rest() when the last viewer leaves (releases held buttons, ends the channel once everything has arrived; the next event starts a new
- *  one); moved() when a tab came, went or changed its address; close() with the browser. `insert({ text, paste }, { press, settled })`
- *  puts text into the focused page (browser-text.js insertAtFocus); `onCut(max)`: only so many characters of a text could be typed.
+ *  one); moved() when a tab came, went or changed its address; close() with the browser; abort() → promise: once it has resolved to true, nothing arrives
+ *  any more, not even the rest of a text or what waits behind it, and this channel is over (browsers.js lockBrowser); false: an xdotool did not end in time.
+ *  `insert({ text, paste }, { press, settled, hand, over })` puts text into the focused page (browser-text.js insertAtFocus); `onCut(max)`: only so many characters of a text could be typed.
  *  ONE order for everything: script lines go straight into the channel while no text is on its way; until a text has arrived,
  *  everything after it waits in `queue` — "foo" then Enter must not become Enter then "foo". Restarts the xdotool process when it ends. */
-export function createInput({ display, instance = null, insert, onCut = () => {}, outsideMs = OUTSIDE_MS }) {
-  let proc = null, closed = false, resting = false, busy = false;
+export function createInput({ display, instance = null, insert, onCut = () => {}, outsideMs = OUTSIDE_MS, abortMaxMs = ABORT_MAX_MS }) {
+  let proc = null, closed = false, resting = false, busy = false, aborted = false;
   let outsideUntil = 0, moves = 0; // the focus is known to be in Chrome's own interface until then; counts what may have moved it
   const st = { wx: 0, wy: 0 };
   const queue = []; // { lines, moves } | { text, paste } waiting behind a text
   const held = new Set(); // buttons down (a viewer leaving mid-drag must not leave them down on the display)
+  const alive = new Set(); // every xdotool that has not ended
+  let used = false; // anything was ever pressed on the display
+  const start = (...a) => { used = true; const p = run(instance, "xdotool", ...a); alive.add(p); for (const e of ["exit", "error"]) p.on(e, () => alive.delete(p)); return p; };
+  // The step that gives the page its text goes through here: none after abort(), and abort() waits for one on its way.
+  let handing = null;
+  const hand = (step) => (aborted ? null : (handing = step()));
   const channel = () => {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
-    proc = run(instance, "xdotool", ["-"], { env: envWith(display), stdio: ["pipe", "ignore", "ignore"] });
+    proc = start(["-"], { env: envWith(display), stdio: ["pipe", "ignore", "ignore"] });
     proc.on("error", () => {});
     return proc;
   };
   // Through the ONE stdin path (providers/kind-stdin.js): an xdotool that died must not take B down with an EPIPE; the next
   // line starts a new channel.
-  const write = (lines) => { writeStdin(channel(), lines.join("\n") + "\n"); };
+  const write = (lines) => { if (!aborted) writeStdin(channel(), lines.join("\n") + "\n"); };
   // Everything written so far is on the display: xdotool ends once it has carried out its input. The next line starts a new one.
   const channelDone = () => new Promise((done) => {
     const p = proc;
@@ -242,7 +252,7 @@ export function createInput({ display, instance = null, insert, onCut = () => {}
     const whole = oneLine ? text.replace(/[\x00-\x1f\x7f]+/g, " ") : text.replace(/\r\n?/g, "\n");
     const part = whole.slice(0, KEYS_TEXT_MAX);
     if (part.length < whole.length) onCut(KEYS_TEXT_MAX);
-    const p = run(instance, "xdotool", typeArgs(part), { env: envWith(display, UTF8), envAlways: Object.keys(UTF8), stdio: ["pipe", "ignore", "ignore"] });
+    const p = start(typeArgs(part), { env: envWith(display, UTF8), envAlways: Object.keys(UTF8), stdio: ["pipe", "ignore", "ignore"] });
     p.on("exit", done); p.on("error", done);
     writeStdin(p, part, { close: true });
   });
@@ -250,11 +260,12 @@ export function createInput({ display, instance = null, insert, onCut = () => {}
     let where = "elsewhere";
     if (Date.now() >= outsideUntil) {
       const before = moves;
-      where = await insert({ text, paste: !!paste }, { press: () => write([`key --clearmodifiers --delay 0 ${PROBE_KEY}`]), settled: channelDone });
+      where = await insert({ text, paste: !!paste }, { press: () => write([`key --clearmodifiers --delay 0 ${PROBE_KEY}`]), settled: channelDone, hand, over: () => aborted });
       if (where === "page") return;
       outsideUntil = where === "elsewhere" && before === moves ? Date.now() + outsideMs : 0;
     }
     await channelDone(); // another process must not overtake it
+    if (aborted) return;
     await typeKeys(text, where === "elsewhere");
   };
   // `work` has the display to itself; what comes meanwhile waits.
@@ -290,11 +301,44 @@ export function createInput({ display, instance = null, insert, onCut = () => {}
     },
     rest,
     moved,
+    used: () => used,
     close() {
       if (closed) return;
       rest();
       closed = true;
     },
+    async abort() {
+      queue.length = 0;
+      if (held.size) write([...held].flatMap((b) => inputLines({ t: "up", b }).lines));
+      held.clear();
+      closed = aborted = true;
+      if (proc) closeStdin(proc);
+      const left = [...alive];
+      const late = setTimeout(() => { for (const p of left) p.kill(); }, ABORT_MS);
+      // In a project container the end of the child is only that of its docker client; the program there ends with the quiet (inProject.js).
+      const ended = left.map(async (p) => { if (alive.has(p)) await new Promise((r) => { p.once("exit", r); p.once("error", r); }); await p.inProject?.afterQuiet?.(); });
+      let cap = null;
+      const all = await Promise.race([Promise.all([handing, ...ended]).then(() => true), new Promise((r) => { cap = setTimeout(r, abortMaxMs, false); })]);
+      clearTimeout(late);
+      clearTimeout(cap);
+      return all;
+    },
+  };
+}
+
+/** A word of probes for a display whose input channel is over (browser-text.js inputArrived): the same way, one xdotool each. `end()` when nobody listens any more. */
+export function createProbe({ display, instance = null }) {
+  const alive = new Set();
+  let last = Promise.resolve();
+  return {
+    press(word) {
+      const p = run(instance, "xdotool", ["-"], { env: envWith(display), stdio: ["pipe", "ignore", "ignore"] });
+      alive.add(p);
+      last = new Promise((done) => { for (const e of ["exit", "error"]) p.on(e, () => { alive.delete(p); done(); }); });
+      writeStdin(p, [...word].map((c) => `key --clearmodifiers --delay 0 ${c === "S" ? "shift+" : ""}${PROBE_KEY}\n`).join(""), { close: true });
+    },
+    settled: () => last,
+    end() { for (const p of alive) p.kill(); },
   };
 }
 

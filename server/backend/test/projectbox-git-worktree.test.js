@@ -506,7 +506,7 @@ test("(7) server.js: git.path at start only with the operation mark; atReady ⇒
         // BEFORE it: synchronous, waits for nothing, and a language server in the project container thus ends before the
         // `docker stop` instead of crashing in the middle of it — it does not shift the jobs. So the sequence is counted WITHOUT it,
         // and that it ran before the stop chain is a check of its own (`slice(0, 3)` would see "language-service start" first).
-        // The same for the hook "own-browsers" (browsers.js closeAllUserBrowsers): it ends the own browsers before the stop chain takes
+        // The same for the hook "own-browsers" (browsers.js closeAllBrowsers): it ends the browsers before the stop chain takes
         // the project containers — not part of the jobs' sequence, its place before "projectbox start" is checked below.
         const stopChain = (f) => f.filter((x) => !x.startsWith("language-service ") && !x.startsWith("own-browsers ")).slice(0, 3);
         observeHooks((e) => { if (e.kind === "serverEnd") followUp.push(`${e.name} ${e.phase}`); });

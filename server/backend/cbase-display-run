@@ -1,26 +1,33 @@
 #!/bin/sh
-# cbase-display-run [--display-file FILE] PROGRAM [ARGS…] — runs PROGRAM on a virtual display of its own (Xvfb + openbox) and ends
+# cbase-display-run [--display-file FILE] [--cdp-pipe] PROGRAM [ARGS…] — runs PROGRAM on a virtual display of its own (Xvfb + openbox) and ends
 # the display with it.
 #
-# Every streamed browser runs headful on its own display (server/backend/electron/server/browser-display.js): the user's browsers
-# (browsers.js launchUserBrowser) and the agents' Playwright MCP servers (toolchain/playwright.js). B captures the display with
-# ffmpeg x11grab and injects input with xdotool. In B and in the project container alike (both images carry it, /usr/bin).
+# Every streamed browser runs headful on its own display (server/backend/electron/server/browser-display.js); B starts it with --cdp-pipe
+# (browser-launch.js). A Playwright MCP server that starts its browser itself runs under it too (toolchain/playwright.js). B captures
+# the display with ffmpeg x11grab and injects input with xdotool. In B and in the project container alike (both images carry it, /usr/bin).
 #
 # - Xvfb picks a free display number itself (-displayfd); the screen is as large as the largest window (3840 x 2400 pixels =
 #   2560 x 1600 CSS pixels at the display scale 1.5) — the window is sized and the capture cropped, the screen never changes.
 # - openbox: without a window manager a window can neither be minimized (the background setting) nor focused; its rule places
 #   every window undecorated at 0,0 — where the capture starts.
 # - The display is announced on stderr as "cbase-display :<n>" (browsers.js reads Chromium's stderr anyway) and, with
-#   --display-file, written there (the scanner of the agent browsers reads it next to the profile); removed again at the end.
+#   --display-file, written there; removed again at the end. (Only an earlier backend asks for the file: its project containers can
+#   be newer than itself after a rollback.)
 # - PROGRAM runs as a child with this shell's stdin (an MCP server speaks over stdin/stdout); TERM/INT/HUP go to it, and when it
 #   ends Xvfb and openbox end too, with its exit code. Xvfb and openbox get neither stdin nor stdout: on the pipe of an MCP server
 #   they would keep it open after the server is gone.
+# - --cdp-pipe: PROGRAM is a Chromium with --remote-debugging-pipe, which reads its debugging protocol on descriptor 3 and writes it on
+#   4. A `docker exec` carries stdin and stdout only, so those two become 3 and 4, and PROGRAM's own stdin and stdout are /dev/null.
+#   The protocol is the ONLY thing on stdout: nothing in this script writes there (one stray line costs the message it is glued to),
+#   and the shell lets go of both ends itself — the end of stdin ends the browser, its end ends the stream.
 # - Every child carries the parent-death signal (setpriv --pdeathsig KILL): if this shell is killed hard (B's own death signal
 #   reaches it, not Chromium), Xvfb, openbox and PROGRAM die with it instead of running on without an owner.
 set -u
 file=""
 if [ "${1:-}" = "--display-file" ]; then file="$2"; shift 2; fi
-[ "$#" -gt 0 ] || { echo "usage: cbase-display-run [--display-file FILE] PROGRAM [ARGS...]" >&2; exit 2; }
+pipe=""
+if [ "${1:-}" = "--cdp-pipe" ]; then pipe=1; shift; fi
+[ "$#" -gt 0 ] || { echo "usage: cbase-display-run [--display-file FILE] [--cdp-pipe] PROGRAM [ARGS...]" >&2; exit 2; }
 guard=""
 command -v setpriv >/dev/null 2>&1 && guard="setpriv --pdeathsig KILL --"
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cbase-display.XXXXXX") || exit 1
@@ -61,8 +68,15 @@ if [ -n "$file" ]; then mkdir -p "$(dirname "$file")" && printf '%s\n' "$DISPLAY
 $guard openbox --config-file "$dir/rc.xml" </dev/null >/dev/null 2>&1 &
 ob=$!
 exec 3<&0
-$guard "$@" <&3 &
-child=$!
+if [ -n "$pipe" ]; then
+  exec 4>&1
+  $guard "$@" 3<&3 4>&4 </dev/null >/dev/null &
+  child=$!
+  exec 3<&- 4>&- </dev/null >/dev/null
+else
+  $guard "$@" <&3 &
+  child=$!
+fi
 trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
 code=0
 wait "$child" || code=$?

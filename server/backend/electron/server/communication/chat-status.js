@@ -73,6 +73,7 @@ function chatStatusSituation(chat, since, tz) {
     chatId: chat.id, title: chatDisplayName(chat), projectId: chat.projectId || null,
     running: isRunning, runSinceS: isRunning ? Math.max(0, Math.round((Date.now() - (run?.startedAt || Date.now())) / 1000)) : null,
     waitingQuestion: Boolean(card),
+    ...(store.loginOpen(chat.id) ? { waitingSignIn: store.openLogins(chat.id).map((l) => l.origin) } : {}),
     card: card ? { requestId: card.requestId, questions: card.questions.map((q) => q?.question || q?.header || "").filter(Boolean) } : null,
     lastActivity: last ? wallTimeText(last, tz) : null,
     since: wallTimeText(since, tz),

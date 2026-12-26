@@ -87,13 +87,11 @@ export function attachTunnel(server, { fence = null, targets = null } = {}) {
     if (socket.destroyed) return; // another upgrade path has already rejected it
     let url;
     try { url = new URL(req.url, "http://x"); } catch { socket.destroy(); return; }
-    // The DevTools belong to browsers.js. Every other path except exactly /api/tunnel is unknown (runtime/upgrade-way.js):
-    // first the fence (401/403 from a project network), then end — otherwise this listener would return silently and
-    // `/api/tunnelx` would hang open.
+    // The browser's two ways ("stream", "cdp") belong to browsers.js — otherwise this listener (it is attached first) would destroy
+    // them. Every other path except exactly /api/tunnel is unknown (runtime/upgrade-way.js): first the fence (401/403 from a
+    // project network), then end — otherwise it would return silently and `/api/tunnelx` would hang open.
     const way = upgradeWay(req.url);
-    // DevTools and the browser wire belong to browsers.js — otherwise this listener (it is attached first) would destroy the
-    // wire, and the client would silently fall back to SSE ("WebSocket connection … /stream failed").
-    if (way === "devtools" || way === "stream") return;
+    if (way === "stream" || way === "cdp") return;
     const verdict = fence ? fence(req) : null;
     if (verdict && !verdict.ok) { deny(socket, verdict); return; }
     if (way !== "tunnel") { try { socket.destroy(); } catch {} return; }

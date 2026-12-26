@@ -16,7 +16,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { CAUSES, compacting, pendingRunInputs, running, targetCheck } from "./state.js";
-import { openAskOf } from "./ask.js";
+import { waitsForPerson } from "./logins.js";
 import { pendingPermissions } from "./approvals.js";
 import { backgroundWork } from "./background.js";
 
@@ -137,7 +137,7 @@ function openWork(chatId, { only = null } = {}) {
   if (queue) add("queue", queue);
   if (wanted("waitRow") && store.getPendingResume(chatId)) add("waitRow");
   if (wanted("workflow") && store.workflowOpenFor(chatId)) add("workflow");
-  if (wanted("question") && openAskOf(chatId)) add("question");
+  if (wanted("question") && waitsForPerson(chatId)) add("question");
   if (wanted("approval") && [...pendingPermissions.values()].some((p) => p.chatId === chatId)) add("approval");
   if (wanted("target") && targetCheck.has(chatId)) add("target");
   return open;

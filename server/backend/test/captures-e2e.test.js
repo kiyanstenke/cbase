@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { resolveChromium } from "../electron/server/browsers.js";
+import { closeAllBrowsers, resolveChromium } from "../electron/server/browsers.js";
 import { resolveFfmpeg } from "../electron/server/captures.js";
 import { startServer } from "../electron/server/server.js";
+import { agentBrowserTicket } from "../electron/server/devtools/agent-browser.js";
+import { cdpClient } from "./cdp-client.mjs";
 import { showCaptures } from "../electron/server/chats/captures-show.js";
 
-// End to end with REAL Chromium and REAL ffmpeg: the agent scan finds the browser through DevToolsActivePort, screenshot and
-// recording run over the second CDP connection, ffmpeg builds a playable MP4. Skipped where Chromium or ffmpeg is missing
+// End to end with REAL Chromium and REAL ffmpeg: an agent is in its own browser, screenshot and recording run next to it over the
+// backend's line, ffmpeg builds a playable MP4. Skipped where Chromium or ffmpeg is missing
 // (e.g. a bare CI).
 
 const CHROMIUM = resolveChromium();
@@ -24,10 +25,10 @@ async function json(url, init) {
   return body;
 }
 
-test("integration: screenshot + MP4 capture against real Chromium", { skip: !CHROMIUM || !FFMPEG ? "Chromium or ffmpeg missing" : false }, async (t) => {
+test("integration: screenshot + MP4 capture against real Chromium", { skip: !CHROMIUM || !FFMPEG ? "Chromium or ffmpeg missing" : false }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-cape2e-"));
   let server;
-  let chromium;
+  let agent;
   try {
     const wsPath = path.join(root, "workspace");
     fs.mkdirSync(wsPath);
@@ -36,34 +37,14 @@ test("integration: screenshot + MP4 capture against real Chromium", { skip: !CHR
     const ws = await json(`${base}/api/workspaces`, { method: "POST", body: JSON.stringify({ name: "Cap-E2E", path: wsPath }) });
     const chat = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "claude" }) });
 
-    // Start the browser the way the Playwright MCP leaves it: its own chat-<id> profile with --remote-debugging-port=0 —
-    // the agent scan (3 s poll) then attaches by itself.
-    const profile = path.join(root, "data-root", "data", "playwright-profiles", `chat-${chat.id}`);
-    fs.mkdirSync(profile, { recursive: true });
-    chromium = spawn(CHROMIUM, [
-      "--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0",
-      "--no-first-run", "--no-default-browser-check", "--window-size=800,600",
-      "data:text/html,<h1 style='font-size:80px'>cbase Capture-Test</h1>",
-    ], { stdio: "ignore" });
-
-    // Poll for a screenshot until the scan has connected — without a deadline (a test must not go red on a clock; the
-    // suite is the emergency brake). Slowest path of the scan: if the first probe fails (`/json/version` aborts after 10 s
-    // because Chromium does not answer yet under load), `startAgentScan` pauses the key for 30 s, then the next 3 s tick
-    // comes — a 30 s deadline would fall short. The time to the first screenshot is a measurement line in the log, a
-    // waiting line goes to stderr every 30 s.
-    let shot = null;
-    const t0 = Date.now();
-    let reported = 0;
-    while (!shot) {
-      const res = await fetch(`${base}/api/chats/${chat.id}/captures`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
-      if (res.ok) { shot = await res.json(); break; }
-      await res.text().catch(() => {});
-      const s = Math.floor((Date.now() - t0) / 30_000);
-      if (s > reported) { reported = s; console.error(`[waiting] ${s * 30} s so far: the scan is finding the browser`); }
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    t.diagnostic(`first screenshot after ${Date.now() - t0} ms (boot + scan)`);
-    assert.ok(shot, "screenshot never happened — the scan did not find the browser");
+    // What the agent's Playwright MCP server does with its first tool call: connect with the ticket of its run, open a page.
+    const ticket = agentBrowserTicket({ chatId: chat.id, workspaceId: ws.id, root: path.join(root, "data-root", "data", "playwright-profiles") });
+    agent = await cdpClient(`${base.replace(/^http/, "ws")}/api/browsers/cdp/${ticket}`);
+    const page = await agent.attach((await agent.pages())[0].targetId);
+    await agent.send("Page.enable", {}, page);
+    await agent.send("Page.navigate", { url: "data:text/html,<h1 style='font-size:80px'>cbase Capture-Test</h1>" }, page);
+    await agent.event((e) => e.method === "Page.loadEventFired");
+    const shot = await json(`${base}/api/chats/${chat.id}/captures`, { method: "POST", body: JSON.stringify({}) });
     assert.ok(shot.capture.w > 0);
     const jpeg = Buffer.from(shot.data, "base64");
     assert.equal(jpeg[0], 0xff); assert.equal(jpeg[1], 0xd8); // real JPEG
@@ -94,17 +75,8 @@ test("integration: screenshot + MP4 capture against real Chromium", { skip: !CHR
     const log = await json(`${base}/api/chats/${chat.id}/log`);
     assert.deepEqual(log.filter((e) => e.role === "capture").map((e) => JSON.parse(e.text).kind), ["screenshot", "recording"]);
   } finally {
-    // Wait for the REAL end of the browser, not just send the signal: Chromium has helper processes that still write into
-    // the profile for milliseconds. Cleaning up at once failed sporadically with `ENOTEMPTY` — regularly under load.
-    // `maxRetries` alone was not enough.
-    if (chromium) {
-      try { chromium.kill("SIGKILL"); } catch {}
-      await new Promise((resolve) => {
-        if (chromium.exitCode !== null || chromium.signalCode) return resolve();
-        const timer = setTimeout(resolve, 5000);
-        chromium.once("exit", () => { clearTimeout(timer); resolve(); });
-      });
-    }
+    agent?.close();
+    await closeAllBrowsers(); // the REAL end: Chromium's helpers write into the profile until then
     if (server) server.closeAllConnections?.();
     await new Promise((resolve) => (server ? server.close(resolve) : resolve()));
     // A test must not fail because its temp directory does not go away: a child process still writing causes ENOTEMPTY,

@@ -21,7 +21,7 @@
 //                               marker itself (IPC channel of agent-server-child.mjs).
 //     gate.reached(name)       waits until a fake stands at its gate (it holds there)
 //     gate.open(name)          releases it — instead of waiting out a duration
-//     restart({ withBackground, instancesReady })
+//     restart({ withBackground, instancesReady, stopNothing })
 //                              ends the server and restarts it on the SAME data folder and port (chats, history, third-party
 //                              providers come from the database). TRAP (project containers): startServer sets every converted
 //                              instance to `start` BEFORE listening, only the follow-up start (the recovery) brings it to
@@ -30,7 +30,7 @@
 //                              after the start every converted row in `start` goes to `ready` through the store — in-process
 //                              only (with opts.childProcess it throws; there the test does not share the module state).
 //                              `withBackground`: a parked or living background agent is open work (busy) — then it only waits until no
-//                              turn runs any more, and the restart hits it.
+//                              turn runs any more, and the restart hits it. `stopNothing`: nothing is stopped before it.
 //     crash()                  ONLY with opts.childProcess: SIGKILL to the server process with its group, all fakes ended hard, then a new
 //                              server process on the SAME data folder and port — with CBASE_RESTART_GRACE_MS=0, so the follow-up
 //                              start (orphans, resumption) runs at once.
@@ -860,9 +860,9 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
       }, `history ${chatId}`),
       // `withBackground`: a parked or living background agent is open work (busy) — then it only waits until no turn runs any
       // more, and the restart hits it (its record stays). `instancesReady`: see the header, "restart".
-      async restart({ withBackground = false, instancesReady = false } = {}) {
+      async restart({ withBackground = false, instancesReady = false, stopNothing = false } = {}) {
         if (instancesReady && childProcess) throw new Error("restart({ instancesReady }) only in-process — with opts.childProcess the test does not share the store");
-        await stopAllRuns(base);
+        if (!stopNothing) await stopAllRuns(base);
         await waitForTruthy(withBackground ? turnGo : idle, "idle before the restart");
         await close();
         server = childProcess ? await startChild(port) : await startServer({ port, dataRoot, webDir, pickDirectory: null, notify: null });

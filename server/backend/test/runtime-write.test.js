@@ -15,7 +15,7 @@
 //   (3)  toolchain/playwright.js playwrightMcpEntry            `playwright-configs/chat-c1-h.json -> home/secret.txt`
 //   (4)  toolchain/mcp-config.js writeMcpConfig                `scratch/c1.mcp.json -> home/fresh.json` (dangling)
 //   (5)  browsers.js tab list (`_tabsSave`)                  `cbase-tabs.json -> home/secret.txt`
-//   (6)  browsers.js profile before start (`_profilePrepare`)  `browser-profiles/proj-p1 -> home/wsprofile` (locks of a live
+//   (6)  browsers.js profile before start (`profilePrepare`)  `browser-profiles/proj-p1 -> home/wsprofile` (locks of a live
 //        Chromium in B)
 //   (7)  captures.js screenshot, manifest, recording           `captures -> home/target`, `manifest.json -> home/b.json`,
 //        `video.mp4 -> home/secret.txt` (ffmpeg `-y`), `poster.jpg -> home/secret.txt` (poster of the recording)
@@ -25,7 +25,7 @@
 //        file of B would land in the stock and on the next run in the runtime folder
 //   (10) browser-profiles.js reapUnusedChatProfiles, removeChatProfile   `playwright-profiles -> home/profile` (rm -r outwards);
 //        releaseStaleLocks (deleteLock)                     `chat-c1 -> home/wsprofile` with a dead lock
-//   (11) runs/agents.js cleanUpAgent                        `playwright-profiles -> home/profile` (rm -r outwards)
+//   (11) runs/agent-traces.js cleanUpAgent                   `playwright-profiles -> home/profile` (rm -r outwards)
 //   (12) runs/runtime-location.js fetchAttachmentAtLocation/copyAttachmentsTo   `attachments -> home/target`
 //   (13) runs/runtime-location.js bringAlongChat                    links do not move from the runtime folder to the flat place;
 //        `attachments -> home/target` at the destination
@@ -46,7 +46,7 @@
 // the race between two writes of the SAME request (the name carries `Date.now()`); covered via (B).
 //
 // COUNTER-TESTS. (a) The state before the repair: this file against the old tree plus only the new sheet and the test seams
-// (`_tabsSave`, `_profilePrepare`, `_attachmentsCopy`, `_runEnds`, `_placeholder`) => (1)–(21) red (without (15)), (B) green. (b) Per site the guard
+// (`_tabsSave`, `profilePrepare`, `_attachmentsCopy`, `_runEnds`, `_placeholder`) => (1)–(21) red (without (15)), (B) green. (b) Per site the guard
 // removed at its line (the old path writer put in again), the file run. Sabotage = the helper call replaced by `false`, only the named
 // check run (`--test-name-pattern`):
 //   providers/agent-runtime.js writeOutputFile                       => (1) red
@@ -61,7 +61,7 @@
 //                                             removeChatProfile, reap, deleteLock => (10) each red; replaceTree (removeTree/renamePath)
 //                                             and the accessory files (`-journal`) alone => GREEN — the clone before it already throws,
 //                                             both only act in the race (depth; (B))
-//   runs/agents.js cleanUpAgent                                       => (11) red
+//   runs/agent-traces.js cleanUpAgent                                 => (11) red
 //   runs/runtime-location.js copyFallsMissing => (12) red; move => (13) red
 //   runs/session-transfer.js copyFile, copyFolder, removeCopies => (14) each red
 //   workflows/graph-start.js copyAttachments                          => (16) red
@@ -96,10 +96,11 @@ import { createOutputLocation } from "../electron/server/runs/outputs.js";
 import { createAgentRuntime } from "../electron/server/providers/agent-runtime.js";
 import { playwrightMcpEntry } from "../electron/server/toolchain/playwright.js";
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
-import { _profilePrepare, _tabsSave, startAgentScan } from "../electron/server/browsers.js";
+import { profilePrepare } from "../electron/server/browser-launch.js";
+import { _tabsSave } from "../electron/server/browsers.js";
 import { initCaptures, markSent, startRecording, stopRecording, takeScreenshot } from "../electron/server/captures.js";
 import { prepareChatProfile, reapUnusedChatProfiles, releaseStaleLocks, removeChatProfile, saveChatLogins } from "../electron/server/browser-profiles.js";
-import { cleanUpAgent } from "../electron/server/runs/agents.js";
+import { cleanUpAgent } from "../electron/server/runs/agent-traces.js";
 import { removeCopies, sessionSlug, pullClaudeSession } from "../electron/server/runs/session-transfer.js";
 import { _attachmentsCopy } from "../electron/server/workflows/graph-start.js";
 import { _runEnds } from "../electron/server/workflows/graph-background.js";
@@ -267,11 +268,11 @@ test("(1) writeOutputFile: `outputs/<chat> -> outside` — the output file of th
 
 // ── (E) Read cap in the runtime folder ────────────────────────────────────────────────────────────────────────────────
 // A sparse 1.9 GB file in the runtime folder (the container creates it with `truncate` in no time): B read it WHOLE via the
-// descriptor — the port file in the scanner every 3 s, the tab list, a manifest. With `maxBytes` the reader throws `ETOOLARGE`
+// descriptor — the tab list, a manifest. With `maxBytes` the reader throws `ETOOLARGE`
 // beforehand. The READ SEAM of the test: `fs.readFileSync` and `fs.readSync` counted (the product files call both through the module
 // object `fs`) — a whole readFileSync counts the size of the file, readSync the bytes read.
 // COUNTER-TEST: runtime-write.js, real-path.js and browsers.js without the option => red (1.9 GB counted, ERR_STRING_TOO_LONG instead
-// of ETOOLARGE; the scanner counted the whole port file).
+// of ETOOLARGE).
 const LARGE = 1_900_000_000;
 async function read(fn) {
   const old = { readFileSync: fs.readFileSync, readSync: fs.readSync };
@@ -287,7 +288,7 @@ async function read(fn) {
 }
 const thin = (p, n) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ""); fs.truncateSync(p, n); };
 
-test("(E) `maxBytes` — a sparse 1.9 GB file throws ETOOLARGE before reading, the scanner reads at most the cap; small and without the option as before", async () => {
+test("(E) `maxBytes` — a sparse 1.9 GB file throws ETOOLARGE before reading; small and without the option as before", async () => {
   await withLocation(async ({ location }) => {
     const large = path.join(location.root, "large.bin");
     thin(large, LARGE);
@@ -308,16 +309,6 @@ test("(E) `maxBytes` — a sparse 1.9 GB file throws ETOOLARGE before reading, t
     assert.equal(attempts(() => readFromRuntimeFolder(small, "utf8", { maxBytes: 4096 })).code, "ETOOLARGE");
     // Outside: null as before, the option changes nothing about it.
     assert.equal(readFromRuntimeFolder(path.join(DIRS.data, "elsewhere.txt"), "utf8", { maxBytes: 1 }), null);
-    // The scanner: an instance root with a 1.9 GB port file — one whole pass reads at most the cap.
-    const profile = path.join(location.playwrightProfiles, "chat-large");
-    thin(path.join(profile, "DevToolsActivePort"), LARGE);
-    let scan = null;
-    const s = await read(async () => {
-      scan = startAgentScan(() => [{ root: location.playwrightProfiles, host: "127.0.0.1", identifier: "p1/main" }]);
-      await scan.cycle();
-    });
-    scan.stop();
-    assert.ok(s.bytes <= 2 * 4097, `a scanner pass read ${s.bytes} bytes via the read seam`);
   });
 });
 
@@ -384,7 +375,7 @@ test("(6) profile before start: `browser-profiles/proj-p1 -> a profile in B` —
     fs.writeFileSync(path.join(b, "DevToolsActivePort"), "9222\n/devtools/browser/x\n");
     reference(b, path.join(location.browserProfiles, "proj-p1"));
     const prior = image(home);
-    const v = attempts(() => _profilePrepare(path.join(location.browserProfiles, "proj-p1")));
+    const v = attempts(() => profilePrepare(path.join(location.browserProfiles, "proj-p1")));
     assert.deepEqual(image(home), prior, "the locks of a profile in B fell");
     assert.equal(v.code, "EOUTSIDE");
   });
@@ -579,7 +570,7 @@ test("(10) reapUnusedChatProfiles, removeChatProfile, releaseStaleLocks: `playwr
   });
 });
 
-// ── (11) agents.js cleanUpAgent ───────────────────────────────────────────────────────────────────────────────
+// ── (11) agent-traces.js cleanUpAgent ───────────────────────────────────────────────────────────────────────────────
 
 test("(11) cleanUpAgent: `playwright-profiles -> outside` — the clean-up at the end of the agent deletes nothing in B", async () => {
   await withLocation(({ home, location }) => {

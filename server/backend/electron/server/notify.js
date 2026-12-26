@@ -19,6 +19,8 @@ export const KINDS = [
   // Approval: an agent wants to run a tool that needs an approval, and waits (the card of the coding MCP airlock and of the
   // scheduled turn).
   { key: "approval", chat: true, preset: true },
+  // Sign-in: an agent waits until a person has signed in for it (cbase_login, vault/).
+  { key: "login", chat: true, preset: true },
   { key: "review", chat: true, preset: true },
   { key: "finished", chat: true, preset: false },
   { key: "workflow", chat: true, preset: false },
@@ -34,10 +36,10 @@ export const KINDS = [
 
 // Which toggles an ordinary chat offers.
 export const CHAT_KINDS = KINDS.filter((a) => a.chat).map((a) => a.key);
-// And which a SCHEDULE offers: in a scheduled run only two things can happen — it asks a question, or it is finished (that
+// And which a SCHEDULE offers: in a scheduled run only this can happen — it needs a person (a question, an approval, a sign-in), or it is finished (that
 // is the kind `schedule`, not `finished`: "finished" stays suppressed at run end so that two notifications do not report the
 // same thing). Toggles for review/workflow/trigger would be dead controls here.
-export const SCHEDULE_KINDS = ["schedule", "question", "approval"];
+export const SCHEDULE_KINDS = ["schedule", "question", "approval", "login"];
 const BY_KEY = new Map(KINDS.map((a) => [a.key, a]));
 
 // The label appears on the lock screen as a subtitle — so it must be understandable on its own ("Review" stays English in
@@ -46,6 +48,7 @@ export function kindLabel(kind) {
   switch (kind) {
     case "question": return T("Question");
     case "approval": return T("Approval");
+    case "login": return T("Sign-in##notice");
     case "review": return T("Review");
     case "finished": return T("Answer ready");
     case "workflow": return T("Workflow step");
@@ -61,6 +64,7 @@ export function kindHint(kind) {
   switch (kind) {
     case "question": return T("A run needs your answer and is paused until it arrives.");
     case "approval": return T("An agent wants to run a tool that needs your approval — the run is waiting.");
+    case "login": return T("An agent needs you to sign in to a website — it waits until you do.");
     case "review": return T("A review node is waiting for your verdict.");
     case "finished": return T("A run finished and produced an answer.");
     case "workflow": return T("A workflow reached a step you ticked for notification.");

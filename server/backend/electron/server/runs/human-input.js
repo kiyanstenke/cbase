@@ -49,6 +49,8 @@ const turnInputs = new Map();
 // chatId → identifier of the running turn. With a random part per server run: after a restart the count starts
 // over, and an old identifier must not hit a new one.
 const turnIdentifiers = new Map();
+// chatId → when its last turn began, kept beyond its end.
+const turnBeginnings = new Map();
 const SERVER_RUN = Math.random().toString(36).slice(2, 8);
 let nextTurn = 1;
 
@@ -119,6 +121,7 @@ function turnBegins(chatId, inputs = []) {
   const follows = turnInputs.has(chatId);
   turnInputs.set(chatId, (Array.isArray(inputs) ? inputs : []).map(inputForm));
   turnIdentifiers.set(chatId, `t${SERVER_RUN}-${nextTurn++}`);
+  turnBeginnings.set(chatId, Date.now());
   turnEvent(chatId, "begins", { inputs: turnInputs.get(chatId), follows });
 }
 
@@ -137,6 +140,9 @@ function turnPast(chatId) {
 function turnIdentifier(chatId) {
   return turnIdentifiers.get(chatId) ?? null;
 }
+
+/** When the chat's last turn began, also when it is over — 0 if none has in this server run. */
+const lastTurnBegan = (chatId) => turnBeginnings.get(chatId) || 0;
 
 // THE reading: the texts a human typed into the running turn, in order of arrival. `null` means "no turn is
 // running" (unknown), `[]` means "a turn is running, without human input".
@@ -187,4 +193,4 @@ function announcementsInTurn(chatId) {
   return announcementsFrom(list);
 }
 
-export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, setTurnStepObserver, turnBegins, turnEvent, turnIdentifier, turnWithoutHuman, turnPast };
+export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, lastTurnBegan, setTurnStepObserver, turnBegins, turnEvent, turnIdentifier, turnWithoutHuman, turnPast };

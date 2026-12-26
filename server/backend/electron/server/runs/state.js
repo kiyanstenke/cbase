@@ -7,10 +7,15 @@
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { clearChatPermissions } from "./approvals.js"; // the leaf, not permissions.js — otherwise an import cycle
+import { withdrawLogins } from "./logins.js";
 
 
 // ── Chat-Run ─────────────────────────────────────────────────────────────────
 const running = new Set();
+// Maximum number of automatic resumptions per run — prevents crash loops (in case the run itself caused the crash,
+// e.g. an OOM). After that the run is marked as interrupted (resume.js). A graph step repeated after a restart counts
+// by the same number (workflows/driver.js repeatStep).
+const MAX_RESUME_ATTEMPTS = 2;
 // Chats whose context is being compacted RIGHT NOW. That is not a run — there is no child process to inject into —
 // but it locks the chat just the same: the compaction discards the session at the end and replaces it by the
 // summary. A turn that starts meanwhile works on a session that is about to vanish: its answer would hang on a
@@ -161,7 +166,8 @@ function workflowDecidesOff(chatId) {
 // runs/resume.js, and importing the set from a domain would close an import cycle.
 // "wakeup": the continuation that the chat's wakeup delivers (runs/wakeup.js) — a system notice like the completion
 // notice, never human input; it never goes into the middle of a turn.
-const CAUSES = new Set(["user", "event", "schedule", "agent", "message", "wakeup"]);
+// "login": the sign-in the agent waited for is over (vault/waking.js) — a system notice too; into a running turn at the tool boundary.
+const CAUSES = new Set(["user", "event", "schedule", "agent", "message", "wakeup", "login"]);
 const causeFromRunKind = (kind) => {
   const a = String(kind || "").startsWith("chat:") ? String(kind).slice(5) : "user";
   return CAUSES.has(a) ? a : "user";
@@ -192,8 +198,11 @@ function inputFitsIntoTheRun(chatId, cause) {
 // process gently (SIGTERM), hard if necessary (SIGKILL).
 // `by` (keys of hints.js STOPPED_TURN) says who cut the turn off: the agent then learns it in its next turn (do-run.js
 // endAborted). Empty for a stop that concerns no next turn (deleting, a workflow's own steps).
+// Whoever is stopped waits for no sign-in any more; a turn that only makes room for the next message ("steer") goes on waiting. A chat
+// at rest is stopped by workflows/stop-chat.js.
 function stopRun(id, { by = "" } = {}) {
   abortedRuns.set(id, by);
+  if (by && by !== "steer") withdrawLogins(id, "");
   const child = runChildren.get(id);
   if (child) {
     try { child.kill("SIGTERM"); } catch {}
@@ -212,4 +221,4 @@ async function waitForRunEnd(chatId, ms = 8000) {
   while (running.has(chatId) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
 }
 
-export { CAUSES, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, followUpStarts, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };
+export { CAUSES, MAX_RESUME_ATTEMPTS, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, followUpStarts, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };

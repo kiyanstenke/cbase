@@ -815,9 +815,6 @@ test("(9) /browser/ensure?chat=: the Chromium of a copy's chat starts in its con
       const o = await projectInOps(ctx, fd);
       const k = copyUntilFastReady(fd, o, ctx.chat.id, { withoutWakeCall: true });
       copyReady(k);
-      // A browser start needs the instance's IP (the DevTools port is read from B).
-      store.changeProjectInstance(o.pid, "main", { ip: "127.0.0.1" });
-      store.changeProjectInstance(o.pid, copyInstance("k1"), { ip: "127.0.0.1" });
       const starts = async (query) => {
         const prior = execCalls(fd).length;
         await fetch(`${ctx.base}/api/projects/${o.pid}/browser/ensure${query}`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" }, body: "{}" }).then((r) => r.json());

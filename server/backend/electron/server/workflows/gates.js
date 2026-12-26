@@ -11,9 +11,11 @@ import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun,
 import { cancelAutoContinue, emitAutoContinue, isLimitError, clearAwayJudgeRow, limitLine, parkJudge, drainQueue, verdictOutdated } from "../runs/auto-continue.js";
 import { clearAutoContinueTimer } from "../runs/limit-gate.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
+import { waitsForPerson } from "../runs/logins.js";
+import { stepWork, stepWorkLost, stopStep } from "./step-work.js";
 import { doRun } from "../runs/do-run.js";
-import { doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, jsonObject, judgeNodeDone, limitEndNote, providerDue, verdictOneshot } from "./driver.js";
-import { running, stopRun, waitForRunEnd, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
+import { doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, giveUpStep, jsonObject, judgeNodeDone, limitEndNote, providerDue, repeatStep, verdictOneshot } from "./driver.js";
+import { compacting, pendingRunInputs, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { changeAgenda } from "../agenda/change.js";
 import { AgendaError } from "../agenda/operations.js";
 import { openCard } from "../dynworkflows/approval.js";
@@ -56,6 +58,7 @@ async function workflowGateAfterRun(chat, lastOutput, opts = {}) {
     if (workflowDecidesOff(chat.id)) {
       try { drainQueue(chat.id); } catch (e) { console.error("[workflow] queue after the gate:", chat.id, e?.message || e); }
     }
+    stepWithoutTurn(chat.id); // what changed while it decided
   }
 }
 async function gateWithClaim(chat, lastOutput, opts = {}) {
@@ -90,6 +93,7 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
   const { graph } = g;
   // `let`: the completion gate below deletes its round counter from the cursor before advancing.
   let cursor = run.cursor && "at" in run.cursor ? run.cursor : wf.initialCursor(graph, run.input);
+  if (wf.agentsLeft(cursor)) cursor = wf.clearPending(cursor); // set again below while one is left
   const node = wf.currentNode(graph, cursor);
   // Before everything that would hold at the step or advance from it.
   if (wf.stepGone(graph, cursor)) { finishStepGone(chat.id); return; }
@@ -155,6 +159,24 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
       });
     }
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
+    return;
+  }
+  // An agent of the step waits for a sign-in (cbase_login): held like an open question, until a person has answered it (loginAnswered).
+  const { logins: [login], alive } = stepWork(chat.id);
+  if (login && node) {
+    const question = T`Sign-in: ${new URL(login.origin).host}`;
+    const requestId = login.signIn; // the card's: it stays the same when the site also asks for a code
+    store.updateWorkflowRun(chat.id, { status: "waiting", cursor: wf.withPending(cursor, { kind: "agent_login", node: node.id, requestId }), nodeId: node.id, nodeTitle: title, question });
+    if (!store.listRunSteps(run.id).some((s) => s.kind === "ask" && String(s.detail?.requestId || "") === requestId)) {
+      logRunStep(run, "ask", { nodeId: node.id, nodeTitle: title, step: run.step, detail: { question, requestId, agent: true } });
+    }
+    emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
+    return;
+  }
+  // Nobody waits for a person any more, but one that did still works, without a turn: the step is through when the last one is
+  // (its report starts the next turn of the step, otherwise stepWithoutTurn comes back here).
+  if (alive && node) {
+    store.updateWorkflowRun(chat.id, { cursor: wf.withAgentsLeft(cursor) });
     return;
   }
   // This turn was only the freely entered start message of the node. The node itself stays at
@@ -335,11 +357,22 @@ function holdWorkflow(chat, run) {
   const node = g && cursor ? wf.currentNode(g.graph, cursor) : null;
   const name = node ? (node.title || node.id) : (run.nodeTitle || "");
   const question = T`The step${name ? T` “${name}”` : ""} was stopped.\n\n“continue” runs it again; anything else goes into the same step as an instruction. “Cancel” ends the run.`;
-  const held = nextGeneration(wf.withPending(cursor || {}, { kind: "stopped", node: node?.id || run.nodeId || "" }));
+  stopStep(chat.id);
+  const held = nextGeneration(wf.withPending(wf.clearPending(cursor || {}), { kind: "stopped", node: node?.id || run.nodeId || "" }));
   store.updateWorkflowRun(chat.id, { status: "waiting", cursor: held, nodeId: node?.id || run.nodeId || "", nodeTitle: name, question, note: T("Stopped by the user.") });
   logRunStep(run, "ask", { nodeId: node?.id || "", nodeTitle: name, step: run.step, detail: { question, stopped: true } });
   workflowNote(chat.id, { kind: "ask", step: run.step, title: name, text: question });
   emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
+}
+
+// Somebody stops a chat whose step stands without a turn, for a sign-in or for agents that outlived its turn: the same as a stopped
+// turn. → whether there was such a step.
+function haltStep(chat) {
+  const run = store.getWorkflowRun(chat.id);
+  const waits = run?.status === "waiting" ? wf.pendingOf(run.cursor)?.kind === "agent_login" : run?.status === "running" && wf.agentsLeft(run.cursor);
+  if (!waits || running.has(chat.id)) return false;
+  holdWorkflow(chat, run);
+  return true;
 }
 
 // Interpretation of an answer to the round cap when it is not unambiguous. Two attempts, after
@@ -708,7 +741,7 @@ async function answerWorkflow(chat, text) {
       .catch((e) => console.error("[workflow] continuing at the approval card failed:", e?.message || e));
     return true;
   }
-  if (pending?.kind === "agent_ask") {
+  if (pending?.kind === "agent_ask" || pending?.kind === "agent_login") {
     const answer = String(text || "").slice(0, 4000);
     // Free text is an INTERIM QUESTION here, not an answer to the card: the selection goes via
     // /ask-answer and writes an `ask_answer` row. So the card stays open (openAskOf), the hold
@@ -722,7 +755,7 @@ async function answerWorkflow(chat, text) {
       detail: {
         question: run.question, answer: answer.slice(0, 2000),
         requestId: pending.requestId || "", agent: true,
-        interjection: Boolean(openAskOf(chat.id)),
+        interjection: waitsForPerson(chat.id), // a sign-in is never answered by a text: its card stays, and the hold comes back
       },
     });
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
@@ -826,6 +859,7 @@ async function skipWorkflowStepIntern(chat) {
   // (c) An open question card of the agent: it survives every user message in the run (sticky
   // in openAskOf) and would hold the next step at the old question right away.
   dismissAsk(chat.id, "skip");
+  stopStep(chat.id);
   // (e) A VERDICT of this step parked at the limit (condition, gate, cap/review interpretation):
   // its re-entry points to the node being skipped now. If the row stayed, the continuation
   // would judge, after the reset, an output that is long gone from the cursor — or discard
@@ -883,6 +917,52 @@ async function cancelWorkflowIntern(chat) {
   // the gate as the result of the open step.
   cancelAutoContinue(chat.id, { note: T("Workflow cancelled — the scheduled continuation is dropped.") });
   return true;
+}
+
+/** The sign-in an agent of the step waited for is over (vault/waking.js): the step runs on, with the turn that follows or by that agent. */
+function loginAnswered(chat, { signIn, agentId, ended, status }) {
+  const run = store.getWorkflowRun(chat.id);
+  const pending = run?.status === "waiting" ? wf.pendingOf(run.cursor) : null;
+  if (pending?.kind !== "agent_login" || pending.requestId !== signIn) return false;
+  store.updateWorkflowRun(chat.id, { status: "running", cursor: agentId ? wf.withAgentsLeft(run.cursor) : wf.clearPending(run.cursor), question: "", note: "" });
+  logRunStep(run, "answer", { nodeId: pending.node, nodeTitle: run.nodeTitle, step: run.step, detail: { question: run.question, answer: ended || status || "", requestId: signIn, agent: true } });
+  emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
+  return true;
+}
+
+// A step whose turn is over waits for its agents alone (step-work.js). Their reports begin its next turn, but not everything makes one:
+// an agent is stopped, its sign-in is withdrawn, another one still waits. So every change comes here (server.js: background work, sign-ins,
+// the end of a compaction), and the step is held at the next sign-in, left to those that work, or judged. In a microtask: whoever
+// changed something finishes first. Nothing to do yet where a turn, a decision or a person steers.
+const stepsAsked = new Set();
+function stepWithoutTurn(chatId) {
+  if (stepsAsked.has(chatId)) return;
+  stepsAsked.add(chatId);
+  queueMicrotask(() => {
+    stepsAsked.delete(chatId);
+    try { stepGoesOn(chatId); } catch (e) { console.error("[workflow] step without a turn:", chatId, e?.message || e); }
+  });
+}
+function stepGoesOn(chatId) {
+  if (running.has(chatId) || compacting.has(chatId) || workflowDecides.has(chatId) || workflowIntent.has(chatId) || workflowAction.has(chatId)) return;
+  const run = store.getWorkflowRun(chatId);
+  const pending = run?.status === "waiting" ? wf.pendingOf(run.cursor) : null;
+  if (pending?.kind !== "agent_login" && !(run?.status === "running" && wf.agentsLeft(run.cursor))) return;
+  if (store.getPendingResume(chatId)) return; // a turn of the step waits for the usage limit, its end judges
+  const { logins, owed, alive } = stepWork(chatId);
+  // `owed`: the agent does not know yet — it is told, or will be after a restart, and then this is asked again.
+  if (owed || (pending ? logins.some((l) => l.signIn === pending.requestId) : alive && !logins.length)) return;
+  const chat = store.getChat(chatId);
+  if (!chat) return;
+  if (pending) {
+    store.updateWorkflowRun(chatId, { status: "running", cursor: wf.withAgentsLeft(run.cursor), question: "", note: "" });
+    emitWorkflowRun(chatId, store.getWorkflowRun(chatId));
+  }
+  // What an agent reported while the step was held stands in the queue: the step answers it in a turn before it is judged.
+  if (!logins.length && !alive && pendingRunInputs.get(chatId)?.length) { drainQueue(chatId); return; }
+  // Work of the step was lost with the server: it runs again and hears of it, and is never judged without it.
+  if (!logins.length && !alive && stepWorkLost(chatId)) { repeatStep(chat, run); return; }
+  workflowGateAfterRun(chat, lastOutputValue(run.id)).catch((e) => console.error("[workflow] gate:", e?.message || e));
 }
 
 /**
@@ -1030,7 +1110,9 @@ function workflowRunsHook({ flows }) {
     const lastStep = [...rows].reverse().find((x) => x.kind === "step");
     const gateOpen = Boolean(lastStep && lastStep.nodeId && lastStep.nodeId === (r.cursor?.at || "")
       && (lastStep.detail?.ok === true));
-    if (gateOpen) {
+    if (gateOpen && wf.agentsLeft(r.cursor)) {
+      stepWithoutTurn(r.chatId); // its turn was over, its agents were not
+    } else if (gateOpen) {
       workflowGateAfterRun(chat, output).catch((e) => console.error("[resume] workflow gate", r.chatId, "failed:", e?.message || e));
     } else {
       driveWorkflow(r.chatId, output, { change: lastStep ? null : providerDue(chat, store.getWorkflow(r.workflowId)) }).catch((e) => console.error("[resume] workflow", r.chatId, "failed:", e?.message || e));
@@ -1044,9 +1126,9 @@ function workflowRunsHook({ flows }) {
 function workflowAbandonedHook({ chat, attempts }) {
   try {
     if (store.getWorkflowRun(chat.id)?.status === "running") {
-      finishWorkflow(chat.id, "failed", T`Gave up after ${attempts} attempts — the step could not be resumed.`);
+      giveUpStep(chat.id, attempts);
     }
   } catch (e) { console.error("[resume] closing workflow run:", e?.message || e); }
 }
 
-export { answerCap, answerReview, answerWorkflow, cancelWorkflow, dynApprovalDecided, followUpRunSwitch, gateRunning, graphHoldSwitch, holdWorkflow, skipWorkflowStep, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateAfterRun, workflowGateHook, workflowRunsHook, workflowRunFailed, workflowLocksHook };
+export { answerCap, answerReview, answerWorkflow, cancelWorkflow, dynApprovalDecided, followUpRunSwitch, gateRunning, graphHoldSwitch, haltStep, holdWorkflow, loginAnswered, skipWorkflowStep, stepWithoutTurn, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateAfterRun, workflowGateHook, workflowRunsHook, workflowRunFailed, workflowLocksHook };

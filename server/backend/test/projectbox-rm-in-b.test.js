@@ -178,8 +178,6 @@ const ALLOWED = [
     reason: "rebuildCore op `links`: its own tmp reference next to a link of a graph worktree if the `rename` over it failed, INSIDE the project container" },
   { file: "projectbox/layout/proc-program.js", contains: "if (!ign.includes(sig)) fs.rmSync(path.join(root, String(pid))", count: 1, kind: "inContainer",
     reason: "procCore mode `end` only with the test seam (`o.root`, setProcSearchSeam): the fake process in the FAKE /proc ends — in operation a signal goes out there, and `end` runs only INSIDE the project container (procInB asks only processes/foreground)" },
-  { file: "projectbox/devtools-ui.js", contains: "fs.rmSync(dir, { recursive: true, force: true });", count: 3, kind: "b-location",
-    reason: "mkdtemp in os.tmpdir() of B: the profile of the own headless Chromium of the DevTools UI — start error, end, error; mounted in no container" },
   { file: "projectbox/vscode-upfront.js", contains: "try { fs.rmSync(p, { recursive: true, force: true }); return true; }", count: 1, kind: "b-location",
     reason: "wayInB: only the tarball cache `<data>/vscode-server-upfront/` and `~/.vscode-remote-containers/bin` of B — both in creation.js neverMounted (bound in projectbox-vscode-upfront.test.js); into a project the script writes and deletes INSIDE the container" },
   // stacks/

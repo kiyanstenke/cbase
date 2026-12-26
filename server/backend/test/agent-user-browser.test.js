@@ -5,25 +5,24 @@
 // What holds here, each promise with the way that breaks it:
 //   (1) The switch is gone: PUT …/browser-user answers nobody, the chat object carries no `browserUser`.
 //                                                                             Counter-proof: the old route back => red.
-//   (2) Only the main run gets the address — subagent, workflow and outer-loop agent keep their profile; a turn with an open
+//   (2) Only the main run gets the ticket of the chat's browser — subagent, workflow and outer-loop agent get one for a browser of their own; a turn with an open
 //       graph workflow, a cut-down set and a special chat neither.             Counter-proof: `role === "main"` removed => red.
-//   (3) The main run carries `cdpEndpoint` = 127.0.0.1:<port of THIS chat's browser>, even if it did not run before (the turn
+//   (3) The main run carries a ticket that leads to THIS chat's browser (no port, no address of the browser itself), even if it did not run before (the turn
 //       starts it), the full capabilities, no window; the system prompt carries the fixed sentence.
 //                                                                             Counter-proof: do-run without `userBrowser:` => red.
-//   (4) While the turn holds it, the idle deadline does not close the browser; after the turn it does again.
-//                                                                             Counter-proof: `occupied` without agentChats => red.
+//   (4) While the turn holds it, the idle deadline does not close the browser; after the turn it does again, and the ticket has ended.
+//                              Counter-proof: `occupied` without agentChats, do-run without expireBrowserTicket => red each.
 //   (5) A real @playwright/mcp connects; if the agent opens a tab, the human's active tab stays the active one and the new one
 //       is marked as the agent's; browser and tabs survive the end of the MCP.
 //                                                                             Counter-proof: `s.activeTargetId = targetId` at a chat's browser => red.
 //   (6) Measurement as a guard: the agent's browser_click hits a button in the shared browser (the viewer no longer emulates a
 //       viewport — it sizes the real window, browser-display.js); `browser_close` closes no tab on the connected browser (0.0.84, again 0.0.86).
-//   (7) If the chat's browser does not start, the turn runs in the Playwright profile, the model gets the reason as a notice and
+//   (7) If the chat's browser does not start, the turn gets a ticket for a browser of its own, the model gets the reason as a notice and
 //       the bell a message.                                                    Counter-proof: notice removed in the catch => red.
 //
 // Tests wait for states, never for a deadline.
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/agent-user-browser.test.js
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -34,6 +33,8 @@ import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { PLAYWRIGHT_CAPABILITIES, loginStockRoot } from "../electron/server/toolchain/playwright.js";
 import { CHAT_BROWSER_SENTENCE, userBrowserApplies } from "../electron/server/devtools/user-browser.js";
 import * as store from "../electron/server/store.js";
+import { browserTicket, issueBrowserTicket } from "../electron/server/browser-tickets.js";
+import { startMcp } from "./playwright-mcp.mjs";
 import { json, makeChat, makeWorkspace, ok, waitFor, withServer } from "./server-harness.mjs";
 
 const CHROMIUM = resolveChromium();
@@ -41,7 +42,6 @@ const CHROMIUM = resolveChromium();
 process.env.CBASE_CHAT_BROWSER_OFF = "0";
 // What a red test left open would otherwise keep the test process alive — red would turn into a hang.
 test.after(() => { for (const b of listBrowsers()) if (b.kind === "user") closeBrowser(b.id); });
-const PW_MCP = "@playwright/mcp@0.0.86";
 
 const argValue = (argv, name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
 // The Playwright configuration of a turn: --mcp-config → mcpServers.playwright → --config.
@@ -52,52 +52,9 @@ function playwrightConfig(argv) {
   const file = argValue(pw.args, "--config");
   return { file, cfg: JSON.parse(fs.readFileSync(file, "utf8")), server: Object.keys(mcp.mcpServers) };
 }
+// The ticket in the address of a configuration → its entry.
+const entryOf = (cfg) => browserTicket(/^ws:\/\/127\.0\.0\.1:\d+\/api\/browsers\/cdp\/([\w-]+)$/.exec(cfg.browser.cdpEndpoint)?.[1]);
 const chatSession = (chatId) => listBrowsers().find((b) => b.kind === "user" && b.scopeKey === `chat:${chatId}`) || null;
-
-// The real @playwright/mcp over stdio — the way the CLI starts it (npx -y <package> --config <file>).
-function startMcp(cfgFile) {
-  const child = spawn(process.env.NPX_BIN || "npx", ["-y", PW_MCP, "--config", cfgFile], { stdio: ["pipe", "pipe", "pipe"] });
-  let buf = "";
-  let stderr = "";
-  const wait = new Map();
-  let nid = 1;
-  let end = null;
-  const ended = new Promise((r) => child.on("exit", (code, sig) => { end = `${code}/${sig}`; for (const f of wait.values()) f({ error: { message: `MCP ended ${end}: ${stderr.slice(-400)}` } }); r(end); }));
-  child.stderr.on("data", (d) => { stderr += d; });
-  child.stdout.on("data", (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const row = buf.slice(0, i); buf = buf.slice(i + 1);
-      try { const m = JSON.parse(row); wait.get(m.id)?.(m); wait.delete(m.id); } catch { /* not a JSON line */ }
-    }
-  });
-  const rpc = (method, params) => new Promise((resolve) => {
-    if (end) return resolve({ error: { message: `MCP ended ${end}` } });
-    const id = nid++;
-    wait.set(id, resolve);
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  });
-  const tool = async (name, args = {}) => {
-    const r = await rpc("tools/call", { name, arguments: args });
-    assert.ok(!r.error, `${name}: ${JSON.stringify(r.error)}`);
-    const text = r.result?.content?.map((c) => c.text || "").join("\n") || "";
-    assert.ok(!r.result?.isError && !text.startsWith("### Error"), `${name}: ${text.slice(0, 300)}`); // a tool error is no result
-    return text;
-  };
-  return {
-    async start() {
-      const r = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "cbase-test", version: "1" } });
-      assert.ok(!r.error, `initialize: ${JSON.stringify(r.error)} ${stderr.slice(-400)}`);
-      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-    },
-    async tools() { const r = await rpc("tools/list", {}); assert.ok(!r.error, JSON.stringify(r.error)); return (r.result?.tools || []).map((x) => x.name); },
-    tool,
-    // The end of a turn: the CLI closes stdin (measured: SIGTERM has the same effect).
-    async end() { child.stdin.end(); return ended; },
-    kill() { try { child.kill("SIGKILL"); } catch { /* already gone */ } },
-  };
-}
 
 test("(1) the switch is gone — no route, no field", async () => {
   await withServer(async ({ base, wsPath }) => {
@@ -110,32 +67,34 @@ test("(1) the switch is gone — no route, no field", async () => {
   });
 });
 
-test("(2) only the main run gets the address — subagent, workflow and outer-loop agent keep their profile", async () => {
+test("(2) only the main run gets the chat's browser — subagent, workflow and outer-loop agent get one of their own", async () => {
   await withServer(async ({ base, wsPath, root }) => {
     const ws = await makeWorkspace(base, "NB", wsPath);
     const chat = await makeChat(base, ws.id);
-    const address = "http://127.0.0.1:9";
     const read = (file) => JSON.parse(fs.readFileSync(argValue(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers.playwright.args, "--config"), "utf8"));
-    const baseValue = { chatId: chat.id, workspaceId: ws.id, userBrowser: address };
+    const ticket = issueBrowserTicket({ chatId: chat.id, open: async () => "" });
+    const baseValue = { chatId: chat.id, workspaceId: ws.id, userBrowser: ticket };
     const main = path.join(root, "main.mcp.json");
     writeMcpConfig(main, baseValue);
     const h = read(main);
-    assert.equal(h.browser.cdpEndpoint, address, "main run: cdpEndpoint");
-    assert.equal(h.browser.userDataDir, undefined, "main run: no profile");
-    assert.equal(h.browser.launchOptions, undefined, "main run: no launchOptions");
-    assert.equal(fs.existsSync(path.join(loginStockRoot(), `chat-${chat.id}`)), false, "main run: the Playwright profile is not created");
-    for (const [name, extra] of [
-      ["Subagent (depth)", { agentDepth: 1, profileKey: `${chat.id}-agent-a1` }],
-      ["Subagent (profile)", { profileKey: `${chat.id}-agent-a2` }],
-      ["Workflow agent", { workflowAgent: "wf1", agentDepth: 1, profileKey: `${chat.id}-agent-wf1` }],
-      ["Outer-loop agent", { outerLoop: "ol1:run1", agentDepth: 1, profileKey: `${chat.id}-agent-ol1` }],
+    assert.match(h.browser.cdpEndpoint, new RegExp(`/api/browsers/cdp/${ticket}$`), "main run: the ticket it was given");
+    const profiles = () => fs.existsSync(loginStockRoot()) ? fs.readdirSync(loginStockRoot()).filter((n) => n.startsWith("chat-")) : [];
+    for (const [name, agentId, extra] of [
+      ["Subagent (depth)", "a1", { agentDepth: 1, agentId: "a1", profileKey: `${chat.id}-agent-a1` }],
+      ["Subagent (profile)", `${chat.id}-agent-a2`, { profileKey: `${chat.id}-agent-a2` }],
+      ["Workflow agent", "wf1", { workflowAgent: "wf1", agentDepth: 1, profileKey: `${chat.id}-agent-wf1` }],
+      ["Outer-loop agent", "ol1", { outerLoop: "ol1:run1", agentDepth: 1, agentId: "ol1", profileKey: `${chat.id}-outerloop-ol1-run1` }],
     ]) {
       const file = path.join(root, `${name.replace(/\W+/g, "-")}.mcp.json`);
       writeMcpConfig(file, { ...baseValue, ...extra });
       const c = read(file);
-      assert.equal(c.browser.cdpEndpoint, undefined, `${name}: no address`);
-      assert.match(String(c.browser.userDataDir || ""), new RegExp(`chat-${extra.profileKey}$`), `${name}: its own profile`);
+      const entry = entryOf(c);
+      assert.deepEqual([entry?.chatId, entry?.agentId, entry?.instance], [chat.id, agentId, ""], `${name}: a ticket of its own`);
+      assert.equal(c.browser.userDataDir ?? c.browser.launchOptions, undefined, `${name}: it starts no browser itself`);
     }
+    assert.ok(browserTicket(ticket), "the main agent's ticket still holds");
+    assert.deepEqual(profiles(), [], "no profile and no browser before somebody browses");
+    assert.equal(listBrowsers().length, 0);
     // The rule at the turn (userBrowserApplies): ordinary chat, full set, no open graph workflow — without a switch.
     const c = store.getChat(chat.id);
     assert.equal(userBrowserApplies(c), true, "ordinary chat");
@@ -172,7 +131,9 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       sessionId = session.id;
       const s = getBrowser(session.id);
       const { file, cfg, server } = playwrightConfig(turn.argv);
-      assert.equal(cfg.browser.cdpEndpoint, `http://127.0.0.1:${s.debugPort}`, "cdpEndpoint = debug port of this chat's browser");
+      assert.equal(await entryOf(cfg).open(), session.id, "the ticket leads to this chat's browser");
+      assert.ok(cfg.browser.cdpTimeout > 115_000, "a call waits longer than a browser can be locked");
+      assert.ok(!s.proc.spawnargs.some((a) => a.includes("remote-debugging-port")), "no debugging port");
       assert.equal(cfg.browser.userDataDir, undefined, "no Playwright profile in the configuration");
       assert.equal(cfg.browser.launchOptions, undefined, "no launchOptions");
       assert.equal(cfg.browser.contextOptions, undefined, "no window — the browser's own applies");
@@ -241,6 +202,7 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       // (4) After the turn: released, the agent's marker drops, the deadline applies again.
       await json(`${base}/api/chats/${chat.id}/stop`, { method: "POST" });
       await waitFor(async () => chatSession(chat.id)?.agentChat === "", "after the turn nobody holds it");
+      assert.equal(entryOf(cfg), null, "its ticket ended with the turn");
       assert.equal(s.agentTab, null, "without an agent no agent marker on the tab");
       _idleExpired(session.id);
       assert.equal(getBrowser(session.id), null, "without a turn and without a viewer the deadline closes it");
@@ -253,9 +215,9 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
   }
 });
 
-test("(7) if the chat's browser does not start, the turn runs in the Playwright profile — notice to the model, message in the bell", async () => {
+test("(7) if the chat's browser does not start, the turn gets a browser of its own — notice to the model, message in the bell", async () => {
   const prior = process.env.CBASE_CHROMIUM;
-  // A "Chromium" that ends at once: resolveChromium takes the file (it exists), launchUserBrowser sees the exit.
+  // A "Chromium" that ends at once: resolveChromium takes the file (it exists), launchBrowser sees the exit.
   process.env.CBASE_CHROMIUM = "/usr/bin/false";
   try {
     await withServer(async ({ base, wsPath, turns }) => {
@@ -264,8 +226,7 @@ test("(7) if the chat's browser does not start, the turn runs in the Playwright 
       await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "cb failure" }) });
       const turn = await waitFor(async () => turns().find((x) => x.text.includes("cb failure")), "turn despite the failure");
       const { cfg } = playwrightConfig(turn.argv);
-      assert.equal(cfg.browser.cdpEndpoint, undefined, "no address");
-      assert.match(String(cfg.browser.userDataDir || ""), new RegExp(`chat-${chat.id}$`), "the chat's Playwright profile");
+      assert.match(cfg.browser.cdpEndpoint, /\/api\/browsers\/cdp\/[\w-]+$/, "a ticket all the same: for a browser of its own");
       assert.match(turn.text, /could not be started for this turn/, "the model learns of the fallback in the same turn");
       const events = (await ok(`${base}/api/services/events?since=0`)).events || [];
       // The title in the server's language (German in the gate, English when the file runs alone).

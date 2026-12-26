@@ -1,0 +1,1715 @@
+{
+ "hint": "Made-up cards, written by write.mjs beside this file (README.md). Not edited by hand.",
+ "role": "login",
+ "event": {
+  "type": "harness",
+  "subtype": "login"
+ },
+ "routes": {
+  "open": "POST /gw/vault/requests/:requestId/open",
+  "decline": "POST /gw/vault/requests/:requestId/decline",
+  "done": "POST /api/chats/:chatId/logins/:cardId/done",
+  "list": "GET /api/chats/:chatId/logins"
+ },
+ "cases": [
+  {
+   "name": "waiting",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "waiting",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "waiting, a form of its own in the page",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "waiting",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://login.example.net",
+    "topOrigin": "https://shop.example.com",
+    "site": "login.example.net",
+    "reason": "I need to read last month's invoices.",
+    "account": "the one for invoices",
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "waiting, a page that asks for the password alone",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "waiting",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "waiting, for a subagent",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "waiting",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": "agent-7",
+    "agentName": "Invoice reader",
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "waiting, other_site",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "waiting",
+    "status": "other_site",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://sso.example.org",
+    "topOrigin": "https://sso.example.org",
+    "site": "sso.example.org",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "needs_code",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a2",
+    "state": "needs_code",
+    "status": "code_needed",
+    "purpose": "code",
+    "fields": [
+     "code"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "signing_in",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "signing_in",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "signing_in, the code",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a2",
+    "state": "signing_in",
+    "status": "code_needed",
+    "purpose": "code",
+    "fields": [
+     "code"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, signed_in",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": null,
+    "state": "result",
+    "status": "signed_in",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": false,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": 1800000000000
+   }
+  },
+  {
+   "name": "result, rejected",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "rejected",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, captcha",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "captcha",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, unknown",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "unknown",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, page_changed",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "page_changed",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, foreign_frame",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "foreign_frame",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, ambiguous",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "ambiguous",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, unsupported",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "unsupported",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, no_form",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "no_form",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, timeout",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "timeout",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, second_step",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "second_step",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, too_long",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "too_long",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": "20",
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, certificate_warning",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "certificate_warning",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": "cdn.example.org",
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, name_missing",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "name_missing",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "result, rejected, the code",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a2",
+    "state": "result",
+    "status": "rejected",
+    "purpose": "code",
+    "fields": [
+     "code"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
+   "name": "declined",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": null,
+    "state": "declined",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": false,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": 1800000000000
+   }
+  },
+  {
+   "name": "taken_over",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": null,
+    "state": "taken_over",
+    "status": "captcha",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": false,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": 1800000000000
+   }
+  },
+  {
+   "name": "withdrawn",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": null,
+    "state": "withdrawn",
+    "status": null,
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": false,
+    "actions": [],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": 1800000000000
+   }
+  }
+ ],
+ "stories": [
+  {
+   "name": "signed in with a one-time code",
+   "rows": [
+    {
+     "id": 101,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"waiting\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000000000,\"endedAt\":null}",
+     "createdAt": 1800000000000
+    },
+    {
+     "id": 102,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"signing_in\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000001000,\"endedAt\":null}",
+     "createdAt": 1800000001000
+    },
+    {
+     "id": 103,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a2\",\"state\":\"needs_code\",\"status\":\"code_needed\",\"purpose\":\"code\",\"fields\":[\"code\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000002000,\"endedAt\":null}",
+     "createdAt": 1800000002000
+    },
+    {
+     "id": 104,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a2\",\"state\":\"signing_in\",\"status\":\"code_needed\",\"purpose\":\"code\",\"fields\":[\"code\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000003000,\"endedAt\":null}",
+     "createdAt": 1800000003000
+    },
+    {
+     "id": 105,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":null,\"state\":\"result\",\"status\":\"signed_in\",\"purpose\":\"code\",\"fields\":[\"code\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":false,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000004000,\"endedAt\":1800000004000}",
+     "createdAt": 1800000004000
+    }
+   ],
+   "events": [
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "waiting",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000000000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "signing_in",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000001000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a2",
+      "state": "needs_code",
+      "status": "code_needed",
+      "purpose": "code",
+      "fields": [
+       "code"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000002000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a2",
+      "state": "signing_in",
+      "status": "code_needed",
+      "purpose": "code",
+      "fields": [
+       "code"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000003000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": null,
+      "state": "result",
+      "status": "signed_in",
+      "purpose": "code",
+      "fields": [
+       "code"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": false,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000004000,
+      "endedAt": 1800000004000
+     }
+    }
+   ],
+   "cards": [
+    {
+     "id": "000000000000000000000000000000c1",
+     "requestId": null,
+     "state": "result",
+     "status": "signed_in",
+     "purpose": "code",
+     "fields": [
+      "code"
+     ],
+     "origin": "https://shop.example.com",
+     "topOrigin": "https://shop.example.com",
+     "site": "shop.example.com",
+     "reason": "I need to read last month's invoices.",
+     "account": null,
+     "detail": null,
+     "chatId": "chat-1",
+     "agentId": null,
+     "agentName": null,
+     "open": false,
+     "actions": [],
+     "createdAt": 1800000000000,
+     "updatedAt": 1800000004000,
+     "endedAt": 1800000004000
+    }
+   ]
+  },
+  {
+   "name": "wrong password, then declined",
+   "rows": [
+    {
+     "id": 101,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"waiting\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000000000,\"endedAt\":null}",
+     "createdAt": 1800000000000
+    },
+    {
+     "id": 102,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"signing_in\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000001000,\"endedAt\":null}",
+     "createdAt": 1800000001000
+    },
+    {
+     "id": 103,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"result\",\"status\":\"rejected\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000002000,\"endedAt\":null}",
+     "createdAt": 1800000002000
+    },
+    {
+     "id": 104,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":null,\"state\":\"declined\",\"status\":\"rejected\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":false,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000003000,\"endedAt\":1800000003000}",
+     "createdAt": 1800000003000
+    }
+   ],
+   "events": [
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "waiting",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000000000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "signing_in",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000001000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "result",
+      "status": "rejected",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000002000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": null,
+      "state": "declined",
+      "status": "rejected",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": false,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000003000,
+      "endedAt": 1800000003000
+     }
+    }
+   ],
+   "cards": [
+    {
+     "id": "000000000000000000000000000000c1",
+     "requestId": null,
+     "state": "declined",
+     "status": "rejected",
+     "purpose": "login",
+     "fields": [
+      "username",
+      "password"
+     ],
+     "origin": "https://shop.example.com",
+     "topOrigin": "https://shop.example.com",
+     "site": "shop.example.com",
+     "reason": "I need to read last month's invoices.",
+     "account": null,
+     "detail": null,
+     "chatId": "chat-1",
+     "agentId": null,
+     "agentName": null,
+     "open": false,
+     "actions": [],
+     "createdAt": 1800000000000,
+     "updatedAt": 1800000003000,
+     "endedAt": 1800000003000
+    }
+   ]
+  },
+  {
+   "name": "two at once, the second ends first",
+   "rows": [
+    {
+     "id": 101,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"waiting\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000000000,\"endedAt\":null}",
+     "createdAt": 1800000000000
+    },
+    {
+     "id": 102,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c2\",\"requestId\":\"000000000000000000000000000000b1\",\"state\":\"waiting\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://mail.example.org\",\"topOrigin\":\"https://mail.example.org\",\"site\":\"mail.example.org\",\"reason\":\"I look for the receipt.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":\"agent-7\",\"agentName\":\"Invoice reader\",\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000001000,\"endedAt\":null}",
+     "createdAt": 1800000001000
+    },
+    {
+     "id": 103,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c2\",\"requestId\":\"000000000000000000000000000000b1\",\"state\":\"signing_in\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://mail.example.org\",\"topOrigin\":\"https://mail.example.org\",\"site\":\"mail.example.org\",\"reason\":\"I look for the receipt.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":\"agent-7\",\"agentName\":\"Invoice reader\",\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000002000,\"endedAt\":null}",
+     "createdAt": 1800000002000
+    },
+    {
+     "id": 104,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c2\",\"requestId\":null,\"state\":\"result\",\"status\":\"signed_in\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://mail.example.org\",\"topOrigin\":\"https://mail.example.org\",\"site\":\"mail.example.org\",\"reason\":\"I look for the receipt.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":\"agent-7\",\"agentName\":\"Invoice reader\",\"open\":false,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000003000,\"endedAt\":1800000003000}",
+     "createdAt": 1800000003000
+    },
+    {
+     "id": 105,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"result\",\"status\":\"captcha\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000004000,\"endedAt\":null}",
+     "createdAt": 1800000004000
+    },
+    {
+     "id": 106,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":null,\"state\":\"taken_over\",\"status\":\"captcha\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":false,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000005000,\"endedAt\":1800000005000}",
+     "createdAt": 1800000005000
+    }
+   ],
+   "events": [
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "waiting",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000000000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c2",
+      "requestId": "000000000000000000000000000000b1",
+      "state": "waiting",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://mail.example.org",
+      "topOrigin": "https://mail.example.org",
+      "site": "mail.example.org",
+      "reason": "I look for the receipt.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": "agent-7",
+      "agentName": "Invoice reader",
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000001000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c2",
+      "requestId": "000000000000000000000000000000b1",
+      "state": "signing_in",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://mail.example.org",
+      "topOrigin": "https://mail.example.org",
+      "site": "mail.example.org",
+      "reason": "I look for the receipt.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": "agent-7",
+      "agentName": "Invoice reader",
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000002000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c2",
+      "requestId": null,
+      "state": "result",
+      "status": "signed_in",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://mail.example.org",
+      "topOrigin": "https://mail.example.org",
+      "site": "mail.example.org",
+      "reason": "I look for the receipt.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": "agent-7",
+      "agentName": "Invoice reader",
+      "open": false,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000003000,
+      "endedAt": 1800000003000
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "result",
+      "status": "captcha",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000004000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": null,
+      "state": "taken_over",
+      "status": "captcha",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": false,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000005000,
+      "endedAt": 1800000005000
+     }
+    }
+   ],
+   "cards": [
+    {
+     "id": "000000000000000000000000000000c1",
+     "requestId": null,
+     "state": "taken_over",
+     "status": "captcha",
+     "purpose": "login",
+     "fields": [
+      "username",
+      "password"
+     ],
+     "origin": "https://shop.example.com",
+     "topOrigin": "https://shop.example.com",
+     "site": "shop.example.com",
+     "reason": "I need to read last month's invoices.",
+     "account": null,
+     "detail": null,
+     "chatId": "chat-1",
+     "agentId": null,
+     "agentName": null,
+     "open": false,
+     "actions": [],
+     "createdAt": 1800000000000,
+     "updatedAt": 1800000005000,
+     "endedAt": 1800000005000
+    },
+    {
+     "id": "000000000000000000000000000000c2",
+     "requestId": null,
+     "state": "result",
+     "status": "signed_in",
+     "purpose": "login",
+     "fields": [
+      "username",
+      "password"
+     ],
+     "origin": "https://mail.example.org",
+     "topOrigin": "https://mail.example.org",
+     "site": "mail.example.org",
+     "reason": "I look for the receipt.",
+     "account": null,
+     "detail": null,
+     "chatId": "chat-1",
+     "agentId": "agent-7",
+     "agentName": "Invoice reader",
+     "open": false,
+     "actions": [],
+     "createdAt": 1800000000000,
+     "updatedAt": 1800000003000,
+     "endedAt": 1800000003000
+    }
+   ]
+  },
+  {
+   "name": "on to another website, and there",
+   "rows": [
+    {
+     "id": 101,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"waiting\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000000000,\"endedAt\":null}",
+     "createdAt": 1800000000000
+    },
+    {
+     "id": 102,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a1\",\"state\":\"signing_in\",\"status\":null,\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://shop.example.com\",\"topOrigin\":\"https://shop.example.com\",\"site\":\"shop.example.com\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000001000,\"endedAt\":null}",
+     "createdAt": 1800000001000
+    },
+    {
+     "id": 103,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a3\",\"state\":\"waiting\",\"status\":\"other_site\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://sso.example.org\",\"topOrigin\":\"https://sso.example.org\",\"site\":\"sso.example.org\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[\"confirm\",\"decline\",\"done\"],\"createdAt\":1800000000000,\"updatedAt\":1800000002000,\"endedAt\":null}",
+     "createdAt": 1800000002000
+    },
+    {
+     "id": 104,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":\"000000000000000000000000000000a3\",\"state\":\"signing_in\",\"status\":\"other_site\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://sso.example.org\",\"topOrigin\":\"https://sso.example.org\",\"site\":\"sso.example.org\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":true,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000003000,\"endedAt\":null}",
+     "createdAt": 1800000003000
+    },
+    {
+     "id": 105,
+     "role": "login",
+     "text": "{\"id\":\"000000000000000000000000000000c1\",\"requestId\":null,\"state\":\"result\",\"status\":\"signed_in\",\"purpose\":\"login\",\"fields\":[\"username\",\"password\"],\"origin\":\"https://sso.example.org\",\"topOrigin\":\"https://sso.example.org\",\"site\":\"sso.example.org\",\"reason\":\"I need to read last month's invoices.\",\"account\":null,\"detail\":null,\"chatId\":\"chat-1\",\"agentId\":null,\"agentName\":null,\"open\":false,\"actions\":[],\"createdAt\":1800000000000,\"updatedAt\":1800000004000,\"endedAt\":1800000004000}",
+     "createdAt": 1800000004000
+    }
+   ],
+   "events": [
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "waiting",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000000000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a1",
+      "state": "signing_in",
+      "status": null,
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://shop.example.com",
+      "topOrigin": "https://shop.example.com",
+      "site": "shop.example.com",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000001000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a3",
+      "state": "waiting",
+      "status": "other_site",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://sso.example.org",
+      "topOrigin": "https://sso.example.org",
+      "site": "sso.example.org",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [
+       "confirm",
+       "decline",
+       "done"
+      ],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000002000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": "000000000000000000000000000000a3",
+      "state": "signing_in",
+      "status": "other_site",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://sso.example.org",
+      "topOrigin": "https://sso.example.org",
+      "site": "sso.example.org",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": true,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000003000,
+      "endedAt": null
+     }
+    },
+    {
+     "type": "harness",
+     "subtype": "login",
+     "card": {
+      "id": "000000000000000000000000000000c1",
+      "requestId": null,
+      "state": "result",
+      "status": "signed_in",
+      "purpose": "login",
+      "fields": [
+       "username",
+       "password"
+      ],
+      "origin": "https://sso.example.org",
+      "topOrigin": "https://sso.example.org",
+      "site": "sso.example.org",
+      "reason": "I need to read last month's invoices.",
+      "account": null,
+      "detail": null,
+      "chatId": "chat-1",
+      "agentId": null,
+      "agentName": null,
+      "open": false,
+      "actions": [],
+      "createdAt": 1800000000000,
+      "updatedAt": 1800000004000,
+      "endedAt": 1800000004000
+     }
+    }
+   ],
+   "cards": [
+    {
+     "id": "000000000000000000000000000000c1",
+     "requestId": null,
+     "state": "result",
+     "status": "signed_in",
+     "purpose": "login",
+     "fields": [
+      "username",
+      "password"
+     ],
+     "origin": "https://sso.example.org",
+     "topOrigin": "https://sso.example.org",
+     "site": "sso.example.org",
+     "reason": "I need to read last month's invoices.",
+     "account": null,
+     "detail": null,
+     "chatId": "chat-1",
+     "agentId": null,
+     "agentName": null,
+     "open": false,
+     "actions": [],
+     "createdAt": 1800000000000,
+     "updatedAt": 1800000004000,
+     "endedAt": 1800000004000
+    }
+   ]
+  }
+ ]
+}

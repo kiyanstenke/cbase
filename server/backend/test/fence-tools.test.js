@@ -68,7 +68,7 @@ const COPY = "0123456789abcdef0123456789abcdef/copy-k1";
 const BASE = {
   CBASE_TOOLS: undefined, CBASE_TOOLSET: undefined, CBASE_SKILLS: undefined, CBASE_AGENT_DEPTH: undefined, CBASE_SCHEMA: undefined,
   CBASE_SCHEMA_REFERENCE: undefined, CBASE_WORKFLOW_AGENT: undefined, CBASE_INSTANCE: undefined, CBASE_TOKEN: undefined,
-  CBASE_PROJECT_ID: undefined, CBASE_WORKSPACE_ID: undefined, CBASE_CHAT_ID: undefined,
+  CBASE_PROJECT_ID: undefined, CBASE_WORKSPACE_ID: undefined, CBASE_CHAT_ID: undefined, CBASE_LOGIN: undefined,
 };
 async function offered(env) {
   let names = [];
@@ -156,7 +156,7 @@ test("(1) guard: no tool offered to a run in the project container runs into a r
   assert.ok(calls.get("cbase_project_delete").some((a) => a.path === "/api/projects" && a.file === "lib.js"), "helpers are read transitively");
   // A run in the project container — with skills and (for the workflow agent) with schema, so the tools outside the sets
   // (cbase_skill, StructuredOutput) are checked too.
-  const withToken = { CBASE_TOKEN: "t".repeat(64), CBASE_INSTANCE: INSTANCE, CBASE_SKILLS: JSON.stringify(["x"]) };
+  const withToken = { CBASE_TOKEN: "t".repeat(64), CBASE_INSTANCE: INSTANCE, CBASE_SKILLS: JSON.stringify(["x"]), CBASE_LOGIN: "1" };
   const environments = {
     mainAgent: withToken,
     "subagent-1": { ...withToken, CBASE_AGENT_DEPTH: "1" },

@@ -691,7 +691,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // workflow agents never get monitor and workflow tools, workflow agents not the agent family either, and
   // `cbase_agent`/`_stop` stand only up to the depth limit) — the engine offers what the server delivers.
   const ALWAYS_ON = new Set([
-    "mcp__cbase__cbase_ask", "mcp__cbase__cbase_monitor", "mcp__cbase__cbase_wakeup", `mcp__cbase__${STRUCTURE_TOOL}`,
+    "mcp__cbase__cbase_ask", "mcp__cbase__cbase_login", "mcp__cbase__cbase_monitor", "mcp__cbase__cbase_wakeup", `mcp__cbase__${STRUCTURE_TOOL}`,
     "mcp__cbase__cbase_dynamic_workflow", "mcp__cbase__cbase_dynamic_workflow_stop",
     "mcp__cbase__cbase_monitor_stop", "mcp__cbase__cbase_agent", "mcp__cbase__cbase_agent_stop",
     // The graph workflows by the same pair rule — start and stop always, the state (cbase_workflow_status) behind

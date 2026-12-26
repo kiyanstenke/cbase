@@ -32,6 +32,7 @@ import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { indent } from "./frame.js";
+import { PARKED } from "./parking.js";
 import { ENTRY_KINDS } from "./journal.js";
 
 export const MESSAGE_STATES = Object.freeze(["delivered", "after_turn", "earmarked", "not_delivered"]);
@@ -312,13 +313,13 @@ export async function messageToAgent(run, n, text, from) {
 
 /**
  * An agent's messages from the journal a restart continues: per id the last state, without those that ended
- * "not_delivered". `afterParking`: only those earmarked AFTER the last parking at the limit (an agent picked up while
+ * "not_delivered". `afterParking`: only those earmarked AFTER the last parking (an agent picked up while
  * parked continues its session — it knows what was delivered before).
  */
 export function messagesFromJournal(entries, key, { afterParking = false } = {}) {
   if (!key) return [];
   let start = 0;
-  if (afterParking) entries.forEach((x, i) => { if (x?.key === key && x.kind === "waiting" && x.reason === "limit" && x.image) start = i + 1; });
+  if (afterParking) entries.forEach((x, i) => { if (x?.key === key && x.kind === "waiting" && PARKED.includes(x.reason) && x.image) start = i + 1; });
   const byKey = new Map();
   for (const x of entries.slice(start)) {
     if (x?.key !== key || x.kind !== "message" || !x.id) continue;

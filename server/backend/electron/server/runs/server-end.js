@@ -59,7 +59,7 @@ export function holdServerEnd(work) {
 let end = null;
 
 // This leaf tracks upgrade sockets ITSELF. `closeAllConnections` does not count an upgrade connection (the port
-// tunnel tunnel.js, the browser devtools browsers.js:attachBrowserDevtools) — it has left the HTTP server — but
+// tunnel tunnel.js, a browser's stream and gate browsers.js:attachBrowserUpgrades) — it has left the HTTP server — but
 // `server.close` waits for it. Without this `close` would never fire while a tunnel is open: agentsAtServerEnd and
 // dynWorkflowsAtServerEnd would not run, the process would end via the close cap, and for the runs the end would
 // look like a crash. So server.js registers EVERY server here (`trackUpgradeSocket`, before the two upgrade paths),

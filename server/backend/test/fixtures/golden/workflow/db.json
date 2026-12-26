@@ -314,7 +314,7 @@
       "node_id": "n1",
       "node_title": "Arbeit",
       "step": 1,
-      "detail": "{\"type\":\"instruction\",\"prompt\":\"[cbase workflow “Mit Abschluss-Gate” · step 1/2: Arbeit]\\nMACH DIE ARBEIT\\n\\nWork through EXCLUSIVELY this step and summarize the result briefly at the end. The following steps of the workflow are started by the harness itself — do not begin them ahead of time. The step numbers also count intermediate steps that do not go to you (e.g. questions to the user) — gaps in your numbering are therefore normal, no step was lost.\",\"total\":2,\"approx\":false,\"output\":\"ERLEDIGT: [cbase workflow “Mit Abschluss-Gate” · step 1/2: Arbeit] MACH DIE ARBEIT Work through EXCLUSIVELY this step and summariz\",\"ok\":true}"
+      "detail": "{\"type\":\"instruction\",\"prompt\":\"[cbase workflow “Mit Abschluss-Gate” · step 1/2: Arbeit]\\nMACH DIE ARBEIT\\n\\nWork through EXCLUSIVELY this step and summarize the result briefly at the end. The following steps of the workflow are started by the harness itself — do not begin them ahead of time. The step numbers also count intermediate steps that do not go to you (e.g. questions to the user) — gaps in your numbering are therefore normal, no step was lost.\",\"total\":2,\"approx\":false,\"output\":\"ERLEDIGT: [Completion gate · round 1/3] This step does NOT count as done yet. Missing: der Bericht fehlt Finish the step — not an \",\"ok\":true}"
     },
     {
       "id": 3,

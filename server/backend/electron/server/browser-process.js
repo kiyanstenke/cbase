@@ -1,5 +1,5 @@
-// The processes of the own browsers (browsers.js launchUserBrowser: chat, workspace and project browser in B) and their end.
-// The start itself stays in browsers.js (the one start function inProject); this file says HOW it starts; HOW a group ends is
+// The processes of the streamed browsers in B (of chats, workspaces, projects and agents) and their end.
+// The start itself is browser-launch.js (the one start function inProject); this file says HOW it starts; HOW a group ends is
 // runtime/process-group.js.
 //
 // What went wrong before (measured 2026-11-21, Chrome 157 on macOS and Debian chromium in the backend image): the Chromium of an

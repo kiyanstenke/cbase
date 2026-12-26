@@ -7,7 +7,9 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
 |---|---|
 | `definitions.js` | views of a definition — `workflowMeta` (list entry with trigger state and locks), `workflowFull` (graph plus editor hints), `triggerViews` (configuration plus operating state, account without token), `withLosses`, `saveWorkflow` (whole graph, names unique per scope, arming, run settings; `base` = the `updatedAt` the editor started from, 409 `CHANGED` with the stored workflow if it was saved elsewhere since) and `workflowTriggerRoute` (`trigger-status`, `trigger-test`; a function with a return value, not a route function) |
 | `run-state.js` | the caps `WORKFLOW_MAX_STEPS`/`WORKFLOW_MAX_VISITS` (check rounds are the run setting `run.doneRounds`), `workflowGraph`, views (`workflowRunView` including `compaction`, `runHistoryView`, `emitWorkflowRun`), step log (`logRunStep`, `runStepStart`, `closeRunStep`), `runStillOur`, locks (`lockSituation`, `runLockKey`), the setters `setTriggerWakeup` and `setGraphRunObserver` |
-| `driver.js` | `beginWorkflow`, `driveWorkflow`, `finishWorkflow`, the verdict oneshots (`judgeWorkflowCondition`, `judgeNodeDone`, `doneJudgeModel`, `verdictOneshot`), compaction between two steps, the limit-side hooks `workflowDismissedHook` (afterLimitCancel) and `workflowContinueHook` (afterCompactResume) |
+| `step-work.js` | `stepWork` (sign-ins, answers under way and live agents of the step without its turn), `stepWorkLost` (what the server's end cut off), `stopStep` |
+| `stop-chat.js` | `stopChat`: a stop by a person or the parent chat, in a turn or at rest |
+| `driver.js` | `beginWorkflow`, `driveWorkflow`, `finishWorkflow`, the verdict oneshots (`judgeWorkflowCondition`, `judgeNodeDone`, `doneJudgeModel`, `verdictOneshot`), `repeatStep` (as often as any turn is resumed, then `giveUpStep`), compaction between two steps, the limit-side hooks `workflowDismissedHook` (afterLimitCancel) and `workflowContinueHook` (afterCompactResume) |
 | `gates.js` | `workflowGateAfterRun` (one gate per run state, with a claim), `workflowRunFailed`, `holdWorkflow`, round cap (`answerCap`), review (`requestHumanReview`, `answerReview`, the agenda item "Request review"), `answerWorkflow`, skip and cancel, `dynApprovalDecided`; hook consumers and switch responders through which `runs/` reaches the workflow side without importing it: `workflowGateHook` (afterRun), `workflowFailedHook` (afterRunFailed), `followUpRunSwitch`, `graphHoldSwitch`, `verdictSwitch`, and for the restart `workflowLocksHook`, `workflowRunsHook`, `workflowAbandonedHook` |
 | `triggers.js` | the poller (`startTriggerPoller`, `scheduleTriggerDrain`, `pollTriggerNode`, `fireTrigger`), waterline and read pointer per event kind, the start caps |
 | `routes.js` | `workflowChatRoutes` (`/api/chats/:id/workflow`, `/workflow/skip`, `/workflow/cancel`), `workflowRunRoutes` (`/api/workflow-runs[/:id]`, `/api/gitlab/accounts[/:id]` with `/test`, `/projects`, `/groups`), `workflowWorkspaceRoutes` (`/workflows[/:id]`, `/workflows/:id/trigger-status|trigger-test`, `/effective-workflows`) |
@@ -33,6 +35,14 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   or the keyword in the node text, `dynworkflows/approval.js`). Without opt-in the gate holds at the approval card LIKE at an
   open question (`pending` `{ kind: "dyn_approval", node, requestId }`), only at the card of ITS step. `dynApprovalDecided`
   releases the step before the decision starts a run; the completion notice arrives as a follow-up turn of the same step.
+- **A step whose agents wait for a sign-in** (`../vault/`) holds no turn: the run is `waiting` (`pending` `agent_login`, let go by
+  `loginAnswered`), whoever of the step asked. Answered, an agent works on without a turn: the run is `running` with `agentsLeft` in the
+  cursor, and `stepWithoutTurn` judges the step when the last one is through. `step-work.js` says what a step still has open; every
+  stop, skip and end goes through `stopStep`, which also ends a dynamic workflow of the step whose agents all wait. If the server fell while
+  such an agent worked, the step is not judged but runs again (`repeatStep`), with the hint about the agent, like a step whose turn held.
+- **What belongs to a step** is what was started, or continued after its end, since the step began (`../runs/background.js`, `step`);
+  what waits for a sign-in belongs to it also while a restart has not brought it back. An agent at the usage limit whose step is repeated after a
+  restart holds nobody (`left`). The step's row in the log carries the answer of its LAST turn, and that is what the next step is judged by.
 - **Triggers are polled, not webhooks.** The waterline is kept per event kind (`since_kind`, `since` is the minimum): a kind
   whose poll fails keeps its line and shows its error in the status at every tick. A kind reads ascending from its line, at most
   1,000 entries per poll; beyond that it continues from its read pointer (`continue_kind`) at the next tick. Both start caps

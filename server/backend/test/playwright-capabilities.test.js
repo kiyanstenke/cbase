@@ -2,9 +2,10 @@
 // pinned version.
 //
 // Promises, each with the way that breaks it:
-//   (1) the configuration carries `capabilities` = network, storage, testing, vision - in the own profile AND on the user's
-//       browser (cdpEndpoint); the own window is 1440x900, on the user's browser there is no window (theirs applies).
-//       Counter-test: `cfg.capabilities = ...` removed => red; window also with cdp => red.
+//   (1) the configuration carries `capabilities` = network, storage, testing, vision - with a browser of its own (only the workspace
+//       level) AND at the backend's gate; the own window is 1440x900, at the gate there is no window (the backend starts the browser)
+//       but the address, the token of the project container and a timeout above the longest lock. No browser gets a debugging port.
+//       Counter-test: `cfg.capabilities = ...` removed => red; window also at the gate => red; the timeout removed => red.
 //   (2) the real MCP offers the tools of the four groups with this configuration (one checked each) and NONE from devtools/pdf;
 //       without `capabilities` they would be missing (the MCP gives only core* by default). tools/list starts no browser.
 //       Counter-test: a group removed from PLAYWRIGHT_CAPABILITIES => red.
@@ -21,6 +22,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { CLOSE_MS, LEAVE_MS } from "../electron/server/browser-lock-leave.js";
+import { LOCK_DEADLINE_MS, LOCK_TAKING_MS } from "../electron/server/browsers.js";
 import { PLAYWRIGHT_CAPABILITIES, playwrightMcpEntry } from "../electron/server/toolchain/playwright.js";
 import { PLAYWRIGHT_TOOLS } from "../electron/server/toolchain/playwright-tools.js";
 import { withServer } from "./server-harness.mjs";
@@ -34,10 +37,12 @@ test("(1) capabilities in both modes, window 1440x900 only in the own profile", 
   const own = config(playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-a") }));
   assert.deepEqual(own.capabilities, ["network", "storage", "testing", "vision"]);
   assert.deepEqual(own.browser.contextOptions, { viewport: { width: 1440, height: 900 } });
-  const user = config(playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-b"), cdpEndpoint: "http://127.0.0.1:9" }));
+  const user = config(playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-b"), gate: { address: "ws://127.0.0.1:9/x", token: "t0k" } }));
   assert.deepEqual(user.capabilities, ["network", "storage", "testing", "vision"]);
   assert.equal(user.browser.contextOptions, undefined, "on the user's browser their window applies");
-  assert.equal(user.browser.cdpEndpoint, "http://127.0.0.1:9");
+  assert.deepEqual(user.browser, { browserName: "chromium", cdpEndpoint: "ws://127.0.0.1:9/x", cdpHeaders: { "x-cbase-token": "t0k" }, cdpTimeout: 150_000 });
+  assert.equal(config(playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-b"), gate: { address: "ws://127.0.0.1:9/x" } })).browser.cdpHeaders, undefined, "no header without a token");
+  assert.ok(150_000 > LOCK_TAKING_MS + LOCK_DEADLINE_MS + 10_000 + LEAVE_MS + CLOSE_MS + 10_000, "a call that waits at a locked browser outlasts the taking, the lock, its grace and the clearing");
 }));
 
 test("(1b) in the container the own profile's browser runs headful on a display of its own, the user's browser not", () => withServer(async () => {
@@ -47,16 +52,17 @@ test("(1b) in the container the own profile's browser runs headful on a display 
     const dir = path.join(tmp, "profile", "chat-d");
     const entry = playwrightMcpEntry("npx", { userDataDir: dir });
     assert.equal(entry.command, "/usr/bin/cbase-display-run");
-    assert.deepEqual(entry.args.slice(0, 3), ["--display-file", path.join(dir, "cbase-display"), "npx"], "the display file next to the profile, where browsers.js looks");
     const own = config(entry);
+    assert.equal(entry.args[0], "npx");
+    assert.ok(!own.browser.launchOptions.args.some((a) => a.includes("remote-debugging")), "no debugging port");
     assert.equal(own.browser.launchOptions.headless, false);
     assert.deepEqual(own.browser.contextOptions, { viewport: null }, "the page follows the window");
     assert.ok(own.browser.launchOptions.args.includes("--force-device-scale-factor=1.5"));
     assert.ok(own.browser.launchOptions.args.includes("--test-type"), "no warning bar about --no-sandbox in the shown window");
     const prefs = JSON.parse(fs.readFileSync(path.join(dir, "Default", "Preferences"), "utf8"));
     assert.equal(prefs.browser.custom_chrome_frame, false, "no window buttons in the shown window: the system title bar");
-    const user = playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-e"), cdpEndpoint: "http://127.0.0.1:9" });
-    assert.equal(user.command, "npx", "the user's browser has its display already");
+    const user = playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-e"), gate: { address: "ws://127.0.0.1:9/x", token: "t0k" } });
+    assert.equal(user.command, "npx", "the backend's browser has its display already");
   } finally {
     if (before === undefined) delete process.env.CBASE_CONTAINER; else process.env.CBASE_CONTAINER = before;
   }

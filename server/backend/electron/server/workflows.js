@@ -964,9 +964,14 @@ export function grantCycle(graph, cursor, node, extra = 1) {
 // so it survives a backend restart.
 export const pendingOf = (cursor) => (cursor?.pending && typeof cursor.pending === "object" ? cursor.pending : null);
 export const withPending = (cursor, pending) => ({ ...cursor, pending });
+// The step's agents outlive its turn (workflows/step-work.js): the run stays `running`, nobody is asked — so not a `pending`, which the
+// clients see.
+export const agentsLeft = (cursor) => cursor?.agentsLeft === true;
+export const withAgentsLeft = (cursor) => ({ ...clearPending(cursor), agentsLeft: true });
 export function clearPending(cursor) {
   const next = { ...cursor };
   delete next.pending;
+  delete next.agentsLeft;
   return next;
 }
 

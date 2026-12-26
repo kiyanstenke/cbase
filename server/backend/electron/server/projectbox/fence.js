@@ -1,5 +1,5 @@
 // The API fence. It stands in the dispatcher BEFORE everything else (server.js, also before the static files and /api/health)
-// and in both upgrade paths that bypass the dispatcher (tunnel.js, browsers.js attachBrowserDevtools). It acts ONLY with the
+// and in both upgrade paths that bypass the dispatcher (tunnel.js, browsers.js attachBrowserUpgrades). It acts ONLY with the
 // ops marker (server.js asks `projectboxOps()` synchronously before calling it: without the marker there is no extra await).
 //
 // THE VERDICT (`fenceVerdict`, pure)
@@ -42,7 +42,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import zlib from "node:zlib";
 import * as store from "../store.js";
-import { getBrowser } from "../browsers.js";
+import { browserTicket } from "../browser-tickets.js";
 import { instanceFromIdentifier, instanceForChat, instanceIdentifierOf, instanceNameFromIdentifier, turnIdentifier } from "../runs/instance.js";
 import { chatAliveInInstance } from "../runs/agents.js";
 import { running } from "../runs/state.js";
@@ -146,19 +146,9 @@ export const PARAMETER = Object.freeze({
     return r && !r.locked && r.identifier && r.identifier === s.K ? null : "a chat of an instance other than this token's";
   },
   service: (s, v) => (s.service(String(v))?.projectId === s.P ? null : "not a service of this project"),
-  // The browser of THIS instance: the project browser of the main instance is `proj:<id>`, that of a copy `proj:<id>@copy-<name>`
-  // (devtools/routes.js /browser/ensure); an agent browser belongs to the chat that lies in this instance (`chatInstance`). And
-  // it runs in ITS container: its debug host is the IP of the instance (`s.IP`). A session in B (`proj:<id>` from before the
-  // relocation, 127.0.0.1) is never the browser of an instance: through it a project container would read the browser of B
-  // with its logins. An instance without an IP has none (empty is not unknown).
-  browser: (s, v) => {
-    const b = s.browser(String(v));
-    if (!b) return "not a browser of this project";
-    if (!s.IP || b.debugHost !== s.IP) return "not a browser of this instance (it does not run in its container)";
-    const name = instanceNameFromIdentifier(s.K);
-    if (b.scopeKey === (name === "main" ? `proj:${s.P}` : `proj:${s.P}@${name}`)) return null;
-    return b.kind === "agent" && b.chatId && PARAMETER.chatInstance(s, b.chatId) === null ? null : "not a browser of this instance";
-  },
+  // The ticket of a run in THIS instance (browser-tickets.js): with one of B or of another container a process here would drive a
+  // browser with somebody else's logins.
+  ticket: (s, v) => (s.ticket(String(v))?.instance === s.K ? null : "not a browser ticket of this instance"),
 });
 
 function underProject(s, file) {
@@ -222,7 +212,7 @@ export function checkScope({ instance, row, params = {}, method = "GET", query =
   const P = instance.projectId;
   const project = view.project(P);
   if (!project) return { ok: false, reason: "Fence: the project of this instance no longer exists" };
-  const s = { ...view, P, W: project.workspaceId, K: instanceIdentifierOf(instance), IP: instance.ip || null };
+  const s = { ...view, P, W: project.workspaceId, K: instanceIdentifierOf(instance) };
   const writes = !["GET", "HEAD"].includes(String(method).toUpperCase());
   const no = (reason) => ({ ok: false, reason: `Fence (${row.family}): ${reason}` });
   for (const [name, value] of Object.entries(params)) {
@@ -343,7 +333,7 @@ export const productionView = () => ({
   chat: (id) => store.getChat(id),
   graphStartOfChild: (id) => store.graphStartOfChild(id),
   service: (id) => store.getProjectService(id),
-  browser: (id) => getBrowser(id),
+  ticket: (v) => browserTicket(v),
   instanceForChat: (chat, location) => instanceForChat(chat, location), // chatInstance
   // Does a run of the chat live in the instance `identifier` (chatInScope)? The turn only while it runs.
   runInInstance: (chatId, identifier) => (running.has(String(chatId)) && turnIdentifier(chatId) === identifier) || chatAliveInInstance(chatId, identifier),
@@ -537,7 +527,7 @@ function upgradeVerdict(req) {
   const u = verdictFor(req, req.method || "GET", filePath);
   if (u.verdict === "as-today") return { ok: true };
   if (u.verdict === "401") return { ok: false, status: 401, reason: u.reason };
-  // The upgrade paths read their target from the RAW req.url (browsers.js attachBrowserDevtools: the browser id by regex), the
+  // The upgrade paths read their target from the RAW req.url (browsers.js attachBrowserUpgrades: browser id and ticket by regex), the
   // fence judges the normalized pathname. With `..` or `%2e%2e` (both resolved by `new URL`) it would judge a different browser
   // than the proxy connected — or a row without any browser. Within the scope therefore only a path that is the SAME raw and
   // normalized; `%2f` too, because an encoded slash cuts the segments differently from how the receiver reads them. Outside
@@ -549,7 +539,7 @@ function upgradeVerdict(req) {
   // the dispatcher). Only a row with rule "allowed" goes through.
   if (u.row.rule !== "allowed") return { ok: false, status: 403, reason: `Fence (${u.row.family}): on an upgrade only a row with the rule “allowed” applies — “${u.row.rule}” cannot be filtered on a stream` };
   const check = checkScope({ instance: u.instance, row: u.row, params: u.params, method: req.method || "GET" }, productionView());
-  return check.ok ? { ok: true } : { ok: false, status: 403, reason: check.reason };
+  return check.ok ? { ok: true, instance: instanceIdentifierOf(u.instance) } : { ok: false, status: 403, reason: check.reason };
 }
 
 /** For the guard: every parameter name of the table is checked or free. */

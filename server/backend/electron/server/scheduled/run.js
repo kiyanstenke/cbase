@@ -40,6 +40,8 @@ import { deliverUserPrompt } from "../runs/queue.js";
 import { compacting, pendingRunInputs, running } from "../runs/state.js";
 import { backgroundWork, endingWork } from "../runs/background.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
+import { waitsForPerson, withdrawLogins } from "../runs/logins.js";
+import { coreOfLiving } from "../runs/agents.js";
 import { getMonitorEvents, resolveNotices } from "../services.js";
 import { firstLines, lastOutput } from "../workflows/run-state.js";
 import { announcementText, graphSlash } from "../workflows/slash-workflow.js";
@@ -197,7 +199,7 @@ export function endRun(runId, { error = "", resultText = "", aborted = false, re
   const short = status === "ok" ? shortOf(run.chatId, resultText) : "";
   store.updateScheduledRun(run.id, {
     endedAt: now, status, error: reason, short,
-    question: Boolean(openAskOf(run.chatId)), ...(run.startedAt ? {} : { startedAt: run.queuedAt || now }),
+    question: waitsForPerson(run.chatId), ...(run.startedAt ? {} : { startedAt: run.queuedAt || now }),
   });
   jobAfterRun(run, run.jobId, { status, reason, short, repeatable });
   return store.getScheduledRun(run.id);
@@ -330,15 +332,19 @@ function runOfTheTurns(chatId, inputs) {
 // row of role user has already closed it (runs/ask.js openAskOf), but its bell notice would stay open forever: every open
 // `question` notice of this chat whose card is no longer open is resolved. A card the row does NOT close (running
 // workflow) is closed by dismissAsk. A hint in the history when something happened.
-function questionClose(chatId) {
+function questionClose(chatId, since) {
   let closed = 0;
-  if (openAskOf(chatId)) { dismissAsk(chatId, "scheduled"); closed += 1; }
+  if (openAskOf(chatId) && store.newestMessage(chatId, ["ask"]).ts < since) { dismissAsk(chatId, "scheduled"); closed += 1; }
+  // A sign-in waits at most until the plan comes round again. An agent of the earlier occurrence that waits for one ends with it.
+  let logins = 0;
+  for (const l of store.openLogins(chatId)) if (l.beganAt < since && (l.agentId ? coreOfLiving(chatId, l.agentId)?.stop(l.agentId) : withdrawLogins(chatId, ""))) logins += 1;
   const open = openAskOf(chatId)?.requestId || null;
   const leftOver = new Set(getMonitorEvents(0)
     .filter((n) => n.kind === "question" && !n.resolved && n.chatId === chatId && n.requestId && n.requestId !== open)
     .map((n) => n.requestId));
   for (const requestId of leftOver) closed += resolveNotices({ id: chatId, requestId, kinds: ["question"] });
   if (closed) hint(chatId, T("The open question was closed — the next scheduled run begins."));
+  if (logins) hint(chatId, T("The open sign-in was withdrawn — the next scheduled run begins."));
 }
 
 // turnStart/"scheduled": a turn with cause "schedule" in a job chat has passed the gate (runs/do-run.js behind turnBegins) —
@@ -351,10 +357,13 @@ export function scheduledTurnStart({ chat, cause, inputs }) {
     const run = runOfTheTurns(chat.id, inputs);
     if (!run || runInTurn.get(chat.id) === run.id) return;
     runInTurn.set(chat.id, run.id);
-    if (runFromInputs(inputs)) store.updateScheduledRun(run.id, { startedAt: Date.now() });
+    const now = Date.now();
+    if (runFromInputs(inputs)) store.updateScheduledRun(run.id, { startedAt: now });
+    // A turn without the marker goes on with an occurrence (after a restart, at the reset): what that one asked itself since it began stays.
+    const since = runFromInputs(inputs) ? now : run.startedAt || now;
     const a = store.getScheduledJob(run.jobId);
     if (a) report(a, store.getScheduledRun(run.id), "running");
-    questionClose(chat.id);
+    questionClose(chat.id, since);
   } catch (e) { console.error("[scheduled] run start:", e?.message || e); }
 }
 

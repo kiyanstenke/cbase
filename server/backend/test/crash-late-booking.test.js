@@ -37,7 +37,7 @@
 //     the bookTurn test red (the row's session stays: 'b4-session' instead of '' — the restart booked the turn twice).
 //   - server.js startServer without `try { lateBookingRestartGrace(); } catch …` before `listen` turns the
 //     before-listen test red (0 rows instead of 1 — the restart comes in 24 h; the child test above likewise).
-//   - runs/agents.js reportOrphaned without the call `bookOpenImage(a)` turns the orphan test red (0 rows instead of 1).
+//   - runs/agent-restart.js reportOrphaned without the call `bookOpenImage(a)` turns the orphan test red (0 rows instead of 1).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -49,7 +49,7 @@ import * as store from "../electron/server/store.js";
 import { startServer } from "../electron/server/server.js";
 import { bookTurn } from "../electron/server/runs/booking.js";
 import { lateBookingRestartGrace } from "../electron/server/runs/lateBooking.js";
-import { reportOrphaned } from "../electron/server/runs/agents.js";
+import { reportOrphaned } from "../electron/server/runs/agent-restart.js";
 
 // The homes of this test — BEFORE the server (the server process inherits the environment). Outside the harness's throwaway
 // folder: the fake then writes no session files of its own (agent-harness.mjs); the bodies here write them with usage.

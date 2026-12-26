@@ -1,11 +1,12 @@
-// Resumption after a restart: MAX_RESUME_ATTEMPTS and resumeInterruptedWork.
+// Resumption after a restart: resumeInterruptedWork.
 // The file imports no domain: restart work, workflow locks and runs and closing an abandoned workflow run are the events
 // restartGrace, restartGraceWorkflows and restartGraceAbandoned (subscribers at their domains, registered in
 // server.js).
 
 import * as store from "../store.js";
 import { broadcast, sse } from "../runtime/sse.js";
-import { causeFromRunKind, compacting, running } from "./state.js";
+import { stepTurnInterrupted } from "./background.js";
+import { MAX_RESUME_ATTEMPTS, causeFromRunKind, compacting, running } from "./state.js";
 import { startRun } from "./do-run.js";
 import { fireHooks } from "./hooks.js";
 import { clearAwayOnlyReadable, scheduleAutoContinue, sweepAutoContinues } from "./auto-continue.js";
@@ -14,10 +15,6 @@ import { managerLocked } from "./manager-lock.js";
 import { targetResumptionDropped } from "./post-run.js";
 import { T } from "../i18n.js";
 
-
-// Maximum number of automatic resumptions per run — prevents crash loops (in case the run itself caused the crash,
-// e.g. an OOM). After that the run is marked as interrupted.
-const MAX_RESUME_ATTEMPTS = 2;
 
 // At backend start: continue persisted but orphaned runs (the in-memory state was lost in the restart). Makes chats
 // crash- and restart-proof — together with the container restart policy (unless-stopped) work even survives a
@@ -28,6 +25,7 @@ function resumeInterruptedWork() {
   // own (it is still open) — which is why validity depends on the run and not on a deadline.
   try { const gone = store.reapStaleLocks(); if (gone) console.log(`[resume] ${gone} orphaned lock(s) released`); } catch {}
   try { runs = store.listActiveRuns(); } catch {}
+  for (const r of runs) if (!running.has(r.chatId) && !store.stepOutlivesTurn(r.chatId)) stepTurnInterrupted(r.chatId);
   // Reschedule runs waiting at the usage limit. They have NO active_runs row (their turn was over) and would
   // otherwise lie there forever — a weekly limit can last days, a restart in that time is likely.
   try { sweepAutoContinues(); } catch (e) { console.error("[limit] rescheduling:", e?.message || e); }

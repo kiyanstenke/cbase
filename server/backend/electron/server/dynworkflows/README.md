@@ -278,6 +278,10 @@ stands for the provider (≥ 99 %, Claude only), the agent waits until the reset
 off (`waiting`/`credit-gate`, `wakeGateWaiting`). With auto-continue off nothing parks: `agent()` yields `null`, and
 `log()` names the agent.
 
+An agent that waits for a sign-in (`../vault/`) parks the same way, without a date (`waiting`/`login`): it gives its slot back and holds no
+other agent. While all open agents of a run wait like this, the run is no work that goes on (`dynWorkflowsOpen`, `waitsFor`): it holds
+no turn of a graph step. The restart picks an agent up from the image in the journal, as at the limit.
+
 If the project's instance is busy (start, creation, recreation) or the server ends in a relocated project, the start
 gate answers with the verdict of the per-project lock — asked under the project of the CORE (pinned when it opened):
 `slotTake` parks the agent (`waiting`/`project` with `state`, `park.atProject`) — not tied to auto-continue, no

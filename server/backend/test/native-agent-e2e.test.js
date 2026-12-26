@@ -9,7 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import * as store from "../electron/server/store.js";
 import { fakeClaude, fakeCodex, json, withAgentsServer } from "./agent-harness.mjs";
+import { openStream } from "./server-harness.mjs";
 
 // A fake CLI for BOTH roles. What tells it that it is the subagent: the server appends the subagent system prompt to it
 // (--append-system-prompt), the same feature by which a real model recognises its role (the harness derives `isSub` from it).
@@ -63,7 +65,8 @@ const fakeClaudeNativeAgent = (modelRef = "", skills = null) => fakeClaude({
 // The first turn of the background start: start the subagent with run_in_background. `afterwards` is what the main agent still
 // does in the same turn. The start is every turn that is NOT a completion notice: the notice comes as a run of its own (new
 // process, turn 1 again there).
-const backgroundStart = (afterwards) => `
+// `before`: what it does before the line with the result of its call is out.
+const backgroundStart = (afterwards, before = "") => `
   if (!text.startsWith("<task-notification>")) {
     say({ type: "assistant", message: { id: "main-1", content: [{ type: "tool_use", id: "toolu_bg_call", name: "mcp__cbase__cbase_agent",
       input: { description: "Aside", prompt: "Look into it.", run_in_background: true } }] } });
@@ -72,20 +75,21 @@ const backgroundStart = (afterwards) => `
       const res = await mcpCall("cbase_agent", { description: "Aside", prompt: "Look into it.", run_in_background: true });
       t = textOf(res);
     } catch (e) { t = "ERROR " + (e && e.message ? e.message : String(e)); }
+${before}
     say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bg_call", content: t }] } });
 ${afterwards}
     return;
   }`;
 
 // Variant for the background start: the main agent ends its turn at once, the report must then reach it by itself as a new turn.
-const fakeClaudeBackgroundAgent = fakeClaude({
+const fakeClaudeBackgroundAgent = (before = "") => fakeClaude({
   sub: `
     say({ type: "assistant", message: { id: "sub-1", usage: { input_tokens: 11, output_tokens: 5 }, content: [{ type: "text", text: "Background finding 42" }] } });
     finished();
     say({ type: "result", result: "Background finding 42", session_id: "sub-session" });`,
   main: backgroundStart(`
     say({ type: "assistant", message: { id: "main-2", content: [{ type: "text", text: t.startsWith("ERROR") ? t.slice(0, 200) : "Subagent running" }] } });
-    say({ type: "result", result: "Subagent running", session_id: "main-session" });`) + `
+    say({ type: "result", result: "Subagent running", session_id: "main-session" });`, before) + `
   // Second turn: it arises ONLY if the server has delivered the report by itself.
   say({ type: "system", subtype: "init", session_id: "main-session" });
   say({ type: "assistant", message: { id: "main-3", content: [{ type: "text",
@@ -268,7 +272,7 @@ test("the subagent runs at ANOTHER provider than the chat", async () => {
 });
 
 test("a background subagent delivers its report as a new turn and adds it to its call", async () => {
-  await withServer(fakeClaudeBackgroundAgent, async ({ base, chat, waitForLog }) => {
+  await withServer(fakeClaudeBackgroundAgent(), async ({ base, chat, waitForLog }) => {
     await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Start it aside" }) });
     const log = await waitForLog(chat.id, (l) => l.some((m) => m.role === "assistant" && m.text.startsWith("Delivered:")));
 
@@ -287,6 +291,40 @@ test("a background subagent delivers its report as a new turn and adds it to its
     const final = JSON.parse(results[1].result);
     assert.equal(final.status, "completed");
     assert.match(final.report, /Background finding 42/);
+  });
+});
+
+// The agent is through before the call that started it has its result line: a slow tool beside the call is enough for that. The report
+// waits for the line. Written before it, the placeholder "running" would be the last word at the block, for good.
+// Sabotage, seen red: the report written at once (no `unanswered`) ⇒ this test. A turn that ends without the line: `noAnswerComes` dropped ⇒ the next one.
+test("a report that is there before the result line of its call is written behind it", async () => {
+  await withServer(fakeClaudeBackgroundAgent(`    await gate("line");`), async ({ base, chat, gate, waitForLog, waitForTruthy }) => {
+    const stream = await openStream(`${base}/api/chats/${chat.id}/stream`);
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Start it aside" }) });
+    await gate.reached("line");
+    await waitForTruthy(() => store.subagentsOf(chat.id)[0]?.state === "finished", "the agent is through");
+    const said = (log) => log.filter((m) => m.role === "tool_result").map((m) => JSON.parse(m.text)).filter((r) => r.id === "toolu_bg_call").map((r) => JSON.parse(r.result).status);
+    assert.deepEqual(said(await json(`${base}/api/chats/${chat.id}/log`)), [], "nothing before the line");
+    gate.open("line");
+    const log = await waitForLog(chat.id, (l) => l.some((m) => m.role === "assistant" && m.text.startsWith("Delivered:")));
+    assert.deepEqual(said(log), ["running", "completed"]);
+    const live = stream.events.filter((e) => e.type === "user").flatMap((e) => e.message.content).filter((c) => c.tool_use_id === "toolu_bg_call");
+    assert.deepEqual(live.map((c) => /"status": "(\w+)"/.exec(typeof c.content === "string" ? c.content : JSON.stringify(c.content).replaceAll("\\", ""))?.[1]), ["running", "completed"], "in the stream too");
+    await stream.close();
+  });
+});
+
+test("a report whose call never gets its line is written at the end of the turn", async () => {
+  await withServer(fakeClaudeBackgroundAgent(`    await gate("line"); say({ type: "result", result: "Subagent running", session_id: "main-session" }); finished(); return;`), async ({ base, chat, gate, waitForLog, waitForIdle, waitForTruthy }) => {
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Start it aside" }) });
+    await gate.reached("line");
+    await waitForTruthy(() => store.subagentsOf(chat.id)[0]?.state === "finished", "the agent is through");
+    gate.open("line");
+    await waitForLog(chat.id, (l) => l.some((m) => m.role === "assistant" && m.text.startsWith("Delivered:")));
+    await waitForIdle(); // promised for the end of the turn, and the answer to the report still belongs to it
+    const log = await json(`${base}/api/chats/${chat.id}/log`);
+    const calls = log.filter((m) => m.role === "tool_result").map((m) => JSON.parse(m.text)).filter((r) => r.id === "toolu_bg_call");
+    assert.deepEqual(calls.map((r) => JSON.parse(r.result).status), ["completed"]);
   });
 });
 

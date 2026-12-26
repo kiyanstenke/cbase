@@ -3,7 +3,7 @@
 // What holds here, each promise with the way that breaks it:
 //   (1) Closing the server ends every own browser it started (chat browser via POST /api/chats/:id/browser/ensure): no process
 //       with the owner marker of this process is left, and the browser led its OWN process group (helpers included).
-//       Counter-test: the `close` acceptor in server.js without closeAllUserBrowsers ⇒ red (measured 2026-11-21).
+//       Counter-test: the `close` acceptor in server.js without closeAllBrowsers ⇒ red (measured 2026-11-21).
 //   (2) A backend killed with SIGKILL leaves nothing behind: on Linux the browser dies with it (setpriv --pdeathsig), on every
 //       platform the sweep of the next server ends what is left (marker with a dead owner).
 //       Counter-test: sweepOrphanedBrowsers without the kill ⇒ red (on macOS; on Linux the death signal already ends it).

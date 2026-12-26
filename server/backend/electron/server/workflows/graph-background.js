@@ -21,7 +21,7 @@
 // When a wait begins (a NEW instance, graph-wait.js instanceOf — remembered in memory, rebuilt at the server start by
 // graphWaitsAtStart): a silent hint to the orchestrator (runs/hints.js — it does not wake: the orchestrator never answers)
 // and for question · cap · done · stopped · permission a notification of kind "question" on the child chat (bell,
-// push, can be switched off per kind; no new kind in notify.js). review, agent_ask and dyn_approval already report
+// push, can be switched off per kind; no new kind in notify.js). review, agent_ask, agent_login and dyn_approval already report
 // themselves (workflows/gates.js, runs/ask.js) — no double report. When a wait ends: its own notification is settled
 // (resolveNotices with its requestId `graph:<startId>:<instance>`).
 //
@@ -80,6 +80,7 @@ const REPORT = new Set(["question", "cap", "done", "stopped", "permission"]);
 const KIND_WORD = {
   question: () => T("question node"), cap: () => T("round cap"), review: () => T("review"),
   done: () => T("completion check"), stopped: () => T("paused##graphWait"), agent_ask: () => T("question card"),
+  agent_login: () => T("sign-in##graphWait"),
   dyn_approval: () => T("approval of a dynamic workflow"), permission: () => T("permission"),
 };
 

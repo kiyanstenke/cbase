@@ -29,8 +29,9 @@ import {
   splitAccessUnits, videoSize, wireFrame,
   captureArgs,
 } from "../electron/server/browser-display.js";
+import { pipeCall } from "../electron/server/browser-launch.js";
 import { prepareStreamedProfile } from "../electron/server/browser-profiles.js";
-import { MESSAGE_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium, withRunner } from "../electron/server/browsers.js";
+import { MESSAGE_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium } from "../electron/server/browsers.js";
 
 const CHROMIUM = resolveChromium();
 
@@ -122,10 +123,10 @@ test("(c) sizes and the display announcement", () => {
 });
 
 test("(d) the display script goes in front of Chromium", () => {
-  assert.deepEqual(withRunner({ cmd: "/c", args: ["a", "b"], opts: 1 }, "/c", "/r"), { cmd: "/r", args: ["/c", "a", "b"], opts: 1 });
-  assert.deepEqual(withRunner({ cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/c", "a"] }, "/c", "/r"),
-    { cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/r", "/c", "a"] });
-  assert.deepEqual(withRunner({ cmd: "/c", args: [] }, "/c", null), { cmd: "/c", args: [] }, "without a display unchanged");
+  assert.deepEqual(pipeCall({ cmd: "/c", args: ["a", "b"], opts: 1 }, "/c", { runner: "/r" }), { cmd: "/r", args: ["--cdp-pipe", "/c", "a", "b"], opts: 1 });
+  assert.deepEqual(pipeCall({ cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/c", "a"] }, "/c", { runner: "/r" }),
+    { cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/r", "--cdp-pipe", "/c", "a"] });
+  assert.ok(!pipeCall({ cmd: "/c", args: [] }, "/c").args.includes("--cdp-pipe"), "without a display no script");
 });
 
 test("(d1) the capture leaves the mouse pointer out (the viewer sees its own, without the round trip's lag)", () => {
@@ -143,7 +144,7 @@ test("(d2) the streamed window has no buttons of its own and offers no \"Restore
     const fresh = path.join(root, "fresh");
     assert.equal(prepareStreamedProfile(fresh), true);
     const clean = { exit_type: "Normal", exited_cleanly: true, password_manager_enabled: false };
-    const nothingSaved = { credentials_enable_service: false, autofill: { profile_enabled: false, credit_card_enabled: false } };
+    const nothingSaved = { session: { restore_on_startup: 5 }, credentials_enable_service: false, autofill: { profile_enabled: false, credit_card_enabled: false } };
     assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false }, profile: clean, ...nothingSaved }, "a new profile gets the system title bar, a clean end and saves nothing typed");
     const used = path.join(root, "used");
     fs.mkdirSync(path.join(used, "Default"), { recursive: true });
@@ -155,6 +156,7 @@ test("(d2) the streamed window has no buttons of its own and offers no \"Restore
     for (const wrong of [
       (p) => { delete p.credentials_enable_service; }, (p) => { p.credentials_enable_service = true; }, (p) => { delete p.profile.password_manager_enabled; },
       (p) => { p.autofill.profile_enabled = true; }, (p) => { delete p.autofill; }, (p) => { p.browser.custom_chrome_frame = true; }, (p) => { p.profile.exit_type = "Crashed"; },
+      (p) => { p.session.restore_on_startup = 1; }, (p) => { delete p.session; },
     ]) {
       const right = prefs(used), before = structuredClone(right);
       wrong(before);

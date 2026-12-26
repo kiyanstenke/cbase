@@ -3,13 +3,13 @@
 // A Chromium profile tolerates exactly ONE browser: at start Chromium creates <profile>/SingletonLock as a symlink to "<host>-<pid>"
 // and otherwise aborts: "Failed to create a ProcessSingleton for your profile directory" (exit code 21). Once all chats of a
 // workspace pointed at the same profile, so the second chat browsing at the same time got no browser at all. Hence: a profile of
-// its own per chat (flat as "chat-<chatId>" so the scanner in browsers.js still finds them). This is also the way @playwright/mcp
+// its own per chat (flat as "chat-<chatId>"). This is also the way @playwright/mcp
 // itself names: "A persistent profile can only be used by one browser instance at a time ... point it at a distinct --user-data-dir."
 //
 // The lasting logins survive because the workspace profile serves as a shared STOCK. The exchange runs in BOTH directions, "the
 // fresher wins" per store:
-//   - before the run: fresher login stores from the stock into the chat profile,
-//   - after the run: fresher login stores of the chat back into the stock.
+//   - before its browser starts: fresher login stores from the stock into the chat profile,
+//   - after its browser has ended: fresher login stores of the chat back into the stock.
 // One-way (only clone on creation) a login never reached an older chat, and mirroring back "all or nothing" could delete foreign
 // logins from the stock: a chat that had merely opened some page would carry its old stock over the newer one.
 //
@@ -33,6 +33,7 @@ import {
   renameInRuntimeFolder, removeInRuntimeFolder, cloneWithoutReference, copyInRuntimeFolder, createFolderInRuntimeFolder,
   readFromRuntimeFolder, writeInRuntimeFolder,
 } from "./runs/runtime-write.js";
+import { withoutWarnings } from "./browser-warnings.js";
 
 const CHAT_PREFIX = "chat-";
 
@@ -61,13 +62,14 @@ const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
 const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
 // Session Storage is deliberately left out: it only lasts for the life of a tab.
 
-// A streamed browser shows its whole window (browser-display.js), so three things of Chrome's own UI are wrong there:
+// A streamed browser shows its whole window (browser-display.js), so four things of Chrome's own UI are wrong there:
 // - its own frame draws minimize, maximize and close into the tab strip — and close would end the session under the viewer. With
 //   the system title bar (browser.custom_chrome_frame false) the window manager draws the frame, and on our display it draws none
 //   (openbox, decor no);
 // - after a hard end (a deploy swaps the container, the idle stop, a crash) it offers "Restore pages?" — cbase restores the tabs
 //   itself (cbase-tabs.json), and --disable-session-crashed-bubble no longer suppresses the bubble. Chromium decides it from
 //   profile.exit_type / profile.exited_cleanly, which it sets to "Crashed" at every start and to "Normal" only at a clean end;
+// - it can be set to continue where one left off (its own settings, or a later version by default): then every tab would be there twice;
 // - it offers to save passwords, addresses and cards. The profile is encrypted with a public key (see LOGIN_DBS) and every agent of the
 //   chat drives this browser: nothing typed here may end up in it.
 // Set in the profile before every start (a profile Chromium already wrote keeps all its other preferences); a Preferences file
@@ -78,6 +80,7 @@ const objectOr = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {
 const STREAMED = Object.freeze({
   credentials_enable_service: false,
   browser: { custom_chrome_frame: false },
+  session: { restore_on_startup: 5 }, // 5 = a new tab, 1 = the last session
   profile: { exit_type: "Normal", exited_cleanly: true, password_manager_enabled: false },
   autofill: { profile_enabled: false, credit_card_enabled: false },
 });
@@ -100,7 +103,7 @@ export function prepareStreamedProfile(profileDir) {
   let prior = {};
   try { prior = text ? JSON.parse(text) : {}; } catch { return false; }
   if (!prior || typeof prior !== "object" || Array.isArray(prior)) return false;
-  const prefs = withPreferences(prior, STREAMED);
+  const prefs = withoutWarnings(withPreferences(prior, STREAMED)); // a warning that was clicked away counts until the browser is closed
   if (prefs === prior) return true;
   const out = JSON.stringify(prefs);
   if (!writeInRuntimeFolder(file, out)) fs.writeFileSync(file, out);
@@ -109,12 +112,10 @@ export function prepareStreamedProfile(profileDir) {
 
 export const workspaceProfileDir = (root, workspaceId) => path.join(root, workspaceId || "default");
 export const chatProfileDir = (root, chatId) => path.join(root, CHAT_PREFIX + chatId);
-// Inverse for the agent browser scanner: "chat-<id>" -> <id>, otherwise "".
+// Inverse: "chat-<id>" -> <id>, otherwise "".
 export const chatIdOfProfile = (dirName) => (dirName.startsWith(CHAT_PREFIX) ? dirName.slice(CHAT_PREFIX.length) : "");
 // The parts of a profile folder: "chat-<chatId>" is the main agent's browser, "chat-<chatId>-agent-<agentId>" that of a subagent or
-// workflow agent (runs/agents.js, profileKey); everything else (the workspace stock) has no chat. Before, the scanner only read
-// `chatIdOfProfile`, looked for "<chatId>-agent-<id>" as a chat id, found none and led a subagent's browser without workspace and
-// under its raw folder name. A chat id is a UUID and never carries "-agent-": the first hit separates.
+// workflow agent (runs/agents.js, profileKey); everything else (the workspace stock) has no chat. A chat id is a UUID and never carries "-agent-": the first hit separates.
 const AGENT_SEPARATOR = "-agent-";
 export function profileParts(dirName) {
   const rest = chatIdOfProfile(String(dirName || ""));
@@ -141,13 +142,12 @@ export function profileParts(dirName) {
 // Unset, every lock is "as before" (unit tests, the local server).
 //
 // TWO WAYS, ONE VERDICT. The verdict is immediate (`true`/`false`) or a promise. The asynchronous readers (releaseStaleLocks,
-// leaveProfileSafely, profileLockAlive, profileLockVerdict, saveChatLogins, reapUnusedChatProfiles) wait for it, without execFileSync,
-// so the event loop does not stand (a `docker exec` costs 83 ms at the median). The ONE synchronous reader is prepareChatProfile: it
-// runs per turn in writeMcpConfig (toolchain/mcp-config.js), which sits in synchronous callers (do-run.js, a subagent's spec
-// build, runs/agents.js). There docker is not asked at all (`immediately`): a lock whose verdict only the instance knows counts as
-// alive and stays. That costs nothing: Chromium in the project container finds its own corpse (same hostname, dead process) at start
-// itself and clears it (ProcessSingleton); only a FOREIGN lock blocks it, and that is never one of a project container that keeps
-// the same name.
+// profileLockAlive, saveChatLogins, reapUnusedChatProfiles) wait for it, without execFileSync, so the event loop does not stand (a
+// `docker exec` costs 83 ms at the median). The ONE synchronous reader is prepareChatProfile: it runs right before the start of an
+// agent's browser (devtools/agent-browser.js). There docker is not asked at all (`immediately`): a lock whose verdict only the
+// instance knows counts as alive and stays. That costs nothing: Chromium in the project container finds its own corpse (same
+// hostname, dead process) at start itself and clears it (ProcessSingleton); only a FOREIGN lock blocks it, and that is never one of
+// a project container that keeps the same name.
 let lockSeam = null;
 
 /** Sets the seam `({ host, pid, immediately }) -> null | boolean | Promise<boolean>` for foreign hostnames; `null` takes it back. */
@@ -203,33 +203,11 @@ const deleteLock = (dir) => {
   }
 };
 
-// Is this profile SAFELY left: does the lock still stand but its process is dead (crash, SIGKILL)? For the agent browser scanner
-// (browsers.js): its DevToolsActivePort survives EVERY end of the browser (measured on @playwright/mcp 0.0.78: after SIGTERM to npx,
-// Chromium and lock are gone, the port file stays), and a call to a dead or meanwhile foreign-assigned port is exactly the one that
-// can kill Chromium's debug HTTP loop. Without a lock (clean end, or a Chromium without ProcessSingleton) nobody knows: then `false`,
-// the scanner asks. Asynchronous because the lock of a project container asks docker.
-export async function leaveProfileSafely(dir) {
-  try { fs.lstatSync(path.join(dir, "SingletonLock")); } catch { return false; }
-  return !(await lockHolderAlive(dir));
-}
-
-// Does the lock stand with a living process? For the scanner (browsers.js): a session whose CDP line broke off is only dead if its
-// Chromium is too. Asynchronous.
+// Does the lock stand with a living process? The end of a browser waits for it (browsers.js endOf). Asynchronous: the lock of a project
+// container asks docker.
 export function profileLockAlive(dir) {
   return lockHolderAlive(dir);
 }
-
-// Both questions in ONE verdict, with the target it was based on: `{ lock, alive, target }`; `lock` whether SingletonLock stands
-// (leaveProfileSafely = lock && !alive, profileLockAlive = alive). For the scanner on an instance's profiles (browsers.js): there
-// every question is a `docker exec`, and a confirmed "dead" it remembers per target (see `abandonedLocks` there).
-// `profileLockTarget(dir)` is the target without a verdict (synchronous, without docker; null without a lock or with a lock that is
-// not a symlink): the key under which it looks before asking.
-export async function profileLockVerdict(dir) {
-  try { fs.lstatSync(path.join(dir, "SingletonLock")); } catch { return { lock: false, alive: false, target: null }; }
-  const { alive, target } = lockVerdict(dir);
-  return { lock: true, alive: Boolean(await alive), target };
-}
-export const profileLockTarget = (dir) => lockOf(dir)?.target ?? null;
 
 // Remove orphaned locks, but only those of a dead process. Pulling the lock from a living browser would let two Chromium instances
 // onto the same profile: exactly the profile damage the lock exists against.
@@ -393,7 +371,7 @@ export function prepareChatProfile({ root, chatId, workspaceId, stock = root }) 
   if (!createFolderInRuntimeFolder(dir)) fs.mkdirSync(dir, { recursive: true });
   const jar = workspaceProfileDir(stock, workspaceId);
   // Nothing is read from a stock with a RUNNING browser: its databases are open, a copy of them would possibly be a half state.
-  // Synchronous (per turn in writeMcpConfig): docker is never asked here, see "TWO WAYS" above.
+  // Synchronous: docker is never asked here, see "TWO WAYS" above.
   if (profileInitialized(jar) && !lockHolderAliveImmediately(jar)) syncLogins(jar, dir);
   releaseStaleLocksImmediately(dir);
   return dir;

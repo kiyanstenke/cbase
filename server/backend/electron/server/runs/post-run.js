@@ -26,7 +26,7 @@ import { compacting, running, targetCheckOn, targetCheckOff } from "./state.js";
 import { defaultModelFor } from "../account/providers.js";
 import { startLock } from "./project-lock.js";
 import { doRun } from "./do-run.js";
-import { openAskOf } from "./ask.js";
+import { turnWaitsForPerson, withdrawLogins } from "./logins.js";
 import { historyBoundary } from "./history-boundary.js";
 import { turnEvent, turnWithoutHuman } from "./human-input.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
@@ -183,7 +183,7 @@ function targetResumptionDropped(chatId, { goalDepth = 0, row = false } = {}) {
   console.log(`[target] ${chatId}: ${set}`);
   return true;
 }
-async function goalGateAfterRun(chat, userText, assistantText, depth = 0, { overruled = false } = {}) {
+async function goalGateAfterRun(chat, userText, assistantText, depth = 0, { overruled = false, since = 0 } = {}) {
   // The judged target, FRESH (targetNow): a target paused, deleted or changed mid-run counts from here on.
   const target = targetNow(chat.id);
   if (!target.applies || !assistantText) return;
@@ -191,9 +191,9 @@ async function goalGateAfterRun(chat, userText, assistantText, depth = 0, { over
   // it is paused now, gone or a DIFFERENT one (set anew while the judge ran), the verdict lapses without a row — it speaks
   // about a target that no longer applies; "achieved" would clear the NEW target, "open" would continue it with the old finding.
   const appliesStill = () => { const z = targetNow(chat.id); return z.applies && z.text === target.text; };
-  // If a question (cbase_ask) waits for the user's choice, the turn has ended ON PURPOSE: no automatic continuation,
-  // otherwise the agent would work past the open question.
-  if (openAskOf(chat.id)) return;
+  // If a question (cbase_ask) or a sign-in (cbase_login) waits for a person, the turn has ended ON PURPOSE: no automatic continuation,
+  // otherwise the agent would work past the open question. `since`: the begin of this turn — a sign-in an earlier one asked for does not count.
+  if (turnWaitsForPerson(chat.id, since)) return;
   // Archive: from here the verdict is open work (reason "target") — synchronously, before the first await. Taken right
   // before the follow-up run (which sets `running` in the same tick) and in the finally. `holds`: only who still holds
   // the mark takes it in the finally — the follow-up run ends with ITS target gate (whose mark then belongs to it), and
@@ -279,6 +279,7 @@ function clearChatContext(chat) {
   if (store.getPendingResume(id)) {
     cancelAutoContinue(id, { note: T("Chat cleared — the scheduled continuation was discarded.") });
   }
+  withdrawLogins(id, ""); // the agent that asked no longer knows what for
   const at = Date.now();
   store.updateChat(id, {
     claudeSessionId: null,

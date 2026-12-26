@@ -386,28 +386,23 @@ test("chatIdOfProfile separates chat profiles from workspace profiles", () => {
 //        releaseStaleLocks clears it afterwards;
 //   (S6) reapUnusedChatProfiles asks the instance: a profile whose browser lives only inside stays;
 //   (S7) the chain is asynchronous — no execFileSync/spawnSync/execSync in browser-profiles.js and browser-network.js;
-//   (S8) the agent browser scanner (browsers.js) asks docker once per corpse — only a new lock or port file asks again —,
-//        and a living one whose port does not answer does not ask at all during the failed-attempt pause;
 //   (S9) a hanging dockerd costs ONE cap per pause (LOCK_PAUSE_MS): the remaining locks count as alive without asking,
 //        afterwards it asks again;
 //   (S10) a PAUSED project container is not "dead": a pause that cbase does not hold answers "is paused" with exit 1 — the
-//        lock counts as alive, it stays; a container frozen by cbase is not asked at all (the scanner must not wait at the
+//        lock counts as alive, it stays; a container frozen by cbase is not asked at all (nobody waits at the
 //        barrier); after thawing it asks again.
 // The tests load the module as a namespace and set the seam with `?.`, so they run unchanged against the state before the
-// seam — there (S1), (S3), (S4), (S5) and (S6) are red. Counter-tests (S8)/(S9): 24 instead of 4 calls (six passes), 4 instead
-// of 1 — both red; also one sabotage each: without the remembering 19, with the failed-attempt pause AFTER the docker question
-// 9, without the cap pause 4, a pause without end "false instead of true"; (S10): "is paused" read as "dead" is red.
+// seam — there (S1), (S3), (S4), (S5) and (S6) are red. Counter-tests (S9): 4 calls instead
+// of 1 without the cap pause, a pause without end "false instead of true"; (S10): "is paused" read as "dead" is red.
 import * as profile from "../electron/server/browser-profiles.js";
 import * as store from "../electron/server/store.js";
 import * as dbModule from "../electron/server/store/db.js";
 import { foreignProfileLock, PROJECT_HOSTNAME } from "../electron/server/projectbox/browser-network.js";
 // As a namespace: the state before the repair does not know LOCK_PAUSE_MS, and (S9) should be red there, not the file unloadable.
 import * as browserNetwork from "../electron/server/projectbox/browser-network.js";
-import { startAgentScan } from "../electron/server/browsers.js";
 import { advanceCap, pause, thawOut } from "../electron/server/projectbox/docker.js";
-import { fakeDocker, secondLoopback } from "./fake-docker.mjs";
+import { fakeDocker } from "./fake-docker.mjs";
 import { execFileSync } from "node:child_process";
-import net from "node:net";
 import { after } from "node:test";
 
 const S14_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-profile-s14-"));
@@ -477,7 +472,7 @@ test("lock check (S1): the lock of a project container without an instance row f
       assert.equal(await profile.releaseStaleLocks(dir), true, "without an instance of that name the container does not exist — the lock falls");
       assert.ok(!linkExists(lockOf(dir)), "the lock is gone");
       const dir2 = lockIn(root, "s1-scan", `cbp-201-${TOT_WITHIN}`);
-      assert.equal(await profile.leaveProfileSafely(dir2), true, "the scanner considers the profile abandoned");
+      assert.equal(await profile.profileLockAlive(dir2), false, "the profile counts as abandoned");
       assert.deepEqual(killCalls(fd), [], "without an instance of that name nobody asks docker");
       // Counter-check: a read error of the store (closed database) is "unknown => alive".
       const dir3 = lockIn(root, "s1-read-error", `cbp-201-${TOT_WITHIN}`);
@@ -547,7 +542,7 @@ test("lock check (S3): the lock of an instance asks `docker exec <c> kill -0 <pi
       const alive = lockIn(root, "s3-alive", `cbp-202-${ALIVE_ONLY_WITHIN}`);
       const tot = lockIn(root, "s3-tot", `cbp-202-${TOT_WITHIN}`);
       assert.equal(await profile.profileLockAlive(alive), true, "lives within (in B the same pid is dead)");
-      assert.equal(await profile.leaveProfileSafely(tot), true, "dead inside: safely abandoned");
+      assert.equal(await profile.profileLockAlive(tot), false, "dead inside: safely abandoned");
       assert.equal(await profile.releaseStaleLocks(alive), false);
       assert.ok(linkExists(lockOf(alive)), "the lock of a browser that lives only in the container stays");
       assert.equal(await profile.releaseStaleLocks(tot), true);
@@ -618,46 +613,6 @@ test("lock check (S7): the chain of the lock check is asynchronous — no execFi
   }
 });
 
-// A port on `ip` where nobody listens (bound and freed again) — the port of a browser that lives but does not answer.
-async function stummerPort(ip) {
-  const s = net.createServer();
-  await new Promise((resolve, reject) => { s.once("error", reject); s.listen(0, ip, resolve); });
-  const port = s.address().port;
-  await new Promise((resolve) => s.close(resolve));
-  return port;
-}
-const TOT_WITHIN_2 = deadPid(TOT_WITHIN + 1);
-
-test("lock check (S8): the scanner asks docker ONCE per corpse until a new lock or port file comes; a living one without an answer pauses before docker", async (t) => {
-  const root = mkroot();
-  const aux = mkroot();
-  const fd = await fakeDocker({ programs: { kill: killWithin(aux) } });
-  const ip = await secondLoopback();
-  const port = await stummerPort(ip);
-  // The scanner's failed-attempt pause (30 s) counts with Date.now — frozen so a slow run cannot expire it.
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  let scan = null;
-  try {
-    await withOpsS14(fd, async () => {
-      instanceWithContainer(fd, "cbp-206");
-      const corpses = [1, 2, 3].map((i) => lockIn(root, `s8-tot${i}`, `cbp-206-${TOT_WITHIN}`));
-      const alive = lockIn(root, "s8-alive", `cbp-206-${ALIVE_ONLY_WITHIN}`);
-      for (const d of [...corpses, alive]) write(path.join(d, "DevToolsActivePort"), `${port}\n/devtools/browser/s8`);
-      scan = startAgentScan(() => [{ root, host: ip, identifier: "ps14s8/main" }]);
-      for (let i = 0; i < 5; i++) await scan.cycle();
-      assert.equal(killCalls(fd).length, 4, `five passes, ONE kill -0 per profile: ${JSON.stringify(killCalls(fd))}`);
-      // A new browser in one profile writes a new port file, in another a new lock: asked anew ONCE each.
-      const later = new Date(fs.statSync(path.join(corpses[0], "DevToolsActivePort")).mtimeMs + 60_000);
-      fs.utimesSync(path.join(corpses[0], "DevToolsActivePort"), later, later);
-      fs.rmSync(lockOf(corpses[1]));
-      fs.symlinkSync(`cbp-206-${TOT_WITHIN_2}`, lockOf(corpses[1]));
-      for (let i = 0; i < 3; i++) await scan.cycle();
-      assert.equal(killCalls(fd).length, 6, `new port file and new lock once each: ${JSON.stringify(killCalls(fd))}`);
-      for (const d of [...corpses, alive]) assert.ok(linkExists(lockOf(d)), "the scanner deletes no lock");
-    });
-  } finally { scan?.stop(); fd.cleanUp(); way(root); way(aux); }
-});
-
 test("lock check (S9): a hanging dockerd costs ONE cap per pause — the remaining locks count as alive without asking, afterwards it asks again", async (t) => {
   const root = mkroot();
   const aux = mkroot();
@@ -676,7 +631,7 @@ test("lock check (S9): a hanging dockerd costs ONE cap per pause — the remaini
       assert.equal(advanceCap(), 1, "exactly one kill -0 stands at the cap");
       assert.equal(await first, false, "at the cap: unknown => alive");
       for (const d of dirs.slice(1)) assert.equal(await profile.releaseStaleLocks(d), false, "in the pause: alive, without asking");
-      assert.equal(await profile.leaveProfileSafely(dirs[1]), false, "the scanner path does not ask in the pause either");
+      assert.equal(await profile.profileLockAlive(dirs[1]), true, "the end of a browser does not ask in the pause either");
       assert.equal(killCalls(fd).length, 1, `three profiles, ONE docker exec: ${JSON.stringify(killCalls(fd))}`);
       // After the pause the next lock asks again — docker answers by now, the corpse falls.
       t.mock.timers.tick(browserNetwork.LOCK_PAUSE_MS ?? 30_000);
@@ -700,7 +655,7 @@ test("lock check (S10): a paused project container is not \"dead\" — a foreign
       // 1. A pause that cbase does NOT hold: the daemon rejects the exec with "is paused" (exit 1).
       dx("pause", name);
       try {
-        assert.equal(await profile.leaveProfileSafely(dir), false, "\"is paused\" read as \"dead\" — the scanner remembered a living browser as abandoned");
+        assert.equal(await profile.profileLockAlive(dir), true, "\"is paused\" read as \"dead\"");
         assert.equal(await profile.releaseStaleLocks(dir), false, "the lock of a living browser fell during the pause");
         assert.ok(linkExists(lockOf(dir)));
         assert.ok(killCalls(fd).length >= 1, "docker was not asked — the test does not measure the foreign pause");
@@ -711,7 +666,7 @@ test("lock check (S10): a paused project container is not \"dead\" — a foreign
       await pause(name);
       try {
         const mark = killCalls(fd).length;
-        assert.equal(await profile.leaveProfileSafely(dir), false, "frozen read as \"dead\"");
+        assert.equal(await profile.profileLockAlive(dir), true, "frozen read as \"dead\"");
         assert.equal(killCalls(fd).length, mark, "a docker exec while the container is frozen");
       } finally {
         await thawOut(name);

@@ -2,7 +2,7 @@
 // only the providers are faked.
 //
 // A parked subagent survives the restart. The stored row carries its resumption time; the follow-up start
-// (runs/agents.js reportOrphaned) picks it up again in a core without a turn (do-run.js coreWithoutTurn, agent-runtime.js
+// (runs/agent-restart.js reportOrphaned) picks it up again in a core without a turn (do-run.js coreWithoutTurn, agent-runtime.js
 // pickUp), it counts as open background work and resumes at the alarm through its session — instead of being reported
 // "orphaned".
 // If a turn ends with living background work, the "end" hook, the goal gate and compaction do not judge yet (do-run.js

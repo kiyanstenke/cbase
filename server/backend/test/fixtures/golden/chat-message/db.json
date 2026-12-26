@@ -93,6 +93,12 @@
       "parent_chat_id": null
     }
   ],
+  "login_origins": [
+    {
+      "chat_id": "<chat-2>",
+      "origin": "<chat-1>"
+    }
+  ],
   "messages": [
     {
       "id": 1,

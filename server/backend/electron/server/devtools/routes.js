@@ -1,7 +1,7 @@
 // Routes: developer tools (terminal, browser, code, LSP, VS Code tunnel). Every function takes ctx = { req, res, url, p, m }
 // (sub-slices of a family additionally id/sub/chat, wid/sub/ws or pid/sub/proj) and returns NEXT if it is not
 // responsible; any other return means "answered". Order of the calls: ROUTES in server.js.
-// Functions: devtoolRoutes (terminal, browsers, devtools proxy, lsp, debug, pick-folder) · codeProjectRoutes
+// Functions: devtoolRoutes (terminal, browsers, lsp, debug, pick-folder) · codeProjectRoutes
 // (browser/ensure itself, everything else via codeRoute: git/*, files/*, upload, debug/launch, terminal, lsp/*) ·
 // vscodeTunnelRoutes.
 
@@ -12,7 +12,7 @@ import { agentAction } from "../lsp/agents.js";
 import { responseFromError } from "../lsp/routes.js";
 import { AGENT_CHANGE, AGENT_READ } from "../lsp/contract.js";
 import { killTerminal, resizeTerminal, subscribeTerminal, terminalAvailable, terminalError, terminalExists, writeTerminal } from "../terminal.js";
-import { act as browserAct, closeBrowser, ensureUserBrowser, listBrowsers, proxyDevtools, resolveChromium } from "../browsers.js";
+import { act as browserAct, closeBrowser, ensureUserBrowser, listBrowsers, resolveChromium } from "../browsers.js";
 import { unregister as unregisterTunnel, startTunnel, stopTunnel, tunnelStatus } from "../vscode-tunnel.js";
 import { debugAvailable, debugCommand, debugEvaluate, debugSetBreakpoints, debugStop, debugSubscribe } from "../debug.js";
 import * as store from "../store.js";
@@ -67,10 +67,6 @@ export async function devtoolRoutes(ctx) {
         const list = listBrowsers().filter((b) => !wsFilter || b.workspaceId === wsFilter);
         return send(res, 200, { browsers: list, available: !!resolveChromium() });
       }
-      // Real Chrome DevTools: pass through frontend + resources from the Chromium debug port
-      // (the matching WebSocket connection runs via attachBrowserDevtools on upgrade).
-      const dtm = p.match(/^\/api\/browsers\/([0-9a-f-]+)\/devtools(\/.*)$/);
-      if (dtm) return proxyDevtools(dtm[1], req, res, `/devtools${dtm[2]}${url.search || ""}`);
       // The live measurement of the browser stream (../browser-measurement.js): one summary per ≈ 10 s, appended with a cap.
       if (p === "/api/browsers/measurement" && m === "POST") {
         const b = await readBody(req);
@@ -270,7 +266,7 @@ export async function codeProjectRoutes(ctx) {
           try {
             // With ?chat in the chat's copy — with its OWN scopeKey and profile (`proj:<id>@copy-<name>`): otherwise a
             // copy chat would get the browser of main, or a second Chromium would start on the same profile
-            // (launchUserBrowser deletes SingletonLock). Main stays `proj:<id>`/`proj-<id>`.
+            // (the start deletes SingletonLock). Main stays `proj:<id>`/`proj-<id>`.
             // Scope, profile and instance from THE SAME computation as the turn whose agent drives this browser
             // (devtools/user-browser.js userBrowserTarget) — so view and agent never see two different browsers.
             const inst = targetInstance(ctx, url.searchParams.get("chat"));

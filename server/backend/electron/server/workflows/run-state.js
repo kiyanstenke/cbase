@@ -243,6 +243,8 @@ function openStepRow(runId) {
 }
 // Close the open step of ONE run. If the map is empty (restart) or its entry belongs to another
 // run, the row is looked up in the database and measured from its own timestamp.
+// Several turns can belong to one visit of a step (a report, an answered question, another round of the check): the row is closed by
+// the first, and carries the answer of the last — `lastOutput` reads it from there.
 // `false` = there was nothing to close.
 function closeRunStep(run, { output = null, ok = true, error = "" } = {}) {
   if (!run?.id || !run?.chatId) return false;
@@ -255,7 +257,7 @@ function closeRunStep(run, { output = null, ok = true, error = "" } = {}) {
   // Clear BEFORE the row check: if `logRunStep` failed, the entry carries no row id — and would
   // stay behind as a corpse so that EVERY further closure of this step failed on it.
   if (own) runStepStart.delete(run.chatId);
-  if (!rowId) return false;
+  if (!rowId) return ok && laterAnswer(run, output);
   try {
     store.finishRunStep(rowId, {
       durationMs: Math.max(1, Date.now() - at),
@@ -269,6 +271,15 @@ function closeRunStep(run, { output = null, ok = true, error = "" } = {}) {
     });
   } catch { return false; }
   return true;
+}
+function laterAnswer(run, output) {
+  if (!String(output || "").trim()) return false; // a turn without words leaves the answer that is there
+  try {
+    const row = store.listRunSteps(run.id).filter((r) => r.kind === "step" || r.kind === "command").pop();
+    if (row?.detail?.ok !== true || row.nodeId !== run.cursor?.at) return false;
+    store.finishRunStep(row.id, { durationMs: row.durationMs, detail: { output: wf.clipForVerdict(output, wf.RESULT_MAX) } });
+    return true;
+  } catch { return false; }
 }
 // Does the run that is in the database NOW still belong to the operation that began before the
 // `await`? A verdict takes seconds; in that time the human can skip, cancel or stop. Whoever

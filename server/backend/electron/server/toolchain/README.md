@@ -5,7 +5,8 @@
   `RESERVED_MCP_NAMES`, the catalog `MCP_CATALOG`, `normalizeMcpBody`, the credential kinds (`varsBody`), the airlock fields
   of a server (`headersChange`, `airlockFields`). It writes `CBASE_SKILL_WRITE=1` only for the main run of a coding chat with
   the toggle on.
-- `playwright.js`: the pinned Playwright MCP (`playwrightMcpEntry`), profile paths, `BROWSER_MODES`, `resolveChatHeadless`.
+- `playwright.js`: the pinned Playwright MCP (`playwrightMcpEntry`: the run's connects to the browser B holds for it, through
+  the gate of `../browser-gate.js`), profile paths, `BROWSER_MODES`, `resolveChatHeadless`.
   `playwright-tools.js` (leaf): `PLAYWRIGHT_TOOLS`, the tool names of the pinned version.
 - `profiles.js`: agent hooks (`HOOK_EVENTS`, `loadAgentHooks`); re-exports `PERMISSION_MODES` from `../workflows.js`.
 - `instructions.js`: the ONE computation of which instruction sections an agent carries (`sectionsFor` by role
@@ -71,19 +72,27 @@ and tool primer of the coding groups → `tool-catalog.js` · approval marks →
   (`../workflows/slash-workflow.js:graphSlash`) also precedes skill resolution. The name rule only applies when saving a
   workflow (`skillCarriesNames` ⇒ 400); a skill of the same name created later is not rejected here and is then not
   reachable via `/name`.
-- Does a chat's browser run visibly or headless, and where is its profile? → ALWAYS headless
-  (`playwright.js:playwrightHeadless` returns `true`) / `playwright.js:playwrightProfileDir` (the login stock per workspace,
-  `loginStockRoot` — stays flat). The profile of a CHAT lives in its chat's runtime folder
-  (`runs/runtime-location.js:playwrightProfileRoot`, passed to `writeMcpConfig` as `runtime`), the Playwright configuration
-  next to it (`playwrightConfigPath` → `runtime-location.js:playwrightConfigFile`).
+- Whose browser does an agent use, and where is its profile? → B's (`../browsers.js`): the main agent the one of its chat, every
+  other agent one of its own (`../devtools/user-browser.js`, `../devtools/agent-browser.js`); the MCP configuration carries only
+  a ticket (`../browser-tickets.js`). A `claude` the human starts by hand in the workspace starts its own, headless, on the login
+  stock (`playwright.js:playwrightProfileDir`, `loginStockRoot`). The profile of a chat or agent lives in its chat's runtime
+  folder (`runs/runtime-location.js:playwrightProfileRoot`), the Playwright configuration next to it (`playwrightConfigPath` →
+  `runtime-location.js:playwrightConfigFile`).
 - Which tools does the Playwright MCP have? → `playwright-tools.js:PLAYWRIGHT_TOOLS`: the names of the pinned version with
   `PLAYWRIGHT_CAPABILITIES`, bound to `tools/list` of the real MCP (`server/backend/test/playwright-capabilities.test.js`);
   the Codex prefix names them (`../providers/connectors/codex-prefix.js`). A version or capability bump is red there until
   the list follows.
-- Where does the Playwright MCP write screenshots and recordings? → by default into the working folder
-  (`.playwright-mcp/`); for a profile in the runtime folder of a converted project `playwright.js:playwrightMcpEntry` sets
-  `outputDir` to the chat's output location (`../runs/runtime-location.js:playwrightOutputLocation`) — otherwise it would
-  write into the project repo; without an instance the key is absent and the configuration stays byte-identical.
+- Where does the Playwright MCP write screenshots, recordings and downloads? → `outputDir`
+  (`../devtools/agent-browser.js:playwrightOutput`): `.playwright-mcp/` in the working folder; for a profile in the runtime folder
+  of a converted project the chat's output location (`../runs/runtime-location.js:playwrightOutputLocation`) — otherwise it would
+  write into the project repo. It is always set: the browser has to put a download where the MCP server looks for it.
+- What can the agent not do because the browser is B's? → Upload a file over 50 MB with `browser_file_upload`: Playwright refuses that for
+  a browser it did not start ("Cannot transfer files larger than 50Mb to a browser not co-located with the server"). The way around is
+  `browser_run_code_unsafe` with a CDP session of the page and `DOM.setFileInputFiles` (the browser runs where the agent does and reads
+  the path itself). Known limit; no prompt mentions it. Open pages of Chrome itself (`chrome://…`) and send methods that concern the whole
+  browser: `../browser-gate-methods.js`.
+- What about a `.mcp.json` from before? → `mcp-config.js:renewWorkspaceMcpJson` at the server's start: the playwright entry cbase wrote
+  itself loses its debugging port, anything a person changed stays (`server/backend/test/workspace-mcp-renewal.test.js`).
 
 **Agent communication:** `writeMcpConfig` writes `CBASE_WRITE_PERMISSION` from `communication/sender.js` — the same
 computation the send route checks with —, but only if it says something: a permission ≠ "no" AND `cbase_agent_send` in the

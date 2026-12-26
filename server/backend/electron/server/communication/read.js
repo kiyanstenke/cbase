@@ -125,10 +125,11 @@ const activity = (c) => Number(c.lastMessageAt) || Number(c.createdAt) || Number
 /** A chat's situation without a model: is it running, is it waiting on a question (with the question)? */
 function runSituation(chatId) {
   const card = openAskOf(chatId);
+  const [login] = store.openLogins(chatId);
   const isRunning = running.has(chatId);
-  if (!isRunning && !card) return {};
-  const question = card ? (card.questions || []).map((q) => q?.question || q?.header || "").filter(Boolean).join(" | ") : "";
-  return { running: isRunning, phase: card ? "ask" : "running", ...(question ? { question: question.slice(0, 400) } : {}) };
+  if (!isRunning && !card && !login) return {};
+  const question = card ? (card.questions || []).map((q) => q?.question || q?.header || "").filter(Boolean).join(" | ") : login ? T`Sign-in: ${login.origin}` : "";
+  return { running: isRunning, phase: card || (login && !isRunning) ? "ask" : "running", ...(question ? { question: question.slice(0, 400) } : {}) };
 }
 
 /** The reader's readable chats (without itself), with counters, project name and first user message. */

@@ -21,7 +21,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { compacting, pendingRunInputs, running } from "../runs/state.js";
 import { backgroundWork } from "../runs/background.js";
-import { openAskOf } from "../runs/ask.js";
+import { turnWaitsForPerson } from "../runs/logins.js";
 import { depositHint } from "../runs/hints.js";
 import { changeAgenda } from "./change.js";
 import { AGENDA_UPKEEP_CODES, AgendaError, nextStep } from "./operations.js";
@@ -62,7 +62,7 @@ export function upkeepQuietReason(chatId) {
   if (running.has(id) || compacting.has(id)) return "turn";
   if ((pendingRunInputs.get(id) || []).length) return "queued";
   if (backgroundWork(id).length) return "background";
-  if (openAskOf(id)) return "question";
+  if (turnWaitsForPerson(id)) return "question"; // a sign-in the work has since gone on without does not count
   return null;
 }
 

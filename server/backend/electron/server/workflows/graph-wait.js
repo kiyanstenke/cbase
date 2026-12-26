@@ -12,6 +12,7 @@
 //     done          the completion check holds (`round`)
 //     stopped       halted (stop in the middle of a step)
 //     agent_ask     the question card of a step (`requestId`, `questions` — the card's questions, raw)
+//     agent_login   a sign-in the step's agent waits for (`requestId` = the id of its card, vault/wire.js; `question` names the site)
 //     dyn_approval  the approval card of a dynamic workflow inside the step (`requestId`, `dynName`, …)
 //     permission    an open permission request in the run chat while the run is `running` (`requestId`, `tool`,
 //                   `input` ≤ 2,000) — the view then says "waiting" although the run is running.
@@ -28,7 +29,7 @@ import { openCard } from "../dynworkflows/approval.js";
 
 // How much of a tool's input the view carries (the card truncates once more).
 const INPUT_MAX = 2_000;
-const WAIT_KINDS = new Set(["cap", "review", "done", "stopped", "agent_ask", "dyn_approval"]);
+const WAIT_KINDS = new Set(["cap", "review", "done", "stopped", "agent_ask", "agent_login", "dyn_approval"]);
 
 const inputText = (input) => {
   let s = "";
@@ -63,6 +64,7 @@ function waitDetail(z, run) {
       w.requestId = String(pending.requestId || ask?.requestId || "");
       w.questions = ask && ask.requestId === w.requestId ? ask.questions : [];
     }
+    if (kind === "agent_login") w.requestId = String(pending.requestId || "");
     if (kind === "dyn_approval") {
       const card = openCard(runChatId);
       w.requestId = String(pending.requestId || card?.requestId || "");

@@ -18,6 +18,7 @@ import { instanceOfChat } from "./instance.js";
 import { NEXT, attachmentMime, readBody, readBodyOrEmpty, safeFileName, send } from "../runtime/http.js";
 import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-dimensions.js";
 import { answerWorkflow, holdWorkflow } from "../workflows/gates.js";
+import { stopChat } from "../workflows/stop-chat.js";
 import { askAnswerDisplay, askAnswerPrompt, normalizeAskAnswers, normalizeAskQuestions, openAskOf, postAsk } from "./ask.js";
 import { autoContinueEnabled } from "./limit-gate.js";
 import { autoContinueView, cancelAutoContinue, fireAutoContinue, parkedAfterSwitch } from "./auto-continue.js";
@@ -43,7 +44,7 @@ import { sendMessage } from "../communication/send.js";
 import { startView } from "../communication/read.js";
 import { backgroundWork } from "./background.js";
 import { allWakeups, setWakeup, stopWakeup } from "./wakeup.js";
-import { compacting, pendingRunInputs, runBackground, runContext, runMonitorControllers, runWaiting, running, stopRun, workflowDecides, targetCheck } from "./state.js";
+import { compacting, pendingRunInputs, runBackground, runContext, runMonitorControllers, runWaiting, running, workflowDecides, targetCheck } from "./state.js";
 import { stopMonitor } from "./monitors.js";
 import { openHooks } from "./hooks.js";
 import { isProviderId, providerForChat, runningOneshots } from "../providers/index.js";
@@ -132,7 +133,7 @@ function relocationContainerFingerprints(instances) {
   return [...ids].map((id) => crypto.createHash("sha256").update(id).digest("hex")).sort();
 }
 
-function openWork({ agents, monitors = 0, dynWorkflows, projectInstances, outerLoop }) {
+function openWork({ agents, monitors = 0, dynWorkflows, projectInstances, outerLoop, logins = 0 }) {
   let verdicts = 0;
   for (const n of runningVerdicts.values()) verdicts += n;
   let queue = 0;
@@ -165,6 +166,8 @@ function openWork({ agents, monitors = 0, dynWorkflows, projectInstances, outerL
     projectInstances,
     // Running outer-loop runs: an own core works — quiet clocks and parked runs do not count (a clock).
     outerLoop,
+    // Forms of a sign-in being filled in right now.
+    logins,
   };
   return { quiet: Object.values(open).every((n) => n === 0), open };
 }
@@ -203,7 +206,9 @@ export async function activeRunsGateRoute(ctx) {
           }
           return titleValue.get(chatId);
         };
-        const agents = backgroundWork().filter((h) => h.kind === "agent")
+        // One parked until a person signs in does not count: it has no process, that may take days, and the restart picks it up
+        // again (runs/agent-restart.js).
+        const agents = backgroundWork().filter((h) => h.kind === "agent" && !h.waitsFor)
           .map((h) => ({ chatId: h.chatId, title: titleOf(h.chatId), agentId: h.agentId, name: h.name || h.description || "" }));
         // Live monitors: a monitor survives its turn like a subagent and likewise has no journal — a swap ends a monitor
         // with a time limit (the restart reports that to the chat); it counts in `busy` like an agent: the deploy waits
@@ -372,6 +377,12 @@ export async function activeRunsGateRoute(ctx) {
         let layoutsWaiting = null;
         try { layoutsOpen = store.layoutsOpenCount(); layoutsWaiting = store.layoutsWaitingCount(); }
         catch (e) { console.warn("[runs/active] layouts:", String(e?.message || e).slice(0, 200)); }
+        // Rollback lock: the NUMBER of workflow runs whose step waits for a sign-in, or for the agents it left. Not in `busy`: nothing of
+        // it runs, and this release picks it up again after a swap. An older one would skip the step (the deploy tool's capabilities.mjs
+        // loginWaitingLock; a MISSING field is "unknown" there). ALWAYS stands; if the count fails: `null`.
+        let loginWaiting = null;
+        try { loginWaiting = store.stepsOutlivingTurn(); }
+        catch (e) { console.warn("[runs/active] loginWaiting:", String(e?.message || e).slice(0, 200)); }
         // Running outer-loop runs: a run is a core of its own (for Claude a CLI process) WITHOUT a journal — a swap
         // aborts it (the start marks it aborted, the next trigger catches up). Hence it counts in `busy` (deploy gate
         // and the gateway's idle reaper) — NOT via backgroundWork(): otherwise it would hold up compaction, archive
@@ -389,11 +400,14 @@ export async function activeRunsGateRoute(ctx) {
         // earliest, scheduled/routes.js). The field says who is woken when; only ids, title and time — no prompt (the
         // route is unauthenticated). ALWAYS stands, empty too.
         const wakeup = allWakeups().map((w) => ({ chatId: w.chatId, title: titleOf(w.chatId), at: w.at }));
+        // Forms of a sign-in being filled in (vault/requests.js): the turn is long over, and a swap in the middle would use up what a person
+        // approved. Seconds, two minutes at most.
+        const logins = store.loginsFilling();
         // `quiet`/`open` stand NEXT TO `busy` and do not change it — see openWork above.
-        const { quiet, open } = openWork({ agents: agents.length, monitors: monitors.length, dynWorkflows: dynWorkflows.length, projectInstances: projectWork.length, outerLoop: outerLoop.length });
+        const { quiet, open } = openWork({ agents: agents.length, monitors: monitors.length, dynWorkflows: dynWorkflows.length, projectInstances: projectWork.length, outerLoop: outerLoop.length, logins });
         return send(res, 200, {
-          busy: runs > 0 || agents.length > 0 || monitorsHolding > 0 || projectWork.length > 0 || outerLoop.length > 0 || uploadsActive > 0, runs, verdicts, approvals, agents, monitors, dynWorkflows, projectWork, projectError, projectStopped, converted,
-          relocationsOpen, relocationContainer, copies, copiesWaiting, episodesMultiple: episodesMultipleCount, layoutsOpen, layoutsWaiting, outerLoop, wakeup, quiet, open,
+          busy: runs > 0 || agents.length > 0 || monitorsHolding > 0 || projectWork.length > 0 || outerLoop.length > 0 || uploadsActive > 0 || logins > 0, runs, verdicts, approvals, agents, monitors, dynWorkflows, projectWork, projectError, projectStopped, converted,
+          relocationsOpen, relocationContainer, copies, copiesWaiting, episodesMultiple: episodesMultipleCount, layoutsOpen, layoutsWaiting, loginWaiting, outerLoop, wakeup, quiet, open,
           setupOpen, setupError, withoutInstanceRow, uploadsActive,
         });
       }
@@ -576,6 +590,35 @@ export async function activeRunsRoute(ctx) {
             stoppable: false,
           });
         }
+        // Chats in which somebody waits for a sign-in (cbase_login), like a question card: only a person can go on here.
+        for (const l of store.openLogins()) {
+          if (seenChats.has(l.chatId)) continue;
+          const chat = store.getChat(l.chatId);
+          if (!chat) continue;
+          seenChats.add(l.chatId);
+          items.push({
+            id: `login:${l.chatId}`,
+            kind: "ask",
+            chatId: l.chatId,
+            title: chat.title || "",
+            chatKind: chat.kind || "normal",
+            workspaceId: chat.workspaceId || "",
+            workspaceName: wsName(chat.workspaceId || ""),
+            projectId: chat.projectId || "",
+            projectName: projName(chat.projectId || ""),
+            provider: chat.provider || "",
+            model: chat.model || "",
+            startedAt: l.beganAt,
+            phase: "ask",
+            question: T`Sign-in: ${new URL(l.origin).host}`,
+            background: { monitors: 0, agents: 0, tasks: 0, wakeupAt: 0 },
+            contextTokens: chat.contextTokens || 0,
+            queued: (pendingRunInputs.get(l.chatId) || []).length,
+            workflow: null,
+            lockKey: "",
+            stoppable: false,
+          });
+        }
         // Live background agents of IDLE chats too: an agent can survive its turn (run kind without holding). The
         // number comes from the ONE query for open background work (runs/background.js). A computing chat already
         // counts its agents above (runBackground); a chat standing there for another reason (question, workflow,
@@ -701,9 +744,13 @@ export async function runChatRoutes(ctx) {
               holdWorkflow(chatS, runS);
               return send(res, 200, { ok: true, note: T("A verdict was still running — the workflow halts at this point.") });
             }
+            const { halted, withdrawn } = chatS ? stopChat(chatS, "human") : {};
+            if (halted) return send(res, 200, { ok: true, note: T("The workflow halts at this step.") });
+            if (withdrawn) return send(res, 200, { ok: true, note: T("The sign-in it waited for was withdrawn.") });
             return send(res, 200, { ok: false, note: T("no run is running") });
           }
-          return send(res, 200, { ok: stopRun(id, { by: "human" }) });
+          const ok = stopChat(chat, "human").stopped;
+          return send(res, 200, { ok });
         }
         // "Steer": abort AND send the queued messages at once as one run.
         // 409 instead of 200 if nothing steerable waits — "sent: 0" would read like a success.

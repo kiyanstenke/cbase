@@ -4,134 +4,42 @@
 //    developer's Mac), with a persistent profile per scope —
 //    logins are kept. The browser runs in the same network as the hosted apps (in the container or locally), so it reaches
 //    localhost services the client machine does not see.
-//  • kind "agent": browsers started by the Playwright MCP of a chat run. They get a CDP port via the launch arg
-//    --remote-debugging-port=0; we discover them through the DevToolsActivePort file Chromium writes in the Playwright profile and
-//    attach only as a SECOND CDP client (Playwright keeps its pipe — watching + intervening possible without disturbing the agent).
-// The ONE start function: the browser `proj:<id>` of a relocated project starts in the project container.
-// The address: every session carries its `debugHost` (default 127.0.0.1 = B as before). A Chromium in the project container
-// listens on ITS loopback; B reaches it via the instance's IP (DNAT on eth0). The CDP client's connection, the fetch of
-// /json/version, the DevTools proxy and its upgrade go there — with `Host: <IP>:<port>` (Chromium rejects every host that is neither
-// an IP nor localhost: 500; a WebSocket WITH Origin: 403 — so the Origin is dropped). Names (`<project>.cbase`) never work here.
-import { inProject } from "./runtime/inProject.js";
-import { browserCall } from "./browser-process.js";
-import { endGroup, killAllGroups, trackGroup } from "./runtime/process-group.js";
+//  • kind "agent": the own browser of a subagent, of a workflow agent, or of a main agent that does not work in its chat's browser
+//    (devtools/user-browser.js). It starts with the agent's first browser tool call and ends with its last connection.
+// Both belong to B: started by browser-launch.js, in the project container if the project is converted, and driven over a pipe that only
+// B holds. The agents' Playwright MCP servers come in as WebSockets with a ticket (cdpAccept; browser-gate.js, browser-tickets.js) —
+// watching and intervening goes on next to them.
+import { CLIENT_MESSAGE_MAX, LOCKED } from "./browser-gate.js";
+import { readAddress } from "./browser-gate-methods.js";
+import { CLOSE_MS, LEAVE_MS } from "./browser-lock-leave.js";
+import { profileLeadsElsewhere } from "./browser-lock-profile.js";
+import { leaveWarnings } from "./browser-warnings.js";
+import { launchBrowser, profilePrepare, resolveChromium } from "./browser-launch.js";
+import { browserTicket, browserTicketAlive, onTicketExpired } from "./browser-tickets.js";
+import { endGroup, killAllGroups } from "./runtime/process-group.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
-import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTarget, profileParts, mirrorLogins, takeOverLogins, prepareStreamedProfile } from "./browser-profiles.js";
-import { hostPort, instanceIp, urlWithHost } from "./projectbox/address.js";
-import { devtoolsSource, devtoolsSourceEndImmediately, stopDevtoolsSource, revision, revisionsMatch } from "./projectbox/devtools-ui.js";
+import { mirrorLogins, profileLockAlive, profileParts, takeOverLogins } from "./browser-profiles.js";
 import { T } from "./i18n.js";
-import { withoutForbiddenHeaders, bridgeUpgrade } from "./runtime/response-header.js";
-import { readDescriptor } from "./runtime/real-path.js";
-import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
-import { insertAtFocus } from "./browser-text.js";
-import { DISPLAY_SCALE, clampSize, createCapture, createInput, displayFromText, displayRunner, DISPLAY_RUN, VIEWER_BEHIND_BYTES, wireFrame } from "./browser-display.js";
+import { CDP_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
+import { inputArrived, insertAtFocus } from "./browser-text.js";
+import { DISPLAY_SCALE, clampSize, createCapture, createInput, createProbe, VIEWER_BEHIND_BYTES, wireFrame } from "./browser-display.js";
 import { browserBackgroundMin } from "./browser-background-setting.js";
 import { WebSocketServer } from "ws";
-import {
-  removeInRuntimeFolder, createFolderInRuntimeFolder, readFromRuntimeFolder, openFromRuntimeFolder, writeInRuntimeFolder,
-} from "./runs/runtime-write.js";
+import { readFromRuntimeFolder, writeInRuntimeFolder } from "./runs/runtime-write.js";
 
-// The host of a session without an instance: B itself.
-const HOST_B = "127.0.0.1";
+export { resolveChromium };
 
-// The DevTools address of a browser in the project container is a CLAIM of the project, not the truth. What answers on
-// /json/version there — or what a process there reports about itself on stderr — would decide where B connects: a redirect to
-// `http://127.0.0.1:<p>/…` or a ws URL `ws://127.0.0.1:<service of B>/…` would hit a service of B, and a CDP in B (a browser of B with
-// its logins) would then hang under project identifier and chat id in the list. So with an instance: no redirect (`redirect:
-// "error"`), and the reported address must be ws:, without credentials, query and anchor, with the path /devtools/browser/<id> and —
-// where B knows it (the port file) — the port B asked at; the host becomes the instance's (urlWithHost), never the reported one.
-// Anything else throws. Without an instance every path stays as it was.
-const WITHOUT_FORWARDING = { redirect: "error" };
-function wsUrlTheInstance(raw, host, port = null) {
-  const u = new URL(String(raw));
-  if (u.protocol !== "ws:") throw new Error(`DevTools address of the instance: protocol ${u.protocol}`);
-  if (u.username || u.password || u.search || u.hash) throw new Error("DevTools address of the instance: credentials, query or anchor");
-  if (!/^\/devtools\/browser\/[^/]+$/.test(u.pathname)) throw new Error(`DevTools address of the instance: path ${u.pathname}`);
-  if (port !== null && Number(u.port || 80) !== Number(port)) throw new Error(`DevTools address of the instance: port ${u.port || 80} instead of ${port}`);
-  return urlWithHost(u.href, host);
-}
-
-const inContainer = () => process.env.CBASE_CONTAINER === "1";
+// Where a browser runs: "" = B, otherwise the project container of this instance (the form of runs/instance.js instanceIdentifierOf).
+const placeOf = (inst) => (inst ? inst.identifier || `${inst.projectId}/${inst.instance || "main"}` : "");
 // The streamed browsers run HEADFUL on a virtual display of their own and are watched as one H.264 stream per browser
 // (browser-display.js: why, the wire, the measurements). Without a display (a developer's Mac, `displayRunner()` null) a user browser
 // starts headless as before and its viewers get no picture. The default window before the first viewer reports its size:
 const WINDOW_START = Object.freeze({ w: 1280, h: 800 });
 // Recordings (captures.js acquireFrameSink) still film a tab through the CDP screencast — one image per frame, acknowledged at once.
 const RECORD_CAST = Object.freeze({ format: "jpeg", quality: 80, maxWidth: 1920, maxHeight: 1200, everyNthFrame: 1 });
-
-// ── Find the Chromium binary ─────────────────────────────────────────────────
-export function resolveChromium() {
-  const cands = [process.env.CBASE_CHROMIUM];
-  if (process.platform === "darwin") {
-    cands.push(
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      "/Applications/Chromium.app/Contents/MacOS/Chromium",
-      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    );
-    // Playwright cache (if no Chrome is installed)
-    const cache = path.join(process.env.HOME || "", "Library", "Caches", "ms-playwright");
-    try {
-      for (const d of fs.readdirSync(cache)) {
-        if (!d.startsWith("chromium-")) continue;
-        for (const sub of ["chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium"])
-          cands.push(path.join(cache, d, sub));
-      }
-    } catch { /* no cache */ }
-  } else {
-    cands.push("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome");
-  }
-  for (const c of cands) { if (c && fs.existsSync(c)) return c; }
-  return null;
-}
-
-// ── Minimal CDP client (flatten sessions) over the global WebSocket (Node ≥22) ──
-class Cdp {
-  constructor(wsUrl) { this.wsUrl = wsUrl; this.seq = 0; this.pending = new Map(); this.eventHandlers = new Set(); this.closeHandlers = new Set(); }
-  connect() {
-    if (typeof WebSocket === "undefined") return Promise.reject(new Error("WebSocket client missing (Node ≥ 22 required)"));
-    this.ws = new WebSocket(this.wsUrl);
-    this.ws.onmessage = (ev) => {
-      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        msg.error ? reject(new Error(msg.error.message || "CDP error")) : resolve(msg.result);
-      } else if (msg.method) {
-        if (msg.method === "Target.detachedFromTarget") this.sessionEnded(msg.params?.sessionId);
-        for (const h of this.eventHandlers) { try { h(msg); } catch { /* isolate handler errors */ } }
-      }
-    };
-    this.ws.onclose = () => {
-      for (const { reject } of this.pending.values()) reject(new Error("CDP connection closed"));
-      this.pending.clear();
-      for (const h of this.closeHandlers) { try { h(); } catch {} }
-    };
-    return new Promise((resolve, reject) => {
-      this.ws.onopen = () => resolve();
-      this.ws.onerror = () => reject(new Error("CDP connection failed"));
-    });
-  }
-  // Chromium does not answer what a session still had open when it ended.
-  sessionEnded(sessionId) {
-    for (const [id, p] of this.pending) if (p.sessionId && p.sessionId === sessionId) { this.pending.delete(id); p.reject(new Error("Session ended")); }
-  }
-  send(method, params = {}, sessionId) {
-    return new Promise((resolve, reject) => {
-      const id = ++this.seq;
-      this.pending.set(id, { resolve, reject, sessionId });
-      try { this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
-      catch (e) { this.pending.delete(id); reject(e); }
-    });
-  }
-  onEvent(h) { this.eventHandlers.add(h); }
-  onClose(h) { this.closeHandlers.add(h); }
-  close() { try { this.ws?.close(); } catch {} }
-}
 
 // ── Session registry ─────────────────────────────────────────────────────────
 const sessions = new Map(); // id -> Session
@@ -162,20 +70,27 @@ function scheduleNotify(s) {
 // A tab = a page target (B attaches to every one for dialogs, connectTab). The viewers watch the BROWSER, not a tab: its display shows
 // Chrome with its own tab row. `display`/`instance`: where the display runs (null without one); `capture`/`input`: the shared encoder
 // and the xdotool channel while someone watches; `windowSize`: the window in CSS pixels the viewers asked for (the last one wins).
-function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost = HOST_B, profile = "", chatId = "", agentId = "", display = null, instance = null }) {
+function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, profile = "", chatId = "", agentId = "", display = null, instance = null }) {
   return {
-    id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort: debugPort || 0,
-    debugHost, // where the debug port listens, seen from B: 127.0.0.1 or the instance's IP
+    id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, // cdp: the browser's gate (browser-gate.js)
+    place: placeOf(instance),
     profile, chatId, agentId, // only kind "agent": the identity beyond the process (see summarize)
-    activeAt: 0, agentTab: null, discovered: false, notifyTimer: null, portMtime: 0,
+    activeAt: 0, agentTab: null, discovered: false, notifyTimer: null,
     tabs: new Map(), // targetId -> { targetId, title, url, sessionId|null, recorders:Set, casting:false }
     tabOrder: [], activeTargetId: null,
     viewers: new Set(), display, instance, capture: null, input: null, windowSize: null,
-    idleTimer: null, closed: false, metaTimer: null, saveTimer: null,
+    idleTimer: null, closed: false, metaTimer: null, saveTimer: null, restoring: false, before: null, // see tabsSave
+    unproven: false, // something was typed, and nobody knows whether all of it has arrived (allArrived)
+    ours: new Set(), // pages of Chrome a lock has opened itself: no tabs (wireTargets)
+    openers: new Map(), // targetId -> the target that opened it, also when one of them is gone (isAlone)
     tabCreation: null, // running createTarget of saveTab (never two replacement tabs)
     agentChats: new Map(), // only kind "user": chatId -> number of turns that hold it (holdForAgent)
-    emptySince: Date.now(), // only kind "user": since when without viewers and hold (whoever yields first at the cap)
-    end: null, // only kind "user": promise — the process is gone and the logins are back in the stock (endOf)
+    emptySince: Date.now(), // since when without viewers and hold (whoever yields first at the cap)
+    end: null, // promise — the process is gone and the logins are back in the stock (endOf)
+    holds: new Set(), // holdBrowser: whoever still needs the tabs
+    returning: false, // only kind "agent": its client was cut by a lock and comes back with the next tool call
+    parked: false, // only kind "agent": without a client, kept only by a hold (it counts in the cap then)
+    lock: null, // lockBrowser: nobody but the holder reaches it
   };
 }
 
@@ -192,7 +107,7 @@ function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc,
 const HUMAN_MS = 3_000;
 const rememberHuman = (s) => { if (s.kind === "user") s.humanAt = Date.now(); };
 function rememberActivity(s, targetId) {
-  if (!s.tabs.has(targetId)) return;
+  if (!s.tabs.has(targetId) || s.lock) return; // during a lock it is not the agent
   if (s.kind === "agent") {
     if (!s.discovered) return;
     s.activeTargetId = targetId;
@@ -255,7 +170,7 @@ function tabList(s) {
 
 // The tab list changed (debounced — targetInfoChanged fires often): save it. The viewers see Chrome's own tab row.
 function scheduleMeta(s) {
-  if (s.metaTimer) return;
+  if (s.closed || s.metaTimer) return;
   s.metaTimer = setTimeout(() => {
     s.metaTimer = null;
     scheduleSaveTabs(s);
@@ -267,30 +182,28 @@ function scheduleMeta(s) {
 // (`<runtime>/browser-profiles/proj-<id>`) lies in the runtime folder the project container mounts rw — its Chromium runs there. A link
 // in the place of cbase-tabs.json (`→ <data>/<db>`) would have B write the URL list (which the container determines by navigating) over
 // a file of B. So there through the descriptor (runs/runtime-write.js), otherwise as before.
+// A browser that closes reports the end of every tab: that is not the list to come back with (destroySession saves the good one). Nor is
+// the one of a start that has not opened its saved tabs yet (`restoring`), nor the addresses during a lock. A browser that ends by itself (a person quits it from its own menu)
+// does the same without a word before: `before` is the list as it was when the first tab went since the last save.
 const tabsFile = (s) => (s.profileDir ? path.join(s.profileDir, "cbase-tabs.json") : null);
-function tabsSave(s) {
+function tabsNow(s) {
   const urls = tabList(s).map((t) => t.url).filter((u) => u && !u.startsWith("about:") && !u.startsWith("data:"));
-  const content = JSON.stringify({ urls, active: s.activeTargetId ? tabList(s).findIndex((t) => t.active) : 0 });
+  return { urls, active: s.activeTargetId ? tabList(s).findIndex((t) => t.active) : 0 };
+}
+function tabsSave(s, list = tabsNow(s)) {
+  if (s.restoring || s.lock) return; // the address of a page that is being signed in to: `unlockBrowser` saves again
+  s.before = null;
+  const content = JSON.stringify(list);
   try { if (!writeInRuntimeFolder(tabsFile(s), content)) fs.writeFileSync(tabsFile(s), content); } catch {}
 }
-// The READING of the same files: the tab list at start and the port file `DevToolsActivePort` (polled at start, in the scan per
-// profile) lie in the profile — in the runtime folder the container places links and FIFOs there. `readFileSync` followed a link (the
-// tab list as start URL, the first line of a file of B as a port in a request to the instance) and a FIFO stopped B's event loop. So
-// there through the descriptor (runs/runtime-write.js readFromRuntimeFolder/openFromRuntimeFolder: no link, only a regular file); what
-// cannot be read that way does not exist. Otherwise as before.
-// Cap in the runtime folder: a sparse port file of 1.9 GB would otherwise be read in full by the scanner every 3 s. Larger ⇒
-// `ETOOLARGE` before reading — the entry counts like an unreadable file (no browser). In B as before.
-export const PORT_FILE_MAX = 4096;
+// The READING of the same file at the start: in the runtime folder the container places links and FIFOs there. `readFileSync` followed a
+// link (a file of B as the list of start URLs), and a FIFO stopped B's event loop. So there through the descriptor (runs/runtime-write.js
+// readFromRuntimeFolder: no link, only a regular file, at most TABS_MAX); what cannot be read that way does not exist. Otherwise as before.
 export const TABS_MAX = 1024 * 1024;
 function tabsRead(profileDir) {
   const file = path.join(profileDir, "cbase-tabs.json");
   const text = readFromRuntimeFolder(file, "utf8", { maxBytes: TABS_MAX });
   return JSON.parse(text === null ? fs.readFileSync(file, "utf8") : text);
-}
-function portFile(file) {
-  const fd = openFromRuntimeFolder(file, { maxBytes: PORT_FILE_MAX });
-  if (fd === null) return { port: fs.readFileSync(file, "utf8").trim().split("\n")[0], mtime: fs.statSync(file).mtimeMs };
-  try { return { port: readDescriptor(fd, "utf8", { maxBytes: PORT_FILE_MAX, display: file }).trim().split("\n")[0], mtime: fs.fstatSync(fd).mtimeMs }; } finally { fs.closeSync(fd); }
 }
 function scheduleSaveTabs(s) {
   if (s.kind !== "user" || !tabsFile(s) || s.saveTimer) return;
@@ -309,16 +222,21 @@ const dialogDeadlineMs = () => Number(process.env.CBASE_BROWSER_DIALOG_DEADLINE_
 
 // Target events of the browser connection → keep the tab registry current.
 function wireTargets(s) {
-  s.cdp.onEvent((msg) => {
+  s.onTarget = (msg) => {
     const { method, params } = msg;
+    if (!msg.sessionId && /^Target\.target/.test(method)) {
+      if (s.lock?.asking) { s.lock.asking.push(msg); return; } // which ones are the lock's own is known a moment later (askProfile)
+      if (s.ours.has(params.targetInfo?.targetId || params.targetId)) return;
+    }
     // A tab that comes, goes or loads a page may take the focus: `moved` (browser-display.js createInput).
     if (method === "Page.frameNavigated") s.input?.moved();
+    if (params?.targetInfo?.openerId && !msg.sessionId) s.openers.set(params.targetInfo.targetId, params.targetInfo.openerId);
     if (method === "Target.targetCreated" && isPageTarget(params.targetInfo)) {
       s.input?.moved();
       const fresh = !s.tabs.has(params.targetInfo.targetId);
       registerTab(s, params.targetInfo);
       const reg = s.tabs.get(params.targetInfo.targetId);
-      if (reg && !s.closed) void connectTab(s, reg).catch(() => {}); // see dialogs (DIALOG_DEADLINE_MS)
+      if (reg && !s.closed && !s.lock) void connectTab(s, reg).catch(() => {}); // see dialogs (DIALOG_DEADLINE_MS)
       if (fresh) rememberActivity(s, params.targetInfo.targetId); // only after discovery (s.discovered) — before that they are the ones already open
     } else if (method === "Target.targetInfoChanged" && isPageTarget(params.targetInfo)) {
       const t = s.tabs.get(params.targetInfo.targetId);
@@ -333,6 +251,7 @@ function wireTargets(s) {
       if (t) {
         s.input?.moved();
         for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
+        s.before ||= tabsNow(s);
         s.tabs.delete(params.targetId);
         s.tabOrder = s.tabOrder.filter((x) => x !== params.targetId);
         if (s.activeTargetId === params.targetId) s.activeTargetId = s.tabOrder[s.tabOrder.length - 1] || null;
@@ -366,7 +285,8 @@ function wireTargets(s) {
       const t = [...s.tabs.values()].find((x) => x.sessionId === msg.sessionId);
       if (t) { clearTimeout(t.dialogDeadline); t.dialogDeadline = null; t.dialogRespond = null; }
     }
-  });
+  };
+  s.cdp.onEvent((msg) => s.onTarget(msg));
   s.cdp.onClose(() => destroySession(s, "cdp-closed"));
 }
 
@@ -388,6 +308,8 @@ function connectTab(s, t) {
     const { sessionId } = await s.cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
     t.sessionId = sessionId;
     await s.cdp.send("Page.enable", {}, sessionId).catch(() => {});
+    // Several tabs of an agent work side by side, as if each were in front (Playwright does the same in a browser it starts itself).
+    if (s.kind === "agent") await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
     return sessionId;
   })().finally(() => { t.connect = null; });
   return t.connect;
@@ -429,7 +351,7 @@ function stopCastIfIdle(s, t) {
 // Headless Chromium itself throttles nothing: every page counts as visible (measured: an unwatched about:blank ran 60 animation frames
 // per second, an animating page about a fifth of a core). So after the set time (browser-background-setting.js, default never) B
 // pushes the browser into the background — see background() below.
-const occupied = (s) => s.viewers.size > 0 || [...s.tabs.values()].some((t) => t.recorders.size) || s.agentChats.size > 0;
+const occupied = (s) => Boolean(s.lock) || s.viewers.size > 0 || [...s.tabs.values()].some((t) => t.recorders.size) || s.agentChats.size > 0;
 export const RELIEVE_MS = 5 * 60_000;
 // CBASE_BROWSER_RELIEVE_S overrides (seconds; the tests set it short).
 const relieveMs = () => (process.env.CBASE_BROWSER_RELIEVE_S ? Math.max(0, Number(process.env.CBASE_BROWSER_RELIEVE_S) || 0) * 1000 : RELIEVE_MS);
@@ -533,7 +455,7 @@ function resync(s, v) {
 }
 const CAPTURE_ATTEMPTS = 6;
 function startCapture(s) {
-  if (s.capture || !s.display || s.closed) return;
+  if (s.capture || !s.display || s.closed || s.lock) return;
   s.capture = createCapture({
     display: s.display, instance: s.instance, size: s.windowSize || WINDOW_START,
     onFrame: (au, key) => { s.captureFailures = 0; const msg = wireFrame(au, key, Date.now()); for (const v of s.viewers) sendTo(v, msg, key); },
@@ -586,6 +508,7 @@ async function agentWindow(s) {
 }
 function viewerInput(s, v, e) {
   if (!e || typeof e !== "object" || s.closed) return;
+  if (s.lock && e.t !== "ping") { if (e.t === "size") s.lock.size = clampSize(e.w, e.h) || s.lock.size; return; } // the size applies afterwards
   if (e.t === "size") { const size = clampSize(e.w, e.h); if (size) void resizeWindow(s, size); return; }
   if (e.t === "keyframe") { resync(s, v); return; }
   if (e.t === "ping") { emit(v.conn, "pong", { c: e.c, s: Date.now() }); return; }
@@ -606,13 +529,14 @@ export async function attachDisplay(id, conn, { w, h } = {}) {
   clearTimeout(s.idleTimer);
   await bringBack(s);
   const size = clampSize(w, h);
-  if (size) await resizeWindow(s, size);
+  if (size && s.lock) s.lock.size = size;
+  else if (size) await resizeWindow(s, size);
   // An agent's window as it is now (the agent may have resized it since the last viewer) — the capture follows it.
-  if (s.kind === "agent" && s.display) {
+  if (s.kind === "agent" && s.display && !s.lock) {
     const now = await agentWindow(s);
     if (now && (!s.windowSize || now.w !== s.windowSize.w || now.h !== s.windowSize.h)) { s.windowSize = now; s.capture?.resize(now); }
   }
-  emit(conn, "hello", { id: s.id, kind: s.kind, label: s.label, held: heldNow(s), display: s.display ? displayInfo(s) : null });
+  emit(conn, "hello", { id: s.id, kind: s.kind, label: s.label, held: heldNow(s), locked: Boolean(s.lock), display: s.display ? displayInfo(s) : null });
   startCapture(s);
   resync(s, v);
   let left = false;
@@ -628,30 +552,33 @@ export async function attachDisplay(id, conn, { w, h } = {}) {
   };
 }
 
-function destroySession(s, _reason) {
+function destroySession(s, reason) {
   if (s.closed) return;
   s.closed = true;
+  if (s.kind === "user" && (s.metaTimer || s.saveTimer)) tabsSave(s, (reason === "cdp-closed" && s.before) || undefined);
+  clearTimeout(s.metaTimer);
+  clearTimeout(s.saveTimer);
   clearTimeout(s.idleTimer);
   clearTimeout(s.backgroundTimer);
   clearTimeout(s.notifyTimer);
-  // An agent browser whose connection we saw die is dead — its port file stays anyway (see startAgentScan). Remembered with the file's
-  // timestamp: if a new browser of the same profile rewrites it, it counts.
-  if (s.kind === "agent" && s.portMtime) deadKey.set(s.scopeKey, s.portMtime);
   for (const v of s.viewers) { emit(v.conn, "gone", {}); v.conn.close(); }
   s.viewers.clear();
   stopCapture(s);
   s.input?.close();
   for (const t of s.tabs.values()) for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
-  if (s.kind === "user" && s.proc && _reason !== "cdp-closed") endGentle(s);
+  if (s.proc && reason !== "cdp-closed") endGentle(s);
   else {
     try { s.cdp.close(); } catch {}
     if (s.proc) endGroup(s.proc); // the whole group, hard after the grace (runtime/process-group.js)
   }
   sessions.delete(s.id);
+  clearTimeout(s.lock?.timer);
+  for (const h of s.holds) { try { h.onLost?.(reason); } catch { /* the holder's business */ } }
+  s.holds.clear();
   notify();
 }
 
-// An own browser ends through `Browser.close` — Chromium writes its databases then. Measured: a permanent cookie set via CDP was NOT in
+// A browser ends through `Browser.close` — Chromium writes its databases then. Measured: a permanent cookie set via CDP was NOT in
 // the cookie database after SIGTERM (Chromium writes it bundled, about every 30 s), so mirroring the logins back (endOf) would have
 // mirrored an empty state. If it does not answer within END_GENTLE_MS, as before: kill.
 const END_GENTLE_MS = 5_000;
@@ -665,28 +592,265 @@ function endGentle(s) {
   Promise.resolve().then(() => s.cdp.send("Browser.close")).catch(() => {});
 }
 
+// ── The lock ─────────────────────────────────────────────────────────────────
+// For the seconds a password stands in a page: nobody but the caller reaches the browser. Everybody attached is cut and Chromium's
+// answers are waited for (browser-gate.js "THE CUT"); then the picture is checked: no target may still be attached (a DevTools window on
+// the page is), so windows of devtools:// and chrome:// are closed. Meanwhile
+//   an agent's tool call   waits in its new connection (toolchain/playwright.js sets a cdpTimeout above the deadline) and is then told once
+//                          that the connection is a new one; the next goes on, in the tab it worked in (browser-gate.js "ITS OWN TAB");
+//   viewers                get no picture (event "locked"), their input is dropped, a new size applies afterwards;
+//   screenshots, `act`, closing by a person   refuse with LOCKED; a recording goes on with its last picture.
+// The browser may still end (the chat is deleted, the server stops, it crashes): then every command of the caller fails.
+export const LOCK_DEADLINE_MS = 60_000;
+// After the deadline the caller gets this long to clean up and unlock itself; then the browser is ended — it cannot be handed back with
+// an unknown page in it.
+export const LOCK_GRACE_MS = 10_000;
+/** The most it takes to get the lock (a text that stops, the cut, the profile's settings, the windows); then the browser hangs and is ended. */
+export const LOCK_TAKING_MS = 55_000;
+/** How long it may take until what was typed before a lock has arrived. */
+export const ARRIVE_MS = 10_000;
+// The agent reads it in the error of the call that was cut ("Browser logs: …"); at most 120 characters. Not every call says it, and an agent
+// that was between two calls hears nothing: so its next connection is refused once, with what has changed for it (cdpAccept).
+const LOCK_REASON = "cbase is signing in here. Repeat the call, it waits until that is done.";
+const RENEWED = "cbase has signed in to a website in this browser and has renewed your connection. Repeat the call: you go on in the tab you worked in last "
+  + "(in a new empty one if it is gone, or if you have only looked at pages of somebody else). The numbers of the tabs have changed, so list them before you choose one; take a new snapshot; what you had set up "
+  + "(window size, routes, scripts for every page, contexts of your own) is gone.";
+// Said instead when the browser that was cut has ended (the deadline of the lock, a crash): the next one is another.
+const RESTARTED = "The browser has ended while cbase was signing in to a website, and a new one has been started. Whether you are signed in now is not known. Repeat the "
+  + "call: you begin in an empty tab, the page you had is not in it. List the tabs before you choose one, some of them may be somebody else's; open your page again "
+  + "and take a new snapshot; what you had set up is gone.";
+const lockError = (code, message, more = {}) => Object.assign(new Error(message), { status: 409, code, ...more });
+const lockedNow = () => lockError(LOCKED, T("cbase is signing in to a website in this browser right now. Try again in a moment."));
+export const browserLocked = (id) => Boolean(getBrowser(id)?.lock);
+
+/**
+ * Lock browser `id` → `{ browserId, cdp, targets, closed, alone(targetId), extend(ms), unlock() }`.
+ *   cdp         `{ send(method, params, sessionId), onEvent(handler) }` — the only line to the browser; its sessions end with `unlock`
+ *               and load every page from its server, past service workers and caches (browser-gate.js `undisturbed`)
+ *   targets     `[{ targetId, type, url, title, browserContextId, openerId? }]`, none of them attached, all in the one browser context
+ *   closed      the target ids of the devtools:// and chrome:// windows that were closed for it
+ *   alone       → promise: has this tab never had anything to do with another window, neither opened by one nor opened one? Only then nobody has a
+ *               handle on it: windows of one group reach each other, by name also through one that is gone, and a page of the same origin
+ *               among them reads its fields. A tab of `Target.createTarget` starts alone
+ *   extend(ms)  the deadline counts anew from now, for a caller that has to wait for a person (a one-time code). Not after it is over
+ *   unlock()    → promise, idempotent; agents, viewers and recordings go on. The caller has left a harmless page behind; the history of the tabs it
+ *               worked in is emptied here, and a tab that still shows the answer to a POST is replaced by an empty one (browser-lock-leave.js)
+ * `onDeadline` is called `deadlineMs` after it was handed out; whoever has not unlocked LOCK_GRACE_MS later loses the browser.
+ * Throws with `code`: "BROWSER_GONE", LOCKED (somebody else holds it), "BROWSER_BUSY" (a text did not stop being typed, or a page of Chrome's did not answer
+ * in time: it may go well the next time), "BROWSER_WARNED" (`hosts`: their certificate warnings were clicked away, browser-warnings.js),
+ * "BROWSER_NOT_CLEAN" (`targets`: who is still attached; empty: a proxy or a certificate authority is set in the profile).
+ */
+export async function lockBrowser(id, { deadlineMs = LOCK_DEADLINE_MS, graceMs = LOCK_GRACE_MS, onDeadline = null } = {}) {
+  const s = getBrowser(id);
+  if (!s) throw lockError("BROWSER_GONE", T("Browser not found"));
+  if (s.lock) throw lockedNow();
+  const lock = { size: null, timer: null, graceMs, workers: null };
+  s.lock = lock; // from here on nobody new gets in
+  clearTimeout(s.idleTimer);
+  const endsAfter = (ms) => { lock.timer = setTimeout(() => { if (s.lock === lock) destroySession(s, "lock-deadline"); }, ms); };
+  const extend = (ms) => {
+    if (s.lock !== lock || lock.due || lock.over) return false;
+    clearTimeout(lock.timer);
+    lock.timer = setTimeout(() => {
+      lock.due = true;
+      try { onDeadline?.(); } catch { /* the caller's business */ }
+      if (s.lock === lock && !lock.over) endsAfter(graceMs);
+    }, ms);
+    return true;
+  };
+  endsAfter(LOCK_TAKING_MS);
+  broadcast(s, "locked", { locked: true });
+  s.unproven ||= Boolean(s.input?.used?.());
+  const inputOver = s.input?.abort(); // not even the rest of a text may land in the page of the lock
+  s.input = null;
+  stopCapture(s);
+  try {
+    if (await inputOver === false) throw lockError("BROWSER_BUSY", T("Something is still being typed into this browser."));
+    await bringBack(s); // a hidden window paints nothing
+    const cdp = await s.cdp.lock(LOCK_REASON);
+    for (const t of s.tabs.values()) { // B's own sessions are gone with the others
+      Object.assign(t, { sessionId: null, wasSetUp: t.setUp, setUp: false, casting: false, dialogRespond: null });
+      clearTimeout(t.dialogDeadline); t.dialogDeadline = null;
+    }
+    if (!await allArrived(s)) throw lockError("BROWSER_BUSY", T("Something is still being typed into this browser."));
+    if (!await leaveWarnings(s.cdp)) throw lockError("BROWSER_BUSY", T`This browser does not answer (${"chrome-error://"}).`);
+    const { found, warned, silent } = await askProfile(s, lock);
+    if (found.length) throw lockError("BROWSER_NOT_CLEAN", T`The settings of this browser lead its connections elsewhere (${found.join(", ")}).`, { targets: [] });
+    if (warned.length) throw lockError("BROWSER_WARNED", T`A certificate warning was clicked away in this browser (${warned.join(", ")}).`, { hosts: warned });
+    if (silent.length) throw lockError("BROWSER_BUSY", T`This browser does not answer (${silent.join(", ")}).`);
+    const { targets, closed } = await onlyPages(cdp, s.ours);
+    lock.workers = await holdWorkers(cdp, s.cdp.inside());
+    clearTimeout(lock.timer);
+    if (s.closed) throw lockError("BROWSER_GONE", T("Browser not found"));
+    extend(deadlineMs);
+    // A window that is closed while it still stands takes the others of its process along: their pages stop loading for good (measured). So it begins first.
+    const send = async (method, params, sessionId) => {
+      if (method === "Target.closeTarget") await lock.workers.begun(params.targetId);
+      return cdp.send(method, params, sessionId);
+    };
+    return { browserId: s.id, cdp: { ...cdp, send }, targets, closed, alone: (targetId) => isAlone(s, cdp, targetId), extend, unlock: () => unlockBrowser(s, lock) };
+  } catch (e) {
+    await unlockBrowser(s, lock);
+    throw s.closed ? lockError("BROWSER_GONE", T("Browser not found")) : e;
+  }
+}
+// What a viewer has pressed goes through the X server and Chrome's own queue, and both may be behind: it would land in the page of the lock. `s.unproven`
+// stays until a page has heard that nothing is left, also over a lock that was refused.
+async function allArrived(s) {
+  if (!s.unproven || !s.display) return true;
+  const probe = createProbe({ display: s.display, instance: s.instance });
+  try { s.unproven = !await inputArrived(s.cdp.inside(), probe, { ms: s.textDeadlines?.arriveMs ?? ARRIVE_MS }); } finally { probe.end(); await s.cdp.letGo(); }
+  return !s.unproven;
+}
+// The pages of Chrome the lock opens to look into the profile are nobody's tabs: not in the list, no activity, not saved, and closed again before
+// the lock is given back, over B's own line. Chromium reports a page before it says which one it has opened: so what comes meanwhile is looked at after.
+const CLOSE_OURS_MS = 2_000;
+async function askProfile(s, lock) {
+  lock.asking = [];
+  try {
+    return await profileLeadsElsewhere(s.cdp.inside(), {
+      opened: (id) => {
+        s.ours.add(id);
+        if (!s.tabs.delete(id)) return; // too late: it has been taken for a tab
+        s.tabOrder = s.tabOrder.filter((x) => x !== id);
+        if (s.activeTargetId === id) s.activeTargetId = s.tabOrder.at(-1) || null;
+      },
+      close: (id) => withDeadline(s.cdp.closeTarget(id).catch(() => {}), CLOSE_OURS_MS),
+    });
+  } finally {
+    const late = lock.asking;
+    lock.asking = null;
+    if (!s.closed) for (const msg of late) s.onTarget(msg);
+  }
+}
+// Service workers live on without a client, and one that a client has put there can take a page of its origin over and lead it to another address
+// (`clients.claim`, `client.navigate`; measured). So each is stopped in the debugger, a new one before its first line. A shared worker is found by its address:
+// a page of the holder's would talk to the one that is there, also one whose script a client has answered itself (measured). Those are ended; the page
+// starts its own, from its server. While somebody waits for workers like this, `window.open` of ANY page stands still for good, also afterwards, until the new
+// window is told to go on (measured): so each is, or a page that has nothing to do with the sign-in would hang. → `release()` lets the service workers go on,
+// `begun(targetId)` → promise: this window has been told.
+async function holdWorkers(cdp, own) {
+  const shared = async () => (await cdp.send("Target.getTargets", { filter: [{ type: "shared_worker" }] })).targetInfos.filter((t) => t.type === "shared_worker").map((t) => t.targetId);
+  const there = await shared();
+  for (const targetId of there) await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  for (let i = 0; (await shared()).some((id) => there.includes(id)); i++) {
+    if (i >= CLEAN_ROUNDS) throw lockError("BROWSER_NOT_CLEAN", T("Something in this browser is still attached to its pages."), { targets: [] });
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const watch = (on, stop) => cdp.send("Target.setAutoAttach", { autoAttach: on, waitForDebuggerOnStart: stop, flatten: true, ...(on ? { filter: [{ type: "service_worker" }] } : {}) });
+  const held = new Set(), stopping = [];
+  const both = (sessionId, ...methods) => Promise.all(methods.map((m) => cdp.send(m, {}, sessionId).catch(() => {}))); // gone by itself: fine
+  const opened = new Map(); // window → the promise of its going on
+  const goOn = async (targetId) => { // over B's own line: for the holder the gate would stop what the window is loading
+    const { sessionId } = await own.send("Target.attachToTarget", { targetId, flatten: true });
+    await own.send("Runtime.runIfWaitingForDebugger", {}, sessionId);
+    await own.send("Target.detachFromTarget", { sessionId });
+  };
+  cdp.onEvent(({ method, params: p }) => {
+    if (method === "Target.targetCreated" && p.targetInfo.type === "page" && p.targetInfo.openerId) {
+      const going = goOn(p.targetInfo.targetId).catch(() => {}).finally(() => opened.delete(p.targetInfo.targetId)); // closed again: fine
+      opened.set(p.targetInfo.targetId, going);
+    }
+    if (method !== "Target.attachedToTarget" || p.targetInfo.type !== "service_worker") return;
+    held.add(p.sessionId);
+    if (!p.waitingForDebugger) stopping.push(both(p.sessionId, "Debugger.enable", "Debugger.pause"));
+  });
+  await watch(true, true);
+  await Promise.all(stopping);
+  const release = async () => {
+    // All three are needed (measured with a worker that begins right before): from the first on none waits any more, so `held` has them all, and without it one
+    // of sixty never began; without the second one of three; without the third every `window.open` goes on standing still, for this is the browser's own
+    // line, which no `unlock` ends.
+    await watch(true, false).catch(() => {});
+    await Promise.all([...held].map((id) => both(id, "Debugger.disable", "Runtime.runIfWaitingForDebugger")));
+    await watch(false, false).catch(() => {});
+    await Promise.all(opened.values());
+  };
+  return { release, begun: async (targetId) => opened.get(targetId) };
+}
+const pageInfo = ({ targetId, type, url, title, browserContextId, openerId }) => ({ targetId, type, url, title, browserContextId, ...(openerId ? { openerId } : {}) });
+// Chromium forgets an opener that is closed (measured), `s.openers` does not. The pipe keeps the order: every window that was announced before the
+// answer is in it by then.
+async function isAlone(s, cdp, targetId) {
+  const { targetInfos } = await cdp.send("Target.getTargets");
+  return ![...s.openers, ...targetInfos.filter((t) => t.openerId).map((t) => [t.targetId, t.openerId])].flat().includes(targetId);
+}
+// The interface windows of Chrome a page can open to look at another one: gone, and then nobody may be attached any more, neither to a page
+// nor to anything else (`browser_ui`, the parts of Chrome's own window, can carry a way to every page; it only is no window to close).
+// And no browser context but the one of the profile is left: another one can have a proxy.
+const CHROME_WINDOW = /^(devtools|chrome):/;
+const CLEAN_ROUNDS = 40, CLOSING_ROUNDS = 120; // of 50 ms: a closed window lets go a moment later, on a machine under load much later
+async function onlyPages(cdp, ours) { // `ours`: pages of Chrome this side has opened itself and is closing
+  const closed = [];
+  for (let round = 0; ; round++) {
+    const all = (await cdp.send("Target.getTargets", { filter: [{ type: "browser", exclude: true }, {}] })).targetInfos;
+    const { browserContextIds: contexts } = await cdp.send("Target.getBrowserContexts");
+    const targets = all.filter((t) => t.type !== "browser_ui" && t.type !== "tab"); // a tab stands for the page in it
+    const windows = targets.filter((t) => CHROME_WINDOW.test(t.url || ""));
+    const attached = all.filter((t) => t.attached);
+    if (!windows.length && !attached.length && !contexts.length) return { closed, targets: targets.map(pageInfo) };
+    const closing = windows.some((t) => ours.has(t.targetId) || closed.includes(t.targetId));
+    if (round >= (closing ? CLOSING_ROUNDS : CLEAN_ROUNDS)) throw lockError("BROWSER_NOT_CLEAN", T("Something in this browser is still attached to its pages."), { targets: [...new Set([...windows, ...attached])].map((t) => ({ targetId: t.targetId, type: t.type, url: t.url })) });
+    const fresh = windows.filter((t) => !closed.includes(t.targetId) && !ours.has(t.targetId));
+    // The last window of a browser takes it along.
+    if (fresh.length && windows.length === targets.length) await cdp.send("Target.createTarget", { url: "about:blank" });
+    for (const t of fresh) { closed.push(t.targetId); await cdp.send("Target.closeTarget", { targetId: t.targetId }).catch(() => {}); }
+    if (!fresh.length) await new Promise((r) => setTimeout(r, 50));
+  }
+}
+async function unlockBrowser(s, lock) {
+  if (s.lock !== lock || lock.over) return lock.over;
+  // A browser that does not confirm this either is ended: nobody could reach it any more.
+  const within = (ms) => { clearTimeout(lock.timer); lock.timer = setTimeout(() => destroySession(s, "lock-deadline"), ms); };
+  within(LEAVE_MS + CLOSE_MS + lock.graceMs);
+  lock.over = (async () => {
+    await lock.workers?.release(); // over the holder's line: before it ends
+    const moved = (from, to) => { for (const mark of ["agentTab", "activeTargetId"]) if (s[mark] === from) s[mark] = to; };
+    if (!await s.cdp.clearTabs(s.openers, moved)) return destroySession(s, "lock-deadline"); // what was typed could be read from it
+    within(lock.graceMs);
+    await s.cdp.unlock();
+    clearTimeout(lock.timer);
+    s.lock = null;
+    if (s.closed) return;
+    s.before = null; // a list from the lock
+    scheduleSaveTabs(s);
+    for (const t of s.tabs.values()) void (t.wasSetUp ? attachTab(s, t) : connectTab(s, t)).catch(() => {}).then(() => startCast(s, t)).catch(() => {});
+    if (!s.tabs.size) void saveTab(s);
+    broadcast(s, "locked", { locked: false });
+    if (lock.size) void resizeWindow(s, lock.size);
+    if (s.viewers.size) startCapture(s);
+    armIdle(s);
+    settleAgent(s); // the run may have ended meanwhile
+  })();
+  return lock.over;
+}
+
 // ── User browser (browser tab) ───────────────────────────────────────────────
 const ensureLocks = new Map(); // scopeKey -> Promise (bundle parallel ensure calls)
+const startingProcs = new Set(); // the processes of browsers that do not answer yet
+let ending = false; // the server ends (closeAllBrowsers): no browser starts any more
+const endingNow = () => new Error(T("cbase is ending right now. Try again in a moment."));
 
-// `instance`: the browser of a relocated project (`proj:<id>`) starts in the project container (runtime/inProject.js); its DevTools
-// address is the instance's IP (`debugHost`). Without an instance as before.
-// An existing session only counts if it runs where the browser should run now — its `debugHost` is the instance's IP or HOST_B. If
-// `proj:<id>` ran in B before the relocation, this session is closed and the browser restarted in the instance (the relocation needs
-// no browser teardown of its own). An instance without an IP throws as at start (launchUserBrowser).
-export function ensureUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [] }) {
+// The browsers whose process may still run, by profile: a new one on the same profile waits for the end of the old one.
+const ends = new Map(); // profileDir -> promise (endOf)
+
+// `instance`: the browser of a relocated project (`proj:<id>`) starts in the project container (runtime/inProject.js).
+// An existing session only counts if it runs where the browser should run now. If `proj:<id>` ran in B before the relocation, this
+// session is closed and the browser restarted in the instance (the relocation needs no browser teardown of its own).
+// `replace: false`: such a session stays, and the call fails with BROWSER_ELSEWHERE — an agent that comes back in the middle of its turn
+// must not end the browser a person has open at the chat's new place.
+export function ensureUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [], replace = true }) {
   const existing = [...sessions.values()].find((s) => s.kind === "user" && s.scopeKey === scopeKey && !s.closed);
-  let prior = null;
   if (existing) {
-    let target;
-    try { target = instance ? instanceIp(instance) : HOST_B; } catch (e) { return Promise.reject(e); }
     // the same profile too — a chat that changed the project has its browser in another place.
-    if (existing.debugHost === target && existing.profileDir === profileDir) return Promise.resolve(summarize(existing));
+    if (existing.place === placeOf(instance) && existing.profileDir === profileDir) return Promise.resolve(summarize(existing));
+    if (!replace) return Promise.reject(Object.assign(new Error("the browser of this scope runs in another place"), { code: "BROWSER_ELSEWHERE" }));
     destroySession(existing, "closed");
-    prior = existing.end; // start only when the old process is gone and its profile mirrored back
   }
   if (ensureLocks.has(scopeKey)) return ensureLocks.get(scopeKey);
   try { if (isChatScope(scopeKey)) spaceForChatBrowser(scopeKey); } catch (e) { return Promise.reject(e); }
-  const p = Promise.resolve(prior && withDeadline(prior, END_DEADLINE_MS))
+  // start only when the old process is gone and its profile mirrored back
+  const p = withDeadline(Promise.all([existing?.end, ends.get(profileDir)]), END_DEADLINE_MS)
     .then(() => launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance, stocks, initialFill }))
     .finally(() => ensureLocks.delete(scopeKey));
   ensureLocks.set(scopeKey, p);
@@ -706,33 +870,43 @@ export const isChatScope = (scopeKey) => String(scopeKey || "").startsWith("chat
 // projects' services. Estimated, not exhausted; CBASE_CHAT_BROWSER_MAX overrides.
 export const chatBrowserCap = () => Math.max(1, Number(process.env.CBASE_CHAT_BROWSER_MAX) || 6);
 export const CHAT_BROWSER_CAP_CODE = "CHAT_BROWSER_CAP";
-// At the cap the longest unobserved chat browser without viewers and without hold yields (profile and tabs stay saved, as after the
-// idle deadline). If all are in use, none starts — with a message that says it is a cap.
+// What counts in it: the browsers of the chats, and those of agents that only a hold still keeps (holdBrowser: their run has ended, and
+// without the hold they would be gone). An agent's browser does not count while the agent uses it.
+const inCap = (s) => !s.closed && (s.kind === "user" ? isChatScope(s.scopeKey) : s.parked);
+// At the cap the one longest without viewers and without a turn yields (profile and tabs stay saved, as after the idle deadline).
+// `more`: how many are about to be added. → how many too many are left because all are in use.
+function yieldForCap(more, except = "") {
+  const open = [...sessions.values()].filter((s) => inCap(s) && s.scopeKey !== except);
+  const tooMany = open.length + more - chatBrowserCap();
+  if (tooMany <= 0) return 0;
+  const free = open.filter((s) => !occupied(s)).sort((a, b) => a.emptySince - b.emptySince);
+  if (free.length < tooMany && more) return tooMany - free.length;
+  for (const s of free.slice(0, tooMany)) destroySession(s, "cap");
+  return 0;
+}
+// If all are in use, none starts — with a message that says it is a cap.
 function spaceForChatBrowser(scopeKey) {
-  const open = [...sessions.values()].filter((s) => s.kind === "user" && !s.closed && isChatScope(s.scopeKey) && s.scopeKey !== scopeKey);
   const starting = [...ensureLocks.keys()].filter((k) => isChatScope(k) && k !== scopeKey).length;
   const max = chatBrowserCap();
-  const tooMany = open.length + starting + 1 - max;
-  if (tooMany <= 0) return;
-  const free = open.filter((s) => !occupied(s)).sort((a, b) => a.emptySince - b.emptySince);
-  if (free.length < tooMany) {
+  if (yieldForCap(starting + 1, scopeKey) > 0) {
     throw Object.assign(new Error(T`${max} chat browsers are already open, all in use (cap of ${max} per server, to protect memory). Close another chat's browser or wait until nobody is watching it.`),
     { code: CHAT_BROWSER_CAP_CODE });
   }
-  for (const s of free.slice(0, tooMany)) destroySession(s, "cap");
 }
-const END_DEADLINE_MS = 20_000;
+export const END_DEADLINE_MS = 20_000;
 const withDeadline = (p, ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); Promise.resolve(p).finally(() => { clearTimeout(t); r(); }); });
 // The end of the process: only when it is gone — in the project container the docker child ends before the Chromium in it (group
-// kill, runtime/inProject.js), so additionally wait for the profile lock (at most 10 s) — the logins are mirrored back into the stock
-// (browser-profiles.js mirrorLogins; if the lock still lives, it leaves it). Without stocks only the end.
-function endOf(proc, profileDir, stocks) {
-  const gone = proc.exitCode !== null || proc.signalCode ? Promise.resolve() : new Promise((r) => proc.once("exit", r));
-  return gone.then(async () => {
-    if (!stocks.length) return;
+// kill, runtime/inProject.js), so additionally wait for the profile lock (at most 10 s) — `after` runs: the logins are mirrored back into
+// the stock (browser-profiles.js; if the lock still lives, it leaves it).
+function endOf(proc, profileDir, after) {
+  const gone = !proc.pid || proc.exitCode !== null || proc.signalCode ? Promise.resolve() : new Promise((r) => proc.once("exit", r));
+  const end = gone.then(async () => {
     for (let i = 0; i < 40 && (await profileLockAlive(profileDir).catch(() => true)); i++) await new Promise((r) => setTimeout(r, 250));
-    await mirrorLogins({ source: profileDir, stocks });
+    await after?.();
   }).catch(() => {});
+  ends.set(profileDir, end);
+  void end.then(() => { if (ends.get(profileDir) === end) ends.delete(profileDir); });
+  return end;
 }
 /**
  * Close the own browser `scopeKey` and wait until its process is gone and the profile mirrored back (at most END_DEADLINE_MS) —
@@ -748,17 +922,13 @@ export async function closeUserBrowser(scopeKey) {
   return true;
 }
 
-// The main agent of a chat holds the own browser `scopeKey` for the duration of its turn — returns the debug port (from the browser's
-// machine or container: 127.0.0.1:<port>) and the release (idempotent), or null if there is no living own browser. Caller:
-// devtools/user-browser.js (right after ensureUserBrowser).
-// `instance` — the turn runs there; a browser in another place (B instead of the instance or vice versa) is not reachable from the CLI
-// under 127.0.0.1 and counts as not there.
+// The main agent of a chat holds the own browser `scopeKey` for the duration of its turn — returns the session and the release
+// (idempotent), or null if there is no living own browser. Caller: devtools/user-browser.js (right after ensureUserBrowser).
+// `instance` — the turn runs there; a browser in another place (B instead of the instance or vice versa) counts as not there: what the
+// agent serves on its localhost, that browser would not reach.
 export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
   const s = [...sessions.values()].find((x) => x.kind === "user" && x.scopeKey === scopeKey && !x.closed);
-  if (!s || !s.debugPort) return null;
-  let host;
-  try { host = instance ? instanceIp(instance) : HOST_B; } catch { return null; }
-  if (s.debugHost !== host) return null;
+  if (!s || s.place !== placeOf(instance)) return null;
   const id = String(chatId || "");
   s.agentChats.set(id, (s.agentChats.get(id) || 0) + 1);
   clearTimeout(s.idleTimer);
@@ -778,310 +948,146 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
     armIdle(s);
     notify();
   };
-  return { debugPort: s.debugPort, sessionId: s.id, approve };
+  return { sessionId: s.id, approve };
 }
 
-// The profile folder before the start. In the runtime folder without links (runs/runtime-write.js): `browser-profiles → /somewhere`
-// would otherwise create the folder in B, and the lock files below would fall there — also those of a LIVING Chromium in B, whose
-// profile a second browser would then open. If the path leads out, no browser starts (EOUTSIDE). Otherwise as before.
-function profilePrepare(profileDir) {
-  if (!createFolderInRuntimeFolder(profileDir)) fs.mkdirSync(profileDir, { recursive: true });
-  // Remove orphaned singleton locks: if the container is ended hard (docker rm -f, idle stop), Chromium does not clean up its locks; on
-  // restart the container has another hostname → Chromium refuses the profile ("in use by another computer"). Our ensure refcount
-  // guarantees that never two instances open the same profile.
-  // DevToolsActivePort MUST go too: a stale file from the last run lets the port poll below fetch against a foreign/booting Chromium.
-  // Its aborting requests (RST in the accept queue) kill Chromium's debug HTTP accept loop PERMANENTLY (WS keeps running, HTTP hangs
-  // forever) — on reuse of the ephemeral port that hits the OWN browser.
-  for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"]) {
-    try { if (!removeInRuntimeFolder(path.join(profileDir, f))) fs.rmSync(path.join(profileDir, f), { force: true }); } catch { /* ignore */ }
-  }
-}
-
-// The call with the display script in front of Chromium: `bin …` becomes `runner bin …`, `setpriv … -- bin …` becomes
-// `setpriv … -- runner bin …` (the death signal then hits the script, the group end reaches all of them).
-export function withRunner(call, bin, runner) {
-  if (!runner) return call;
-  if (call.cmd === bin) return { ...call, cmd: runner, args: [bin, ...call.args] };
-  const i = call.args.indexOf(bin);
-  return i < 0 ? call : { ...call, args: [...call.args.slice(0, i), runner, ...call.args.slice(i)] };
+// Start a browser and enter it in the registry — the ONE way for both kinds.
+async function openSession({ window, startUrl, after = null, ...who }) {
+  // The end counts from the process on: one that never answers still sits on the profile until it is gone.
+  let end = null, started = false;
+  let starting = null;
+  const onProcess = (proc) => { starting = proc; startingProcs.add(proc); end = endOf(proc, who.profileDir, () => started && after?.()); };
+  if (ending) throw endingNow();
+  const { proc, gate, display } = await launchBrowser({ profileDir: who.profileDir, instance: who.instance, window, startUrl, agent: who.kind === "agent", onProcess })
+    .catch((e) => { throw ending ? endingNow() : e; }).finally(() => startingProcs.delete(starting));
+  started = true;
+  const s = makeSession({ id: crypto.randomUUID(), ...who, proc, cdp: gate, display });
+  s.end = end;
+  sessions.set(s.id, s);
+  wireTargets(s);
+  try { await gate.send("Target.setDiscoverTargets", { discover: true }); } catch (e) { destroySession(s, "cdp-closed"); throw e; }
+  return s;
 }
 
 async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [] }) {
-  const bin = resolveChromium();
-  if (!bin) throw new Error(T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
-  // Where its debug port listens from B's view. An instance without an IP throws BEFORE the start: a browser B cannot reach would be a
-  // process without a line — and 127.0.0.1 would hit a service of B on the same port.
-  const debugHost = instance ? instanceIp(instance) : HOST_B;
   profilePrepare(profileDir);
   // The logins of the stocks (and once of the old profile) in before the start — never from a running one (browser-profiles.js).
   if (stocks.length || initialFill.length) await takeOverLogins({ target: profileDir, stocks, initialFill });
   // Restore previously open tabs (first URL as start URL, the rest after the connect).
   let restore = { urls: [] };
   try { restore = tabsRead(profileDir); } catch {}
-  // Headful on a display of its own (cbase-display-run: Xvfb + openbox) wherever it runs — B or the project container (both images
-  // carry the script). Without one (a developer's Mac) headless as before, and its viewers get no picture. A project container
-  // counts as able exactly when B is (the same base image).
-  const runner = displayRunner() && (instance ? DISPLAY_RUN : displayRunner());
-  // After the logins (an initial fill may bring a whole profile): no window buttons, no "Restore pages?" (browser-profiles.js).
-  if (runner) prepareStreamedProfile(profileDir);
-  const args = [
-    ...(runner ? [] : ["--headless=new"]),
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profileDir}`,
-    "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
-    `--window-size=${WINDOW_START.w},${WINDOW_START.h}`, "--window-position=0,0",
-    // The video is the window times this (browser-display.js DISPLAY_SCALE: sharpness against encoding cost, measured).
-    `--force-device-scale-factor=${DISPLAY_SCALE}`,
-    // Logins travel between this profile and the Playwright profiles (browser-profiles.js syncLogins) — the cookies must be encrypted
-    // with the same, profile-independent key as there (Playwright starts Chromium with exactly these two).
-    "--password-store=basic", "--use-mock-keychain",
-  ];
-  // --test-type: without it Chromium shows its warning bar about the missing sandbox above every page of the streamed window.
-  if (inContainer()) args.push("--no-sandbox", "--test-type", "--disable-dev-shm-usage", "--disable-gpu");
-  args.push(restore.urls?.[0] || "about:blank");
-  // Its own process group, the death signal on Linux and the owner marker (browser-process.js) — without an instance; with one the
-  // marker only rides along. With a display the script is the group's leader; Chromium, Xvfb and openbox are its children.
-  const call = browserCall(bin, args, { stdio: ["ignore", "ignore", "pipe"] }, { instance });
-  const run = withRunner(call, bin, runner);
-  const proc = trackGroup(inProject(instance, run.cmd, run.args, run.opts), { instance });
-  let display = null;
-  // Read the WS URL from stderr; fallback: poll the DevToolsActivePort file.
-  const wsUrl = await new Promise((resolve, reject) => {
-    let buf = "", done = false;
-    const finish = (v, e) => { if (done) return; done = true; clearInterval(poll); clearTimeout(to); e ? reject(e) : resolve(v); };
-    proc.stderr.on("data", (d) => {
-      buf += d;
-      display ||= displayFromText(buf);
-      const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
-      // In the project container Chromium reports ITS loopback — from B that is the instance's IP; checked like every claim of an
-      // instance (wsUrlTheInstance — B does not know the port here yet, the host is the instance's anyway).
-      if (m && !instance) finish(m[1]);
-      else if (m) { try { finish(wsUrlTheInstance(m[1], debugHost)); } catch (e) { finish(null, e); } }
-    });
-    proc.on("exit", (c) => finish(null, new Error(`Chromium ended (code ${c}): ${buf.slice(-400)}`)));
-    // Careful with abort timeouts: an abort whose connection still lies in Chromium's accept queue (RST before accept) ends its debug HTTP
-    // accept loop PERMANENTLY. Hence a long timeout (the abort then practically never hits the boot phase) + never two fetches in parallel.
-    let polling = false;
-    const poll = setInterval(async () => {
-      if (polling) return;
-      polling = true;
-      try {
-        const { port } = portFile(path.join(profileDir, "DevToolsActivePort"));
-        // Chromium builds webSocketDebuggerUrl from the request's host — asked at the IP, it points to the IP. At an instance without
-        // redirect and with a pinned address (wsUrlTheInstance; if it throws, polling goes on).
-        const v = await (await fetch(`http://${hostPort(debugHost, port)}/json/version`, { signal: AbortSignal.timeout(10_000), ...(instance ? WITHOUT_FORWARDING : {}) })).json();
-        if (v.webSocketDebuggerUrl) finish(instance ? wsUrlTheInstance(v.webSocketDebuggerUrl, debugHost, port) : v.webSocketDebuggerUrl);
-      } catch { /* not ready yet */ }
-      polling = false;
-    }, 500);
-    const to = setTimeout(() => finish(null, new Error("Chromium start: timeout")), 20_000);
+  const s = await openSession({
+    kind: "user", label, workspaceId, scopeKey, profileDir, instance, window: WINDOW_START, startUrl: restore.urls?.[0] || "about:blank",
+    after: stocks.length ? () => mirrorLogins({ source: profileDir, stocks }) : null,
   });
-  const cdp = new Cdp(wsUrl);
-  await cdp.connect();
-  let debugPort = 0;
-  try { debugPort = Number(new URL(wsUrl).port) || 0; } catch { /* no DevTools proxy possible */ }
-  const s = makeSession({ id: crypto.randomUUID(), kind: "user", label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost, display, instance });
-  s.end = endOf(proc, profileDir, stocks);
-  sessions.set(s.id, s);
-  wireTargets(s);
-  await cdp.send("Target.setDiscoverTargets", { discover: true });
   // Reopen the remaining saved tabs.
-  for (const u of (restore.urls || []).slice(1)) cdp.send("Target.createTarget", { url: u }).catch(() => {});
+  const more = (restore.urls || []).slice(1);
+  s.restoring = more.length > 0;
+  void Promise.allSettled(more.map((url) => s.cdp.send("Target.createTarget", { url }))).then(() => { s.restoring = false; scheduleMeta(s); });
   armIdle(s);
   notify();
   return summarize(s);
 }
 
-// ── Agent browser discovery (Playwright profiles) ────────────────────────────
-// With --remote-debugging-port=0 Chromium writes the file DevToolsActivePort into the profile; the Playwright MCP entry gets this arg
-// through its --config (see toolchain/playwright.js, playwrightMcpEntry).
-let scanTimer = null;
-let activeScan = null; // { cycle, stop } of the scanner started last (agentScanCycle)
-const scanFailures = new Map(); // key -> ts (pause failed attempts briefly)
-// key -> mtime of the port file: sessions whose connection we saw die (destroySession). Chromium leaves DevToolsActivePort in place on
-// exit — measured: after every run of a @playwright/mcp (SIGTERM to npx, Chromium gone, lock gone, port file there). Without this list
-// the scanner would ask the dead port again every 30 s, for every profile that ever browsed — and a port assigned to a FOREIGN process
-// in the meantime would be a browser we ran under this chat's name as its agent browser (watching and inputs would then go to the wrong one).
-const deadKey = new Map();
-// key -> "<lock target>\n<port file mtime>": ONLY profiles of an instance whose lock docker CONFIRMED dead (exit 1 of `kill -0`;
-// "unknown ⇒ alive" is never remembered). Without it the scanner would ask the corpse again in EVERY pass (3 s) — a `docker exec` per
-// profile and pass, serial, forever; the lock is never cleaned up (prepareChatProfile leaves it, see browser-profiles.js "TWO WAYS").
-// The key is the lock TOGETHER WITH the port file, not the container start: a dead process does not come alive again, and this profile
-// only becomes alive through a NEW Chromium that writes a new lock AND (Playwright, `--remote-debugging-port=0`) a new port file —
-// exactly then the entry changes and the scanner asks ONCE anew. A restart of the container without a new browser changes nothing
-// about the corpse; asked anew it would even give the WRONG verdict: in the new pid namespace (small numbers) or after a wraparound
-// `kill -0 <pid>` hits a foreign process and says "alive" — the scanner would then query a dead port (the pattern that kills Chromium's
-// accept loop). Remembered only here: the verdict skips a fetch, it deletes nothing — releaseStaleLocks and the cleanup keep asking
-// fresh every time. Why the scanner does not clean up the corpse itself (releaseStaleLocks): in the 3 s tick against a Chromium that is
-// just starting in this profile in the container and that B does not see, every window between verdict and deletion would be a chance to
-// delete the lock of a LIVING browser; Chromium cleans up its own corpse at the next start anyway (same hostname).
-const abandonedLocks = new Map();
+// ── The browsers of the agents ───────────────────────────────────────────────
+// A subagent or workflow agent (and a main agent outside its chat's browser) has a browser of its own, so two agents never drive the
+// same tabs. It was the child of the agent's Playwright MCP server, with a port and gone with the run; now it is B's, and lives exactly
+// as long as before: from the first tool call that needs it (its ticket's `open`, devtools/agent-browser.js) until its client leaves
+// (browser_close, the end of the run). Two things keep it without a client: a lock that cut the client (it comes back with the next
+// tool call; the end of the run ends it) and a hold (holdBrowser) — then it is `parked` and counts in the cap of the chat browsers.
+let agentNames = () => null;
+/** `(profile folder) => { label, workspaceId } | null` (server.js: devtools/browser-names.js). */
+export function setAgentBrowserNames(fn) { agentNames = fn; }
 
-// The display of an agent browser: the Playwright MCP server runs under cbase-display-run (toolchain/playwright.js), which writes
-// ":<n>" into `cbase-display` next to the profile. In an instance's runtime folder through the descriptor like every file there
-// (no link, no FIFO); only the form ":<digits>" counts — it ends up as an argument of ffmpeg and xdotool. Missing: no picture.
-function agentDisplay(dir) {
-  const file = path.join(dir, "cbase-display");
-  let text = null;
-  try { text = readFromRuntimeFolder(file, "utf8", { maxBytes: 64 }); if (text === null) text = fs.readFileSync(file, "utf8"); } catch { return null; }
-  const d = String(text).trim();
-  return /^:\d{1,5}$/.test(d) ? d : null;
+const agentSession = (profileDir) => [...sessions.values()].find((s) => s.kind === "agent" && s.profileDir === profileDir && !s.closed) || null;
+/**
+ * The browser of an agent on `profileDir` → its session's id; started if it does not run. `prepare`: the profile before a start.
+ * `downloads`: the folder its client expects downloads in. `after`: once its process is gone (the logins back into the stock).
+ */
+export function ensureAgentBrowser({ profileDir, chatId, agentId = "", workspaceId = "", instance = null, window, prepare = null, downloads = "", after = null }) {
+  const existing = agentSession(profileDir);
+  if (existing) { existing.downloads = downloads; return Promise.resolve(existing.id); }
+  if (ensureLocks.has(profileDir)) return ensureLocks.get(profileDir);
+  const profile = path.basename(profileDir);
+  const p = withDeadline(ends.get(profileDir), END_DEADLINE_MS).then(async () => {
+    prepare?.();
+    const named = agentNames(profile) || {};
+    const s = await openSession({
+      kind: "agent", label: named.label || profile, workspaceId: named.workspaceId || workspaceId, scopeKey: `agent:${profile}`,
+      profileDir, profile, chatId, agentId, instance, window, after,
+    });
+    s.downloads = downloads;
+    // The already open tabs are there (targetCreated before the answer). From now on every new tab and every new address is the
+    // agent's; the start itself too — an agent starts its browser to use it.
+    s.discovered = true;
+    s.activeAt = Date.now();
+    s.agentTab = s.activeTargetId;
+    notify();
+    return s.id;
+  }).finally(() => ensureLocks.delete(profileDir));
+  ensureLocks.set(profileDir, p);
+  return p;
 }
 
-// describeProfile translates a profile folder into display name + workspace. The folders are either a workspace ("<wsId>") or the
-// browser of a chat ("chat-<chatId>", "chat-<chatId>-agent-<agentId>" that of a subagent) — which one only the caller with DB access
-// knows. Chat and agent (the identity) this module computes itself.
-// `rootDir`: a profile root or a function that supplies the roots per pass (the flat one and that of every runtime folder,
-// runs/runtime-location.js — a relocated project joins at run time). A root is a path (the browsers in it run in B, 127.0.0.1 is asked,
-// key `agent:<dir>:<port>`) or `{ root, host, identifier }` — the profiles in an instance's runtime folder: their browsers run in the
-// project container, `host` (the instance's IP) is asked, and the key carries the identifier, `agent:<identifier>:<dir>:<port>` — the
-// same port in B and in an instance are two browsers. Which root an instance has only the caller knows (server.js,
-// projectbox/browser-network.js agentScanRoots). An object without `host` drops out, never 127.0.0.1. For an instance root additionally:
-// its answer is not believed (wsUrlTheInstance, no redirect), and its locks ask docker at most once per corpse (abandonedLocks) and never
-// during the failed-attempt pause.
-// Returns (test seam): `cycle()` — a whole pass AFTER the call (a running one is waited for first) instead of a duration; `stop()`
-// stops this scanner's beat.
-export const PROFILES_PER_ROOT = 256;
-// How many entries of an instance root a pass reads AT MOST — if main and copies share a root (`only`), the entries of the others count
-// too. Estimated: eight times the profile cap, ≈ 2 ms per pass.
-export const ENTRIES_PER_ROOT = 8 * PROFILES_PER_ROOT;
-const profileCapReported = new Set();
-function profileCapReport(root, identifier) {
-  if (profileCapReported.has(root)) return;
-  profileCapReported.add(root);
-  console.warn(`[browser] profile root ${root} (${identifier || "instance"}): more than ${PROFILES_PER_ROOT} profiles or ${ENTRIES_PER_ROOT} entries — the scanner reads only up to there (cap)`);
+// Does an agent's browser still have a reason to run? Asked whenever one of them may have gone: a client, a hold, the ticket, the lock.
+function settleAgent(s) {
+  if (s.kind !== "agent" || s.closed || s.lock || s.cdp.ended || s.cdp.clients.size) return; // ended: its session goes right after its clients
+  if (s.returning && browserTicketAlive(s.chatId, s.agentId)) return;
+  if (!s.holds.size) { destroySession(s, "over"); return; }
+  if (s.parked) return;
+  s.parked = true;
+  s.emptySince = Date.now();
+  yieldForCap(0); // the one longest without a use, in the end this one itself
 }
-export function startAgentScan(rootDir, { describeProfile = (dir) => ({ label: dir, workspaceId: dir }) } = {}) {
-  const scanOnce = async () => {
-    const entries = [];
-    let roots = [];
-    try { roots = typeof rootDir === "function" ? rootDir() : [rootDir]; } catch { return; }
-    // An instance root without a host drops out — never to 127.0.0.1 (a browser of B would lie at the same port there). `row` is the
-    // instance row (projectbox/browser-network.js agentScanRoots): the session keeps IT as `instance`, because the display of such a
-    // browser (ffmpeg, xdotool) starts in the instance through runtime/inProject.js — a bare mark `true` reached no container there
-    // ("inProject: no runtime folder for undefined", the stream stayed empty).
-    // `only(dirName)` (projectbox/browser-network.js): if several instances share a root, each entry reads only the profiles of ITS
-    // instance — without `only` all, as before.
-    roots = roots.flatMap((w) => (typeof w === "string" ? [{ root: w, host: HOST_B, identifier: "", instance: false, only: null }]
-      : w?.root && w.host ? [{ root: w.root, host: String(w.host), identifier: String(w.identifier || ""), instance: true, row: w.row && typeof w.row === "object" ? w.row : null, only: typeof w.only === "function" ? w.only : null }] : []));
-    for (const { root, host, identifier, instance, row, only } of roots) {
-      // The names as before; whether an entry is a browser only its port file says, and that is read in the runtime folder through the
-      // descriptor — under `playwright-profiles → <profiles of B>` there is none. An instance root at most PROFILES_PER_ROOT entries:
-      // the container can create any number of folders there, and each cost B a port file per pass (and a docker question). Above that a
-      // message per root, in B as before. Read entry by entry (opendir) and at most ENTRIES_PER_ROOT — also those `only` discards:
-      // readdirSync read the root ENTIRELY despite the cap, every 3 s on the main thread (200,000 entries ≈ 200 ms per pass). What lies
-      // behind the cap the scanner does not see — decoys of the container thus hide at most browsers of the SAME project (the root
-      // belongs to it); for B a pass never costs more than the cap.
-      let d = null;
-      try {
-        d = fs.opendirSync(root);
-        let n = 0;
-        let read = 0;
-        for (let e = d.readSync(); e; e = d.readSync()) {
-          if (instance && ++read > ENTRIES_PER_ROOT) { profileCapReport(root, identifier); break; }
-          const name = e.name;
-          if (only && !only(name)) continue;
-          if (instance && ++n > PROFILES_PER_ROOT) { profileCapReport(root, identifier); break; }
-          entries.push({ root, host, identifier, instance, row, dirName: name });
-        }
-      } catch { /* root missing */ } finally { try { d?.closeSync(); } catch { /* already closed */ } }
-    }
-    if (!entries.length && !roots.some((w) => fs.existsSync(w.root))) return;
-    const seen = new Set();
-    for (const { root, host, identifier, instance, row, dirName } of entries) {
-      const dir = path.join(root, dirName);
-      let port = "";
-      let mtime = 0;
-      try {
-        ({ port, mtime } = portFile(path.join(dir, "DevToolsActivePort")));
-      } catch { continue; }
-      const key = identifier ? `agent:${identifier}:${dirName}:${port}` : `agent:${dirName}:${port}`;
-      seen.add(key);
-      if ([...sessions.values()].some((s) => s.scopeKey === key && !s.closed)) continue;
-      // We saw its line die, and the file is the same — but it is dead only if no lock with a living process stands any more: if only
-      // the CDP line broke, Chromium lives on and is attached again (a fetch against a fully started, living browser is not the pattern of
-      // the accept-loop bug). Both questions are asynchronous: docker answers the lock of a browser in the project container.
-      if (!instance) {
-        if (deadKey.get(key) === mtime && !(await profileLockAlive(dir))) continue;
-        if (await leaveProfileSafely(dir)) continue; // lock there, its process dead: crashed — do not ask
-        const failedAt = scanFailures.get(key);
-        if (failedAt && Date.now() - failedAt < 30_000) continue;
-      } else {
-        // A profile of an instance: every question to the lock is a `docker exec`. The same three outcomes as above, but cheap first: the
-        // pause after a failed attempt (a profile whose fetch just failed does not ask docker either), then a confirmed "dead" of this
-        // lock and this port file (abandonedLocks), then ONE verdict for both questions.
-        const failedAt = scanFailures.get(key);
-        if (failedAt && Date.now() - failedAt < 30_000) continue;
-        const target = profileLockTarget(dir);
-        if (target !== null && abandonedLocks.get(key) === `${target}\n${mtime}`) continue;
-        const u = await profileLockVerdict(dir);
-        if (u.lock && !u.alive) { // crashed — do not ask, and do not ask docker again
-          if (u.target !== null) abandonedLocks.set(key, `${u.target}\n${mtime}`);
-          continue;
-        }
-        if (deadKey.get(key) === mtime && !u.alive) continue;
-      }
-      try {
-        // Long abort timeout — short aborts can kill the accept loop of the (agent) Chromium permanently if they hit its boot/load phase
-        // (see launchUserBrowser). Asked at the root's host; the answer points to it (Chromium builds it from the request's host). At an
-        // instance without redirect, and the address is checked and pinned (wsUrlTheInstance).
-        const v = await (await fetch(`http://${hostPort(host, port)}/json/version`, { signal: AbortSignal.timeout(10_000), ...(instance ? WITHOUT_FORWARDING : {}) })).json();
-        if (!v.webSocketDebuggerUrl) throw new Error("no wsUrl");
-        const cdp = new Cdp(instance ? wsUrlTheInstance(v.webSocketDebuggerUrl, host, port) : v.webSocketDebuggerUrl);
-        await cdp.connect();
-        const { label, workspaceId } = describeProfile(dirName) || {};
-        const { chatId, agentId } = profileParts(dirName);
-        const s = makeSession({
-          id: crypto.randomUUID(), kind: "agent",
-          label: label || dirName, workspaceId: workspaceId || "", scopeKey: key, profileDir: null, proc: null, cdp, debugPort: Number(port) || 0,
-          debugHost: host, profile: dirName, chatId, agentId, display: agentDisplay(dir), instance: instance ? row : null, // the row, never the mark
-        });
-        s.portMtime = mtime;
-        sessions.set(s.id, s);
-        wireTargets(s);
-        await cdp.send("Target.setDiscoverTargets", { discover: true });
-        // The already open tabs are there (targetCreated before the answer). From now on every new tab and every new address is the
-        // agent's; the discovery itself too — an agent starts its browser to use it.
-        s.discovered = true;
-        s.activeAt = Date.now();
-        s.agentTab = s.activeTargetId;
-        notify();
-      } catch { scanFailures.set(key, Date.now()); }
-    }
-    // Forget corpses whose file a new browser overwrote or whose profile is gone.
-    for (const key of deadKey.keys()) if (!seen.has(key)) deadKey.delete(key);
-    for (const key of abandonedLocks.keys()) if (!seen.has(key)) abandonedLocks.delete(key);
-    for (const key of scanFailures.keys()) if (!seen.has(key)) scanFailures.delete(key);
-  };
-  // Never two passes at once: a fetch may hang up to 10 s, the beat is 3 s — two passes both saw the same port file as "still without a
-  // session" and attached twice to the same browser (and two fetches in parallel against a booting Chromium are the pattern of the
-  // accept-loop bug, see launchUserBrowser).
-  let run = null;
-  const tick = () => {
-    if (!run) run = scanOnce().catch(() => { /* a pass must never take the server down */ }).finally(() => { run = null; });
-    return run;
-  };
-  clearInterval(scanTimer);
-  const timer = setInterval(tick, 3000);
-  scanTimer = timer;
-  timer.unref?.();
-  tick();
-  activeScan = {
-    cycle: async () => { await run; return tick(); },
-    stop: () => clearInterval(timer),
-  };
-  return activeScan;
+
+/**
+ * Keep browser `id` beyond the run of its agent (its tabs are still needed: a person is to sign in there). → `{ release() }`
+ * (idempotent; the last one ends an agent's browser nobody uses), or null without the browser. NOT a guarantee: at the cap, when a person
+ * closes it, when the chat goes or it crashes, the browser ends all the same, and `onLost(reason)` says so. On a chat's browser a hold
+ * changes nothing but that: it lives on by itself.
+ */
+export function holdBrowser(id, { onLost = null } = {}) {
+  const s = getBrowser(id);
+  if (!s) return null;
+  const hold = { onLost };
+  s.holds.add(hold);
+  return { browserId: s.id, release: () => { if (s.holds.delete(hold)) settleAgent(s); } };
 }
-/** Test seam: one whole pass of the most recently started scanner (the server's) instead of waiting for its beat. */
-export const agentScanCycle = () => (activeScan ? activeScan.cycle() : Promise.resolve());
+
+/** The end of the browser on `profileDir`: a promise while one runs, starts or still ends, otherwise null (its folder is free). */
+export function agentBrowserEnd(profileDir) {
+  const starting = ensureLocks.get(profileDir);
+  // Whoever waited for the same start may have ended the browser already (cdpAccept: the run is over).
+  if (starting) return starting.catch(() => {}).then(() => agentSession(profileDir)?.end || ends.get(profileDir));
+  return ends.get(profileDir) || null;
+}
+// Profile folders of a chat: its own, those of its agents (browser-profiles.js profileParts).
+const ofChat = (profileDir, chatId) => profileParts(path.basename(profileDir)).chatId === String(chatId);
+/** Does a browser of the chat run, start or still end — its own or one of its agents? Until then its profiles must stay. */
+export const chatBrowsersRunning = (chatId) => userBrowserOpen(`chat:${chatId}`)
+  || [...ends.keys(), ...ensureLocks.keys()].some((dir) => ofChat(dir, chatId));
+/** Close the agents' browsers of a chat; wait for every browser process of the chat (it is archived, deleted, moved). */
+export async function closeAgentBrowsers(chatId) {
+  await Promise.all([...ensureLocks].filter(([dir]) => ofChat(dir, chatId)).map(([, starting]) => starting.catch(() => {})));
+  for (const s of [...sessions.values()]) if (s.kind === "agent" && s.chatId === String(chatId)) destroySession(s, "closed");
+  await withDeadline(Promise.all([...ends].filter(([dir]) => ofChat(dir, chatId)).map(([, end]) => end)), END_DEADLINE_MS);
+}
+
+onTicketExpired((entry) => {
+  for (const s of sessions.values()) {
+    if (s.closed) continue;
+    void s.cdp.dropWhere((tag) => tag === entry, 1000, "the run has ended");
+    if (s.kind === "agent" && s.chatId === entry.chatId && s.agentId === entry.agentId) settleAgent(s);
+  }
+});
 
 // ── API for the HTTP routes ──────────────────────────────────────────────────
 export const getBrowser = (id) => { const s = sessions.get(id); return s && !s.closed ? s : null; };
 
 // ── Capture primitives (screenshots/recordings of the agent browsers, see captures.js) ─────────────
 // Find the agent browser of a Playwright profile (dirName "chat-<id>" or "chat-<id>-agent-<n>"). Exact segment comparison — a prefix
-// match would confuse main and subagent browsers. If two sessions of the same profile are in the registry (the old one is dying, the
-// new one already discovered), the NEWER wins — the registry is in discovery order.
+// match would confuse main and subagent browsers. If two sessions of the same name are in the registry (a chat that changed its
+// project), the NEWER wins — the registry is in the order of the starts.
 export function findAgentBrowser(profileDirName) {
   let hits = null;
   for (const s of sessions.values()) {
@@ -1113,6 +1119,7 @@ export { tabList };
 // Direct screenshot of a tab — independent of the screencast and the display.
 // A browser in the background comes out for the shot (a hidden page paints nothing) and goes back afterwards, if still unwatched.
 export async function captureTabScreenshot(s, t) {
+  if (s.lock) throw lockedNow();
   await attachTab(s, t);
   const wasHidden = s.hidden;
   let shot, lm;
@@ -1132,6 +1139,7 @@ export async function captureTabScreenshot(s, t) {
 // Frame source for recordings: keeps the CDP screencast running (viewers watch the display instead, not the screencast). getFrame returns the latest frame (base64
 // JPEG, w/h in CSS pixels); onGone fires if the tab or browser dies during the recording. release() frees the screencast.
 export async function acquireFrameSink(s, t, { onGone } = {}) {
+  if (s.lock) throw lockedNow();
   const token = { onGone };
   t.recorders.add(token);
   clearTimeout(s.idleTimer);
@@ -1158,8 +1166,6 @@ export async function acquireFrameSink(s, t, { onGone } = {}) {
 export const _tabsSave = tabsSave;
 // For the latch (agent-user-browser.test.js): what the idle deadline would do on expiry — without waiting 15 min.
 export const _idleExpired = (id) => { const s = sessions.get(id); if (s && !s.closed && s.kind === "user" && !occupied(s)) destroySession(s, "idle"); };
-// Likewise: preparing the profile folder before the start of a user browser, without Chromium.
-export const _profilePrepare = profilePrepare;
 // Only for server/backend/test/runtime-read.test.js: read the tab list as the start of a user browser does.
 export const _tabsRead = tabsRead;
 
@@ -1179,10 +1185,13 @@ export function normalizeNavUrl(input) {
   return `${local ? "http" : "https"}://${u}`;
 }
 
+// Chrome's own pages a person opens in Chrome's window. A host with other letters is fine here: a person types it that way.
+const typedAddress = (text) => readAddress(URL.canParse(text) ? new URL(text).href : text);
 // Browser actions (navigation, tabs) — for the agents' tools and older clients; a viewer operates Chrome's own interface.
 export async function act(id, b = {}) {
   const s = getBrowser(id);
   if (!s) return { ok: false, error: T("Browser not found") };
+  if (s.lock) return { ok: false, error: lockedNow().message, code: LOCKED };
   const t = s.tabs.get(b.tab) || s.tabs.get(s.activeTargetId);
   const need = async () => { if (!t) throw new Error(T("No tab")); return attachTab(s, t); };
   rememberHuman(s); // address, tab choice, back …
@@ -1191,7 +1200,10 @@ export async function act(id, b = {}) {
       case "navigate": {
         const sid = await need();
         const u = normalizeNavUrl(b.url);
-        if (u) await s.cdp.send("Page.navigate", { url: u }, sid);
+        if (!u) return { ok: true };
+        const { url, refused } = typedAddress(u);
+        if (refused) return { ok: false, error: T("Only websites and files can be opened here.") };
+        await s.cdp.send("Page.navigate", { url }, sid);
         return { ok: true };
       }
       case "back": case "forward": {
@@ -1204,7 +1216,9 @@ export async function act(id, b = {}) {
       case "reload": { const sid = await need(); await s.cdp.send("Page.reload", {}, sid); return { ok: true }; }
       case "stop": { const sid = await need(); await s.cdp.send("Page.stopLoading", {}, sid); return { ok: true }; }
       case "newTab": {
-        const fresh = await newTab(s, b.url || "about:blank");
+        const { url, refused } = typedAddress(b.url || "about:blank");
+        if (refused) return { ok: false, error: T("Only websites and files can be opened here.") };
+        const fresh = await newTab(s, url);
         return { ok: true, tab: fresh.targetId };
       }
       case "closeTab": {
@@ -1227,207 +1241,9 @@ export async function act(id, b = {}) {
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 
-// ── Real Chrome DevTools ────────────────────────────────────────────────────
-// Chromium serves its own DevTools frontend on the debug port (http://127.0.0.1:<port>/devtools/inspector.html). We proxy HTTP +
-// WebSocket under /api/browsers/:id/devtools/* to it — so the client gets the REAL, version-matched DevTools (Elements/Console/
-// Network/…) instead of a replica, and it works unchanged through the gateway (which splices the upgrade raw, as with the port
-// tunnel). For a browser in a project container the files come from a Chromium in B, only the WebSocket from the container (below,
-// "A browser in an INSTANCE").
-// Two Chromium quirks are neutralised here:
-//  • The HTTP handler demands an IP/localhost Host header (DNS-rebinding protection) → rewrite Host.
-//  • Chromium rejects WebSockets WITH an Origin header without --remote-allow-origins → strip Origin.
-// Injected into inspector.html: hides the screencast mirror view of the DevTools — the page is already visible in the browser pane,
-// the drawer should show ONLY debug panels. Clicks the real "Toggle screencast" button (deep in the shadow DOM) once the frontend
-// has booted; the button stays reachable for users who do want the mirror.
-// It used to be an INLINE <script> behind the document — but inspector.html carries a meta CSP `script-src 'self'
-// https://chrome-devtools-frontend.appspot.com` (no 'unsafe-inline', hash or nonce; read in Chromium 151 and 153), so the snippet
-// sat in the DOM and never ran. Now a file of the SAME origin (`'self'` allows it, the iframe has the cbase origin), included
-// relatively (resolves to …/devtools/cbase-screencast-off.js) and answered by cbase itself — BEFORE any forwarding, it goes neither
-// to the Chromium in B nor to the container. And the script only clicks once the button is enabled (ScreencastApp creates it with
-// `setEnabled(false)` and only enables it in `modelAdded`; `clicked` discards an earlier click), and only stops when the mirror is
-// OFF (`toggled === false`) — an ineffective click is repeated on the next beat. The cap stays 100 × 300 ms.
-const SCREENCAST_FROM_PATH = "/devtools/cbase-screencast-off.js";
-const SCREENCAST_FROM_EMBED = `<script src="cbase-screencast-off.js"></script>`;
-const SCREENCAST_FROM_SCRIPT = `(() => {
-  let tries = 0;
-  const finde = () => {
-    let btn = null;
-    const walk = (root) => {
-      for (const el of root.querySelectorAll("*")) {
-        if (btn) return;
-        if ((el.getAttribute && el.getAttribute("aria-label")) === "Toggle screencast") { btn = el; return; }
-        if (el.shadowRoot) walk(el.shadowRoot);
-      }
-    };
-    try { walk(document); } catch (e) { /* boot not that far yet */ }
-    return btn;
-  };
-  const frei = (btn) => btn.disabled !== true && !(btn.hasAttribute && btn.hasAttribute("disabled"));
-  const iv = setInterval(() => {
-    if (++tries > 100) return clearInterval(iv);
-    const btn = finde();
-    if (!btn) return;
-    // Off (or no switch): done — also if a click of the previous beat only becomes visible now.
-    if (btn.toggled !== true) return clearInterval(iv);
-    if (!frei(btn)) return; // not enabled yet: a click would be lost
-    btn.click();
-    if (btn.toggled === false) clearInterval(iv);
-  }, 300);
-})();
-`;
-// The file itself: only GET/HEAD, as JavaScript with nosniff (the meta CSP admits it as a script, nosniff forbids any other reading),
-// without cache binding to a version.
-function screencastFromScript(req, res) {
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    try { res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Content-Length": 0, "X-Content-Type-Options": "nosniff", Allow: "GET, HEAD" }); res.end(); } catch {}
-    return;
-  }
-  const body = Buffer.from(SCREENCAST_FROM_SCRIPT);
-  try {
-    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Content-Length": body.length, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
-    res.end(req.method === "HEAD" ? undefined : body);
-  } catch { /* client gone */ }
-}
-
-// A browser in an INSTANCE (debugHost ≠ B): its debug port belongs to the project container. No HTTP goes there any more — B
-// delivers the interface (inspector.html, scripts, styles, images, localisation) from its own Chromium (projectbox/devtools-ui.js)
-// if its version matches that of the browser (`Browser.getVersion` over the CDP line B holds anyway); otherwise B shows a notice,
-// never a fallback to files of the container. Only the WebSocket /devtools/page|browser/<id> comes from the container (upgrade
-// below), and its response head without the lines that set something at the user (runtime/response-header.js). Earlier, the
-// container's files went into an unsandboxed iframe under the cbase origin: a process in the container thereby ran script as cbase
-// (account, terminals in B) and set or deleted the session via Set-Cookie/Clear-Site-Data. Only an allowlist of the request head
-// goes to the debug port (upgrade), the same to the source in B. A browser in B (HOST_B) gets head and files from its own Chromium
-// as before.
-const DEVTOOLS_HEADER_INSTANCE = /^(accept(-.*)?|if-none-match|range|user-agent)$/;
-const allowlist = (req) => Object.fromEntries(Object.entries(req.headers || {}).filter(([k]) => DEVTOOLS_HEADER_INSTANCE.test(String(k).toLowerCase())));
-// The WebSocket of an instance: only the two endpoints of the debug protocol (`/devtools/page/<target>`, `/devtools/browser/<id>`).
-const DEVTOOLS_WS_INSTANCE = /^\/(page|browser)\/[A-Za-z0-9._-]{1,128}$/;
-// Static files of the interface: under /devtools/, without `..` (the path comes normalised from the route — belt and braces).
-const UI_PATH = /^\/devtools\/[^?#]*$/;
-const VERSION_QUESTION_MS = 10_000; // CDP has no deadline of its own (estimated like the fetch of /json/version)
-
-// The version of an instance's browser: ONCE per session over its CDP line (`Browser.getVersion`), remembered only if readable — a
-// failure asks again on the next load.
-function instanceRevision(s) {
-  if (!s.uiRevision) {
-    s.uiRevision = (async () => {
-      let deadline = null;
-      try {
-        const v = await Promise.race([
-          s.cdp.send("Browser.getVersion"),
-          new Promise((_, no) => { deadline = setTimeout(() => no(new Error("timeout")), VERSION_QUESTION_MS); deadline.unref?.(); }),
-        ]);
-        return revision(v?.product, v?.revision);
-      } catch { return null; } finally { clearTimeout(deadline); }
-    })().then((f) => { if (!f) s.uiRevision = null; return f; });
-  }
-  return s.uiRevision;
-}
-
-/** Test seam and stop: the source of the interface in B (projectbox/devtools-ui.js). */
-export { stopDevtoolsSource };
-
-// Does an interface from B fit? `{ ok: true, port }` or `{ ok: false, reason, instance, b }` — `reason` "instance" (no readable
-// version, the source is then not even started), "source" (no Chromium in B or its start failed), "version".
-async function uiFor(s) {
-  const inst = await instanceRevision(s);
-  if (!inst) return { ok: false, reason: "instance", instance: "", b: "" };
-  const q = await devtoolsSource(resolveChromium);
-  if (!q) return { ok: false, reason: "source", instance: inst.number, b: "" };
-  if (!revisionsMatch(q.revision, inst)) return { ok: false, reason: "version", instance: inst.number, b: q.revision.number };
-  return { ok: true, port: q.port };
-}
-
-const asHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-// The notice "no matching interface": ONE page from B, without script (CSP), with the marker `meta[name=cbase-devtools]` by which the
-// web UI recognises it and shows it in its language and form (web/src/components/BrowserPane.tsx DevtoolsFrame). For any other file
-// the same sentence as text. Status 409.
-function noUi(res, filePath, u) {
-  const title = T("cbase has no matching DevTools interface for this browser.");
-  const reason = u.reason === "version"
-    ? T`The browser in the project container is Chromium ${u.instance}; cbase ships the interface of Chromium ${u.b}. It will match again once the project container has been recreated with the current image.`
-    : u.reason === "source"
-      ? T("cbase could not start its own Chromium, which supplies the interface.")
-      : T("The browser in the project container does not report a readable version.");
-  const fence = T("cbase never loads the interface from the project container, only its data stream.");
-  const asPage = /\.html?$/i.test(filePath);
-  const body = asPage
-    ? `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">`
-      + `<meta name="cbase-devtools" content="no-ui" data-reason="${asHtml(u.reason)}" data-instance="${asHtml(u.instance)}" data-b="${asHtml(u.b)}">`
-      + `<title>DevTools</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:13px/1.5 system-ui,-apple-system,sans-serif;background:#fff;color:#1f1f1f}`
-      + `@media (prefers-color-scheme:dark){body{background:#181818;color:#f3f3f3}}main{max-width:440px;padding:16px}p{margin:0 0 8px}.dim{opacity:.7}</style></head>`
-      + `<body><main><p><strong>${asHtml(title)}</strong></p><p>${asHtml(reason)}</p><p class="dim">${asHtml(fence)}</p></main></body></html>`
-    : `${title} ${reason}`;
-  try {
-    res.writeHead(409, {
-      "Content-Type": asPage ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
-      "Content-Length": Buffer.byteLength(body), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-      ...(asPage ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" } : {}),
-    });
-    res.end(body);
-  } catch { /* client gone */ }
-}
-
-// Fetch a file of the interface from a Chromium and deliver it — for a session in B from its own, for an instance from the source in
-// B (`instance`: then without the forbidden header lines, with nosniff, and a deadline restarts the source).
-function passOn({ host, port, req, res, subPath, header, instance }) {
-  const isInspectorHtml = /^\/devtools\/inspector\.html/.test(subPath);
-  // Target and Host header: 127.0.0.1 or an IP — never a name (Chromium rejects every host that is not an IP and not localhost).
-  const fwdHeaders = { ...header, host: hostPort(host, port) };
-  if (isInspectorHtml) delete fwdHeaders["accept-encoding"]; // request uncompressed → injection stays trivial
-  const up = http.request({ host, port, path: subPath, method: req.method, headers: fwdHeaders }, (ur) => {
-    let h = { ...ur.headers };
-    delete h["x-frame-options"]; // the frontend runs in an iframe with us (drawer)
-    if (instance) { h = withoutForbiddenHeaders(h); h["x-content-type-options"] = "nosniff"; }
-    if (isInspectorHtml && (ur.statusCode || 200) === 200 && req.method !== "HEAD") {
-      const chunks = [];
-      ur.on("data", (c) => chunks.push(c));
-      ur.on("end", () => {
-        const body = Buffer.concat([...chunks, Buffer.from(SCREENCAST_FROM_EMBED)]);
-        delete h["transfer-encoding"];
-        h["content-length"] = body.length;
-        try { res.writeHead(200, h); res.end(body); } catch { /* client gone */ }
-      });
-      ur.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });
-      return;
-    }
-    res.writeHead(ur.statusCode || 502, h);
-    ur.pipe(res);
-  });
-  // Chromium's debug HTTP handler can get stuck (observed; WS keeps running then). Without a timeout such requests would hang forever
-  // and bind sockets → 504 after 15 s, the frontend then shows the restart notice. The source in B restarts afterwards.
-  up.setTimeout(15_000, () => { if (instance) stopDevtoolsSource(); up.destroy(new Error("timeout")); });
-  up.on("error", () => { try { res.writeHead(504); res.end(); } catch {} });
-  req.pipe(up);
-}
-
-export function proxyDevtools(id, req, res, subPath) {
-  const s = getBrowser(id);
-  if (!s || !s.debugPort) { res.writeHead(404, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: T("Browser not found") })); return; }
-  // The script that inspector.html includes is answered by cbase itself — the same for B and every instance.
-  if (String(subPath).split("?")[0] === SCREENCAST_FROM_PATH) return screencastFromScript(req, res);
-  // In B as before: head and files from its own Chromium.
-  if (s.debugHost === HOST_B) return passOn({ host: s.debugHost, port: s.debugPort, req, res, subPath, header: { ...req.headers }, instance: false });
-  return uiFromB(s, req, res, subPath);
-}
-
-// An instance session: the file from the source in B or the notice — its debug port gets no HTTP request.
-async function uiFromB(s, req, res, subPath) {
-  const filePath = String(subPath).split("?")[0];
-  const no = (status) => {
-    try { res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Content-Length": 0, "X-Content-Type-Options": "nosniff", ...(status === 405 ? { Allow: "GET, HEAD" } : {}) }); res.end(); } catch {}
-  };
-  if (req.method !== "GET" && req.method !== "HEAD") return no(405);
-  if (!UI_PATH.test(filePath) || filePath.split("/").includes("..")) return no(404);
-  let u;
-  try { u = await uiFor(s); } catch { u = { ok: false, reason: "source", instance: "", b: "" }; }
-  if (!u.ok) return noUi(res, filePath, u);
-  passOn({ host: HOST_B, port: u.port, req, res, subPath, header: allowlist(req), instance: true });
-}
-
 // The division of the upgrade ways stands ONCE in runtime/upgrade-way.js.
 function upgradeDeny(socket, verdict) {
-  const text = verdict.status === 401 ? "Unauthorized" : verdict.status === 400 ? "Bad Request" : "Forbidden";
+  const text = { 400: "Bad Request", 401: "Unauthorized", 409: "Conflict", 503: "Service Unavailable" }[verdict.status] || "Forbidden";
   const body = JSON.stringify({ error: verdict.reason || text });
   try { socket.write(`HTTP/1.1 ${verdict.status} ${text}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`); } catch {}
   try { socket.destroy(); } catch {}
@@ -1483,86 +1299,90 @@ function streamAccept(req, socket, head) {
   });
 }
 
-// `opts.fence` (project container, projectbox/fence.js): from a project network only browsers of the own project (401 without token,
+// ── The WebSocket of an agent's Playwright MCP (browser-gate.js) ──
+// The ticket names the run and its browser; it counts only from where the run is: with the verdict of the fence about this request
+// (`instance`, the project container whose token it carries) it must be the same one, and without one it must be a ticket of B. The
+// browser is there before the handshake: what keeps it from starting stands in the refusal, which Playwright shows to the agent.
+const cdpServer = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: CLIENT_MESSAGE_MAX });
+async function cdpAccept(req, socket, head, instance) {
+  const ticket = String(req.url || "").match(CDP_UPGRADE)?.[1];
+  const entry = browserTicket(ticket);
+  if (!entry || entry.instance !== instance) return upgradeDeny(socket, { status: 403, reason: "This browser ticket is not valid here (unknown, of another container, or its run has ended)" });
+  socket.on("error", () => { /* close follows */ });
+  let s = null;
+  try {
+    s = getBrowser(await entry.open());
+    if (!s) throw new Error(T("the browser closed right after starting"));
+  } catch (e) { return upgradeDeny(socket, { status: 503, reason: `The browser could not be started: ${String(e?.message || e).slice(0, 400)}` }); }
+  // Cut by a lock: the call waits until that is over, and its agent hears that much has changed for it. The next one gets in.
+  const { cut } = entry; // the browser it was cut in
+  if (cut) await s.cdp.unlocked();
+  if (socket.destroyed || browserTicket(ticket) !== entry) { socket.destroy(); settleAgent(s); return; }
+  if (cut) {
+    entry.cut = null;
+    entry.anew = s.id !== cut || s.closed;
+    return upgradeDeny(socket, { status: 409, reason: entry.anew ? RESTARTED : RENEWED });
+  }
+  cdpServer.handleUpgrade(req, socket, head, (ws) => {
+    socket.setNoDelay?.(true);
+    s.returning = false;
+    s.parked = false;
+    s.cdp.accept(ws, {
+      tag: entry,
+      shared: s.kind === "user",
+      anew: Boolean(entry.anew) && s.kind === "user", // the saved tabs that came back are the person's; its own browser begins with an empty one
+      // The browser of an agent hands its downloads to the agent's client, as one the client started itself: the file in its folder, the
+      // events on its session. In a chat's browser they stay the person's.
+      prepare: s.kind === "agent" && s.downloads ? (send) => send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: s.downloads, eventsEnabled: true }).catch(() => {}) : null,
+      onLeft: (cut) => { if (cut) { s.returning = true; entry.cut = s.id; } settleAgent(s); },
+    });
+    entry.anew = false;
+  });
+}
+
+// `opts.fence` (project container, projectbox/fence.js): from a project network only what the fence table allows (401 without token,
 // 403 foreign). Without the operating marker the verdict is "as before".
-export function attachBrowserDevtools(server, { fence = null } = {}) {
+export function attachBrowserUpgrades(server, { fence = null } = {}) {
+  ending = false; // a server begins (the tests start several in one process)
   server.on("upgrade", (req, socket, head) => {
     if (socket.destroyed) return; // another upgrade way (tunnel.js) has already rejected it
     const way = upgradeWay(req.url);
     if (way === "tunnel") return; // /api/tunnel belongs to tunnel.js
     const verdict = fence ? fence(req) : null;
     if (verdict && !verdict.ok) { upgradeDeny(socket, verdict); return; }
-    // Everything except tunnel and DevTools is an unknown upgrade → end it. Before, a path starting with "/api/tunnel" (`/api/tunnelx`,
-    // `/api/tunnel/../a`) let BOTH ways return, and the socket hung open.
     if (way === "stream") { streamAccept(req, socket, head); return; }
-    if (way !== "devtools") { try { socket.destroy(); } catch {} return; }
-    const m = (req.url || "").match(DEVTOOLS_UPGRADE);
-    const s = getBrowser(m[1]);
-    if (!s || !s.debugPort) { try { socket.write("HTTP/1.1 404 Not Found\r\n\r\n"); socket.destroy(); } catch {} return; }
-    // An instance: only the two WebSocket endpoints of the debug protocol — any other path would remain an HTTP request to the
-    // container whose response B would pass on to the user.
-    const instance = s.debugHost !== HOST_B;
-    if (instance && !DEVTOOLS_WS_INSTANCE.test(m[2])) { try { socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); socket.destroy(); } catch {} return; }
-    // To the session's debug host, Host header its IP:port; the Origin is dropped (Chromium: 403 with Origin) — only AFTER the gate
-    // above (`opts.fence` = server.js upgrade gate): in the local server a foreign Origin or host name is already rejected there with
-    // 403. Before, the proxy stripped it unchecked, and every web page got the browser's debug protocol.
-    const up = net.connect({ host: s.debugHost, port: s.debugPort }, () => {
-      // To an instance only the allowlist including the handshake head; in B as before.
-      const h = { ...(!instance ? req.headers : Object.fromEntries(Object.entries(req.headers || {})
-        .filter(([k]) => DEVTOOLS_HEADER_INSTANCE.test(String(k).toLowerCase()) || /^(upgrade|connection|sec-websocket-.*)$/i.test(k)))), host: hostPort(s.debugHost, s.debugPort) };
-      delete h.origin; delete h.cookie;
-      const lines = [`GET /devtools${m[2]} HTTP/1.1`];
-      for (const [k, v] of Object.entries(h)) for (const vv of (Array.isArray(v) ? v : [v])) lines.push(`${k}: ${vv}`);
-      up.write(lines.join("\r\n") + "\r\n\r\n");
-      if (instance) return;
-      if (head && head.length) up.write(head);
-      socket.pipe(up);
-      up.pipe(socket);
-    });
-    // An instance is connected through only after its 101, and the user gets a head written here (runtime/response-header.js) — a
-    // browser accepts cookies from the handshake too. In B as before.
-    if (instance) {
-      up.setNoDelay(true);
-      socket.setNoDelay?.(true);
-      socket.setTimeout?.(0);
-      socket.on("error", () => socket.destroy());
-      bridgeUpgrade(up, socket, { head });
-      return;
-    }
-    up.setNoDelay(true);
-    socket.setNoDelay?.(true);
-    socket.setTimeout?.(0);
-    // Secure only the handshake phase — afterwards the WS connection may live as long as it likes.
-    up.setTimeout(15_000, () => { if (!up.bytesRead) { try { socket.write("HTTP/1.1 504 Gateway Timeout\r\n\r\n"); } catch {} up.destroy(); } });
-    up.on("data", () => up.setTimeout(0));
-    const teardown = () => { try { up.destroy(); } catch {} try { socket.destroy(); } catch {} };
-    up.on("error", () => { try { socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n"); } catch {} teardown(); });
-    up.on("close", teardown);
-    socket.on("error", teardown);
-    socket.on("close", teardown);
+    if (way === "cdp") { void cdpAccept(req, socket, head, verdict?.instance || "").catch(() => { try { socket.destroy(); } catch {} }); return; }
+    // Everything else is an unknown upgrade → end it. Before, a path starting with "/api/tunnel" (`/api/tunnelx`,
+    // `/api/tunnel/../a`) let BOTH ways return, and the socket hung open.
+    try { socket.destroy(); } catch {}
   });
 }
 
 export function closeBrowser(id) {
   const s = getBrowser(id);
   if (!s) return false;
-  if (s.kind !== "user") return false; // agent browsers belong to the run — do not end them from outside
+  if (s.kind !== "user" || s.lock) return false; // agent browsers belong to the run — do not end them from outside
   destroySession(s, "closed");
   return true;
 }
+/** The most the end of the browsers takes of the end of the server (runs/server-end.js SERVER_END_CAP_MS): the project containers come after it. */
+export const SERVER_CLOSE_MS = 12_000;
 /**
- * The end of the server run (server.js: hook "serverEnd" and `server.close`): every own browser ends — gently (Browser.close, the
- * logins mirrored back), its whole process group, hard after the grace. → promise, fulfilled when all are gone (at most
- * END_DEADLINE_MS each). Never throws.
+ * The end of the server run (server.js: hook "serverEnd" and `server.close`): from now on none starts, one that is just starting is ended at
+ * once, all others together, gently (Browser.close, the logins mirrored back), hard after the grace. → promise, fulfilled when all are gone or
+ * after SERVER_CLOSE_MS; what is left then falls with the process (below). Never throws.
  */
-export async function closeAllUserBrowsers() {
-  await Promise.all([...ensureLocks.values()].map((p) => p.catch(() => {})));
-  const own = [...sessions.values()].filter((s) => s.kind === "user" && !s.closed);
+export async function closeAllBrowsers() {
+  ending = true;
+  const own = [...sessions.values()].filter((s) => !s.closed);
+  const procs = [...startingProcs, ...own.map((s) => s.proc).filter(Boolean)];
+  for (const proc of startingProcs) void endGroup(proc, { graceMs: 0 });
   for (const s of own) destroySession(s, "server-end");
-  await Promise.all(own.map(async (s) => {
-    await withDeadline(s.end, END_DEADLINE_MS);
-    if (s.proc) await withDeadline(endGroup(s.proc, { graceMs: 1_000 }), END_DEADLINE_MS);
-  }));
+  await withDeadline((async () => {
+    await Promise.all([...ensureLocks.values()].map((p) => p.catch(() => {})));
+    await Promise.all(ends.values());
+    await Promise.all(procs.map((proc) => endGroup(proc, { graceMs: 1_000 })));
+  })(), SERVER_CLOSE_MS);
   return own.length;
 }
 // Safety net: do not orphan Chromium children when the process ends hard — every own group gets KILL (runtime/process-group.js holds
@@ -1570,5 +1390,4 @@ export async function closeAllUserBrowsers() {
 process.on("exit", () => {
   killAllGroups();
   for (const s of sessions.values()) { if (s.proc && !s.proc.cbaseGroup) { try { s.proc.kill(); } catch {} } }
-  devtoolsSourceEndImmediately();
 });

@@ -33,7 +33,8 @@ import test from "node:test";
 
 import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { fireHooks, registerRunKind, runKindDefault } from "../electron/server/runs/hooks.js";
-import { liveAgents, reportOrphaned, wakeParkedNow } from "../electron/server/runs/agents.js";
+import { liveAgents, wakeParkedNow } from "../electron/server/runs/agents.js";
+import { reportOrphaned } from "../electron/server/runs/agent-restart.js";
 import { FRAME_IDENTIFIER_LINE } from "../electron/server/outerloop/input.js";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js"; // a live binding — read only after the server has started

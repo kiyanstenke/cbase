@@ -60,7 +60,7 @@ export function memberState(chat) {
   if (running.has(id) && openRequests(id).length) return "waiting_for_human";
   if (running.has(id) || compacting.has(id)) return "running";
   if (store.getPendingResume(id)?.kind === "run") return "parked";
-  if (openAskOf(id) || store.getWorkflowRun(id)?.status === "waiting") return "waiting_for_human";
+  if (store.loginOpen(id) || openAskOf(id) || store.getWorkflowRun(id)?.status === "waiting") return "waiting_for_human";
   return endingWork(id).length ? "running" : "idle";
 }
 
