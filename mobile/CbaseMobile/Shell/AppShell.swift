@@ -422,6 +422,13 @@ struct AppShell: View {
                 .environmentObject(session)
                 .cbSheet(.whole)
         }
+        .sheet(item: $state.workspaceSettings) { workspace in
+            if let client = state.client {
+                WorkspaceSettingsSheet(client: client, workspace: workspace)
+                    .environmentObject(state)
+                    .cbSheet(.whole)
+            }
+        }
     }
 
     private func comeBack() {
@@ -708,37 +715,42 @@ struct WorkspacePickerPage: View {
                             message: L("Create a workspace — it will also appear in the desktop client."),
                             systemImage: "square.stack.3d.up"
                         )
+                        // Here too: the notice about a deleted workspace covers the button in the header.
+                        PillButton(title: L("New workspace"), prominent: true) { creating = true }
+                            .accessibilityIdentifier("workspaces-create-first")
                     }
                     ForEach(state.workspaces) { workspace in
-                        Button {
-                            Task { await state.enter(workspaceId: workspace.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 11)
-                                        .fill(Color.accentColor.opacity(0.13))
-                                    Image(systemName: "square.stack.3d.up.fill")
-                                        .foregroundStyle(.tint)
+                        HStack(spacing: 0) {
+                            Button {
+                                Task { await state.enter(workspaceId: workspace.id) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 11)
+                                            .fill(Color.accentColor.opacity(0.13))
+                                        Image(systemName: "square.stack.3d.up.fill")
+                                            .foregroundStyle(.tint)
+                                    }
+                                    .frame(width: 38, height: 38)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(workspace.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        Text(L("{n} projects", ["n": workspace.projects.count]))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                .frame(width: 38, height: 38)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(workspace.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1)
-                                    Text(L("{n} projects", ["n": workspace.projects.count]))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                .padding([.vertical, .leading], 12)
+                                .contentShape(Rectangle())
                             }
-                            .padding(12)
-                            .background(CbColor.surface, in: RoundedRectangle(cornerRadius: 15))
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("workspace-\(workspace.id)")
+                            WorkspaceGear(workspace: workspace) { state.workspaceSettings = workspace }
+                                .padding(.trailing, 4)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("workspace-\(workspace.id)")
+                        .background(CbColor.surface, in: RoundedRectangle(cornerRadius: 15))
                     }
                     InlineError(message: state.workspaceError)
                 }
@@ -888,27 +900,30 @@ private struct ScopePicker: View {
                     .padding(.top, 12)
                     .padding(.bottom, 5)
                 ForEach(state.workspaces) { workspace in
-                    Button {
-                        dismiss()
-                        Task { await state.enter(workspaceId: workspace.id) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(workspace.name)
-                                .cbFont(14, weight: workspace.id == state.activeWorkspaceId ? .semibold : .regular)
-                                .lineLimit(1)
-                            Spacer()
-                            if workspace.id == state.activeWorkspaceId {
-                                Image(systemName: "checkmark")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.tint)
+                    HStack(spacing: 0) {
+                        Button {
+                            dismiss()
+                            Task { await state.enter(workspaceId: workspace.id) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(workspace.name)
+                                    .cbFont(14, weight: workspace.id == state.activeWorkspaceId ? .semibold : .regular)
+                                    .lineLimit(1)
+                                Spacer()
+                                if workspace.id == state.activeWorkspaceId {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.tint)
+                                }
                             }
+                            .padding(.leading, 14)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("scope-workspace-\(workspace.id)")
+                        WorkspaceGear(workspace: workspace) { settings(of: workspace) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("scope-workspace-\(workspace.id)")
                 }
 
                 if let workspace = state.activeWorkspace {
@@ -973,6 +988,15 @@ private struct ScopePicker: View {
             .padding(.bottom, 12)
         }
         .frame(maxHeight: 420)
+    }
+
+    /// Only after closing: a sheet that should appear while a popover is being torn down otherwise does not show (as `ServicesButton`).
+    private func settings(of workspace: Workspace) {
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            state.workspaceSettings = workspace
+        }
     }
 }
 
@@ -1079,6 +1103,28 @@ struct RightDrawer: View {
             }
 
             if !CbGlass.on { Divider() }
+
+            // The settings of the open workspace, sticky like the app's own below them: always there, however far the categories are scrolled.
+            if state.tab == .workspaces, let workspace = state.activeWorkspace {
+                Button {
+                    state.workspaceSettings = workspace
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: "gearshape.2")
+                            .font(.symbol(14))
+                            .frame(width: 20)
+                        Text(L("Workspace settings"))
+                            .cbFont(14.5)
+                        Spacer()
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("drawer-workspace-settings")
+            }
 
             // Sticky at the bottom: bell, theme, settings; on glass three glass buttons in one group.
             CbGlassGroup {

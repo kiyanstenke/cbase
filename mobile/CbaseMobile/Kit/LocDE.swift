@@ -34,3 +34,5 @@ let LocDE: [String: String] = LocDEBase
     .merging(LocDEVault) { _, vault in vault }
     // Board of a tree of chats
     .merging(LocDEBoard) { _, board in board }
+    // Settings and deletion of a workspace
+    .merging(LocDEWorkspaces) { _, workspaces in workspaces }

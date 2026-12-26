@@ -57,15 +57,29 @@ struct OlderServerNotice: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        ShellBanner(symbol: "info.circle", identifier: "older-server-notice", onDismiss: onDismiss) {
+            Text(L("This server runs an older cbase; some features may be unavailable.")).cbFont(14)
+        }
+    }
+}
+
+/// A notice over the shell that can be put away: `<identifier>`, `<identifier>-text`, `<identifier>-dismiss`.
+struct ShellBanner<Words: View>: View {
+    let symbol: String
+    let identifier: String
+    let onDismiss: () -> Void
+    @ViewBuilder let text: () -> Words
+
+    var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "info.circle")
+            Image(systemName: symbol)
+                .font(.symbol(16))
                 .foregroundStyle(CbColor.textMuted)
                 .accessibilityHidden(true)
-            Text(L("This server runs an older cbase; some features may be unavailable."))
-                .cbFont(14)
+            text()
                 .foregroundStyle(CbColor.text)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("older-server-notice-text")
+                .accessibilityIdentifier("\(identifier)-text")
             Spacer(minLength: 0)
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
@@ -75,7 +89,7 @@ struct OlderServerNotice: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(L("Close"))
-            .accessibilityIdentifier("older-server-notice-dismiss")
+            .accessibilityIdentifier("\(identifier)-dismiss")
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
@@ -85,6 +99,6 @@ struct OlderServerNotice: View {
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("older-server-notice")
+        .accessibilityIdentifier(identifier)
     }
 }

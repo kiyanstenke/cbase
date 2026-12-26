@@ -30,7 +30,7 @@ extension ChatViewModel {
     }
 
     private static func writeDraft(_ text: String, forKey key: String) {
-        if text.isEmpty || deleted.contains(key) {
+        if text.isEmpty || isDeleted(key) {
             UserDefaults.standard.removeObject(forKey: key)
         } else {
             UserDefaults.standard.set(text, forKey: key)
@@ -62,6 +62,9 @@ extension ChatViewModel {
     static var failedSends: [String: String] = [:] // internal, for extensions
     /// Keys of deleted chats: nothing is kept for them any more, also not what is still on its way.
     private static var deleted: Set<String> = []
+    /// The same for the drafts of new chats in a deleted workspace: how their keys begin.
+    private static var deletedDrafts: Set<String> = []
+    private static func isDeleted(_ key: String) -> Bool { deleted.contains(key) || deletedDrafts.contains(where: key.hasPrefix) }
 
     /// This model's field is open: errors that came while nobody was here are said now.
     func takeField() { // internal, for extensions
@@ -78,13 +81,13 @@ extension ChatViewModel {
 
     /// An error of something started here, said where its chat is open now, or when it is opened next.
     func addErrorAtField(_ text: String) { // internal, for extensions
-        if Self.deleted.contains(draftKey) { return }
+        if Self.isDeleted(draftKey) { return }
         if let open = Self.fields[draftKey]?.model { open.addError(text) } else { Self.errorDeposit[draftKey, default: []].append(text) }
     }
 
     /// A message that did not arrive goes back BEFORE whatever has been typed, quoted or attached there since: nothing of either is lost.
     func giveBack(_ text: String, quotes back: [String], attachments files: [Attachment], error: String) { // internal, for extensions
-        if Self.deleted.contains(draftKey) { return }
+        if Self.isDeleted(draftKey) { return }
         let field = openField
         field.input = Self.joinedDraft(text, field.input)
         field.quotes = back + field.quotes
@@ -120,5 +123,16 @@ extension ChatViewModel {
             errorDeposit[key] = nil
         }
         BoardDrafts.forget(ids)
+    }
+
+    /// The workspace is deleted, and with it whatever was typed for a new chat in it.
+    static func forget(_ ids: [String], workspace: String) {
+        forget(ids)
+        let new = "\(draftKey(chatId: "new")):\(workspace):"
+        deletedDrafts.insert(new)
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(new) { UserDefaults.standard.removeObject(forKey: key) }
+        quoteDeposit = quoteDeposit.filter { !$0.key.hasPrefix(new) }
+        fileDeposit = fileDeposit.filter { !$0.key.hasPrefix(new) }
+        errorDeposit = errorDeposit.filter { !$0.key.hasPrefix(new) }
     }
 }

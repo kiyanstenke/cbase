@@ -1,4 +1,4 @@
-// Fixture routes: /fixture/state, seed switches, /api/workspaces, second workspace, code tab (files), one-shot switches, ask, artifacts getter, /fixture/reset-run, download getter.
+// Fixture routes: /fixture/state, seed switches, second workspace, code tab (files), one-shot switches, ask, artifacts getter, /fixture/reset-run, download getter.
 import crypto from "node:crypto";
 import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixtureFiles, resetFiles, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT, messageSeed } from "./state.mjs";
 import { dynTreeSeed, mainHistory } from "./seeds.mjs";
@@ -6,6 +6,7 @@ import { resetAccountDelete, resetChatAutoArchive, resetServerApi } from "./rout
 import { resetAttachmentUploads, resetAgendaTree, resetFamily } from "./routes-chat.mjs";
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
+import { resetDeletion } from "./routes-deletion.mjs";
 import { resetBoard } from "./routes-board.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
 import { resetAnswers } from "./answers.mjs";
@@ -220,7 +221,6 @@ export async function routesFixture(ctx) {
         invisible: S.seededInvisible,
       });
     }
-    if (path === "/api/workspaces" && method === "GET") return json(res, 200, S.secondWorkspace ? [workspace, workspace2] : [workspace]);
     // The header's services: running services, resources, machine and an agent browser (seed in
     // state.mjs at `S.services`). `calculator`: "gateway" (default) · "backend" · "none";
     // `measurement`: "ja" (default) · "no" (no project reports containers); `resources`: "ok" (default) ·
@@ -727,6 +727,7 @@ export async function routesFixture(ctx) {
       resetAgendaTree();
       resetFamily();
       resetBoard();
+      resetDeletion();
       resetMcpAirlock();
       resetScheduled();
       // The git overview: switch, converted fixture project and the record of fetches.

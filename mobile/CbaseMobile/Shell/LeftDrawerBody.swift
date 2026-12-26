@@ -65,21 +65,27 @@ struct WorkspaceSidebarList: View {
         ScrollView {
             VStack(spacing: 3) {
                 ForEach(state.workspaces) { workspace in
-                    Button {
-                        Task { await state.enter(workspaceId: workspace.id) }
-                        state.closeDrawersAfterChoice()
-                    } label: {
-                        HStack {
-                            Text(workspace.name)
-                                .cbFont(14, weight: workspace.id == state.activeWorkspaceId ? .semibold : .regular)
-                                .lineLimit(1)
-                            Spacer()
+                    HStack(spacing: 0) {
+                        Button {
+                            Task { await state.enter(workspaceId: workspace.id) }
+                            state.closeDrawersAfterChoice()
+                        } label: {
+                            HStack {
+                                Text(workspace.name)
+                                    .cbFont(14, weight: workspace.id == state.activeWorkspaceId ? .semibold : .regular)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.leading, 16)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        WorkspaceGear(workspace: workspace) {
+                            state.closeDrawersAfterChoice(fadeIn: false)
+                            state.workspaceSettings = workspace
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.vertical, 8)

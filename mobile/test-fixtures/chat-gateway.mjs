@@ -3,6 +3,7 @@ import http from "node:http";
 import { routesSettings, recordClient } from "./chat-gateway/routes-settings.mjs";
 import { routesUsage } from "./chat-gateway/routes-usage.mjs";
 import { routesScheduled } from "./chat-gateway/routes-scheduled.mjs";
+import { routesDeletion } from "./chat-gateway/routes-deletion.mjs";
 import { routesFixture } from "./chat-gateway/routes-fixture.mjs";
 import { routesWorkspace } from "./chat-gateway/routes-workspace.mjs";
 import { routesRun } from "./chat-gateway/routes-run.mjs";
@@ -30,6 +31,7 @@ const ROUTERS = [
   routesSettings,
   routesUsage,
   routesScheduled, // before routes-chat: the job chats live under /api/chats/<id>
+  routesDeletion,
   routesFixture,
   routesWorkspace,
   routesRun,

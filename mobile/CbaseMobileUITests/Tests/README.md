@@ -2,7 +2,8 @@
 
 The base `../CbaseUITestBase.swift` holds all helpers (fixture ids, `launchApp`, `setUpWithError`); each file here is a
 `final class <Place>UITests: CbaseUITestBase`, sorted by the place where the user opens the view (the same rule as the
-app folders). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
+app folders). `../LookUITestBase.swift` runs a class in German, in the dark or with large text (`TEST_RUNNER_CBASE_<family>_LANG`, `…_THEME`,
+`…_SIZE`; the board and the workspaces). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
 
 | Class | Place |
 |---|---|
@@ -25,6 +26,7 @@ app folders). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
 | `ServerApiUITests` | Settings → About and the shell against servers of other API levels: the version and server rows, the `X-Cbase-Client`/`User-Agent` of the app's requests (recorded by the fixture, `GET /fixture/client`), and the fixture's `/gw/info` variants — old server (soft notice), `oldest: 4` (blocking screen, at launch and when the server is updated while the app runs — the next `/gw/info` blocks), `level: 1` (soft notice, once) |
 | `LateAnswersUITests` | no place — answers of the server that come late, fail or refuse, wherever the app waits for them: a start whose first list fails, two notifications, signing out without the server, refused changes that stay readable, an ended session with an open form, a failed download, an output that changes while open, the browser in the background |
 | `VaultUITests`, `LoginUITests` | Settings → Logins and the sign-in; the sign-in card of the chat. Both over `../VaultUITestBase.swift`: a real gateway the fixture starts, an injected lock, a picture of every state |
+| `WorkspaceUITests` | the settings of a workspace behind the gears of the right drawer and the header's list: renaming, the question before the deletion (what ends with it, what exists only on the server, both refusals), the deletion with the files, what stayed on the server; a workspace deleted elsewhere and a notification into one that is gone. Over `../LookUITestBase.swift`, a picture of every state |
 | `UnreadListsUITests` | no place — lists whose first load failed: the reason and "Try again" stand there, never the sentence of the empty list |
 | `ScreenshotUITests` | no place — the App Store screenshots against the fixture's showcase mode (`CBASE_FIXTURE_SHOWCASE=1`); skips itself without `TEST_RUNNER_CBASE_SCREENSHOTS=1` and is left out of the tool's full run (`NOT_IN_FULL_RUN` in `tools/check/lib/uitests.mjs`), so its skip is in no inventory below. How to run it: `mobile/README.md`, "App Store screenshots" |
 | `../CbaseMobileUITests` (root) | the live sweep against a REAL gateway (`testFullCategorySweepAgainstLiveGateway`, `CBASE_MOBILE_E2E_SERVER`); it keeps the old class name so the `-skip-testing` path in `mobile/README.md` stays valid |

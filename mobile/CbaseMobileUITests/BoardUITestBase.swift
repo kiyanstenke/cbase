@@ -1,36 +1,12 @@
 import XCTest
 
 /// What the tests of the board share: the tree of `mobile/test-fixtures/chat-gateway/routes-board.mjs` (the open chat is the root, both extra chats are
-/// its children), the way to the chat and to the sheet, and the app's texts in the language of the run.
-///
-/// `TEST_RUNNER_CBASE_BOARD_LANG=de`, `TEST_RUNNER_CBASE_BOARD_THEME=dark` and `TEST_RUNNER_CBASE_BOARD_SIZE=<content size category>` run the
-/// same cases, with their pictures, in German, in the dark and with large text.
-class BoardUITestBase: CbaseUITestBase {
-    func setting(_ name: String) -> String? { ProcessInfo.processInfo.environment["CBASE_BOARD_\(name)"].flatMap { $0.isEmpty ? nil : $0 } }
-    /// A text of the app in the language of this run, German out of the app's own tables.
-    func said(_ key: String, _ values: [String: String] = [:]) -> String {
-        var text = String(key.prefix(upTo: key.range(of: "##")?.lowerBound ?? key.endIndex))
-        if setting("LANG") == "de" {
-            let row = Self.tables.range(of: "\"\(key)\": \"").map { Self.tables[$0.upperBound...].prefix { $0 != "\"" } }
-            XCTAssertNotNil(row, "No German for \(key)")
-            text = String(row ?? "")
-        }
-        return values.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
-    }
-    static let tables: String = {
-        let kit = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../CbaseMobile/Kit").standardizedFileURL
-        let files = (try? FileManager.default.contentsOfDirectory(at: kit, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.lastPathComponent.hasPrefix("LocDE") }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
-    }()
-
-    override func tearDown() {
-        if (testRun?.failureCount ?? 0) > 0 { attach(XCUIApplication(), "failed") }
-        super.tearDown()
-    }
-
+/// its children), the way to the chat and to the sheet.
+/// Its look (`LookUITestBase`): `TEST_RUNNER_CBASE_BOARD_LANG`, `…_THEME`, `…_SIZE`.
+class BoardUITestBase: LookUITestBase {
+    override var family: String { "BOARD" }
     let notes = "20000000-0000-4000-8000-000000000002", payment = "20000000-0000-4000-8000-000000000003"
 
-    func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     func board(_ server: String, _ body: [String: Any]) { XCTAssertNotNil(fixturePost(server + "/fixture/board", body: body), "The fixture refused \(body)") }
     func sent(_ server: String) -> [[String: Any]] { fixtureJSON(server + "/fixture/board")?["sent"] as? [[String: Any]] ?? [] }
 
@@ -38,11 +14,7 @@ class BoardUITestBase: CbaseUITestBase {
     /// `keepDraft`: a draft of a test before is let through (a value from the launch arguments covers what is stored).
     func launch(_ server: String, _ setup: [String: Any]?, arguments: [String] = [], keepDraft: Bool = false, open: Bool = true, more: @escaping () -> Void = {}) -> XCUIApplication {
         let pins = keepDraft ? [] : ["new", "b1", "b2", "b4", "b4/reply", "b2/reply", "b5", "b7", "b7/1"].flatMap { ["-cbase.mobile.board-draft:\(Self.fixtureChatId)|\($0)", "none"] }
-        var chosen: [String] = []
-        if let lang = setting("LANG") { chosen += ["-cbase.mobile.lang", lang] }
-        if let theme = setting("THEME") { chosen += ["-cbase.mobile.theme", theme] }
-        if let size = setting("SIZE") { chosen += ["-UIPreferredContentSizeCategoryName", size] }
-        let app = launchApp(server: server, launchArguments: chosen + arguments + pins, preparation: {
+        let app = launchApp(server: server, launchArguments: chosenLook + arguments + pins, preparation: {
             self.board(server, (setup ?? [:]).merging(["language": self.setting("LANG") ?? "en"]) { a, _ in a })
             more()
         })

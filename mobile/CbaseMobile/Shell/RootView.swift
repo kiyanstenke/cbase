@@ -41,15 +41,18 @@ struct RootView: View {
                 } else if session.phase == .ready || session.shellStands {
                     AppShell()
                         .overlay(alignment: .top) {
-                            if showOlderServerNotice {
-                                OlderServerNotice {
-                                    session.dismissOlderServerNotice()
-                                    withAnimation(.easeInOut(duration: 0.2)) { showOlderServerNotice = false }
+                            VStack(spacing: 8) {
+                                if showOlderServerNotice {
+                                    OlderServerNotice {
+                                        session.dismissOlderServerNotice()
+                                        withAnimation(.easeInOut(duration: 0.2)) { showOlderServerNotice = false }
+                                    }
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.top, 52)
-                                .transition(.move(edge: .top).combined(with: .opacity))
+                                WorkspaceNoticeBanner()
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 52)
                         }
                         .onAppear { shellSeen = true }
                         .onDisappear { shellSeen = false }

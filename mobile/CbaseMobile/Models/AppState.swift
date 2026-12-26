@@ -287,6 +287,11 @@ final class AppState: ObservableObject {
     @Published private(set) var overviewLoad = FirstLoad()
     @Published var loadingWorkspaces = true
     @Published var workspaceError = ""
+    /// Whose settings are open (Shell/WorkspaceSettings.swift). They keep THEIR workspace, also while it goes and another one opens behind them.
+    @Published var workspaceSettings: Workspace?
+    /// Deleted while this session ran, by whomever. An id is never given twice.
+    @Published private(set) var deletedWorkspaces: Set<String> = []
+    @Published var workspaceNotice: WorkspaceNotice?
 
     // ── Sub-views of the left drawer ──
     @Published var contextSub: ContextSubView = .memory
@@ -456,6 +461,13 @@ final class AppState: ObservableObject {
     private var opening = 0
     /// Counts the sign-outs: a list of workspaces asked for before one belongs to the account that went.
     private var signedOut = 0
+    /// Count the questions for the list of workspaces: an answer overtaken by that to a later question counts for nothing. It would take a
+    /// workspace created meanwhile for a deleted one.
+    private var listAsked = 0
+    private var listRead = 0
+    /// Whose deletion was sent from here and not refused.
+    private var deletingHere: Set<String> = []
+    private var remembered = RememberedPlaces()
     private var scopeToken = ""
     private var seenNotificationId = 0
     private var seenNotificationKey = ""
@@ -600,6 +612,10 @@ final class AppState: ObservableObject {
         workspaces = []
         activeWorkspaceId = nil
         enteredProject = nil
+        workspaceSettings = nil
+        workspaceNotice = nil
+        deletedWorkspaces = []
+        deletingHere = []
         // Otherwise the same scope counts as built after signing in again, and the models above stay nil.
         scopeToken = ""
     }
@@ -737,23 +753,36 @@ final class AppState: ObservableObject {
         }
     }
 
-    func loadWorkspaces(initial: Bool = false) async {
-        guard let client else { return }
+    /// False if the list could not be read.
+    @discardableResult
+    func loadWorkspaces(initial: Bool = false) async -> Bool {
+        guard let client else { return false }
         if initial { loadingWorkspaces = true }
         let session = signedOut
+        listAsked += 1
+        let mine = listAsked
+        var read = false
         do {
-            let list: [Workspace] = try await client.get("/api/workspaces")
-            guard session == signedOut else { return }
+            let answer: [Workspace] = try await client.get("/api/workspaces")
+            guard session == signedOut else { return false }
+            guard mine > listRead else { return true }
+            listRead = mine
+            read = true
+            // An answer from before a deletion still names it.
+            let list = answer.filter { !deletedWorkspaces.contains($0.id) }
+            let missing = workspaces.filter { w in !list.contains { $0.id == w.id } }
             workspaces = list
             workspaceError = ""
+            // Deleted while nobody here was listening.
+            for one in missing { workspaceDeleted(gone(one)) }
+            remembered.sweep(defaults)
             let known = list.first(where: { $0.id == activeWorkspaceId })
             // No scope is built yet: this is the first list with a workspace, whichever try brought it.
             if scopeToken.isEmpty, let last = known ?? list.first {
                 place(workspaceId: last.id, restore: true)
                 Task { await reloadOverview() }
-            } else if known == nil {
-                activeWorkspaceId = nil
-                overview = nil
+            } else if known == nil, activeWorkspaceId != nil {
+                leaveWorkspace()
             }
             // Not after the overview: what waits needs the place, not its numbers.
             if !placeRestored { placeIsRestored(true) }
@@ -763,6 +792,74 @@ final class AppState: ObservableObject {
             workspaceError = error.localizedDescription
         }
         loadingWorkspaces = false
+        return read
+    }
+
+    // ── Settings of a workspace, and a deleted one ──
+    func workspaceRenamed(_ id: String, to name: String) {
+        guard let i = workspaces.firstIndex(where: { $0.id == id }), workspaces[i].name != name else { return }
+        workspaces[i].name = name
+    }
+
+    /// The deletion of this workspace goes out from here, or was refused.
+    func deletesHere(_ id: String, _ on: Bool) {
+        if on { deletingHere.insert(id) } else { deletingHere.remove(id) }
+    }
+
+    /// What this device knows of a workspace that is no longer in the list; the chats only of the open one.
+    func gone(_ workspace: Workspace, leftBehind: [String] = []) -> WorkspaceGone {
+        let list = workspace.id == activeWorkspaceId ? chatList : nil
+        return WorkspaceGone(workspaceId: workspace.id, name: workspace.name, projectIds: workspace.projects.map(\.id),
+                             chatIds: list?.chats.map(\.id) ?? [], folderIds: list?.folders.map(\.id) ?? [], leftBehind: leftBehind)
+    }
+
+    /// A workspace was deleted, here or anywhere: it leaves the list, what was remembered for it is forgotten, and whoever had it open (or
+    /// its settings) is told once and stands in another one, or before the invitation to create one.
+    func workspaceDeleted(_ gone: WorkspaceGone) {
+        // Every time: the event may know more of it than the list or the answer that came first. What stayed on the server the list does not say.
+        forget(gone)
+        let id = gone.workspaceId, here = deletingHere.contains(id), open = activeWorkspaceId == id, left = gone.leftBehind.joined(separator: ", ")
+        guard deletedWorkspaces.insert(id).inserted || !left.isEmpty else { return }
+        let name = gone.name.isEmpty ? workspaces.first { $0.id == id }?.name ?? "" : gone.name
+        workspaces.removeAll { $0.id == id }
+        if open || here || workspaceSettings?.id == id {
+            workspaceNotice = WorkspaceNotice(title: name.isEmpty ? L("Workspace") : name, text: left.isEmpty ? L("The workspace was deleted.") : L("The workspace was deleted. Left on the server: {names}", ["names": left]),
+                                              passing: here && left.isEmpty, left: !left.isEmpty)
+        }
+        if open { leaveWorkspace() }
+    }
+
+    /// The open workspace is gone. Nobody chose anything: what is just being opened from outside goes on (`opening` stays).
+    private func leaveWorkspace() {
+        if let next = workspaces.first {
+            place(workspaceId: next.id)
+            Task { await reloadOverview() }
+            return
+        }
+        activeWorkspaceId = nil
+        enteredProject = nil
+        overview = nil
+        selectedChatId = nil
+        leaveDraft()
+        showingChatOverview = true
+        appsSelectedProject = nil
+        rebuildScopeModels()
+        defaults.removeObject(forKey: "cbase.mobile.ws")
+        // A drawer has nothing left to choose from and would hide the invitation.
+        closeDrawersAfterChoice()
+    }
+
+    private func forget(_ gone: WorkspaceGone) {
+        let chats = Set(gone.chatIds)
+        if !runningChats.isDisjoint(with: chats) { runningChats.subtract(chats) }
+        if !unreadChats.isDisjoint(with: chats) { unreadChats.subtract(chats) }
+        if workflowChats.keys.contains(where: chats.contains) { workflowChats = workflowChats.filter { !chats.contains($0.key) } }
+        if !collapsedChats.isDisjoint(with: chats) { collapsedChats.subtract(chats) }
+        if !openChatFolders.isDisjoint(with: gone.folderIds) { openChatFolders.subtract(gone.folderIds) }
+        if let project = appsSelectedProject, gone.projectIds.contains(project) { appsSelectedProject = nil }
+        ChatViewModel.forget(gone.chatIds, workspace: gone.workspaceId)
+        codeDrafts.forget(["/api/workspaces/\(gone.workspaceId)"] + gone.projectIds.map { "/api/projects/\($0)" })
+        remembered.forget(gone, in: defaults)
     }
 
     /// The user enters a workspace.
@@ -1202,6 +1299,8 @@ final class AppState: ObservableObject {
         if type == "init" {
             boardTicks.connected()
             boardWithoutRoute = false // it may have been updated meanwhile
+            // Whatever happened to a workspace while nobody listened stands in the list.
+            Task { await loadWorkspaces() }
             runningChats = Set(event["running"]?.arrayValue?.compactMap(\.stringValue) ?? [])
             // An older backend sends no `dynWorkflows`: "none known"; the events after it are still correct.
             var workflows: [String: Set<String>] = [:]
@@ -1230,6 +1329,10 @@ final class AppState: ObservableObject {
             if open { runs.insert(runId) } else { runs.remove(runId) }
             let fresh: Set<String>? = runs.isEmpty ? nil : runs
             if workflowChats[id] != fresh { workflowChats[id] = fresh } // publish only on change, so the list is not redrawn
+        } else if type == "workspace_deleted", let gone = WorkspaceGone(event: event) {
+            workspaceDeleted(gone)
+        } else if type == "workspace_renamed", let id = event["workspaceId"]?.stringValue, let name = event["name"]?.stringValue {
+            workspaceRenamed(id, to: name)
         } else if type == "skills", let wid = event["workspaceId"]?.stringValue {
             // A mutation, an undo, a request or a decision: open skill pages and request cards in this workspace's chat reload
             // (`Models/SkillHistoryModels.swift`).
@@ -1361,13 +1464,19 @@ final class AppState: ObservableObject {
     }
 
     /// Into the workspace of what is being opened. One that is not in the list may be newer than it, so the list is read once more; still
-    /// unknown, the place stays. False if something newer was opened meanwhile.
+    /// not in it, the workspace is gone: that is said, the place stays and nothing opens. False then, or if something newer was opened
+    /// meanwhile.
     private func reach(workspaceId: String, for mine: Int) async -> Bool {
         guard !workspaceId.isEmpty, workspaceId != activeWorkspaceId else { return true }
         let listed = { self.workspaces.contains(where: { $0.id == workspaceId }) }
         if !listed() {
-            await loadWorkspaces()
+            let read = await loadWorkspaces()
             guard mine == opening else { return false }
+            if read, !listed() {
+                showNotifications = false
+                workspaceNotice = WorkspaceNotice(title: L("This workspace no longer exists"))
+                return false
+            }
         }
         if listed() {
             place(workspaceId: workspaceId)

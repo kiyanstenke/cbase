@@ -161,6 +161,8 @@ final class CodeDrafts {
     private let file: URL?
     private var unwritten = false { didSet { if unwritten { writeSoon() } } }
     private var writing: Task<Void, Never>?
+    /// Routes of deleted workspaces and projects: also what an editor that is going still types is kept for none of them.
+    private var gone: Set<String> = []
 
     /// `file` nil: memory only.
     init(file: URL?) {
@@ -171,7 +173,7 @@ final class CodeDrafts {
     subscript(scope: Scope, path: String) -> CodeDraft? {
         get { drafts[scope.prefix + path] }
         set {
-            guard drafts[scope.prefix + path] != newValue else { return }
+            guard drafts[scope.prefix + path] != newValue, newValue == nil || !gone.contains(scope.apiBase) else { return }
             drafts[scope.prefix + path] = newValue
             unwritten = true
         }
@@ -199,6 +201,18 @@ final class CodeDrafts {
     /// The file or folder was deleted by hand.
     func remove(_ scope: Scope, under path: String) {
         for p in paths(scope) where Self.covers(path, p) { self[scope, p] = nil }
+    }
+
+    /// These workspaces and projects are deleted, on whatever instance.
+    func forget(_ apiBases: [String]) {
+        gone.formUnion(apiBases)
+        let old = drafts.keys.filter { key in
+            let parts = key.split(separator: "\n", omittingEmptySubsequences: false)
+            return parts.contains { gone.contains(String($0)) }
+        }
+        guard !old.isEmpty else { return }
+        for key in old { drafts[key] = nil }
+        unwritten = true
     }
 
     /// A save arrived for a file that is no longer open: its draft is done, or what was typed after it is based on it.
