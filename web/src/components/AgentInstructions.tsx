@@ -8,6 +8,8 @@ import {
 } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
+import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 import { OriginSection } from "@/components/Origin";
 import {
   Hint, Tile, LIST_ROW, EmptyRow, Modal, COLUMN_WIDTH, SYM, Toggle, PagesHeader, Segments, Word, field, ghost, ghostSm,
@@ -333,6 +335,7 @@ function InstructionEditor({ draft: e, setDraft, cap, scopeName, scopeExplanatio
   const textTooLong = e.text.length > cap.text;
   const titleWrong = titleLength === 0 || titleLength > cap.title;
   const k = e.conflict;
+  const own = useRef<Room | null>(null), { close, restart } = useDiscard(own, [e.title, e.text, e.scope, e.enabled], onClose);
 
   async function save(d: Draft) {
     setSaves(true);
@@ -343,7 +346,7 @@ function InstructionEditor({ draft: e, setDraft, cap, scopeName, scopeExplanatio
   }
 
   return (
-    <Modal onClose={onClose} width={760} className="h-[min(760px,100%)] p-0" label={e.id ? t("Edit section") : t("New section")}>
+    <Modal own={own} onClose={close} width={760} className="h-[min(760px,100%)] p-0" label={e.id ? t("Edit section") : t("New section")}>
       <div className="shrink-0 px-6 pt-6">
         <h2 className="text-[15px] font-semibold tracking-tight">{e.id ? t("Edit section") : t("New section")}</h2>
         <p className="mt-1 text-[12.5px] leading-relaxed text-dim">
@@ -354,7 +357,7 @@ function InstructionEditor({ draft: e, setDraft, cap, scopeName, scopeExplanatio
             <Hint tone="warn">
               <div>{t("The section has changed in the meantime (now “{title}”). Your input is not saved yet.", { title: k.title || t("(untitled)") })}</div>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" className={ghostSm} onClick={() => set({ ...draftFrom(k, e.projectId) })}>{t("Load new version")}</button>
+                <button type="button" className={ghostSm} onClick={() => { restart(); set({ ...draftFrom(k, e.projectId) }); }}>{t("Load new version")}</button>
                 <button type="button" className={ghostSm} onClick={() => void save({ ...e, version: k.version, conflict: null })}>{t("Save my version over it")}</button>
               </div>
             </Hint>
@@ -409,7 +412,7 @@ function InstructionEditor({ draft: e, setDraft, cap, scopeName, scopeExplanatio
         {e.id && !err && (
           <button type="button" onClick={onDelete} disabled={deletesCurrently} className={`${quietDanger} mr-auto disabled:opacity-50`}>{t("Delete")}</button>
         )}
-        <button type="button" onClick={onClose} className={ghost}>{t("Cancel")}</button>
+        <button type="button" onClick={close} className={ghost}>{t("Cancel")}</button>
         <button
           type="button"
           onClick={() => void save(e)}

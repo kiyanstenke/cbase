@@ -44,6 +44,9 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
   once; one that opens by itself waits, undrawn, until the open ones are closed. A component that draws a `Modal` itself and asks about it gives it `own` and asks with `useConfirm(own)`.
   An overlay of your own takes `useModalRoom`; a field that
   takes the focus unasked takes `takeFocus`, never a bare `.focus()`. Guard `web/test/modal-room.test.mjs`.
+- `useDiscard.ts`: the close of a sheet in which somebody writes: Escape, a press beside it and "Cancel" ask before something typed is thrown
+  away (`web/test/sheet-discard.test.mjs`). `NumberField.tsx`: every whole number with a range; never bring the text into the range on each
+  key (`web/test/workflow-fields.test.mjs`).
 - `CbaseLens.tsx`: the cbase mark inside the app (header, boot splash, gateway login): two images from
   `tools/icon/build-icons.mjs` (`cbase-lens-ink.png` for a light ground, `cbase-lens.png` for a dark one), CSS shows the one that
   fits `data-theme`. Never an `<img src="/cbase-lens.png">` of its own (guard `web/test/lens-theme.test.mjs`).

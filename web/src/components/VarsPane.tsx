@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type WorkspaceVar } from "@/lib/api";
 import { useConfirm } from "@/components/Prompts";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
@@ -13,6 +13,8 @@ import {
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
+import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 
 // Credentials & variables: secrets (masked), variables, links and FREE TEXT. Serves workspace (/api/workspaces/:id) or
 // project credentials (/api/projects/:id), depending on `basePath`.
@@ -58,6 +60,8 @@ export function VarsPane({
     mcpAccess: boolean;
   } | null>(null);
   const [error, setError] = useState("");
+  const sheet = useRef<Room | null>(null), { close } = useDiscard(sheet, draft, useCallback(() => setDraft(null), []));
+  const [busy, setBusy] = useState(false), saves = useRef(false); // a second click can come before the render
 
   const load = () => Promise.all([ownRead.again(), wsRead.again()]); // after a change of one's own
 
@@ -75,7 +79,9 @@ export function VarsPane({
   const count = (k: WorkspaceVar["kind"]) => vars && vars.filter((v) => v.kind === k).length;
 
   async function save() {
-    if (!draft) return;
+    if (!draft || saves.current) return;
+    saves.current = true;
+    setBusy(true);
     setError("");
     const body = {
       key: draft.key.trim(),
@@ -95,6 +101,9 @@ export function VarsPane({
       onChanged?.();
     } catch (e) {
       setError(String((e as Error).message));
+    } finally {
+      saves.current = false;
+      setBusy(false);
     }
   }
 
@@ -337,7 +346,7 @@ export function VarsPane({
 
       {/* Create/edit — glass sheet */}
       {draft && (
-        <Modal onClose={() => setDraft(null)} width={520} label={draft.editing === null ? t("New entry") : t("Edit entry")}>
+        <Modal own={sheet} onClose={close} width={520} label={draft.editing === null ? t("New entry") : t("Edit entry")}>
           <ModalTitle>{draft.editing === null ? t("New entry") : t("Edit entry")}</ModalTitle>
           <div className="grid gap-3">
             <label className="flex flex-col gap-1">
@@ -399,11 +408,11 @@ export function VarsPane({
             {error && <Hint tone="danger">{error}</Hint>}
           </div>
           <div className="mt-5 flex justify-end gap-2">
-            <button type="button" onClick={() => setDraft(null)} className={ghost}>{t("Cancel")}</button>
+            <button type="button" onClick={close} className={ghost}>{t("Cancel")}</button>
             <button
               type="button"
               onClick={save}
-              disabled={!draft.key.trim() || !draft.value.trim()}
+              disabled={busy || !draft.key.trim() || !draft.value.trim()}
               className={`${primary} disabled:opacity-35`}
             >
               {t("Save")}

@@ -28,6 +28,7 @@ import { chatInstanceOptions, MAIN, type InstanceOption } from "@/lib/instances-
 import { effortDefaultLevel, effortChoiceBody } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
 import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 import { useRead } from "@/lib/useRead";
 import {
   DAYS_OF_MONTH, CADENCE_CHOICE, type CadenceForm, type CadenceValue, WEEKDAYS, jobChange, ownTimeZone, formFromJob, foreignZone, levelToSave,
@@ -96,6 +97,9 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
     chatInstanceOptions((await api<Project[]>("/api/projects")).find((p) => p.id === values.projectId)?.instance ?? null));
   const instances = instancesRead.value ?? [];
 
+  // Changed is what differs from the opening; the run values from the chat's, which come later.
+  const untouched = JSON.stringify(values) === JSON.stringify(chatState ? fromChat(chatState) : preset(projectId));
+  const { close } = useDiscard(own, [instructions, form, untouched ? null : values], onClose);
   const result = useMemo(() => planFromForm(form), [form]);
   const set = <K extends keyof RunValues>(k: K, v: RunValues[K]) => setValues((w) => ({ ...w, [k]: v }));
   const patchForm = (part: Partial<CadenceForm>) => setForm((f) => ({ ...f, ...part }));
@@ -170,7 +174,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   const zone = fresh ? null : foreignZone(job.timeZone);
   const provider = values.provider || active;
   return (
-    <Modal own={own} onClose={onClose} width={600} label={fresh ? t("New task") : t("Edit task")}>
+    <Modal own={own} onClose={close} width={600} label={fresh ? t("New task") : t("Edit task")}>
       <div className="flex min-h-0 flex-col gap-4" data-scheduled-dialog={fresh ? "fresh" : job.id}>
         <ModalTitle hint={t("At every run the task's chat gets a short message and carries out these instructions. Nobody watches live; you answer questions later in the chat.")}>
           {fresh ? t("New task") : t("Edit task")}
@@ -295,7 +299,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {!fresh && <button type="button" className={quietDanger} onClick={erase} data-scheduled-delete>{t("Delete task")}</button>}
           <span className="min-w-0 flex-1" />
-          <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
+          <button type="button" className={ghost} onClick={close}>{t("Cancel")}</button>
           <button type="button" className={primary} disabled={saves || (!fresh && !runValuesShown && !!job?.chatId && !chatError)} onClick={save} data-scheduled-save>
             {saves ? t("Saving…") : fresh ? t("Create") : t("Save")}
           </button>

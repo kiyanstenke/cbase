@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useRead, type Read } from "@/lib/useRead";
+import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { Modal, Segments, Unread, field, ghost, primary } from "@/components/CbKit";
@@ -69,6 +71,16 @@ export function AgentDialog({
   const [d, setD] = useState(draft);
   const [tab, setTab] = useState<"config" | "prompt">("config");
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const own = useRef<Room | null>(null), { close } = useDiscard(own, d, onClose);
+  const saves = useRef(false); // a second click can come before the render
+  async function save() {
+    if (saves.current) return;
+    saves.current = true;
+    setBusy(true);
+    setErr("");
+    try { await onSave(d); } catch (e) { setErr(t("Error: {msg}", { msg: (e as Error).message })); } finally { saves.current = false; setBusy(false); }
+  }
   // A stored name the list no longer knows stays visible and can be unchecked; otherwise it would vanish silently on open and
   // starting the subagent would fail with "not found" without anyone seeing the reason in the dialog.
   const orphaned = skills.value ? d.skills.filter((n) => !skills.value!.some((s) => s.name === n)) : [];
@@ -86,7 +98,7 @@ export function AgentDialog({
     || hosts.some((p) => p.models.some((m) => `${p.id}::${m.id}` === d.model));
 
   return (
-    <Modal onClose={onClose} width={720} className="h-[min(720px,100%)] p-0" label={d.editing ? t("Edit subagent") : t("New subagent")}>
+    <Modal own={own} onClose={close} width={720} className="h-[min(720px,100%)] p-0" label={d.editing ? t("Edit subagent") : t("New subagent")}>
       <div className="shrink-0 px-6 pt-6">
         <h2 className="text-[15px] font-semibold tracking-tight">
           {d.editing ? t("Edit subagent") : t("New subagent")}
@@ -233,13 +245,14 @@ export function AgentDialog({
 
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge px-6 py-4">
         {err && <span className="min-w-0 flex-1 truncate text-[12px] text-danger">{err}</span>}
-        <button type="button" onClick={onClose} className={ghost}>{t("Cancel")}</button>
+        <button type="button" onClick={close} className={ghost}>{t("Cancel")}</button>
         <button
           type="button"
-          onClick={() => onSave(d).catch((e) => setErr(t("Error: {msg}", { msg: e.message })))}
-          className={primary}
+          onClick={() => void save()}
+          disabled={busy}
+          className={`${primary} disabled:opacity-40`}
         >
-          {t("Save")}
+          {busy ? t("Saving…") : t("Save")}
         </button>
       </div>
     </Modal>

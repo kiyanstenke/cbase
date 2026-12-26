@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { Modal, Segments, field, ghost, primary } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 
 export interface SkillDraft {
   editing: string | null; // skill id when editing, null for new
@@ -42,6 +44,7 @@ export function SkillDialog({
 }) {
   const t = useT();
   const [d, setD] = useState(draft);
+  const own = useRef<Room | null>(null), { close } = useDiscard(own, d, onClose);
   const [tab, setTab] = useState<"description" | "content" | "history">("content");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +58,7 @@ export function SkillDialog({
   }
 
   return (
-    <Modal onClose={onClose} width={720} className="h-[min(720px,100%)] p-0" label={d.editing ? t("Edit skill") : t("New skill")}>
+    <Modal own={own} onClose={close} width={720} className="h-[min(720px,100%)] p-0" label={d.editing ? t("Edit skill") : t("New skill")}>
       {/* Fixed header: title + location + name + tabs */}
       <div className="shrink-0 px-6 pt-6">
         <h2 className="text-[15px] font-semibold tracking-tight">
@@ -129,7 +132,7 @@ export function SkillDialog({
       {/* Footer (fixed, does not scroll along) */}
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge px-6 py-4">
         {err && <span className="min-w-0 flex-1 truncate text-[12px] text-danger" title={err}>{err}</span>}
-        <button type="button" onClick={onClose} className={ghost}>{t("Cancel")}</button>
+        <button type="button" onClick={close} className={ghost}>{t("Cancel")}</button>
         <button
           type="button"
           onClick={() => { save().catch(() => {}); }}

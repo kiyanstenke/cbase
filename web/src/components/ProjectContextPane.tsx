@@ -5,6 +5,8 @@ import { api, type AdoptableContextCategory, type ContextLinks, type ContextSugg
 import { dateLocale, useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
+import type { Room } from "@/lib/modal-room";
+import { useDiscard } from "@/components/useDiscard";
 import { textPx } from "@/lib/appearance";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -696,17 +698,25 @@ function ContextDialog({
   const t = useT();
   const [d, setD] = useState(draft);
   const [reading, setReading] = useState(false);
+  const own = useRef<Room | null>(null), { close } = useDiscard(own, d, onClose);
+  const [busy, setBusy] = useState(false), saves = useRef(false); // a second click can come before the render, and nobody checks for a duplicate here
+  async function save() {
+    if (saves.current) return;
+    saves.current = true;
+    setBusy(true);
+    try { await onSave(d); } catch (e) { alert(t("Error: {msg}", { msg: (e as Error).message })); } finally { saves.current = false; setBusy(false); }
+  }
   const label = "flex min-w-0 flex-col gap-1 text-[11.5px] font-medium text-dim";
   const fieldName = `${field} w-full`;
 
   return (
-    <Modal onClose={onClose} width={1120} className="h-[min(820px,100%)] p-0" label={d.editing ? t("Edit context") : t("New context entry")}>
+    <Modal own={own} onClose={close} width={1120} className="h-[min(820px,100%)] p-0" label={d.editing ? t("Edit context") : t("New context entry")}>
       <div className="flex shrink-0 items-start gap-4 px-6 pb-3 pt-5">
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold tracking-tight">{d.editing ? t("Edit context") : t("New context entry")}</h2>
           <p className="mt-0.5 text-[12px] text-dim">{t("Edit Markdown with live formatting and visible line numbers.")}</p>
         </div>
-        <button type="button" onClick={onClose} className={`ml-auto ${ghostSm}`}>{t("Close")}</button>
+        <button type="button" onClick={close} className={`ml-auto ${ghostSm}`}>{t("Close")}</button>
       </div>
 
       <div className="shrink-0 border-y border-edge px-6 py-4">
@@ -795,14 +805,14 @@ function ContextDialog({
       </div>
 
       <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-6 py-4">
-        <button type="button" onClick={onClose} className={ghost}>{t("Cancel")}</button>
+        <button type="button" onClick={close} className={ghost}>{t("Cancel")}</button>
         <button
           type="button"
-          onClick={() => onSave(d).catch((e) => alert(t("Error: {msg}", { msg: e.message })))}
-          disabled={!d.title.trim() && !d.body.trim()}
+          onClick={() => void save()}
+          disabled={busy || (!d.title.trim() && !d.body.trim())}
           className={`${primary} disabled:opacity-40`}
         >
-          {t("Save")}
+          {busy ? t("Saving…") : t("Save")}
         </button>
       </div>
     </Modal>
