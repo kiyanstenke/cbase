@@ -5,11 +5,13 @@
 //       state that still holds comes through
 //   (2) every provider: after /compact the next input names the child chat with its report; so does the message queued meanwhile
 //   (3) a compaction that fails leaves the tree's watermark alone; the provider's own compaction hint falls with cbase's
+//   (4) Claude, Codex: compacted by the provider in two turns in a row — the turn after the second one carries the hint again
 //
 // Counter-tests (sabotage ⇒ red):
 //   post-run.js clearChatContext: withdrawHints out / all hints withdrawn      => (1)
 //   post-run.js compactChatContext: treeForgotten out / behind the finally     => (2)
 //   post-run.js compactChatContext: treeForgotten also on a failure            => (3)
+//   hints.js earmarkCompaction: none while one is open                         => (4)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -100,5 +102,19 @@ test("(3) a failed compaction changes nothing; the provider's own compaction is 
     assert.deepEqual(store.openHints(chat.id).map((h) => h.source), ["compaction"]);
     assert.equal((await call("POST", `/api/chats/${chat.id}/compact`, {})).body.ok, true);
     assert.deepEqual(store.openHints(chat.id), []);
+  });
+});
+
+test("(4) the turn that carries the hint of a compaction is compacted itself", async () => {
+  await withProviders(async (ctx) => {
+    for (const p of ["claude", "codex"]) {
+      const chat = await ctx.chatAt(p);
+      for (const [word, steps] of [["FIRST", [["compact"], ["say", "ok"]]], ["SECOND", [["compact"], ["say", "ok"]]], ["THIRD"], ["FOURTH"]]) {
+        await words(ctx, chat.id, `${word}-${p}`, steps);
+        await ctx.waitForQuiet();
+      }
+      const carries = ["FIRST", "SECOND", "THIRD", "FOURTH"].map((w) => turnOf(ctx, `${w}-${p}`).text.split('source="compaction"').length - 1);
+      assert.deepEqual(carries, [0, 1, 1, 0], p);
+    }
   });
 });

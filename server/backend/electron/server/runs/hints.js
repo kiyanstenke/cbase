@@ -85,11 +85,10 @@ export function isProviderCompaction(evt) {
   return (evt.type === "system" && evt.subtype === "compact_boundary") || (evt.type === "harness" && evt.subtype === "compacted");
 }
 
-/** Earmark the compaction for the next turn — at most ONE open hint of this source per chat. */
+/** Earmark the compaction for the next turn — at most ONE open hint of this source per chat, and always a new one: the running turn may
+ *  carry that of the compaction before, which is used up at its end. */
 export function earmarkCompaction(chatId) {
-  try {
-    if (store.openHints(String(chatId)).some((h) => h.source === COMPACTION_SOURCE)) return 0;
-  } catch { return 0; }
+  withdrawHints(chatId, [COMPACTION_SOURCE]);
   return depositHint(chatId, COMPACTION_TEXT, { source: COMPACTION_SOURCE });
 }
 
