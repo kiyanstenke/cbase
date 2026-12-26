@@ -57,14 +57,14 @@ import { RUN_ID_PATTERN, createChain, createNumbers, createPlayback, newRunId, n
 import { budgetExceededText, startScript, unknownWorkflowText } from "./sandbox.js";
 import { MetaError, ScriptError, checkScript } from "./script.js";
 import { resolveAgentModel } from "./model.js";
-import { WORKFLOW_AGENT_FRAME, framedJob, workflowAgentFrame, sanitizeResult } from "./frame.js";
+import { EMPTY_FOLLOW_UP, WORKFLOW_AGENT_FRAME, framedJob, workflowAgentFrame, sanitizeResult } from "./frame.js";
 import { capCountsNow, createStagger, runSlots } from "./cap.js";
 import { FAILED_ATTEMPTS_MAX, FOLLOW_UP, STRUCTURE_FRAME, openOutput, withoutResultText, checkSchema } from "./structured.js";
 import { budgetOfTheTurn, potFor } from "./budget.js";
 import { sizesWarning } from "./size.js";
 import { PARKED, createProviderPark } from "./parking.js";
 import { withdrawLogins } from "../runs/logins.js";
-import { LOGIN } from "../providers/agent-image.js";
+import { LOGIN, NO_REPORT } from "../providers/agent-image.js";
 import { jobWithMessages, earmarkParked, reportLeftBehind, deliverAfterStart, messagesFromJournal, setRunAccess, reportUndelivered, takeAhead, aheadFromJournal, reportAheadLeft, undeliveredRow } from "./message.js";
 import { reminderChatClosed } from "./reminder.js";
 import { TREE_EVENT, RUNS_CAP, treeView } from "./tree.js";
@@ -510,9 +510,20 @@ function coreOf(run2, atEnd) {
     // The history of a workflow agent does not belong in the chat but in its transcript.
   }, { own: true, workflowAgent: true, frame: WORKFLOW_AGENT_FRAME, sink: (evt) => { if (!run2.silenced) transcript(run2, evt); },
     // The state of every agent at every sign of life: parking and continuing in the journal come from it (run: onImage).
-    deposit: { remember: (image) => { try { run2.onImage?.(image); } catch (e) { console.error("[dynworkflow] park state:", e?.message || e); } }, row: () => {},
+    deposit: { remember: (image) => { try { run2.onImage?.(image); } catch (e) { console.error("[dynworkflow] park state:", e?.message || e); } },
+      // The memory of an agent whose provider keeps none (the loop engine): a restart picks it up with it (rowsFor).
+      row: (agentId, row, provider) => { if (withoutSession(provider) && !run2.silenced) store.writeDynAgentMemory(run2.runId, agentId, row); },
       booked: (agentId) => store.dynJournalBooked(run2.runId, agentId) } });
   return run2.ctl;
+}
+
+/** A provider whose agents have no session: their history is all they know. Claude and Codex keep it in the session their CLI resumes. */
+const withoutSession = (provider) => getConnector(provider)?.caps?.ownsAgentLoop === false;
+/** What an agent is picked up with after a restart: its history, at the very least its task. */
+function rowsFor(run2, image) {
+  if (!withoutSession(image.provider)) return {};
+  const rows = store.readDynAgentMemory(run2.runId, image.agentId);
+  return { rows: rows.length ? rows : [{ role: "user", text: String(image.prompt || "") }] };
 }
 
 // The structured transcript of a workflow agent — the row shapes of subagents in the chat history (runs/agents.js),
@@ -651,7 +662,9 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       else if (e.kind === "started" || e.kind === "result" || e.kind === "failed") parkInJournal.delete(e.key);
     }
     // Whoever was in the middle of its turn begins anew, as another agent: its sign-in is asked for anew too.
-    dropLogins(run2, new Set([...parkInJournal.values()].map((image) => String(image.agentId))));
+    const back = new Set([...parkInJournal.values()].map((image) => String(image.agentId)));
+    dropLogins(run2, back);
+    store.dropDynAgentMemory(runId, { keep: back });
   }
   // An agent's image at every sign of life (the core's deposit): the transition to "parked" is written to the journal
   // as "waiting" with its reason and the image (the restart picks it up from that), frees its slot under the caps
@@ -677,6 +690,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       if (reason === "limit") run2.park.parks(e.provider, e.agentId);
     } else if (image.state === "running" && e.parked) {
       e.parked = false;
+      e.waited = true;
       run2.park.further(e.provider, e.agentId);
       journal({ kind: "started", n: e.n, key: e.key, phase: e.ph, agentId: e.agentId, resumed: true });
       // The process is already running: this slot does not ask the storage gate (cap.js, `storage: false`).
@@ -781,6 +795,13 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     }
     return { info, followedUp };
   };
+  // An agent that waited (sign-in, usage limit) and then ends without a word has lost the thread, it has no result: asked once more.
+  const wordless = (info) => info?.report?.status === "completed" && ["", NO_REPORT].includes(String(info.report.report ?? "").trim());
+  const askForAnswer = async (agentId, info) => {
+    if (run2.closed || !run2.ctl || run2.serverEnd) return info;
+    try { await run2.ctl.send({ agentId, message: EMPTY_FOLLOW_UP }); } catch (e) { console.error("[dynworkflow] follow-up:", e?.message || e); return info; }
+    return endOf(agentId);
+  };
 
   // `lane`: the caller's lane (sandbox.js, journal.js "branches") — `null` in the root and in the linear chain.
   // `call`: the sandbox's count of agent() calls; `n` (below) is the number everybody else knows the agent by.
@@ -857,7 +878,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     // from the continued journal —, what arrived during the start, and the StructuredOutput reference (after a message
     // the newest object counts).
     const e = { n, key, ph, provider: target.provider, agentId: "", approve: null, parked: false, end: false, skipped: false,
-      label: label || `workflow-agent ${n}`, earmarked: journalNew ? [] : messagesFromJournal(old, key), afterStart: [], starting: false, output: null, inPot: 0 };
+      label: label || `workflow-agent ${n}`, waited: false, earmarked: journalNew ? [] : messagesFromJournal(old, key), afterStart: [], starting: false, output: null, inPot: 0 };
     run2.entries.set(n, e);
     // Noted for an agent not called yet (message.js): onto its job — or, for one picked up parked, into its continuation.
     const aheadTaken = takeAhead(run2, e);
@@ -875,7 +896,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         e.parked = true;
         e.answers = (image.supplyLater || []).filter((x) => x.login).length;
         let a = null;
-        try { a = coreOf(run2, atEnd).pickUpParked(image); } catch (x) { console.error("[dynworkflow] park state not picked up:", x?.message || x); }
+        try { a = coreOf(run2, atEnd).pickUpParked({ ...image, ...rowsFor(run2, image) }); } catch (x) { console.error("[dynworkflow] park state not picked up:", x?.message || x); }
         if (a?.status === "parked") {
           // An orderly server end has booked what it had used (its image then carries no `open`), a crash has not.
           e.inPot = Math.max(0, (Number(image.usage?.output) || 0) - (Number(image.open?.output) || 0));
@@ -966,6 +987,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       try {
         info = await endOf(start.agentId);
         if (output) ({ info, followedUp } = await followUp(start.agentId, info, output));
+        else if (e.waited && wordless(info)) info = await askForAnswer(start.agentId, info);
       } finally { run2.stagger.end(n); output?.close(); }
       // rec.usage counts across the continuation (agent-runtime); it is booked ONCE with the state after the follow-up.
       bookAgent(run2, e, info);
@@ -1002,19 +1024,22 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         journal({ kind: "failed", n, key, phase: ph, agentId: start.agentId, ...wt, error: text || String(rep.error || rep.status || "no result"), ...consumption, ...skipped });
         return null;
       }
-      if (rep.status === "completed") {
+      if (rep.status === "completed" && !(e.waited && wordless(info))) {
         const value = sanitizeResult(String(rep.report ?? ""));
         journal({ kind: "result", n, key, phase: ph, agentId: start.agentId, ...wt, value, ...consumption, ...replacedField(start.agentId) });
         return value;
       }
       if (aborted) return wasCutOff();
       // Failed (limit without auto-continue, stall after the restarts, crash): null, and log() names the agent.
-      nullLog({ label, n, agentId: start.agentId, reason: nullReason });
-      journal({ kind: "failed", n, key, phase: ph, agentId: start.agentId, ...wt, error: String(rep.error || rep.status || "no result"), ...consumption, ...skipped });
+      const lost = rep.status === "completed" ? "it had waited and then ended without an answer" : "";
+      nullLog({ label, n, agentId: start.agentId, reason: lost || nullReason });
+      journal({ kind: "failed", n, key, phase: ph, agentId: start.agentId, ...wt, error: lost || String(rep.error || rep.status || "no result"), ...consumption, ...skipped });
       return null;
     })().finally(() => {
       reportLeftBehind(run2, e);
       e.end = true;
+      // Interrupted by the end of the server: whoever is still parked is picked up with it.
+      if (e.agentId && !run2.serverEnd) { try { store.dropDynAgentMemory(runId, { only: e.agentId }); } catch { /* database gone */ } }
       gibSlot();
       if (e.parked) { e.parked = false; run2.park.further(e.provider, e.agentId); }
       if (run2.entries.get(n) === e) run2.entries.delete(n);

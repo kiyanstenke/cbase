@@ -51,6 +51,8 @@ What the knobs do:
   the server as a process of its own (`agent-server-child.mjs`) with `crash()` (SIGKILL, restart on the same data folder) and `db()`;
   `projectWithoutInstance({ name, path })` creates a project without an instance row; `wakeParked()` (only with `opts.childProcess`).
   Its own proof is `agent-harness.test.js`; the files that run on it name themselves in its header under "USED BY".
+- `chat-tree-harness.mjs` - trees of chats on that server: `withTree` (Claude) and `withProviders` (a Codex and an OpenRouter beside it), whose
+  turns follow one and the same plan of steps in the message; what stood before the model in each turn is written down.
 - `dynworkflows-harness.mjs` - the sandbox seam without server (`fakeHost({ auto, workflows })` records every `agent()` call and
   releases it when the test says so); started as a process of its own it also runs the prohibition probes, an unhandled rejection
   of a script's own promise, and the late reply after the script's end.

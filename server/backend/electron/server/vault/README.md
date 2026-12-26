@@ -84,6 +84,10 @@ phones itself.
 | scheduled run | ends with `question`, not as done; the next occurrence withdraws what is still open | as the main agent |
 | outer loop | has no such tool | |
 
+All of this holds for every provider. Codex and OpenRouter take no message in the middle of a turn: there the answer opens the next one. A provider
+without a session (OpenRouter) resumes with the stored history: `subagent_history`, for a workflow `dyn_workflow_agent_memory`. The tests run in a
+chat of each (`test/login-providers.mjs`).
+
 An answer that comes while the credit gate is closed turns the parked agent into one parked at the limit, with the answer in its image; so does one
 that came in the middle of its turn when the gate is closed at the end of it.
 

@@ -83,6 +83,23 @@ test("subagent rows stay out (their context no longer exists)", () => {
   assert.deepEqual(ids, ["t1"]);
 });
 
+// The report of a background agent wakes the chat (a user row), and is added to the call that started it right after: that row stood behind the
+// input, which then went into the request twice. Sabotage: rowsOfTheInput stops at every row that is no user row ⇒ red.
+test("the input that is sent now is left out also when rows of a background agent stand behind it", () => {
+  const before = [{ role: "user", text: "Delegate" }, tool("t1", "mcp__cbase__cbase_agent"), result("t1", "running"), { role: "assistant", text: "It works" }];
+  const report = { role: "user", text: "<task-notification>done</task-notification>" };
+  const aside = [result("t1", "completed"), { role: "thinking", text: JSON.stringify({ text: "x", parent: "t0" }) }, { role: "sub_text", text: JSON.stringify({ text: "x", parent: "t0" }) }, tool("s1", "Read", {}, "t0"), result("s1", "file"), { role: "login", text: "{}" }, { role: "workflow_marker", text: "{}" }];
+  const expected = buildTranscript(before, { contextWindow: 200_000 });
+  assert.equal(expected.length, 4);
+  for (let n = 0; n <= aside.length; n++) assert.deepEqual(buildTranscript([...before, report, ...aside.slice(0, n)], { contextWindow: 200_000 }), expected, `${n} rows behind it`);
+  // A line for the person says nothing to the model: behind the input it changes nothing, and it keeps the message before it.
+  const hint = { role: "hint", text: "The open sign-in was withdrawn" };
+  assert.deepEqual(buildTranscript([...before, report, hint], { contextWindow: 200_000 }), expected);
+  assert.equal(buildTranscript([...before, { role: "user", text: "never sent" }, hint, report], { contextWindow: 200_000 }).at(-1).content, "never sent");
+  // A result the call still waits for is an answer: what a person wrote before it belongs to the past.
+  assert.equal(buildTranscript([...before.slice(0, 2), { role: "user", text: "typed meanwhile" }, before[2]], { contextWindow: 200_000 }).at(-1).content, "typed meanwhile");
+});
+
 test("/clear and compaction cut off the lookback", () => {
   const before = [
     { role: "user", text: "very old" },

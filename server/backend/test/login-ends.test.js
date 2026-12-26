@@ -31,7 +31,7 @@ import { busyFrom } from "../../gateway/containers.js";
 import { json } from "./agent-harness.mjs";
 import { waitForQuiet } from "./quiet.mjs";
 import { openStream } from "./server-harness.mjs";
-import { AGENT, DO, LOGIN, WF, ask, bench, ultracode } from "./login-agents.mjs";
+import { AGENT, DO, LOGIN, WF, ask, bench, forEachProvider, ultracode } from "./login-agents.mjs";
 
 const POST = (url, body = {}) => json(url, { method: "POST", body: JSON.stringify(body) });
 const child = async (b, task) => (await POST(`${b.base}/api/chats/${b.chat.id}/child-chats`, { task, title: "Kid" })).chat;
@@ -191,7 +191,7 @@ test("(6) a turn after the one that asked is finished like any other", () => ben
   await events.close();
 }));
 
-test("(7) a scheduled occurrence that goes on after a restart keeps its sign-in", () => bench(async (b) => {
+forEachProvider("(7) a scheduled occurrence that goes on after a restart keeps its sign-in", async (b) => {
   const r = cadenceOff("daily", { clockTime: "22:00" }, { timeZone: "Europe/Berlin" });
   const raw = { id: crypto.randomUUID(), workspaceId: b.ws.id, instructions: `Read. ${DO(LOGIN("job"), { limit: true })}`, cadence: "daily", plan: r.plan, cron: r.cron, oneTimeAt: r.oneTimeAt, timeZone: "Europe/Berlin", createdAt: Date.now() };
   store.createScheduledJob({ ...raw, nextAt: nextOccurrence({ ...raw }, Date.now()) });
@@ -208,7 +208,7 @@ test("(7) a scheduled occurrence that goes on after a restart keeps its sign-in"
   assert.equal(store.messagesOf(b.chat.id, ["hint"]).some((m) => /geplante Lauf beginnt/.test(m.text)), false);
   await turnStart(2, [{ scheduledRun: run.id }]);
   assert.equal(store.loginRequest(row.id).ended, "withdrawn", "an occurrence that begins does withdraw it");
-}));
+});
 
 test("(8) only an agent in its own turn asks, and none for another", () => bench(async (b) => {
   const call = async (ofProfile) => {

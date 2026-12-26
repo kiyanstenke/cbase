@@ -1,5 +1,6 @@
 // A step of a graph workflow whose subagents or dynamic workflow wait for a sign-in: nobody holds a turn, a process or `busy` for a person,
-// and the step still ends only with the last of them. The step whose MAIN agent waits: login-waiting.test.js (6). Bench: login-agents.mjs.
+// and the step still ends only with the last of them. The step whose MAIN agent waits: login-waiting-work.test.js (6). Bench: login-agents.mjs.
+// Every case runs in a chat of each provider. (11), the answer that comes before the agent is back after a restart, is login-step-back.test.js.
 //   (1) two subagents: the turn ends, the run waits like at a question; whoever is answered works on without a turn; both reports are
 //       processed in turns of the step, and only then the next one runs; typed text answers nothing
 //   (2) an agent that is stopped — while it waits, or while it works without a turn — starts no turn: the step goes on all the same
@@ -12,7 +13,6 @@
 //   (8) the server falls while an answered agent works: its step runs again and hears of it, also when another one was still waiting
 //   (9) a server that falls again and again: the step is given up after as many attempts as any other turn
 //   (10) the condition after the step judges the answer of its LAST turn, not the first word before the sign-in
-//   (11) answered, or opened, before the restart has brought the agent back: the step waits for it, also when a form was being filled in
 //
 // Sabotages, each seen red: heldByWork counts liveCount again ⇒ (1); its background rows without `!h.waitsFor` ⇒ (1)(3); closeAgents without
 // agentsStay ⇒ (1); the gate looks at the main agent alone, or does not wait for `alive` ⇒ (1); stepWithoutTurn not called ⇒ (1)(2);
@@ -21,11 +21,9 @@
 // without `onlyLiving` ⇒ (6); setIdle without closing
 // behind the last living one ⇒ (6) "its core closes"; stopStep without the workflow ⇒ (7); workflowRunsHook straight into the
 // gate, stepWorkLost always false ⇒ (8); repeatStep without the job ⇒ (8).
-// repeatStep without the cap, without counting ⇒ (9); closeRunStep without the later answer ⇒ (10); nobody, only those who are owed an answer,
-// or no workflow counted as on the way back; a continued workflow without its step ⇒ (11).
+// repeatStep without the cap, without counting ⇒ (9); closeRunStep without the later answer ⇒ (10).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import test from "node:test";
 import { T } from "../electron/server/i18n.js";
 import * as store from "../electron/server/store.js";
 import { memberState } from "../electron/server/chats/tree.js";
@@ -33,36 +31,14 @@ import { coreWithAgent, idleCount } from "../electron/server/runs/agents.js";
 import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
 import { beginWorkflow } from "../electron/server/workflows/driver.js";
 import { json } from "./agent-harness.mjs";
-import { AGENT, DO, LOGIN, WF, ask, bench, claude, journal, ultracode } from "./login-agents.mjs";
-import { waitForQuiet } from "./quiet.mjs";
-import { fireHooks } from "../electron/server/runs/hooks.js";
-import { settleLogins } from "../electron/server/vault/requests.js";
+import { AGENT, DO, LOGIN, WF, ask, forEachProvider, journal, step, steps, twoSteps, ultracode } from "./login-agents.mjs";
 
-const step = (id, text) => ({ id, type: "instruction", title: id.toUpperCase(), text });
-/** Starts a graph of two steps, the first with these tools, and gives what the tests ask of it. */
-const twoSteps = (b, ...ops) => steps(b, `FIRST ${DO(...ops)}`, "SECOND");
-function steps(b, ...texts) {
-  const nodes = [{ id: "s", type: "start", title: "Start" }, ...texts.map((t, i) => step(String.fromCharCode(97 + i), t)), { id: "end", type: "end", title: "End" }];
-  const graph = { nodes, edges: nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id })) };
-  const now = Date.now();
-  const w = store.createWorkflow({ id: crypto.randomUUID(), workspaceId: b.ws.id, projectId: null, name: `W ${crypto.randomUUID()}`, createdAt: now, updatedAt: now, graph });
-  store.updateWorkflow(w.id, { run: { doneAll: false }, lock: { scope: "off" } });
-  const begun = b.inputs("main").length;
-  beginWorkflow(store.getChat(b.chat.id), store.getWorkflow(w.id), "go");
-  const g = {
-    run: () => store.getWorkflowRun(b.chat.id),
-    pending: () => g.run()?.cursor?.pending || null,
-    held: (row) => b.waitForTruthy(() => g.run()?.status === "waiting" && g.pending()?.requestId === row.signIn, `held at ${row.id}`),
-    inputs: () => b.inputs("main").slice(begun).map((i) => i.text),
-    second: () => g.inputs().some((t) => t.includes("SECOND")),
-    done: async () => { await b.waitForTruthy(() => !store.workflowOpen(g.run()), "over"); await b.waitForIdle(); return g.run().status; },
-  };
-  return g;
-}
+/** The open requests in the order of their agents: two that begin at once do not always ask in that order. */
+const byName = (b) => store.openLogins(b.chat.id).sort((x, y) => x.agentName.localeCompare(y.agentName));
 const post = (b, path, body = {}) => json(`${b.base}/api/chats/${b.chat.id}${path}`, { method: "POST", body: JSON.stringify(body) });
 const alive = async (b, id) => (await b.agents()).some((a) => a.agentId === id && (a.status === "running" || a.status === "parked"));
 
-test("(1) two subagents of a step wait: no turn, no process, not busy; the step ends with the last report", () => bench(async (b) => {
+forEachProvider("(1) two subagents of a step wait: no turn, no process, not busy; the step ends with the last report", async (b) => {
   const g = twoSteps(b, AGENT("a", [LOGIN("a")]), AGENT("b", [LOGIN("b")]));
   await b.waitForTruthy(() => store.openLogins(b.chat.id).length === 2, "both ask");
   await b.turnsOver();
@@ -89,9 +65,9 @@ test("(1) two subagents of a step wait: no turn, no process, not busy; the step 
   assert.equal(await g.done(), "done");
   const order = g.inputs().map((t) => (t.includes("SECOND") ? "second" : t.includes("<task-notification>") ? "report" : "")).filter(Boolean);
   assert.deepEqual(order, ["report", "report", "second"]);
-}));
+});
 
-test("(2) an agent that is stopped starts no turn: the step goes on without it", () => bench(async (b) => {
+forEachProvider("(2) an agent that is stopped starts no turn: the step goes on without it", async (b) => {
   const waiting = twoSteps(b, AGENT("a", [LOGIN("a")]));
   const row = await b.open();
   await waiting.held(row);
@@ -111,8 +87,8 @@ test("(2) an agent that is stopped starts no turn: the step goes on without it",
   const mixed = twoSteps(b, AGENT("p", [LOGIN("p")]), AGENT("qheld", [LOGIN("q")]));
   await b.waitForTruthy(() => store.openLogins(b.chat.id).length === 2, "both ask");
   await b.turnsOver();
-  const [p, q] = store.openLogins(b.chat.id);
-  await mixed.held(p);
+  const [p, q] = byName(b);
+  await mixed.held();
   await b.gate.approve(q.id);
   await b.hold.reached("sub-qheld");
   await post(b, "/agent/stop", { agentId: p.agentId, from: "human" });
@@ -122,9 +98,9 @@ test("(2) an agent that is stopped starts no turn: the step goes on without it",
   assert.equal((await b.active()).busy, true);
   await post(b, "/agent/stop", { agentId: q.agentId, from: "human" });
   assert.equal(await mixed.done(), "done");
-}));
+});
 
-test("(3) a dynamic workflow of the step holds the turn until all its open agents wait", () => bench(async (b) => {
+forEachProvider("(3) a dynamic workflow of the step holds the turn until all its open agents wait", async (b) => {
   await ultracode(b);
   const g = twoSteps(b, WF("wf", `return await Promise.all([${ask("w1", [LOGIN("w1")])}, ${ask("w2", [{ gate: "w2" }])}]);`));
   const { runId } = JSON.parse(await b.result("wf"));
@@ -141,9 +117,9 @@ test("(3) a dynamic workflow of the step holds the turn until all its open agent
   assert.equal(store.readDynRun(runId).status, "finished");
   const order = g.inputs().map((t) => (t.includes("SECOND") ? "second" : t.includes("<task-notification>") ? "report" : "")).filter(Boolean);
   assert.deepEqual(order, ["report", "second"]);
-}));
+});
 
-test("(4) stopping, skipping and cancelling the held step take its agents along", () => bench(async (b) => {
+forEachProvider("(4) stopping, skipping and cancelling the held step take its agents along", async (b) => {
   for (const [how, path] of [["stop", "/stop"], ["skip", "/workflow/skip"], ["cancel", "/workflow/cancel"]]) {
     const g = twoSteps(b, AGENT(how, [LOGIN(how)]));
     const row = await b.open();
@@ -161,9 +137,9 @@ test("(4) stopping, skipping and cancelling the held step take its agents along"
     assert.equal(g.run().status, how === "skip" ? "done" : "cancelled");
     assert.equal(g.second(), how === "skip");
   }
-}));
+});
 
-test("(5) a restart while the step waits", () => bench(async (b) => {
+forEachProvider("(5) a restart while the step waits", async (b) => {
   const g = twoSteps(b, AGENT("a", [LOGIN("a")]));
   const row = await b.open();
   await g.held(row);
@@ -175,9 +151,9 @@ test("(5) a restart while the step waits", () => bench(async (b) => {
   await b.gate.approve(row.id);
   assert.equal(await g.done(), "done");
   assert.equal(g.second(), true);
-}));
+});
 
-test("(6) an agent of an earlier step belongs to the one that continues it", () => bench(async (b) => {
+forEachProvider("(6) an agent of an earlier step belongs to the one that continues it", async (b) => {
   const MORE = (tag, ...ops) => ({ w: "cbase_agent_send", tag: "sent", args: { to: "agent-1", message: `{TAG:${tag}} ${DO(...ops)}` } });
   const g = steps(b, `FIRST ${DO(AGENT("k", []))}`, `SECOND ${DO(MORE("k", LOGIN("k")))}`, "THIRD");
   const row = await b.open();
@@ -206,9 +182,9 @@ test("(6) an agent of an earlier step belongs to the one that continues it", () 
   assert.deepEqual([idleCount(), coreWithAgent(b.chat.id, agentId)], [0, null], "a finished agent keeps none open behind its step");
   b.hold.open("second");
   await third.done();
-}));
+});
 
-test("(7) a dynamic workflow that waits for a person ends with its step", () => bench(async (b) => {
+forEachProvider("(7) a dynamic workflow that waits for a person ends with its step", async (b) => {
   await ultracode(b);
   for (const [how, path] of [["stop", "/stop"], ["skip", "/workflow/skip"], ["cancel", "/workflow/cancel"]]) {
     const g = twoSteps(b, WF(`wf${how}`, `return await ${ask("w1", [LOGIN("w1")])};`));
@@ -227,9 +203,9 @@ test("(7) a dynamic workflow that waits for a person ends with its step", () => 
     assert.equal(g.inputs().some((t) => t.includes("<task-notification>")), false, `${how}: no turn for something nobody waits for`);
     assert.equal(g.second(), how === "skip");
   }
-}));
+});
 
-test("(8) the server falls while an answered agent works for its step", () => bench(async (b) => {
+forEachProvider("(8) the server falls while an answered agent works for its step", async (b) => {
   const fall = async () => { await b.restart({ withBackground: true, stopNothing: true }); resumeInterruptedWork(); };
   const g = twoSteps(b, AGENT("aheld", [LOGIN("a")]));
   const row = await b.open();
@@ -252,8 +228,8 @@ test("(8) the server falls while an answered agent works for its step", () => be
 
   // One was at work, another one still waited: the step stays held, and when that one is through without a turn it is not judged either.
   const two = twoSteps(b, AGENT("p", [LOGIN("p")]), AGENT("qheld", [LOGIN("q")]));
-  const [p, q] = await b.waitForTruthy(() => { const l = store.openLogins(b.chat.id); return l.length === 2 ? l : null; }, "both ask");
-  await two.held(p);
+  const [p, q] = await b.waitForTruthy(() => { const l = byName(b); return l.length === 2 ? l : null; }, "both ask");
+  await two.held();
   await b.turnsOver();
   await b.gate.approve(q.id);
   await b.hold.reached("sub-qheld");
@@ -264,9 +240,9 @@ test("(8) the server falls while an answered agent works for its step", () => be
   assert.equal(two.second(), false);
   await post(b, "/workflow/cancel");
   await two.done();
-}));
+});
 
-test("(9) the server falls again and again: the step is given up like any other turn", () => bench(async (b) => {
+forEachProvider("(9) the server falls again and again: the step is given up like any other turn", async (b) => {
   const g = twoSteps(b, AGENT("aheld", [LOGIN("a")]));
   const firsts = () => g.inputs().filter((t) => t.includes("FIRST")).length;
   for (let n = 1; n <= 3; n++) {
@@ -282,11 +258,9 @@ test("(9) the server falls again and again: the step is given up like any other 
   assert.equal(await g.done(), "failed");
   assert.deepEqual([firsts(), g.second()], [3, false]);
   assert.equal(g.run().note, T`Gave up after ${2} attempts — the step could not be resumed.`);
-}));
+});
 
-const words = claude.replaceAll('" in " + session;', '" in " + session + (text.includes("<task-notification>") ? " LAST-WORD: 42 euro" : " FIRST-WORD: I wait");');
-assert.notEqual(words, claude);
-test("(10) what follows the step judges its last answer", () => bench(async (b) => {
+forEachProvider("(10) what follows the step judges its last answer", async (b) => {
   const nodes = [{ id: "s", type: "start", title: "Start" }, step("a", `FIRST ${DO(AGENT("a", [LOGIN("a")]))}`), { id: "c", type: "condition", title: "C", text: "Is the sum known?" }, { id: "end", type: "end", title: "End" }];
   const edges = [{ from: "s", to: "a" }, { from: "a", to: "c" }, ...["yes", "no"].map((k) => ({ from: "c", to: "end", label: k, kind: k, branch: k }))];
   const now = Date.now();
@@ -304,40 +278,4 @@ test("(10) what follows the step judges its last answer", () => bench(async (b) 
   assert.match(rows("step")[0].detail.output, /LAST-WORD/);
   assert.match(verdict.detail.prompt, /LAST-WORD/);
   assert.equal(rows("step").length, 1);
-}, { claude: words }));
-
-const HOWS = {
-  declined: (b, row) => b.gate.decline(row.id),
-  signed_in: (b, row) => b.gate.approve(row.id),
-  "opened, no form there": async (b, row) => {
-    const { seen } = b.half;
-    b.half.seen = () => ({ code: "no_form" });
-    assert.equal((await b.gate.open(row.id)).json.code, "NO_FORM");
-    b.half.seen = seen;
-  },
-  "cut off while it was filled in": null,
-};
-for (const place of ["subagent", "workflow"]) for (const [how, act] of Object.entries(HOWS)) test(`(11) ${place}: ${how} before it is back`, () => bench(async (b) => {
-  if (place === "workflow") await ultracode(b);
-  const g = twoSteps(b, place === "workflow" ? WF("wf", `return await ${ask("w1", [LOGIN("w1")])};`) : AGENT("a", [LOGIN("a")]));
-  const row = await b.open();
-  await b.parked(row);
-  await b.turnsOver();
-  await g.held(row);
-  const { outcome } = b.half;
-  if (!act) {
-    b.half.outcome = () => new Promise(() => {});
-    void b.gate.approve(row.id);
-    await b.waitForTruthy(() => store.loginRequest(row.id).state === "filling", "it is filled in");
-  }
-  await b.restart({ withBackground: true, stopNothing: true });
-  b.half.outcome = outcome;
-  if (act) await act(b, row); else settleLogins();
-  await waitForQuiet(b.base);
-  assert.deepEqual([store.workflowOpen(g.run()), g.second()], [true, false], "the step waits for it");
-  await fireHooks("restartGrace", {});
-  if (!store.loginRequest(row.id).ended) await b.gate.approve(row.id);
-  assert.equal(await g.done(), "done");
-  const order = g.inputs().map((t) => (t.includes("SECOND") ? "second" : t.includes("<task-notification>") ? "report" : "")).filter(Boolean);
-  assert.deepEqual(order, ["report", "second"]);
-}));
+}, { words: true });

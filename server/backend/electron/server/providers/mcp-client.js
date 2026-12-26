@@ -18,6 +18,8 @@ import { closeStdin, writeStdin } from "./kind-stdin.js";
 // such as "x-api-key" to the target of a redirect.
 import { connectionReason, requestInProject } from "../runtime/target.js";
 import { PRODUCT_VERSION } from "../product-version.js";
+// A server is ended with everything it started (`npx` runs the real one as a child), and hard if it does not listen.
+import { endGroup, trackGroup } from "../runtime/process-group.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
 // clientInfo carries the product version (product-version.js), not a number of its own.
@@ -88,10 +90,13 @@ export function untilAnswer(id) {
 // Time limit of ONE tool call. A server may raise it per server (field `timeout` in ms in the MCP config) — the same
 // field the Claude CLI knows ("Per-server tool-call timeout"). Needed by the native cbase agent tool: a subagent in the
 // foreground works longer than two minutes, and the call should not break off with "Timeout" while the agent runs.
-const callTimeoutOf = (def) => {
+export const callTimeoutOf = (def) => {
   const t = Number(def?.timeout);
   return t >= 1000 ? Math.min(t, MAX_CALL_TIMEOUT) : CALL_TIMEOUT;
 };
+
+/** Why an open request fails when its client is closed. It stands as the result of that call in the history. */
+const closedError = (name) => new Error(`MCP "${name}": cancelled, the run was stopped or has ended`);
 
 // ── stdio transport ────────────────────────────────────────────────────────────
 class StdioClient {
@@ -115,12 +120,13 @@ class StdioClient {
     // An own `env` SUPPLEMENTS the backend's environment, as with the Claude CLI: replacing it would run a server
     // with an env of its own without PATH and without the backend's package caches. With an instance this changes
     // nothing: the allowlist of inProject takes only what deviates from the backend — exactly the entries of the own env.
-    this.child = inProject(this.instance, command, args, { cwd: this.cwd, env: env ? { ...process.env, ...env } : process.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.child = inProject(this.instance, command, args, { cwd: this.cwd, env: env ? { ...process.env, ...env } : process.env, stdio: ["pipe", "pipe", "pipe"], detached: !this.instance && process.platform !== "win32" });
+    trackGroup(this.child, { instance: this.instance || process.platform === "win32" });
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (d) => this._onData(d));
     this.child.stderr.on("data", (d) => { this.stderr += String(d); if (this.stderr.length > 8000) this.stderr = this.stderr.slice(-8000); });
     this.child.on("error", (e) => this._fail(new Error(`MCP "${this.name}" spawn error: ${e.message}`)));
-    this.child.on("close", () => { this.closed = true; this._fail(new Error(`MCP "${this.name}" ended`)); });
+    this.child.on("close", () => { this.closed = true; this._fail(new Error(`MCP "${this.name}" ended`)); void endGroup(this.child); });
 
     await this._request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
@@ -215,10 +221,12 @@ class StdioClient {
     return Array.isArray(res?.prompts) ? res.prompts : [];
   }
   async getPrompt(name, args) { return this._request("prompts/get", { name, arguments: args || {} }, CALL_TIMEOUT); }
+  /** Ends every open request at once, then the server: nobody waits for a slow tool once the run is over. */
   close() {
     this.closed = true;
+    this._fail(closedError(this.name));
     closeStdin(this.child);
-    try { this.child?.kill("SIGTERM"); } catch {}
+    void endGroup(this.child);
   }
 }
 
@@ -235,12 +243,16 @@ class HttpClient {
     this.headers = def.headers || {};
     this.sessionId = null;
     this.nextId = 1;
+    this.open = new Set(); // the AbortController of every open request
+    this.closed = false;
   }
   async _rpc(method, params, timeoutMs = CALL_TIMEOUT) {
+    if (this.closed) throw closedError(this.name);
     if (!this.url) throw new Error(`MCP "${this.name}": no url`);
     const id = this.nextId++;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    this.open.add(ctrl);
     try {
       const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...this.headers };
       if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
@@ -270,7 +282,9 @@ class HttpClient {
       if (!msg) { if (method.startsWith("notifications/")) return null; throw new Error(`MCP "${this.name}" ${method}: no JSON-RPC response`); }
       if (msg.error) throw new Error(msg.error.message || `JSON-RPC ${msg.error.code}`);
       return msg.result;
-    } finally { clearTimeout(timer); }
+    } catch (e) {
+      throw this.closed ? closedError(this.name) : e;
+    } finally { clearTimeout(timer); this.open.delete(ctrl); }
   }
   async start() {
     await this._rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO }, INIT_TIMEOUT);
@@ -282,7 +296,10 @@ class HttpClient {
   async readResource(uri) { return this._rpc("resources/read", { uri }, CALL_TIMEOUT); }
   async listPrompts() { const r = await this._rpc("prompts/list", {}, LIST_TIMEOUT); return Array.isArray(r?.prompts) ? r.prompts : []; }
   async getPrompt(name, args) { return this._rpc("prompts/get", { name, arguments: args || {} }, CALL_TIMEOUT); }
-  close() { /* stateless */ }
+  close() {
+    this.closed = true;
+    for (const ctrl of this.open) ctrl.abort();
+  }
 }
 
 // Also for loading the tools of a coding server (toolchain/mcp-load.js): ONE client, no pool.
@@ -295,18 +312,31 @@ export function makeClient(name, def, opts) {
 // ── Pool: connect all servers, aggregate tools (mcp__<server>__<tool>) ────────────
 /**
  * @param {Object} serversMap  { name: {command,args,env} | {type:'http'|'sse',url,headers} }
+ * @param {{cwd?:string, instance?:Object|null, onServerRequest?:Function, signal?:AbortSignal}} opts  `signal`: the run's abort. It closes
+ *   every client, also one that is still connecting — an open call returns at once instead of at its time limit.
  * @returns {Promise<{tools:Array, call:Function, closeAll:Function, errors:Array}>}
  */
-export async function connectMcpServers(serversMap, { cwd, instance = null, onServerRequest } = {}) {
+export async function connectMcpServers(serversMap, { cwd, instance = null, onServerRequest, signal = null } = {}) {
   const clients = new Map();
+  const made = new Set(); // every client that may have a process, also before it is connected
+  let closed = false;
+  const closeAll = () => {
+    closed = true;
+    signal?.removeEventListener("abort", closeAll);
+    for (const c of made) { try { c.close(); } catch {} }
+  };
+  if (signal?.aborted) closed = true;
+  else signal?.addEventListener("abort", closeAll, { once: true });
   const toolIndex = new Map(); // mcp__server__tool → { client, toolName }
   const tools = [];
   const resources = [];   // { server, uri, name, description, mimeType }
   const prompts = [];     // { server, name, description, arguments }
   const errors = [];
   for (const [name, def] of Object.entries(serversMap || {})) {
+    if (closed) break;
     if (!def) continue;
     const client = makeClient(name, def, { cwd, instance, onServerRequest });
+    made.add(client);
     try {
       await client.start();
       const list = await client.listTools();
@@ -328,7 +358,7 @@ export async function connectMcpServers(serversMap, { cwd, instance = null, onSe
       try { for (const r of await client.listResources()) if (r?.uri) resources.push({ server: name, uri: r.uri, name: r.name || r.uri, description: r.description || "", mimeType: r.mimeType || "" }); } catch { /* no resources support */ }
       try { for (const pr of await client.listPrompts()) if (pr?.name) prompts.push({ server: name, name: pr.name, description: pr.description || "", arguments: pr.arguments || [] }); } catch { /* no prompts support */ }
     } catch (e) {
-      errors.push({ server: name, error: e.message || String(e) });
+      if (!closed) errors.push({ server: name, error: e.message || String(e) });
       try { client.close(); } catch {}
     }
   }
@@ -355,7 +385,7 @@ export async function connectMcpServers(serversMap, { cwd, instance = null, onSe
       if (!c) throw new Error(`Unknown MCP server: ${server}`);
       return c.getPrompt(name, args);
     },
-    closeAll() { for (const c of clients.values()) { try { c.close(); } catch {} } },
+    closeAll,
   };
 }
 

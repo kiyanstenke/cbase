@@ -22,7 +22,8 @@
  * @property {boolean} reasoning       Delivers a thinking/reasoning channel.
  * @property {boolean} vision          Can process images as input.
  * @property {boolean} permissionPrompt  Interactive tool approval possible.
- * @property {boolean} fork            Session fork possible.
+ * @property {boolean} fork            Can the provider branch a session off another one? Without it a fork still knows the
+ *                                      conversation: it stands as text in its first input (runs/fork-history.js).
  * @property {boolean} effort          Reasoning effort selection.
  * @property {boolean} plan            Plan mode.
  */
@@ -46,7 +47,9 @@
  * @property {string}   [model]                  tier/provider model id (before resolveModel)
  * @property {string}   [effort]
  * @property {string}   [sessionId]              resume handle (Claude session_id / Codex thread_id)
- * @property {boolean}  [forkPending]
+ * @property {boolean}  [forkPending]           branch off `sessionId` instead of continuing it — only where `caps.fork` holds;
+ *                                                everywhere else the conversation comes as text in `input` (runs/fork-history.js)
+ * @property {string[]} [promptedTools]          engine: full names of MCP tools this run's instructions demand — offered at once
  * @property {Array<{role:string,content:*}>} [transcript]  engine resume (stateless providers)
  * @property {string}   [chatId]
  * @property {Object}   [engine]                 engine context (skills, permission callback, …)
@@ -62,7 +65,8 @@
  *                                           reason to drop a chat's session (runs/do-run.js). Every other failure (limit,
  *                                           crash, network) leaves it out, and the session stays.
  * @property {boolean}     [turnOpen]        the process ended in the middle of a turn although it sent a `result` event
- *                                           (Codex closes every turn process with one). Without the field the event decides.
+ *                                           (Codex closes every turn process with one, the loop engine an aborted turn). Without the
+ *                                           field the event decides.
  * @property {boolean}     [providerError]   the turn failed because a request got no answer from the provider: network, HTTP
  *                                           error, overload, usage limit. Not set for an end of the run's own (step cap, a crash
  *                                           of the CLI) nor on an abort. Read where the difference matters (outerloop/track.js).
@@ -81,6 +85,7 @@
  * @property {(model:string) => string} resolveModel
  * @property {(prompt:string, opts?:Object) => Promise<string>} runOnce
  * @property {(a:{spec:Spec,onEvent:Function,onSpawn?:Function}) => Promise<RunResult>} [runChat]
+ * @property {(spec:Spec) => number} [inputRoom]  native: how many bytes still fit beside `spec.input` into one input (without it: no limit)
  * @property {(a:{messages:Array,tools:Array,model:string,effort:string,signal?:AbortSignal,onDelta?:Function}) => Promise<CompletionTurn>} [complete]
  *   `onDelta` gets ONE of the fields per event: `{text}` (response text), `{thinking}` (thinking) or
  *   `{toolStart: {id, name}}`: ONCE per tool call, as soon as id AND name are in the stream, with the id under which

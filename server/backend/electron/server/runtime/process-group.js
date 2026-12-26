@@ -3,7 +3,7 @@
 // A plain `child.kill()` reaches the child alone: what it started lives on, and a grandchild that still holds the pipe keeps
 // `close` from ever coming. So a caller starts its child with `detached: true` (the child leads a group of its own), registers it
 // with `trackGroup` and ends it with `endGroup`. Users: the own browsers (../browser-process.js), the document converter
-// (../chats/office-preview.js).
+// (../chats/office-preview.js), the MCP servers of the loop engine (../providers/mcp-client.js).
 //
 // THE NETS: every registered group stays in `liveGroups` until it is provably empty. `process.on("exit")` sends KILL to every one
 // still there (synchronous — a gentle end belongs to the caller's "serverEnd"). At SIGTERM/SIGINT the same, but ONLY if no one
@@ -13,7 +13,7 @@
 // In a project container (instance) none of this applies: there the docker child's `kill` ends the wrapper's group in the
 // container (inProject.js), and `endGroup` asks only the child.
 //
-// Guards: server/backend/test/browser-orphans.test.js, office-preview.test.js.
+// Guards: server/backend/test/browser-orphans.test.js, office-preview.test.js, mcp-client.test.js.
 import process from "node:process";
 
 const liveGroups = new Map(); // pgid -> proc (own group in B, not yet provably empty)

@@ -2451,7 +2451,6 @@ export const DE = {
   "wake must be one of {}": "wake muss eines von {0} sein",
   "model must be text": "model muss Text sein",
   "effort must be a level": "effort muss ein Grad sein",
-  "A fork continues the parent's session, which belongs to its provider — name a model of the same provider, or start without fork.": "Ein Abzweig setzt die Sitzung des Eltern-Chats fort, und die gehört zu dessen Anbieter — nimm ein Modell desselben Anbieters oder starte ohne fork.",
   "It does not wake you; its newest report is in front of your next turn's input.": "Er weckt dich nicht; seine neueste Meldung steht vor der Eingabe deines nächsten Turns.",
   "Its result arrives here by itself together with those of the other children started with wake 'all', once none is missing; blocked, a question or an error arrives at once.": "Sein Ergebnis kommt von selbst zusammen mit denen der anderen Kind-Chats, die mit wake 'all' gestartet sind, sobald keines mehr fehlt; blockiert, eine Frage oder ein Fehler kommt sofort.",
   "It reports here by itself when it is done, blocked, has a question or fails.": "Er meldet sich von selbst, wenn er fertig oder blockiert ist, eine Frage hat oder scheitert.",

@@ -32,7 +32,7 @@ import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
 import { counterFold, openFromImage, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
-import { LOGIN, parkedGoesOn, pasteboardImage, recordFromImage, supplyLaterFromImage } from "./agent-image.js";
+import { LOGIN, NO_REPORT, parkedGoesOn, pasteboardImage, recordFromImage, supplyLaterFromImage } from "./agent-image.js";
 import { createStallWatchdog, realClock } from "./stall-watchdog.js";
 import { AGENT_DEPTH_MAX, remainingDepth } from "../../mcp/visibility.js";
 import { EFFORT_LEVELS, effortSavable } from "../workflows.js";
@@ -344,7 +344,7 @@ export function createAgentRuntime({
   function rowValue(rec, row) {
     rec.rows.push(row);
     if (!deposit?.row) return;
-    try { deposit.row(rec.agentId, row); } catch (e) { console.error("[agent] store (history):", e?.message || e); }
+    try { deposit.row(rec.agentId, row, rec.provider); } catch (e) { console.error("[agent] store (history):", e?.message || e); }
   }
 
   const publicRec = (rec) => {
@@ -805,7 +805,7 @@ export function createAgentRuntime({
         "## History",
       ].join("\n");
       const body = rec.rows.map((r) => `[${r.role}] ${r.text}`).join("\n");
-      const text = `${head}\n${body}\n\n## Report\n${rec.text || "(no Report)"}\n`;
+      const text = `${head}\n${body}\n\n## Report\n${rec.text || NO_REPORT}\n`;
       if (!writeInRuntimeFolder(rec.outputFile, text)) {
         fs.mkdirSync(path.dirname(rec.outputFile), { recursive: true });
         fs.writeFileSync(rec.outputFile, text);
@@ -846,11 +846,22 @@ export function createAgentRuntime({
     rec.controlled = []; // what is delivered into the middle of THIS turn (see readjust, restart below)
     // Providers without a real --resume need the history; at the first turn possibly the chat's (fork). Computed ONCE
     // per turn: a restart of the turn takes the same history (the rows of the killed attempt do not belong in it).
+    // The row of this turn's own input is left out — the engine puts the input behind the history itself. Only this one: a message before it
+    // that got no answer (the limit) stays.
+    const last = rec.rows.at(-1);
+    const prior = last?.role === "user" && last.text === input ? rec.rows.slice(0, -1) : rec.rows;
     const history = rec.sessionId
-      ? buildTranscript(rec.rows, { contextWindow: 0, dropTrailingUser: false })
+      ? buildTranscript(prior, { contextWindow: 0, dropTrailingUser: false })
       : (rec.inheritContext && typeof forkTranscript === "function" ? forkTranscript() : []);
+    // What was earmarked before the first process goes into the input, and as rows of its own into the history: a provider without a
+    // session would not know it in its next turn.
+    const earmarked = () => rec.beforeStart.splice(0).map((e) => {
+      const text = e.beforeStartText || e.text;
+      rowValue(rec, { role: "user", text });
+      return text;
+    });
     // The input can grow between two attempts of THE SAME turn (see below).
-    let inputValue = rec.beforeStart.length ? [input, ...rec.beforeStart.splice(0).map((e) => e.beforeStartText || e.text)].join("\n\n") : input;
+    let inputValue = rec.beforeStart.length ? [input, ...earmarked()].join("\n\n") : input;
     // The extended input IS the task of this turn — if it parks at the limit before the first answer (without a
     // session), the resumption (further) takes `lastInput`; the messages are already out of `beforeStart`.
     if (inputValue !== input) rec.lastInput = inputValue;
@@ -883,7 +894,7 @@ export function createAgentRuntime({
     let spec = await buildSpecValue();
     if (past()) return undefined;
     while (rec.beforeStart.length) {
-      inputValue = [inputValue, ...rec.beforeStart.splice(0).map((e) => e.beforeStartText || e.text)].join("\n\n");
+      inputValue = [inputValue, ...earmarked()].join("\n\n");
       rec.lastInput = inputValue; // see above
       spec = await buildSpecValue();
       if (past()) return undefined;
@@ -928,7 +939,7 @@ export function createAgentRuntime({
         // The new attempt begins with the session from BEFORE the turn — it does not know what was delivered into the
         // middle of the killed attempt; that goes to its input, as does what was earmarked before the first process
         // (the restart "earmark", see control).
-        const addition = [...rec.controlled.splice(0), ...rec.beforeStart.splice(0)].map((e) => e.beforeStartText || e.text).filter(Boolean);
+        const addition = [...rec.controlled.splice(0).map((e) => e.beforeStartText || e.text), ...earmarked()].filter(Boolean);
         if (addition.length) {
           inputValue = [inputValue, ...addition].join("\n\n");
           rec.lastInput = inputValue;
@@ -1233,7 +1244,7 @@ export function createAgentRuntime({
       // read the model of a FINISHED subagent.
       resolvedModel: rec.model,
       skills: rec.skills.map((s) => s.name),
-      report: clip(rec.text || "", REPORT_CAP) || (rec.status === "completed" ? "(no Report)" : ""),
+      report: clip(rec.text || "", REPORT_CAP) || (rec.status === "completed" ? NO_REPORT : ""),
       totalTokens: tokenSum(partsNow(rec)),
       // As in publicRec: says whether totalTokens is complete or a lower bound.
       tokenKind: tokenKind(rec),
@@ -1556,7 +1567,7 @@ export function createAgentRuntime({
     rec.forward = makeForward(rec);
     agents.set(agentId, rec);
     create(rec);
-    if (deposit?.row) { try { deposit.row(agentId, rec.rows[0]); } catch (e) { console.error("[agent] store (history):", e?.message || e); } }
+    if (deposit?.row) { try { deposit.row(agentId, rec.rows[0], rec.provider); } catch (e) { console.error("[agent] store (history):", e?.message || e); } }
     try { onStart(publicRec(rec)); } catch { /* the display must not prevent the start */ }
 
     // The run itself does NOT hang on the caller: a foreground agent also keeps running alongside when it switches to

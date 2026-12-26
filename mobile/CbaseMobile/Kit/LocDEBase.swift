@@ -948,7 +948,6 @@ let LocDEBase: [String: String] = [
     "Weaving facts & checking coverage…": "Verwebe Fakten & prüfe Abdeckung…",
     "Dismiss": "Verwerfen",
     "Discard (drop)": "Verwerfen (drop)",
-    "Fork": "Verzweigen",
     "Fork failed: {msg}": "Verzweigen fehlgeschlagen: {msg}",
     "Full features: subagents, permission prompts, plan mode, forking.": "Volle Funktionen: Subagenten, Freigabe-Prompts, Plan-Modus, Verzweigen.",
     "Full access": "Vollzugriff",

@@ -4,7 +4,8 @@
 // for the server. Not proven here: how it looks.
 //
 // Counter-tests: every case runs once more with the sabotage that stands beside it (in memory) and has to fail at a check:
-//   the row   a state without a sign gets one · the sign stays while the chat works · the tooltip without the report
+//   the row   a state without a sign gets one · the sign stays while the chat works · the tooltip without the report ·
+//             no "Fork" in the menu of a Codex chat
 //   the bar   a button for one chat · a chat without a family asked for · its first child overlooked · no family shown as "Loading" ·
 //             a child overlooked that the list does not carry · an older server read as a failure · a failure without a button · "not read" shown as "none" ·
 //             the level lost · every chat marked as the open one · the rows gone while the same tree is read · the click opens nothing ·
@@ -20,7 +21,7 @@ import { bench, held } from "./fixtures/component-bench.mjs";
 import { cases, down, run } from "./fixtures/chat-bench.mjs";
 
 const FAMILY = "components/chat/chatFamily.ts", PANEL = "components/chat/ChatTreePanel.tsx", WORDS = "lib/chat-report.ts", API = "lib/api/chat-tree.ts",
-  LIST = "components/chat/ChatListPane.tsx", CARD = "components/chat/AgentMessageCard.tsx", MESSAGE = "lib/agents-message.ts", SETTINGS = "components/settings/ChatSettings.tsx";
+  LIST = "components/chat/ChatListPane.tsx", ROWS = "components/chat/ChatListRows.tsx", CARD = "components/chat/AgentMessageCard.tsx", MESSAGE = "lib/agents-message.ts", SETTINGS = "components/settings/ChatSettings.tsx";
 
 /** Never a node in an assertion itself: printing one walks the whole page. */
 const none = (node, what) => assert.ok(!node, `there is one: ${what}`);
@@ -271,6 +272,34 @@ const tooltip = run(async (_s, b) => {
   assert.equal(text.textContent, "Blocked: The key is missing.");
 });
 
+/** Every provider can fork (the server hands the conversation over as text where a session cannot be branched off). */
+const fork = run(async (_s, b) => {
+  const PROVIDERS = ["claude", "codex", "openrouter"];
+  b.on("GET", /^\/api\/chats\?/, () => PROVIDERS.map((p) => chat(`f-${p}`, { provider: p })));
+  b.on("POST", /^\/api\/chats\/[\w-]+\/fork$/, () => chat("forked"));
+  await b.until(() => b.stream("/api/events"), "the event stream");
+  global(b, { type: "chat_meta", chatId: "f-codex" });
+  const forks = () => b.calls.filter((c) => c.method === "POST" && /\/fork$/.test(c.path)).length;
+  let n = 0;
+  for (const p of PROVIDERS) {
+    const row = await b.until(() => b.doc.querySelector(`[data-tooltip-row="f-${p}"]`), `the row of ${p}`);
+    const menu = async () => {
+      row.dispatchEvent(new b.w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return b.until(() => [...b.doc.querySelectorAll("button")].find((x) => /^Rename/.test(x.textContent.trim())), "the menu");
+    };
+    await menu();
+    const item = [...b.doc.querySelectorAll("button")].find((x) => /^Fork/.test(x.textContent.trim()));
+    assert.ok(item, `${p}: "Fork" in the menu`);
+    b.click(item);
+    n += 1;
+    await b.until(() => forks() === n, `${p}: forked by click`);
+    await menu();
+    b.w.dispatchEvent(new b.w.KeyboardEvent("keydown", { key: "f", bubbles: true }));
+    n += 1;
+    await b.until(() => forks() === n, `${p}: forked by its key`);
+  }
+});
+
 const MESSAGES = 'export { AgentMessageCard } from "@/components/chat/AgentMessageCard"; export { messageCard } from "@/lib/agents-message";';
 const wrap = (head, body) => `<cbase-message ${head}>\n${body}\n</cbase-message>`;
 const card = on(MESSAGES, async (b, M) => {
@@ -351,6 +380,7 @@ const settingOlder = on(PAGE, async (b, M) => {
 cases(test, assert, {
   "a row: the sign of four states, and of nothing else": [sign, { [WORDS]: [['r.state !== "stopped" ?', "true ?"]] }],
   "a row: running wins": [sign, { [WORDS]: [["if (running || !chat.parentChatId)", "if (!chat.parentChatId)"]] }],
+  "a row: its menu forks a chat of every provider": [fork, { [ROWS]: [["label={t(\"Fork\")}", "label={chat.provider === \"codex\" ? \"\" : t(\"Fork\")}"]] }],
   "a row: the text in its tooltip": [tooltip, { [LIST]: [["report: rowReport(c, chatWorking(id, runningChats, workflowChats)),", ""]] }],
   "the bar: one chat alone has no section": [alone, { [FAMILY]: [["tree.value.length > 1", "tree.value.length > 0"]] }],
   "the bar: a chat without a family is not asked for": [childless, { [FAMILY]: [["row?.parentChatId || chats.some((c) => c.parentChatId === chatId) ? chatId : null", "chatId"]] }],

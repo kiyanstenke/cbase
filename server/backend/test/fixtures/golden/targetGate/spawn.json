@@ -56,7 +56,8 @@
             "@playwright/mcp@0.0.86",
             "--config",
             "<path>/data-root/data/playwright-configs/chat-<chat-1>-h.json"
-          ]
+          ],
+          "timeout": 270000
         }
       }
     },
@@ -188,7 +189,8 @@
             "@playwright/mcp@0.0.86",
             "--config",
             "<path>/data-root/data/playwright-configs/chat-<chat-1>-h.json"
-          ]
+          ],
+          "timeout": 270000
         }
       }
     },

@@ -2,8 +2,11 @@
 // login-agents.mjs.
 //   (1) whoever is stopped, ends or falls with its chat while its page is being measured leaves no request behind — also when the chat is in
 //       its next turn by then
+//  (1b) stopped or sent on with "send now" a turn ends at once although its call is still open, so does an agent in the background whose chat is
+//       deleted, and the tool server goes with it
 //   (2) answered in the middle of a turn that accepts nothing, and the credit gate is closed at its end: the agent parks with the answer
-//   (3) answered while its agent waits for the usage limit, then a restart: a subagent and an agent of a dynamic workflow read the answer
+//   (3) answered while its agent waits for the usage limit, then a restart: a subagent and an agent of a dynamic workflow read the answer,
+//       with every provider
 //   (4) an answer that stands behind the running turn starts nothing after a stop; the next turn learns it from a silent hint
 //   (5) what a person typed before the no does not lift it, however late it is delivered
 //   (6) a no holds in a chat that works on another chat's message, and there alone
@@ -12,13 +15,15 @@
 //   (9) a scheduled run whose agent waits for a sign-in stays open over a restart
 //  (10) answered in its open turn an agent of a workflow works on in it and never comes to the closed gate; a test that waits for something
 //       that cannot come any more says so instead of hanging
+//  (11) an agent that reports before the call that started it has its result line: with every provider that call ends with the report, not "running"
 //
-// Sabotages, each seen red: askLogin without gone() after the look, turnOf without the stop, without the number or the identifier of the turn ⇒ (1);
+// Sabotages, each seen red: the engine without `signal` for its MCP servers ⇒ (1)(1b) [openrouter] hang; askLogin without gone() after the look, turnOf without the stop, without the number or the identifier of the turn ⇒ (1);
 // the agent ends at the closed gate, turnEnd without the question whether it is parked, no `atGate`, the look for an answer before the gate is asked ⇒ (2); onImage without the number of answers ⇒ (3);
 // endLoginWait without the queue, without the hint ⇒ (4); no `typedAt`, personWrote without it ⇒ (5); inCall
 // booking the answer for every call, or without gone() ⇒ (7); upkeep.js with waitsForPerson ⇒ (8); tick.js asking only for a date ⇒ (9);
-// the bench without its look at a server that stands still ⇒ (10) hangs.
+// the bench without its look at a server that stands still ⇒ (10) hangs; an addendum that does not wait for the result line ⇒ (11).
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import test from "node:test";
 import * as store from "../electron/server/store.js";
@@ -34,11 +39,12 @@ import { scheduledAtStart } from "../electron/server/scheduled/tick.js";
 import { getMonitorEvents } from "../electron/server/services.js";
 import { stopChat } from "../electron/server/workflows/stop-chat.js";
 import { json } from "./agent-harness.mjs";
-import { AGENT, DO, LOGIN, WF, ask, bench, journal, runOver, ultracode } from "./login-agents.mjs";
+import { AGENT, DO, LOGIN, WF, ask, bench, forEachProvider, journal, runOver, ultracode } from "./login-agents.mjs";
+import { MODELS } from "./login-providers.mjs";
 
 const POST = (b, path, body = {}) => json(`${b.base}/api/chats/${b.chat.id}${path}`, { method: "POST", body: JSON.stringify(body) });
 
-test("(1) whoever is gone when the page is measured leaves no request behind", () => bench(async (b) => {
+forEachProvider("(1) whoever is gone when the page is measured leaves no request behind", async (b) => {
   const seen = b.half.seen;
   /** The next look at a page is held; `go()` lets it end and waits until its call is through. */
   const slow = () => {
@@ -97,7 +103,7 @@ test("(1) whoever is gone when the page is measured leaves no request behind", (
   await late(call, "the subagent was stopped");
   await b.turnsOver();
 
-  const other = await json(`${b.base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: b.ws.id, permissionMode: "bypassPermissions" }) });
+  const other = await json(`${b.base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: b.ws.id, permissionMode: "bypassPermissions", ...MODELS[b.provider] }) });
   look = slow();
   await b.say(DO({ gate: "three" }), other.id);
   await b.hold.reached("three");
@@ -108,7 +114,34 @@ test("(1) whoever is gone when the page is measured leaves no request behind", (
   assert.equal((await fetch(`${b.base}/api/chats/${other.id}`, { method: "DELETE" })).status, 200);
   await late(call, "the chat was deleted");
   assert.deepEqual(await b.gate.waiting(), []);
-}));
+});
+
+forEachProvider("(1b) a turn ends at once although its call is still open", async (b) => {
+  const seen = b.half.seen;
+  // The loop engine starts the tool servers itself: they are children of this process.
+  const toolServers = () => execFileSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8" }).split("\n").filter((l) => Number.parseInt(l, 10) === process.pid && l.includes("cbase-mcp"));
+  const ways = {
+    stop: (id) => json(`${b.base}/api/chats/${id}/stop`, { method: "POST", body: "{}" }),
+    "send now": async (id) => { await b.say("Something else", id); await json(`${b.base}/api/chats/${id}/control`, { method: "POST", body: "{}" }); },
+    delete: async (id) => assert.equal((await fetch(`${b.base}/api/chats/${id}`, { method: "DELETE" })).status, 200),
+  };
+  for (const [how, end] of Object.entries(ways)) {
+    const chat = await json(`${b.base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: b.ws.id, permissionMode: "bypassPermissions", ...MODELS[b.provider] }) });
+    let go, hit;
+    const reached = new Promise((r) => { hit = r; });
+    b.half.seen = (t) => { b.half.seen = seen; hit(); return new Promise((r) => { go = () => r(seen(t)); }); };
+    await b.say(how === "delete" ? DO(AGENT("a", [LOGIN("one")])) : DO(LOGIN("one")), chat.id);
+    await reached;
+    if (how === "delete") await b.turnsOver(); // a chat with a running turn is not deleted: 409
+    if (b.provider === "openrouter") assert.ok(toolServers().length, "its tool server runs");
+    await end(chat.id);
+    if (how === "send now") await b.waitForTruthy(() => b.inputs("main").some((i) => i.text.includes("Something else")), "the next message is read");
+    await b.turnsOver();
+    await b.waitForTruthy(async () => !(await b.active()).agents.length, "no agent works");
+    await b.waitForTruthy(() => !toolServers().length, `${how}: no tool server is left`);
+    go(); // only now does the call get its answer
+  }
+});
 
 test("(2) answered in a turn that accepts nothing, and the gate is closed at its end", async () => {
   for (const closed of [false, true]) {
@@ -180,7 +213,7 @@ test("(2b) the answer comes while the gate is being asked for another message", 
   rt.close();
 });
 
-test("(3) answered while it waits for the usage limit, then a restart", () => bench(async (b) => {
+forEachProvider("(3) answered while it waits for the usage limit, then a restart", async (b) => {
   await ultracode(b);
   await b.say(DO(AGENT("a", [LOGIN("a"), { limit: true }]), WF("wf", `return await ${ask("w1", [LOGIN("w1"), { limit: true }])};`)));
   const { runId } = JSON.parse(await b.result("wf"));
@@ -196,7 +229,7 @@ test("(3) answered while it waits for the usage limit, then a restart", () => be
   assert.equal((await runOver(b, runId)).returnValue, "sub heard signed_in in sub-w1");
   assert.deepEqual((await b.heard("sub", "signed_in", 2)).map((i) => i.session).sort(), ["sub-a", "sub-w1"]);
   await b.turnsOver();
-}));
+});
 
 test("(4) an answer behind the running turn starts nothing after a stop", async () => {
   let release, held = false;
@@ -345,3 +378,14 @@ test("(10) answered in its open turn a workflow's agent never comes to the gate,
   await assert.rejects(b.waitForTruthy(() => store.readDynJournal(row.dynRun).some((e) => e.reason === "limit"), "at the limit"), /cannot come any more.*at the limit/);
   await json(`${b.base}/api/credit-gate`, { method: "PUT", body: JSON.stringify({ enabled: false }) });
 }));
+
+forEachProvider("(11) a report that is there before the result line of its call is written behind it", async (b) => {
+  await b.say(DO({ ...AGENT("a", []), line: "line" }));
+  await b.hold.reached("line");
+  await b.waitForTruthy(() => store.readSubagent(b.chat.id, store.subagentsOf(b.chat.id)[0]?.agentId)?.state === "finished", "reported");
+  b.hold.open("line");
+  const rows = () => store.messagesOf(b.chat.id, ["tool_result"]).map((m) => /"status": ?"(\w+)"/.exec(JSON.parse(m.text).result)?.[1]).filter(Boolean);
+  await b.waitForTruthy(() => rows().length === 2, "both rows");
+  await b.turnsOver();
+  assert.deepEqual(rows(), ["running", "completed"]);
+});

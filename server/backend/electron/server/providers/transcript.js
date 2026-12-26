@@ -24,6 +24,9 @@ export function transcriptBudgetChars(contextWindow) {
   return Math.max(TRANSCRIPT_MIN_CHARS, Math.floor(win * 0.5 * CHARS_PER_TOKEN));
 }
 
+/** Stands in front when the cut left an answer as the first entry (a user message has to come first). */
+export const CONTINUATION_ROW = "[Continuation of an earlier conversation — the older part was left out for lack of space.]";
+
 const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
 
 const SHORTENED_MIN = 200; // characters a shortened text keeps in any case
@@ -64,6 +67,30 @@ function shorten(entries, max) {
   }
 }
 
+// Roles without a word for the model that background work writes, at any time.
+const ASIDE = new Set(["sub_text", "login", "workflow_marker", "capture", "approval", "approval_ruling"]);
+/**
+ * The rows of the input that is sent now, as indexes: the user rows at the end. Rows that background agents write meanwhile can already stand
+ * behind them (their calls and texts, a card, the report added to the call that started one) — they say nothing here and end nothing. A `hint`
+ * for the person only directly behind the input (a scheduled run that closes what was open): one further back belongs to an earlier message.
+ */
+function rowsOfTheInput(list) {
+  const json = (r) => { try { return JSON.parse(r.text) || {}; } catch { return {}; } };
+  const calls = new Set(); // of the main thread, still without a result
+  const answers = new Set(); // the index of the result that answers one: a later one with the same id is an addition
+  list.forEach((r, i) => {
+    if (r.role === "tool") { const b = json(r); if (b.id && b.name && !b.parent) calls.add(b.id); }
+    else if (r.role === "tool_result" && calls.delete(json(r).id)) answers.add(i);
+  });
+  const aside = (r, i) => ASIDE.has(r.role) || ((r.role === "tool" || r.role === "thinking") && Boolean(json(r).parent)) || (r.role === "tool_result" && !answers.has(i));
+  const input = new Set();
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].role === "user") input.add(i);
+    else if (!aside(list[i], i) && (input.size || list[i].role !== "hint")) break;
+  }
+  return input;
+}
+
 /**
  * @param {Array<{role:string,text:string}>} rows  rows from store.listMessages (chronological)
  * @param {{contextWindow?:number, dropTrailingUser?:boolean, attachmentDir?:string}} opts
@@ -74,8 +101,10 @@ function shorten(entries, max) {
  *   like on the CLI path via --add-dir.
  *   attachmentPath — instead of the folder a function file name → path (runs/system-prompt.js, the reader with the
  *   project-container fallback: an attachment may still lie in the old runtime folder). It takes precedence.
+ *   budgetChars — the budget in characters itself, instead of the one computed from the window (runs/fork-history.js).
  * @returns {Array<{role:string, content:string|Array}>}  Plus (non-enumerable) `beginningPreserved`: does the lookback
  *   contain the `input` row that carried the preambles from the start of the session (runs/do-run.js `preambleResumed`)?
+ *   And `omitted`: how many messages the budget left out at the front.
  *
  * The role `input`: the wording with which the loop engine REALLY sent a user message out — including agenda, hint and
  * ultracode preamble, summary, hook context and date line. In the replay it replaces what the human (or the system)
@@ -86,11 +115,11 @@ function shorten(entries, max) {
  * `input` (Claude/Codex turns, older chats, a silent abort before sending) stays as it was. The order within the gap
  * does not matter — an injection writes its user row sometimes before, sometimes after the input.
  */
-export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
+export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
   const attachmentPath = typeof attachmentPath2 === "function" ? attachmentPath2 : attachmentDir ? (f) => `${attachmentDir}/${f}` : null;
   const list = Array.isArray(rows) ? rows : [];
-  let end = list.length;
-  if (dropTrailingUser) while (end > 0 && list[end - 1].role === "user") end--;
+  const end = list.length;
+  const left = dropTrailingUser ? rowsOfTheInput(list) : new Set();
 
   // Start boundary: after /clear (hard boundary) or after a compaction (doRun prepends its summary once).
   let start = 0;
@@ -140,6 +169,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
 
   for (let i = start; i < end; i++) {
     const r = list[i];
+    if (left.has(i)) continue;
     if (r.role === "input") {
       const b = json(r.text);
       const text = typeof b?.text === "string" ? b.text : "";
@@ -243,7 +273,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
   // ── Pass 2: trim to the budget from the end ──────────────────────────────────
   // The last entry always stays. Alone too long for the budget (many results of one round, a pasted log of a stopped turn), it is
   // shortened to half of it, so that something from before still fits — dropped, the model would get nothing at all.
-  const budget = transcriptBudgetChars(contextWindow);
+  const budget = budgetChars > 0 ? budgetChars : transcriptBudgetChars(contextWindow);
   let lastEntry = items.length - 1;
   if (lastEntry > 0 && isResult(items[lastEntry])) lastEntry--; // results only together with their calls
   if (lastEntry >= 0 && items.slice(lastEntry).reduce((n, it) => n + it.chars, 0) > budget) shorten(items.slice(lastEntry), Math.floor(budget / 2));
@@ -258,7 +288,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
   cut = Math.min(cut, Math.max(0, lastEntry));
   const kept = items.slice(cut);
   const beginningPreserved = kept.some((it) => it.beginning === true);
-  const withBeginning = (arr) => Object.defineProperty(arr, "beginningPreserved", { value: beginningPreserved, enumerable: false });
+  const withBeginning = (arr) => Object.defineProperties(arr, { beginningPreserved: { value: beginningPreserved }, omitted: { value: cut } });
   if (!kept.length) return withBeginning([]);
 
   // ── Pass 3: neutral messages ─────────────────────────────────────────────────
@@ -270,7 +300,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
   // Anthropic requires a user message as the first entry. After trimming an assistant turn can be in front — then a
   // short line says honestly that older content is missing.
   if (out[0].role === "assistant") {
-    out.unshift({ role: "user", content: "[Continuation of an earlier conversation — the older part was left out for lack of space.]" });
+    out.unshift({ role: "user", content: CONTINUATION_ROW });
   }
   return withBeginning(out);
 }

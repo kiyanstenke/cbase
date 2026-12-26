@@ -429,7 +429,7 @@ function ChatMenu({
       if (e.key === "Escape") onClose();
       else if (k === "p") { onPin(chat); onClose(); }
       else if (k === "r") { onClose(); onRename(chat); }
-      else if (k === "f" && chat.provider !== "codex") { onClose(); onFork(chat); } // fork only for Claude
+      else if (k === "f") { onClose(); onFork(chat); }
       else if (k === "d") { onClose(); onDelete(chat); }
     }
     window.addEventListener("keydown", onKey);
@@ -470,14 +470,13 @@ function ChatMenu({
           label={t("Notifications…")}
           onClick={() => { onClose(); onNotify(chat); }}
         />
-        {chat.provider !== "codex" && (
-          <MenuItem
-            icon={<ForkIcon />}
-            label={t("Fork")}
-            shortcut="F"
-            onClick={() => { onClose(); onFork(chat); }}
-          />
-        )}
+        {/* At every provider: where a session cannot be branched off, the server hands the conversation over as text. */}
+        <MenuItem
+          icon={<ForkIcon />}
+          label={t("Fork")}
+          shortcut="F"
+          onClick={() => { onClose(); onFork(chat); }}
+        />
         {/* `my-0.5`: the gap between two menu rows hangs on the sibling selector (`.cb-menu-row + …`), and the submenu wrapper
             interrupts it, so it holds the 2 px itself (the margins collapse).
             `pl-2.5`: the wrapper ends 6 px before the sheet's edge (`p-1.5`); with `pl-1` the submenu would sit 2 px OVER the

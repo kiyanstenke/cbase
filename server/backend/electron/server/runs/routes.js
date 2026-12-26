@@ -32,7 +32,7 @@ import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { dynSlashRefusal } from "../dynworkflows/slash.js";
 import { treeProgress } from "../dynworkflows/tree.js"; // pure: phase and n/m of a run, the same calculation as its card
 import { graphSlash } from "../workflows/slash-workflow.js";
-import { forkChat } from "../chats/fork.js";
+import { branchesSession, forkChat } from "../chats/fork.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
 import { forkRefusal } from "../chats/genus.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
@@ -851,7 +851,7 @@ export async function runChatRoutes(ctx) {
           // child chat of a background run is 400 with the reason, and nothing is created.
           const refusal = forkRefusal(chat);
           if (refusal) return send(res, 400, { error: refusal });
-          if (!(await runningSession(id))) return send(res, 409, { error: forkTooEarly() });
+          if (branchesSession(chat) && !(await runningSession(id))) return send(res, 409, { error: forkTooEarly() });
           const child = forkChat(chat);
           return send(res, 201, store.getChat(child.id));
         }

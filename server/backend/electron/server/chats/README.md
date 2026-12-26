@@ -59,7 +59,9 @@
   agent's marker). `tree-notice.js` counts the automatic deliveries in a tree and says something at every N-th (setting
   `/api/tree-wake-notice`); it holds nothing back. Guard `chat-tree.test.js`.
 - **Fork** (`fork.js`): `forkChat(chat, { child })` — the ONE fork (copied history, inherited session, artifacts, agenda), for
-  `POST /api/chats/:id/fork` (`../runs/routes.js`) and a child chat with `fork: true`.
+  `POST /api/chats/:id/fork` (`../runs/routes.js`) and a child chat with `fork: true`. At EVERY provider: where the session cannot be
+  branched off (`branchesSession`: no `caps.fork`, or a child at another provider), the first input carries the history as text
+  (`../runs/fork-history.js`). Guard: `chat-fork-providers.test.js`.
 - **The ONE closing path** (`erase.js`): `closeChats(chats, deleteRows)` and `deleteChatPermanently(chat)` — rows gone,
   then everything on disk and in the process. Every delete path goes through here (`DELETE
   /api/chats/:id`, `DELETE /api/chat-folders/:id?permanently=1`, `DELETE /api/workspaces/:id`, the rollback of a

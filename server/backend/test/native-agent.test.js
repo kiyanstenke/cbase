@@ -423,6 +423,58 @@ test("cbase_agent_send continues the same subagent with its context", async () =
   } finally { rm(cwd); }
 });
 
+// A provider without a session of its own gets the history and the input: what stands in both, the model reads twice. Sabotages, each seen red:
+// drive() building the history with the row of its own input; leaving out every user row at the end. earmarked() without its row ⇒ the next one.
+test("the input of a turn stands in its request once, and nothing before it is lost", async () => {
+  const cwd = tmp("once");
+  try {
+    const calls = [], finished = [];
+    let broken = false;
+    const run = fakeRunChat(calls), rt = makeRuntime({ calls, events: [], finished, cwd, run: (o) => (broken ? fakeRunChat(calls, { fail: true })(o) : run(o)) });
+    const asked = (spec) => [...spec.transcript.filter((m) => m.role === "user").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))), spec.input].join("\n");
+    const times = (spec, text) => asked(spec).split(text).length - 1;
+    const { agentId } = await rt.start({ run_in_background: false, prompt: "first task", model: "third::mini" });
+    const say = async (message) => { const n = finished.length; await rt.send({ agentId, message }); while (finished.length === n) await new Promise((r) => setImmediate(r)); };
+    await say("second message");
+    assert.deepEqual(["first task", "second message"].map((x) => times(calls[1].spec, x)), [1, 1], asked(calls[1].spec));
+    broken = true;
+    await say("third message"); // the provider fails: nobody has answered it
+    broken = false;
+    await say("fourth message");
+    assert.deepEqual(["first task", "second message", "third message", "fourth message"].map((x) => times(calls[3].spec, x)), [1, 1, 1, 1], asked(calls[3].spec));
+  } finally { rm(cwd); }
+});
+
+test("a message that came before the first process is still known in the next turn", async () => {
+  const cwd = tmp("early");
+  try {
+    const calls = [], finished = [], play = fakeRunChat(calls);
+    let spawn;
+    const held = new Promise((r) => { spawn = r; });
+    let first = true;
+    const run = async (o) => {
+      if (!first) return play(o);
+      first = false;
+      await held;
+      let killed = false;
+      o.onSpawn({ kill: () => { killed = true; } });
+      assert.equal(killed, true, "built without the message: it starts again with it");
+      return { code: 143 };
+    };
+    const rt = makeRuntime({ calls, events: [], finished, cwd, run });
+    const ends = async (n) => { while (finished.length < n) await new Promise((r) => setImmediate(r)); };
+    const { agentId } = await rt.start({ run_in_background: true, prompt: "first task", model: "third::mini" });
+    assert.equal(await rt.control(agentId, "early word"), "earmarked");
+    spawn();
+    await ends(1);
+    assert.match(calls[0].spec.input, /^first task\n\nearly word$/);
+    await rt.send({ agentId, message: "second message" });
+    await ends(2);
+    const { transcript } = calls[1].spec;
+    assert.equal(JSON.stringify(transcript).split("early word").length - 1, 1, JSON.stringify(transcript));
+  } finally { rm(cwd); }
+});
+
 test("A wrong choice ends as an instructive error, not as a crash", async () => {
   const cwd = tmp("bad");
   try {

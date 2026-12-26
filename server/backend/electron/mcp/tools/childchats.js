@@ -40,7 +40,7 @@ const childChatTools = [
       action: { type: "string", enum: [...CHILD_CHAT_ACTIONS], description: "start | list | stop | report" },
       task: { type: "string", maxLength: 16000, description: "start: the child's first message, the complete task (at most 16,000 characters)" },
       title: { type: "string", maxLength: 59, description: "start, optional: a short title (under 60 characters); without it the chat is titled automatically" },
-      fork: { type: "boolean", description: "start, optional: true = the child begins with a copy of your chat's history (same provider only). Default: false (only the task)" },
+      fork: { type: "boolean", description: "start, optional: true = the child begins with your chat's history (at Codex or another provider than yours as text, cut to what fits). Default: false (only the task)" },
       worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch; needs a project with a repo. Default: false (your instance's folder)" },
       wake: { type: "string", enum: ["each", "all", "never"], description: "start, optional: when the child's reports wake you. Default: each" },
       role: { type: "string", maxLength: 2000, description: "start, optional: a fixed role that applies in every turn of the child, also after its history was compacted (e.g. \"You only review, you change no code\"). Only the human can change it later" },

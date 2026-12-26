@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { enforce, gateDecision, primaryArg, riskOf, ruleMatches, shellSubchains, suggestRule } from "../electron/server/providers/permission-gate.js";
+import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
+import { CBASE_NEVER_ASKS, CBASE_ASKS, enforce, gateDecision, primaryArg, riskOf, ruleMatches, shellSubchains, suggestRule } from "../electron/server/providers/permission-gate.js";
 
 test("Risk classification: known tools, MCP, unknown ones", () => {
   assert.equal(riskOf("Read"), "read");
@@ -31,6 +32,27 @@ test("Risk classification: known tools, MCP, unknown ones", () => {
   for (const t of ["BashOutput", "KillShell", "TaskStop", "ScheduleWakeup", "ToolSearch", "Task"]) {
     assert.equal(riskOf(t), "read", `${t} should count as read`);
   }
+});
+
+// What belongs to the conversation of a chat is free in every mode, what acts beyond it is decided by the mode. A new tool cannot be free, or
+// stand at a card, by accident. Counter-test: a name taken out of the list (or a new tool in the catalog) => red; a name without a tool => red.
+test("Every tool of the cbase catalog is decided: it never asks, or the mode decides, with the reason", async () => {
+  assert.deepEqual([...CBASE_NEVER_ASKS, ...Object.keys(CBASE_ASKS)].sort(), [...CATALOG_NAMES].sort());
+  for (const [name, reason] of Object.entries(CBASE_ASKS)) {
+    assert.ok(reason.trim().length > 15, `${name}: a reason`);
+    const edit = name === "cbase_lsp_edit";
+    assert.equal(riskOf(`mcp__cbase__${name}`), edit ? "write" : "external", name);
+    assert.equal(gateDecision("plan", riskOf(`mcp__cbase__${name}`)), "deny", `${name}: a plan changes nothing`);
+    assert.equal(gateDecision("default", riskOf(`mcp__cbase__${name}`)), "ask", name);
+  }
+  for (const name of CBASE_NEVER_ASKS) {
+    for (const mode of ["default", "acceptEdits", "plan", "bypassPermissions"]) {
+      const r = await enforce({ toolName: `mcp__cbase__${name}`, input: {}, mode, requestPermission: async () => { throw new Error("a card"); } });
+      assert.equal(r.allow, true, `${name} in ${mode}`);
+    }
+  }
+  // Only the server's own tools: the same name at another server is a foreign tool.
+  assert.equal(riskOf("mcp__other__cbase_agenda"), "external");
 });
 
 test("The four modes decide like the CLI", () => {

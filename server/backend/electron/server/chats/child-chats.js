@@ -9,7 +9,8 @@
 //                                  message — a `<cbase-message>` from the parent (runs/message-marker.js, address `chat:<parentId>`),
 //                                  so the child knows who asks and can answer —, and it starts at once (KC3). `wake` = when it wakes
 //                                  the parent, `role` = fixed instructions (./tree.js familyPrompt). `fork: true` = a fork of the
-//                                  parent with its history (./fork.js) — at the same provider, the session belongs to it.
+//                                  parent with its history (./fork.js) — at another provider, or one that cannot branch a session
+//                                  off, as text in its first input.
 //                                  `worktree: true` = an own git worktree (workflows/worktree.js, kind "child") in which it works
 //                                  for good (runs/system-prompt.js resolveCwd). No count or depth cap of its own (KC6): the limit
 //                                  and storage gates of every run apply.
@@ -43,7 +44,7 @@ import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.
 import { stopChat } from "../workflows/stop-chat.js";
 import { senderOf } from "../communication/sender.js";
 import { forkRefusal } from "./genus.js";
-import { forkChat } from "./fork.js";
+import { branchesSession, forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
@@ -101,11 +102,8 @@ export async function startChildChat(parent, b) {
   if (b.fork === true) {
     const r = forkRefusal(parent);
     if (r) return refused(400, r, "fork");
-    if (run.provider !== providerForChat(parent)) {
-      return refused(400, T("A fork continues the parent's session, which belongs to its provider — name a model of the same provider, or start without fork."), "model");
-    }
     // The agent forks from inside its own turn: its session may not have been read yet (runs/session-wait.js).
-    if (!(await runningSession(parent.id))) return refused(409, forkTooEarly(), "fork");
+    if (branchesSession(parent, run.provider) && !(await runningSession(parent.id))) return refused(409, forkTooEarly(), "fork");
   }
   const project = b.worktree === true ? focusedProject(parent) : null;
   if (b.worktree === true && !project) return refused(400, T("A separate worktree needs a project — this chat has none. Start without worktree."), "project");
@@ -113,10 +111,10 @@ export async function startChildChat(parent, b) {
   // The title: the agent's, or for now the task's first line (the title model renames it afterwards, KC16).
   const interim = title || task.split("\n").map((l) => l.trim()).find(Boolean).slice(0, CHILD_TITLE_MAX);
   const child = b.fork === true
-    ? forkChat(parent, { child: { title: interim, parentChatId: parent.id } })
+    ? forkChat(parent, { child: { title: interim, parentChatId: parent.id, run } })
     : createFresh(parent, interim, run);
   // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
-  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title ? 1 : 0, ...(b.fork === true ? { model: run.model, effort: run.effort } : {}) }));
+  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title ? 1 : 0 }));
 
   let branch = null;
   if (b.worktree === true) {

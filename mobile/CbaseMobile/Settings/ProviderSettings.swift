@@ -334,11 +334,10 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private func capsRow(_ provider: ProviderInfo) -> some View {
         if let caps = provider.caps {
-            // The same five capabilities in the same order as `CAPS` on the web client.
+            // The same capabilities in the same order as `CAPS` on the web client.
             let entries: [(String, Bool)] = [
                 (L("Permission prompts"), caps.permissionPrompt),
                 (L("Plan mode"), caps.plan),
-                (L("Fork"), caps.fork),
                 (L("Reasoning effort"), caps.effort),
                 (L("Images"), caps.vision)
             ]

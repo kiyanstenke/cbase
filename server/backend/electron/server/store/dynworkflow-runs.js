@@ -12,7 +12,9 @@
 // The phase stands on EVERY journal entry (column `phase`); `dyn_workflow_agent_history` carries the STRUCTURED
 // transcript per agent (call `n` of the run: job, text, thinking, tool call, tool result — the row shapes of the
 // subagents in the chat history); `dyn_workflow_events` the `phase()`/`log()` lines and failures of the script in
-// script order; `dyn_workflow_agent_todos` was the ToDo list per workflow agent — LEGACY: the read and write
+// script order; `dyn_workflow_agent_memory` the raw history of an agent whose provider keeps no session of its own (the loop
+// engine): what a restart picks it up with (dynworkflows/run.js). It lives as long as its agent, at most as long as the run is open;
+// `dyn_workflow_agent_todos` was the ToDo list per workflow agent — LEGACY: the read and write
 // functions and the route are gone. The DDL stays (the schema registry stays unchanged, as with the architecture
 // tables in store/db.js), as does the deletion with the chat (deleteDynRuns) — old rows thus go with their chat.
 // The progress tree reads from the other tables.
@@ -73,6 +75,14 @@ function initDynWorkflowRunSchema() {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dyn_workflow_events_run ON dyn_workflow_events(run_id, seq);
+    CREATE TABLE IF NOT EXISTS dyn_workflow_agent_memory (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS dyn_workflow_agent_memory_agent ON dyn_workflow_agent_memory(run_id, agent_id, seq);
     -- Legacy data (the own to-do list of a workflow agent is gone): no longer written, still read.
     CREATE TABLE IF NOT EXISTS dyn_workflow_agent_todos (
       id TEXT PRIMARY KEY,
@@ -179,9 +189,11 @@ function dynRunBudgetStatus(runId, consumed) {
  * the chat gets a completion notice of it (dynNoticeSent). Only a running run is completed — `true` if THIS call did it.
  */
 function endDynRun(runId, { status, error = "", returnValue = null, agentCount = 0, stoppedOf = "", ordered = false, noticeOwed = false }) {
-  return db.prepare("UPDATE dyn_workflow_runs SET status = ?, error = ?, returnValue = ?, agent_count = ?, stopped_of = ?, end_ordered = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'running'")
+  const ended = db.prepare("UPDATE dyn_workflow_runs SET status = ?, error = ?, returnValue = ?, agent_count = ?, stopped_of = ?, end_ordered = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'running'")
     .run(status, String(error || ""), returnValue === null || returnValue === undefined ? null : JSON.stringify(returnValue), Number(agentCount) || 0, String(stoppedOf || ""),
       status === "interrupted" && ordered === true ? 1 : 0, noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
+  if (ended && status !== "interrupted") dropDynAgentMemory(runId); // an interrupted run goes on with it
+  return ended;
 }
 
 const readDynRun = (runId) => mapRun(db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE id = ?`).get(runId));
@@ -235,15 +247,19 @@ const pickUpDynRun = (runId) => db.prepare(`UPDATE dyn_workflow_runs SET status 
   WHERE id = ? AND status = 'interrupted'`)
   .run(runId, runId, runId).changes > 0;
 /** Abandon an interrupted run (attempt cap, chat gone, superseded via resumeFromRunId) — `true` if THIS call did it. `noticeOwed` as at its end. */
-const abandonDynRun = (runId, error, { noticeOwed = false } = {}) => db.prepare("UPDATE dyn_workflow_runs SET status = 'failed', error = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'interrupted'")
-  .run(String(error || ""), noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
+function abandonDynRun(runId, error, { noticeOwed = false } = {}) {
+  const abandoned = db.prepare("UPDATE dyn_workflow_runs SET status = 'failed', error = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'interrupted'")
+    .run(String(error || ""), noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
+  if (abandoned) dropDynAgentMemory(runId);
+  return abandoned;
+}
 /** The completion notice of this run's end is delivered (or its chat takes none any more). */
 const dynNoticeSent = (runId) => db.prepare("UPDATE dyn_workflow_runs SET notice_owed = 0 WHERE id = ? AND notice_owed = 1").run(runId).changes > 0;
 /** The ended runs whose completion notice is still owed, oldest first. */
 const dynNoticesOwed = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE notice_owed = 1 ORDER BY ended_at`).all().map(mapRun);
 /** The runs of a deleted chat with journal, transcripts, events and the (legacy) ToDo lists of its agents. */
 function deleteDynRuns(chatId) {
-  for (const t of ["dyn_workflow_journal", "dyn_workflow_agent_history", "dyn_workflow_events"]) {
+  for (const t of ["dyn_workflow_journal", "dyn_workflow_agent_history", "dyn_workflow_events", "dyn_workflow_agent_memory"]) {
     db.prepare(`DELETE FROM ${t} WHERE run_id IN (SELECT id FROM dyn_workflow_runs WHERE chat_id = ?)`).run(chatId);
   }
   db.prepare("DELETE FROM dyn_workflow_agent_todos WHERE chat_id = ?").run(chatId);
@@ -320,6 +336,22 @@ function readDynAgentHistory(runId, n = null) {
   return rows.map((r) => ({ n: r.n, kind: r.kind, ...read(r.row, {}), at: r.at }));
 }
 
+// ── Memory per agent ── the rows of agent-runtime.js (`{ role, text }`), only for a provider without a session of its own.
+/** Append a row — not to a run that is over: a process that ends late would leave rows nobody reads or deletes. */
+function writeDynAgentMemory(runId, agentId, { role, text } = {}) {
+  db.prepare(`INSERT INTO dyn_workflow_agent_memory (run_id, agent_id, role, text)
+    SELECT id, ?, ?, ? FROM dyn_workflow_runs WHERE id = ? AND status IN ('running', 'interrupted')`)
+    .run(String(agentId), String(role || ""), String(text ?? ""), String(runId));
+}
+const readDynAgentMemory = (runId, agentId) => db.prepare("SELECT role, text FROM dyn_workflow_agent_memory WHERE run_id = ? AND agent_id = ? ORDER BY seq")
+  .all(String(runId), String(agentId)).map((r) => ({ role: r.role, text: r.text }));
+/** Forget the agents of a run: `only` this one, or all except those of `keep`. */
+function dropDynAgentMemory(runId, { only = "", keep = [] } = {}) {
+  if (only) return void db.prepare("DELETE FROM dyn_workflow_agent_memory WHERE run_id = ? AND agent_id = ?").run(String(runId), String(only));
+  const ids = [...keep].map(String);
+  db.prepare(`DELETE FROM dyn_workflow_agent_memory WHERE run_id = ?${ids.length ? ` AND agent_id NOT IN (${ids.map(() => "?").join(", ")})` : ""}`).run(String(runId), ...ids);
+}
+
 // ── Script events ── `kind`: phase · log · failure; `phase` = the phase() running at that moment.
 function writeDynEvent(runId, { kind, text = "", phase = null }) {
   db.prepare("INSERT INTO dyn_workflow_events (run_id, kind, text, phase, at) VALUES (?, ?, ?, ?, ?)")
@@ -330,6 +362,6 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
 
 export {
   initDynWorkflowRunSchema, createDynRun, dynWorkflowScript, dynChildScript, keepDynChildScript, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
-  dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, dynJournalBooked, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
+  dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, dynJournalBooked, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynAgentMemory, readDynAgentMemory, dropDynAgentMemory, writeDynEvent,
   readDynEvents,
 };

@@ -2,7 +2,7 @@
 // the digest at the start of a turn, the counters against endless back and forth, and the contract web and iOS read.
 //
 // The guards:
-//   (1) start: wake, role, model and effort arrive on the child; a wrong value is a 400 and creates nothing; a fork stays at its provider
+//   (1) start: wake, role, model and effort arrive on the child; a wrong value is a 400 and creates nothing
 //   (2) the role stands in the instructions of every turn, a child's reporting rule before it; only a person changes it — not an agent,
 //       not a request from a project network
 //   (3) the digest: what is new since the last turn, once; not what was delivered; nothing new ⇒ nothing; at most 12 lines and 1500
@@ -17,7 +17,6 @@
 //
 // Counter-tests (sabotage ⇒ which test turned red):
 //   child-chats.js runValues: `model` ignored / `effort` ignored                                 => (1)
-//   child-chats.js startChildChat: the provider check of a fork removed                           => (1)
 //   child-chats.js startChildChat: setChatRole behind the delivery                                => (2)
 //   routes.js PATCH: the 403 for an agent's marker removed                                         => (2)
 //   fence.js withoutProjectSwitch: `role` not named                                                => (2)
@@ -65,7 +64,6 @@ test("(1) start: wake, role, model and effort; wrong values are refused and crea
     for (const [body, reason] of [
       [{ wake: "sometimes" }, "wake"], [{ role: 7 }, "role"], [{ role: "r".repeat(ROLE_MAX + 1) }, "role"],
       [{ model: "nowhere::m" }, "model"], [{ model: 5 }, "model"], [{ effort: "gigantic" }, "effort"],
-      [{ fork: true, model: "codex::gpt-5.6-sol" }, "model"],
     ]) {
       const r = await start(body);
       assert.equal(r.status, 400, JSON.stringify([body, r.body]));

@@ -567,7 +567,7 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, to
       choice.toolCalls.forEach((c, index) => row({ choices: [{ index: 0, delta: { ...(index ? {} : { role: "assistant" }),
         tool_calls: [{ index, id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments) } }] } }] }));
       row({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
-      row({ choices: [], usage: harnessUsage() });
+      row({ choices: [], usage: { ...harnessUsage(), ...(choice.usage || {}) } }); // `usage`: a round that fills the window
       return res.end("data: [DONE]\n\n");
     }
     if (tool && b.tools?.length && !(b.messages || []).some((m) => m.role === "tool")) {

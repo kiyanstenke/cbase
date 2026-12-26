@@ -15,12 +15,13 @@
 import * as store from "../store.js";
 import { normalizeCaps, parseModelRef, validateConnector } from "./contract.js";
 import { runChatViaEngine } from "./engine.js";
+import { transcriptBudgetChars } from "./transcript.js";
 // Both model catalogs live in THEIR connector — the index only imports them. A connector can only clamp against a
 // catalog it can read, and the way back from the connector to here would be an import cycle.
 import { buildClaudeChatArgs, claudeModels, claudeBin, claudeEfforts, cleanClaudeEnv, runChatClaude, runOnceClaude } from "./connectors/claude.js";
 import { reportConsumption } from "./connectors/consumption.js";
 import { setCodexAccountMemory } from "./connectors/codex-account.js";
-import { cleanCodexEnv, codexModels, codexAuthStatus, codexBin, codexEfforts, codexRateLimitSnapshot, codexUsage, resolveCodexModel, runChatCodex, runOnceCodex, setCodexVisibility } from "./connectors/codex.js";
+import { cleanCodexEnv, codexModels, codexAuthStatus, codexBin, codexEfforts, codexRateLimitSnapshot, codexUsage, codexInputRoom, resolveCodexModel, runChatCodex, runOnceCodex, setCodexVisibility } from "./connectors/codex.js";
 import { runningModel } from "./retired.js";
 import { makeOpenRouterConnector } from "./connectors/openrouter.js";
 import { catalogKnows } from "./openrouter-catalog.js";
@@ -78,6 +79,7 @@ const codexConnector = {
   efforts: (model) => codexEfforts(resolveCodexModel(model)),
   runOnce: runOnceCodex,
   runChat: runChatCodex,
+  inputRoom: codexInputRoom,
   authStatus: codexAuthStatus,
   usage: codexUsage,
 };
@@ -460,6 +462,17 @@ export function runChat({ providerId, spec, onEvent, onSpawn }) {
   // The engine stays registry-blind (it only knows its own connector). Subagents — also at ANOTHER provider — it
   // starts only via cbase_agent and the core (agent-runtime.js), which resolves the models itself.
   return runChatViaEngine(connector, { spec, onEvent, onSpawn });
+}
+
+/**
+ * How much text (bytes) still fits in front of `spec.input` — for a conversation that comes along as text (runs/fork-history.js):
+ * the share of the model's window the loop engine's look-back gets, and no more than the provider takes in one input.
+ */
+export function inputRoom(providerId, spec) {
+  const connector = getConnector(providerId);
+  const model = connector.resolveModel(spec.model);
+  const window = transcriptBudgetChars((connector.models || []).find((m) => m.id === model)?.context);
+  return Math.max(0, Math.min(window, connector.inputRoom ? connector.inputRoom(spec) : Infinity));
 }
 
 // Model resolution (Codex maps Claude ids → Codex ids; Claude and OpenRouter pass through).

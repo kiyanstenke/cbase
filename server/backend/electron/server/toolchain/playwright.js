@@ -51,6 +51,9 @@ const PLAYWRIGHT_WINDOW = Object.freeze({ width: 1440, height: 900 });
 // How long the server waits for the gate: above the longest time a browser can be locked (browsers.js LOCK_TAKING_MS, LOCK_DEADLINE_MS, its grace and what `unlock` takes) or
 // needs to start. The default of 30 s would fail the call that has to wait.
 const GATE_TIMEOUT_MS = 150_000;
+// How long a client waits for ONE call of the tools: the wait at the gate, and then what a call needs for its own work. Without it each
+// provider has its own default, and a shorter one than the gate cuts off the call that waits for a sign-in, without the notice why.
+const CALL_TIMEOUT_MS = GATE_TIMEOUT_MS + 120_000;
 // In the container a browser of its own runs HEADFUL on a virtual display (cbase-display-run: Xvfb + openbox), as the backend's do.
 // Outside it (a developer's Mac) headless.
 const DISPLAY_RUN = "/usr/bin/cbase-display-run";
@@ -68,7 +71,8 @@ const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", output 
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
   }
   const mcpArgs = ["-y", playwrightMcpPkg, "--config", cfgPath];
-  return !gate && inContainer() ? { command: DISPLAY_RUN, args: [npxCmd, ...mcpArgs] } : { command: npxCmd, args: mcpArgs };
+  if (gate) return { command: npxCmd, args: mcpArgs, timeout: CALL_TIMEOUT_MS };
+  return inContainer() ? { command: DISPLAY_RUN, args: [npxCmd, ...mcpArgs] } : { command: npxCmd, args: mcpArgs };
 };
 const inContainer = () => process.env.CBASE_CONTAINER === "1";
 function connection({ address, token = "" }) {

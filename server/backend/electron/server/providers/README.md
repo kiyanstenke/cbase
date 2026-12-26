@@ -70,7 +70,9 @@ contract (`contract.js`), not a byte proof.
   everything provider-specific is in the connector. Details below.
 - The building blocks of the engine: `tool-runtime.js` (the built-in file/shell tools, with the same names and input
   shapes as Claude's — otherwise the clients render them differently), `mcp-client.js` (in-process MCP over stdio,
-  http/sse best effort), `permission-gate.js` (permission enforcement for the completion path; `requestPermission`
+  http/sse best effort; the end of the run ends every open call at once, and each stdio server with its process group), `permission-gate.js`
+  (permission enforcement for the completion path; cbase's own tools by name: the conversation and the plan of a chat never ask, what changes,
+  runs or deletes something follows the mode — a new tool belongs in one of the two lists; `requestPermission`
   comes from `runs/permissions.js`), `monitor-runtime.js` (monitors for all providers; throttle for every monitor, the total event cap only for one with a time limit — a persistent watch has none; a kept `taskId` for the resume after a restart, `runs/monitors.js`), `transcript.js` (persisted
   history → neutral messages; the memory of every stateless provider), `hook-run.js`.
 - `agent-runtime.js` — the provider-neutral **subagent core**; the owner per chat is `../runs/agents.js`. Details below.
@@ -264,7 +266,8 @@ from project homes.
 
 **The prefix of a Codex run (`connectors/codex-prefix.js`):** the defaults (for Claude `--append-system-prompt`) and
 the NAMES of the run's MCP tools stand as ONE block with a version (hash) before the input — only if the thread is
-new or its rollout does not carry this block verbatim as its LATEST block. The search is only in the home of THIS run
+new or its rollout does not carry this block verbatim as its LATEST block. Asked for EVERY process of a run (each turn is
+one): Codex may have compacted in the turn before. The search is only in the home of THIS run
 (`codex.js:rolloutOfTheThread`). The measured Codex version (`MEASURED_ON_CODEX`) is bound to the pin of the
 Dockerfile. Emergency switch `CBASE_CODEX_PREFIX_EVERY_TURN=1`. Guard `server/backend/test/codex-prefix.test.js`.
 

@@ -66,6 +66,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `session-wait.js` | Whoever forks a chat whose turn is running waits here for that turn's session (by event, bounded). |
 | `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
+| `fork-history.js` | The conversation as fenced, capped text for a run that inherits it but cannot branch the session off: the first turn of a fork (`do-run.js`) and a subagent of the type "fork" (`agents.js`). |
 | `history-boundary.js` | Where a chat's conversation begins (newest /clear or compaction), read without the history before it. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |
 | `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, worktree section — `worktreeSection`, `worktreeAsCwd` —, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |
@@ -82,7 +83,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `monitors.js`, `wakeup.js` | Owners of monitors and of the wakeup per chat — both outlive the turn; the wakeup and a persistent monitor also a restart (the monitor starts again with the same id and log; a crash loop is given up after `CBASE_MONITOR_RESUME_MAX` attempts with one notice). A persistent monitor has no total event cap, only the throttle. |
 | `hints.js` | The silent hint to the next turn; the words after a turn that was stopped (`STOPPED_TURN`, deposited at the abort in `do-run.js` unless the result had come; a scheduled run does not read them). |
 | `human-input.js` | ONE reading of what the human typed in this turn; the announcement `/workflow:<short name>`; the observer of the turns inside a run (`setTurnStepObserver`): a run carries several, and no hook fires between two. |
-| `tree.js` | What a run carries of its chat's family: the fixed part for the system prompt, the digest in front of a turn's input, its watermark. A leaf with a setter, filled by `../chats/tree.js`. |
+| `tree.js` | What a run carries of its chat's family: the fixed part for the system prompt, the digest in front of a turn's input, its watermark (forgotten when the provider compacts, also in the middle of a run). A leaf with a setter, filled by `../chats/tree.js`. |
 | `agenda-block.js` | Who keeps the agenda, and the fenced block that brings it into a turn without a resumed session. |
 | `archive.js` | The archive seen from the runs: open work (`openWork`, the reasons `ARCHIVE_REASONS`), fetching a chat back at every run start, the event `chat_archive`. |
 | `only-readable.js`, `manager-lock.js` | Chats that only stay readable. |

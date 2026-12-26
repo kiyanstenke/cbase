@@ -6,6 +6,8 @@
 //       level) AND at the backend's gate; the own window is 1440x900, at the gate there is no window (the backend starts the browser)
 //       but the address, the token of the project container and a timeout above the longest lock. No browser gets a debugging port.
 //       Counter-test: `cfg.capabilities = ...` removed => red; window also at the gate => red; the timeout removed => red.
+//   (1c) a client waits for a call longer than the server waits at the gate, whichever provider it belongs to: otherwise the call that waits for a
+//       sign-in is cut off without the notice why. Counter-test: `timeout` removed from the entry, or no longer than the gate's => red.
 //   (2) the real MCP offers the tools of the four groups with this configuration (one checked each) and NONE from devtools/pdf;
 //       without `capabilities` they would be missing (the MCP gives only core* by default). tools/list starts no browser.
 //       Counter-test: a group removed from PLAYWRIGHT_CAPABILITIES => red.
@@ -24,6 +26,8 @@ import test from "node:test";
 
 import { CLOSE_MS, LEAVE_MS } from "../electron/server/browser-lock-leave.js";
 import { LOCK_DEADLINE_MS, LOCK_TAKING_MS } from "../electron/server/browsers.js";
+import { buildCodexChatArgs } from "../electron/server/providers/connectors/codex.js";
+import { callTimeoutOf } from "../electron/server/providers/mcp-client.js";
 import { PLAYWRIGHT_CAPABILITIES, playwrightMcpEntry } from "../electron/server/toolchain/playwright.js";
 import { PLAYWRIGHT_TOOLS } from "../electron/server/toolchain/playwright-tools.js";
 import { withServer } from "./server-harness.mjs";
@@ -43,6 +47,18 @@ test("(1) capabilities in both modes, window 1440x900 only in the own profile", 
   assert.deepEqual(user.browser, { browserName: "chromium", cdpEndpoint: "ws://127.0.0.1:9/x", cdpHeaders: { "x-cbase-token": "t0k" }, cdpTimeout: 150_000 });
   assert.equal(config(playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-b"), gate: { address: "ws://127.0.0.1:9/x" } })).browser.cdpHeaders, undefined, "no header without a token");
   assert.ok(150_000 > LOCK_TAKING_MS + LOCK_DEADLINE_MS + 10_000 + LEAVE_MS + CLOSE_MS + 10_000, "a call that waits at a locked browser outlasts the taking, the lock, its grace and the clearing");
+}));
+
+test("(1c) a call that waits at the gate outlasts it, with every provider", () => withServer(async () => {
+  const at = { userDataDir: path.join(tmp, "profile", "chat-f") }, gate = { address: "ws://127.0.0.1:9/x", token: "t0k" };
+  const entry = playwrightMcpEntry("npx", { ...at, gate });
+  const { cdpTimeout } = config(entry).browser;
+  assert.ok(entry.timeout >= cdpTimeout + 60_000, `${entry.timeout} ms for the call, ${cdpTimeout} ms at the gate: and then it still has its own work to do`);
+  // Claude reads `timeout` from its MCP file, the loop engine from the entry; Codex gets it in seconds.
+  const argv = buildCodexChatArgs({ cwd: tmp, model: "gpt-5.6-sol", permissionMode: "bypassPermissions", mcpServers: { playwright: entry } });
+  assert.ok(argv.includes(`mcp_servers.playwright.tool_timeout_sec=${entry.timeout / 1000}`), argv.join(" "));
+  assert.equal(callTimeoutOf(entry), entry.timeout, "not cut by a cap of the loop engine");
+  assert.equal("timeout" in playwrightMcpEntry("npx", at), false, "a browser of its own waits for nobody");
 }));
 
 test("(1b) in the container the own profile's browser runs headful on a display of its own, the user's browser not", () => withServer(async () => {

@@ -279,6 +279,8 @@ fs.appendFileSync(path.join(LOCATION, "codex-prompts.jsonl"), JSON.stringify(arg
 })();
 `;
 
+// This fake leaves no rollout, so nothing proves that the thread carries the defaults: they stand in front of every turn.
+const message = (prompt) => prompt.split("[END SYSTEM-DEFAULTS]").pop().trim();
 test("Done mid-turn (Codex): the completion notice waits and goes as the next turn — alone", async () => {
   await withAgentsServer(async ({ base, ws, root, gate, waitForTruthy: wait, waitForQuiet }) => {
     const chat = await post(`${base}/api/chats`, { workspaceId: ws.id, provider: "codex", model: "gpt-5.6-sol", permissionMode: "bypassPermissions" });
@@ -297,7 +299,7 @@ test("Done mid-turn (Codex): the completion notice waits and goes as the next tu
     gate.open("codex1");
     await waitForQuiet();
     const prompts = readJsonl(path.join(root, "codex-prompts.jsonl")); // only completed lines (jsonl.mjs)
-    const followUp = prompts.slice(1);
+    const followUp = prompts.slice(1).map(message);
     assert.equal(followUp.length, 2, `two follow-up turns: ${JSON.stringify(followUp).slice(0, 400)}`);
     assert.ok(isCompletionNotice(followUp[0]), "first the completion notice, as its own turn");
     assert.ok(!followUp[0].includes("And another question"), "not bundled with the user message");
@@ -337,7 +339,7 @@ test("Queue: a queued completion notice cannot be discarded (409) and is deliver
     gate.open("codex1");
     await waitForQuiet();
     const prompts = readJsonl(path.join(root, "codex-prompts.jsonl")); // only completed lines (jsonl.mjs)
-    const followUp = prompts.slice(1);
+    const followUp = prompts.slice(1).map(message);
     assert.equal(followUp.length, 1, `exactly one follow-up turn: ${JSON.stringify(followUp).slice(0, 400)}`);
     assert.ok(isCompletionNotice(followUp[0]), "the completion notice was delivered");
     assert.ok(!followUp.some((f) => f.includes("Discard")), "the discarded user input not");

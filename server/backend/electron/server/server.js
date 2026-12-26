@@ -202,7 +202,7 @@ import { loginBrowserHalf } from "./vault/login-browser.js";
 import { loginBrowser, setLoginBrowser } from "./vault/seam.js";
 import { endLogins, loginsChatClosed, observeLogins, resumeLogins, setLoginWake, settleLogins, tellLogins } from "./vault/requests.js";
 import { parkedOver, reportsAtServerStart, reportsRestartGrace, runEnded, runOver, settleSoon, turnEvents } from "./chats/child-reports.js";
-import { digestSeen, familyPrompt, treeDigest } from "./chats/tree.js";
+import { digestForgotten, digestSeen, familyPrompt, reportsToParent, treeDigest } from "./chats/tree.js";
 import { setTreeSource } from "./runs/tree.js";
 import { setTurnStepObserver } from "./runs/human-input.js";
 import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
@@ -492,7 +492,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   });
   // Trees of chats: what a run carries of its family (runs/tree.js), and the turns inside a run, whose end no hook reports
   // (chats/child-reports.js).
-  setTreeSource({ prompt: familyPrompt, digest: treeDigest, seen: digestSeen });
+  setTreeSource({ prompt: familyPrompt, reports: reportsToParent, digest: treeDigest, seen: digestSeen, forgotten: digestForgotten });
   setTurnStepObserver((e) => { originAtTurn(e); turnEvents(e); if (e.event === "compacted") stepWithoutTurn(e.chatId); });
   // A chat's wakeup delivers its continuation through the ONE wake path — cause "wakeup", silent (no user row). runs/wakeup.js does
   // not import queue.js (cycle guard), hence this connector.

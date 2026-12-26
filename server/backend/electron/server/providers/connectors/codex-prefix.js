@@ -29,7 +29,8 @@
 // the copies (13–18k characters each) would pile up in the same thread. Measured: between two turns of the same
 // thread the prefix is almost always identical — what can change (project focus, copy, goal, folder context,
 // CLAUDE.md/AGENTS.md, skills, agent types, toolset) changes on an event, not per turn.
-// Hence ONE block with ONE revision (hash), sent if
+// Hence ONE block with ONE revision (hash), checked for every process — also a later turn of the same run: Codex may have
+// compacted in the one before — and sent if
 //   - the thread is new (no resume: first turn, after compaction, provider switch, failed resume; fork) or
 //   - the resumed thread does not PROVABLY carry this revision as its MOST RECENT block.
 // The proof is the thread itself: its rollout file (which Codex loads on resume), and only in the home of THIS run
@@ -337,7 +338,7 @@ export function prefixInThread(threadId, file, prefix) {
 }
 
 /**
- * The input of the first process of a Codex run: the block in front if the thread is new or does not provably carry
+ * The input of a Codex process (the first of a run or a later turn in it): the block in front if the thread is new or does not provably carry
  * it — otherwise the input alone. `threadId`: the resumed thread (null for a new thread and a fork), `rollout`:
  * threadId → `{ p, project }` | null (in the home of THIS run). Returns `{ text, prefix, sent }`.
  */

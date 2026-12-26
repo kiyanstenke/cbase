@@ -1065,6 +1065,15 @@ export function buildCodexChatArgs(spec) {
   return args;
 }
 
+// The prompt is ONE argument of `codex exec`, and Linux takes at most 128 KiB (MAX_ARG_STRLEN) for one, its closing zero byte
+// included — a longer one fails the start with E2BIG. It carries the block of codex-prefix.js as well.
+export const CODEX_INPUT_MAX = 128 * 1024 - 1;
+/** How many bytes still fit beside `spec.input`, with the block in front (separators: 256 bytes to spare). */
+export function codexInputRoom(spec) {
+  const { text } = codexInput(spec, String(spec.input || ""));
+  return CODEX_INPUT_MAX - Buffer.byteLength(text, "utf8") - 256;
+}
+
 // The system prompt (Claude: --append-system-prompt) has no counterpart in Codex → prepend it to the prompt, together
 // with the names of the run's MCP tools — and only if the thread does not already carry this revision
 // (codex-prefix.js). The proof is the thread's rollout in the home of THIS run: in the project container the
@@ -1178,7 +1187,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     let finalCode = 0;
     let pendingUsage = null;
     let turnBegin = 0; // for the consumption of a turn without turn.completed (codexConsumptionSince)
-    let withoutBlockResumed = null; // the thread the first process was meant to resume WITHOUT the block (see startTurn)
+    let withoutBlockResumed = null; // the thread this process was meant to resume WITHOUT the block (see startTurn)
     let missing = false; // the CLI does not know the thread the first process was to resume (codexThreadMissing)
     let turnCompleted = false; // did the last turn process report turn.completed?
     let turnFailed = false; // … or turn.failed/error — what the CLI reports when the stream from the provider failed for good
@@ -1336,16 +1345,16 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         forkPending: firstTurn ? spec.forkPending : false,
       };
       const args = buildCodexChatArgs(turnSpec);
-      // The block (defaults + tool names) at most with the first process of this logical run — and there only if the
-      // thread is new (no resume, fork) or does not provably carry its revision (codex-prefix.js). Further
-      // monitor/user turns resume the same thread and inherit it from the history.
+      // The block (defaults + tool names) if the thread is new (no resume, fork) or does not provably carry its revision
+      // (codex-prefix.js) — asked for EVERY process of this logical run: Codex may have compacted in the one before, and
+      // the block (role, report rule, tool names) went with it. An unchanged thread costs a look at the rollout's growth.
       const resumed = turnSpec.sessionId && !turnSpec.forkPending ? turnSpec.sessionId : null;
       rolloutPrior = resumed ? { thread: resumed, size: codexRolloutSize(resumed, spec.instance || null) } : { thread: null, size: 0 };
-      const inputValue = firstTurn ? codexInput(spec, input, { threadId: resumed, rollout: (id) => rolloutOfTheThread(id, spec.instance || null) }) : { text: input, sent: false };
+      const inputValue = codexInput(spec, input, { threadId: resumed, rollout: (id) => rolloutOfTheThread(id, spec.instance || null) });
       // Resumed without the block: if the CLI reports ANOTHER thread, this turn ran without the defaults (the next one
       // carries them — the revision is missing in the new thread). Only reported; a replacement would be a second
       // model call.
-      withoutBlockResumed = firstTurn && inputValue.prefix && !inputValue.sent ? resumed : null;
+      withoutBlockResumed = inputValue.prefix && !inputValue.sent ? resumed : null;
       args.push(inputValue.text);
       let child;
       // `spec.instance`: every turn process of this run in the same instance; without it a plain start. With it the

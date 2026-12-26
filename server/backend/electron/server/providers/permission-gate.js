@@ -9,7 +9,7 @@
 // Risk class of a tool. Together with the mode it determines the decision.
 const TOOL_RISK = {
   Read: "read", Glob: "read", Grep: "read",
-  Write: "write", Edit: "write", MultiEdit: "write", NotebookEdit: "write",
+  Write: "write", Edit: "write", MultiEdit: "write", NotebookEdit: "write", mcp__cbase__cbase_lsp_edit: "write",
   Bash: "exec", Monitor: "exec",
   BashOutput: "read",  // only reads the output of a shell already started
   KillShell: "read",   // only ends a background shell we started
@@ -24,45 +24,61 @@ const TOOL_RISK = {
   Task: "read",   // subagent: the CHILD tools are gated in turn
 };
 
-const READ_MCP = new Set([
-  "mcp__cbase__cbase_ask",
-  // Asking a person to sign in is a question too: whether anything is filled in is decided at its card.
-  "mcp__cbase__cbase_login",
-  // Loading a guide is reading — from the stock the user maintains themselves. As "external" an approval card would
-  // come before every skill.
-  "mcp__cbase__cbase_skill",
-  "mcp__cbase__cbase_screenshot",
-  "mcp__cbase__cbase_recording_start",
-  "mcp__cbase__cbase_recording_stop",
-  // The agenda is the plan of the OWN chat: reading is reading, and writing is surface like the question card — the
-  // system prompt demands checking it off continuously, and in plan mode recording the plan is the point. As
-  // "external" it would be forbidden there and in "ask" a card would come before every check-off; the Claude CLI
-  // (`--allowedTools mcp__cbase`) never asks. Who may write is decided by the server.
-  "mcp__cbase__cbase_agenda",
-  "mcp__cbase__cbase_agenda_write",
-  // The agenda maintainer: its run has no human — as "external" the loop engine would ask in mode "default" and
-  // reject without a card, the maintainer could never write via a third-party provider. Who may write is decided by
-  // the server (agenda/upkeep.js).
-  "mcp__cbase__cbase_agenda_maintain",
-  // Writing skills: the tool is there and never asks — in every mode. Deletion only goes through a request the human
-  // decides at its card anyway; who may write is decided by the server.
-  "mcp__cbase__cbase_skill_write",
-  // The timeline agent: its run has no human — as "external" the loop engine would reject without a card in mode
-  // "default" (as with the agenda maintainer). Who may write is decided by the server.
-  "mcp__cbase__cbase_timeline",
-  "mcp__cbase__cbase_timeline_write",
-  // Every outer-loop agent's own reading of the observed chat (mcp/visibility.js ONLY_OUTER_LOOP). As "external" the loop engine
-  // rejected EVERY call in a run without a human: an outer-loop agent on a third-party provider could never read the chat.
-  "mcp__cbase__cbase_chat_analysis",
+// cbase's OWN tools: what belongs to the conversation and the plan of a chat never asks, in no mode — as with the other two providers. A
+// child chat that has to report, a chat that writes its plan or its task list, an outer-loop agent without a human would otherwise
+// stand at a card, and in plan mode it would be refused. Who may do what is decided by the server behind the tool (role, project fence,
+// cards of its own for a dynamic workflow or a sign-in).
+//
+// By NAME, not by the prefix: a new tool belongs either here or, with its reason, in CBASE_ASKS. Until then it counts as "external",
+// and server/backend/test/permission-gate.test.js is red — it compares both with the whole catalog.
+export const CBASE_NEVER_ASKS = Object.freeze([
+  // The conversation with the person: a question is not an action, and in plan mode asking is the point.
+  "cbase_ask", "cbase_login",
+  // The chat's own plan, steps and waits.
+  "cbase_agenda", "cbase_agenda_write", "cbase_task_list", "cbase_wakeup", "cbase_monitor_stop",
+  // Subagents, other chats, child chats, workflows: whoever is started works under the permission mode of this chat.
+  "cbase_agent", "cbase_agent_send", "cbase_agent_output", "cbase_agent_stop", "cbase_agents_list", "cbase_child_chat",
+  "cbase_dynamic_workflow", "cbase_dynamic_workflow_stop", "cbase_dynamic_workflow_list", "cbase_dynamic_workflow_save",
+  "cbase_workflow_start", "cbase_workflow_status", "cbase_workflow_stop",
+  // The result object of an agent(prompt, { schema }) — asked for, it could never deliver.
+  "StructuredOutput",
+  // Reading: projects, their knowledge, artifacts, ports, services, code, copies.
+  "cbase_projects_list", "cbase_codemap", "cbase_context_list", "cbase_context_get", "cbase_context_categories",
+  "cbase_workspace_context_search", "cbase_folder_context_list", "cbase_folder_context_read", "cbase_vars_list",
+  "cbase_artifacts_list", "cbase_artifacts_read", "cbase_ports_list", "cbase_ports_running", "cbase_ports_free",
+  "cbase_service_log", "cbase_service_command_history", "cbase_lsp", "cbase_copy_stack_list",
+  // Skills: loading is reading; writing never asks, a deletion goes through a request the human decides at its card.
+  "cbase_skill", "cbase_skill_write",
+  // Captures only observe the OWN chat browser.
+  "cbase_screenshot", "cbase_recording_start", "cbase_recording_stop",
+  // The outer loop: runs without a human (mcp/visibility.js ONLY_WITH_OUTER_LOOP_MARKER).
+  "cbase_chat_analysis", "cbase_agenda_maintain", "cbase_timeline", "cbase_timeline_write",
 ]);
+const CHANGES_KNOWLEDGE = "changes what every chat of the project or workspace reads";
+const CHANGES_SERVICES = "changes or runs a service of the project, a command on the machine";
+const CHANGES_COPIES = "creates, moves or removes a copy of the project, or takes its commits over";
+/** cbase tools that act beyond the chat: the mode decides, as for any tool from outside. Each with its reason. */
+export const CBASE_ASKS = Object.freeze({
+  cbase_permission_prompt: "the approval question itself: only the Claude CLI calls it, the loop engine asks in its own process",
+  cbase_monitor: "runs a command of the agent's choice, like Bash",
+  cbase_lsp_edit: "writes files of the project; as an edit it is free where edits are (TOOL_RISK)",
+  cbase_vars_get: "hands the value of a secret to the model",
+  cbase_instance_http: "sends a request to a running service, with headers of the agent's choice",
+  cbase_project_update: CHANGES_KNOWLEDGE, cbase_project_delete: "removes a project",
+  cbase_chat_set_project: "moves the chat to another project, with other files and values",
+  cbase_context_create: CHANGES_KNOWLEDGE, cbase_context_update: CHANGES_KNOWLEDGE, cbase_context_dump: CHANGES_KNOWLEDGE,
+  cbase_context_verify: CHANGES_KNOWLEDGE, cbase_context_delete: CHANGES_KNOWLEDGE,
+  cbase_workspace_context_add: CHANGES_KNOWLEDGE, cbase_workspace_context_update: CHANGES_KNOWLEDGE,
+  cbase_artifacts_write: "changes artifacts other people may have open", cbase_artifacts_delete: "removes an artifact",
+  cbase_service_add: CHANGES_SERVICES, cbase_service_update: CHANGES_SERVICES, cbase_service_delete: CHANGES_SERVICES,
+  cbase_service_start: CHANGES_SERVICES, cbase_service_stop: CHANGES_SERVICES,
+  cbase_copy_stack: CHANGES_COPIES, cbase_copy_stack_fetch: CHANGES_COPIES, cbase_copy_stack_remove: CHANGES_COPIES, cbase_switch_instance: CHANGES_COPIES,
+});
+const OWN_FREE = new Set(CBASE_NEVER_ASKS.map((n) => `mcp__cbase__${n}`));
 
 export function riskOf(toolName) {
   if (TOOL_RISK[toolName]) return TOOL_RISK[toolName];
-  // The question card is not an action but surface: it asks the user a question. Treated as "external" it would be
-  // FORBIDDEN in plan mode — exactly where questions are the point — and in "ask"/"auto-edit" an approval card would
-  // come before every question. The same holds for the capture tools: screenshot/recording only observe the OWN chat
-  // browser (also useful in plan mode); showing in the chat is done by the turn end, it is surface like the question card.
-  if (READ_MCP.has(toolName)) return "read";
+  if (OWN_FREE.has(toolName)) return "read"; // free in every mode, also where the tool writes (see above)
   if (typeof toolName === "string" && toolName.startsWith("mcp__")) return "external";
   return "exec"; // unknown → conservatively treat as executing.
 }

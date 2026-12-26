@@ -57,6 +57,10 @@ export function framedJob(prompt) {
   return `${FRAME_JOB}\n${indent(prompt)}`;
 }
 
+// What an agent that waited (sign-in, usage limit) is asked once when its turn ends without a text: an empty answer is no result.
+export const EMPTY_FOLLOW_UP = "Your turn ended without an answer. The text of your last answer is the result of your task and goes to the workflow:"
+  + " finish what is missing, then write it now.";
+
 // ── Sanitising the result ───────────────────────────────────────────────────────────────────────────────────────
 // ONE enclosing code block is dropped. In addition — the result goes to a script, from there into jobs of further
 // agents and into the completion notice to the main agent — instruction-shaped patterns are defused rather than removed

@@ -20,7 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDERS, agentHosts, effortDesired, effortRunning, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
+import { PROVIDERS, agentHosts, effortDesired, effortRunning, inputRoom, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
 import { saverOn, saverField } from "./saver.js";
 import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree, worktreeCarriesWork } from "../providers/agent-runtime.js";
 import { adjustableClock } from "../providers/stall-watchdog.js";
@@ -36,6 +36,7 @@ import { backendAccessFor } from "./backend-access.js";
 import { lfsLockForStdio } from "./lfs-environment.js";
 import { agentOutputs } from "./outputs.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
+import { forkHistoryText, forkTranscript } from "./fork-history.js";
 import { readInRuntimeFolder } from "./runtime-limit.js";
 import { holdServerEnd } from "./server-end.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
@@ -50,7 +51,7 @@ import { loadPermissionRules, loadWebSearchConfig, rememberPermissionRule, reque
 import { agentCardsIntoTheBackground, clearAgentPermissions } from "./approvals.js";
 import { agentMcpFile, cleanUpAgent, profileKeyValue, profileOf } from "./agent-traces.js";
 import { T } from "../i18n.js";
-import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeOfAgent, worktreeSection } from "./system-prompt.js";
+import { boundResult, boundToolInput, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeOfAgent, worktreeSection } from "./system-prompt.js";
 import { offeringOfTheEntry } from "../../mcp/offering.js";
 import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 import { SECRETS_RULE_AGENT } from "../../mcp/credentials-set.js";
@@ -301,6 +302,8 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       // The schema of an agent(prompt, {schema}) with its reference — only then does the MCP server show the messenger.
       structure: structure?.schema && structure?.reference ? { schema: structure.schema, reference: structure.reference } : null,
       runtime: agentLocation, cwd: agentCwd,
+      // A job chat takes the zone of its job, like the main run (do-run.js).
+      timeZone: (chat.jobId && store.jobOfTheChat(chat.id)?.timeZone) || "",
       // Address and token of THIS agent's instance (that of its record); without an instance nothing.
       ...backendAccessFor(agentInstance),
       // Like the main run — only a Claude subagent with an LFS environment (runs/lfs-environment.js).
@@ -326,10 +329,13 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const wanted = set.builtin;
     const ownsAgentLoop = PROVIDERS[prov]?.caps?.ownsAgentLoop !== false;
     // "fork" inherits the chat's context. A native CLI can do that FOR REAL (resume of the session with its own branch,
-    // so the running main process keeps its session); a completion provider gets the history as a transcript.
+    // so the running main process keeps its session); a completion provider gets the history as a transcript; and where the
+    // session cannot be branched off (Codex, another provider than the chat's) it stands as text in the input
+    // (fork-history.js, below).
     // The chat's session from the row: in its first turn the session came into being after this core got its `chat`.
     // Its id may still be on the way (runs/session-wait.js); without it the subagent would not know the conversation.
-    const inheritsSession = inheritContext && ownsAgentLoop && prov === provider && !sid;
+    const inheritsHistory = inheritContext && ownsAgentLoop && !sid;
+    const inheritsSession = inheritsHistory && prov === provider && PROVIDERS[prov]?.caps?.fork === true;
     if (inheritsSession && !(await runningSession(chat.id))) throw new Error(forkTooEarly());
     const chatSession = inheritsSession ? store.getChat(chat.id)?.claudeSessionId || chat.claudeSessionId : "";
     const forkNative = Boolean(chatSession);
@@ -408,7 +414,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const hinterFrame = [instructions, ...projectParts].filter(Boolean);
     const withProject = hinterFrame.length ? `${withFrame}\n\n${hinterFrame.join("\n\n")}` : withFrame;
     const codexCut = prov === "codex" && !ol ? codexIntersectionOfTheBuiltins(set.builtin, permissionMode) : { permissionMode };
-    return {
+    const spec = {
       cwd: agentCwd,
       instance: agentInstance, // start in the project container; null = in the backend
       // CPU saver: every agent of this core is background work — with the toggle on `saver: true` (nice, waiting before
@@ -471,6 +477,11 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       },
       attachments: null,
     };
+    if (inheritsHistory && !forkNative) {
+      const history = forkHistoryText(chat.id, { room: inputRoom(prov, spec), summary: true });
+      if (history) spec.input = `${history}\n\n---\n\n${spec.input}`;
+    }
+    return spec;
   };
 }
 
@@ -768,7 +779,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // The core's instance — null on the path without an instance (fromCore false).
       return proj?.path ? projectRepos(proj.path, { instance }) : [];
     },
-    forkTranscript: () => buildEngineTranscript(chatId, { contextWindow: 0 }),
+    forkTranscript: () => forkTranscript(chatId),
     // Limit parking per agent: only with the run's limit connections (`context.limit` — they live in the runs cycle
     // this file must not import). Without them an agent fails at the limit.
     atLimit: limit ? (a, errorText, { attempts, sessionId }) => agentLimitChoice({

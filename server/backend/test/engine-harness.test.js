@@ -1341,3 +1341,20 @@ test("date line: a history naming today in the old German or the new English for
     } finally { rm(root); }
   }
 });
+
+// runs/do-run.js asks it whether a stop cut a turn off (contract.js RunResult). Counter-tests: `turnOpen` never set, or also behind the result => red.
+test("turnOpen: a run killed in the middle of a turn says so, one killed behind its result does not", async () => {
+  const root = tmpRoot();
+  try {
+    for (const [at, open] of [["assistant", true], ["result", undefined]]) {
+      const conn = connector({ turns: [() => ({ text: "ALL-SAID" })] });
+      let handle;
+      const res = await runChatViaEngine(conn, {
+        spec: { cwd: root, input: "go", systemPrompt: "", addDirs: [], permissionMode: "bypassPermissions", mcpServers: {}, model: "", effort: "", engine: {}, transcript: [] },
+        onSpawn: (h) => { handle = h; },
+        onEvent: (e) => { if (e.type === at) handle.kill("SIGTERM"); },
+      });
+      assert.equal(res.turnOpen, open, at);
+    }
+  } finally { rm(root); }
+});

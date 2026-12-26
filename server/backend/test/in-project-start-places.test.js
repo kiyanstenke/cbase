@@ -153,7 +153,7 @@ export const EDGES = [
   { file: "server/runs/do-run.js", after: "function agentContext(", anchor: "return {", short: true, purpose: "context of the core" },
   { file: "server/runs/agents.js", row: "const instance = context.instance !== undefined ? context.instance : instanceOfChat(chat, runLocation);", purpose: "instance of the core (without a turn: from its location)" },
   { file: "server/runs/agents.js", anchor: "agentSpecFactory(context, {", short: true, purpose: "spec factory of the subagents" },
-  { file: "server/runs/agents.js", after: "const agentInstance = ", anchor: "return {", value: "agentInstance", purpose: "spec of a subagent" },
+  { file: "server/runs/agents.js", after: "const agentInstance = ", anchor: "const spec = {", value: "agentInstance", purpose: "spec of a subagent" },
   { file: "server/providers/engine.js", anchor: "const toolCtx = {", value: "spec.instance || null", purpose: "Bash of the engine" },
   { file: "server/providers/engine.js", row: "runBuiltinTool(name, args, { ...toolCtx, toolUseId: id })", purpose: "Bash gets the toolCtx" },
   { file: "server/providers/engine.js", anchor: "connectMcpServers(spec.mcpServers || {}, {", value: "spec.instance || null", purpose: "stdio MCP of the engine" },

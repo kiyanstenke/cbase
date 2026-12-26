@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { groupAlive } from "./process-group.mjs";
 import { connectMcpServers, mcpResourceBlocks, mcpResultBlocks, mcpResultText } from "../electron/server/providers/mcp-client.js";
 
 const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
@@ -349,4 +350,81 @@ test("a broken server does not take the others down", async () => {
     assert.equal(pool.errors[0].server, "broken");
     assert.ok(pool.tools.some((t) => t.name === "mcp__fake__echo"), "the healthy server stays usable");
   } finally { pool.closeAll(); cleanup(); }
+});
+
+// A run that is stopped waits for nobody: the open call ends at once with its reason, and the server goes with everything it started, also one
+// that listens to neither the end of its input nor TERM. Before, a call ran on to its time limit and held the turn that long, and `npx` left the
+// real server behind. Sabotages, each seen red: connectMcpServers without the listener on `signal` ⇒ the call never returns; close() without
+// _fail ⇒ the same; close() with child.kill instead of endGroup ⇒ the group stays.
+const DEAF = `
+import fs from "node:fs";
+import { spawn } from "node:child_process";
+process.on("SIGTERM", () => {});
+setInterval(() => {}, 1000);
+const dir = process.argv[2], silent = process.argv[3];
+if (!process.argv[4]) spawn(process.execPath, [process.argv[1], dir, "initialize", "grandchild"], { stdio: "ignore" });
+else fs.writeFileSync(dir + "/grandchild", "1");
+let buf = "";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+process.stdin.on("data", (d) => {
+  buf += d;
+  for (let i; (i = buf.indexOf("\\n")) >= 0;) {
+    const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    if (msg.method === silent) { fs.writeFileSync(dir + "/reached", String(process.pid)); continue; }
+    if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "deaf", version: "1" } } });
+    else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "hang", inputSchema: { type: "object", properties: {} } }] } });
+    else if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "nope" } });
+  }
+});
+`;
+for (const silent of ["tools/call", "initialize"]) for (const how of ["the abort of the run", "closeAll"]) {
+  if (silent === "initialize" && how === "closeAll") continue; // there is no pool yet
+  test(`${how} ends a server that is silent at ${silent}, and what it started`, { skip: process.platform === "win32" }, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-mcp-deaf-"));
+    try {
+      const file = path.join(root, "deaf.mjs"), run = new AbortController();
+      fs.writeFileSync(file, DEAF);
+      const connecting = connectMcpServers({ deaf: { command: process.execPath, args: [file, root, silent] } }, { cwd: root, signal: run.signal });
+      const has = (name) => fs.existsSync(path.join(root, name)) && fs.readFileSync(path.join(root, name), "utf8");
+      const call = silent === "tools/call" ? connecting.then((pool) => pool.call("mcp__deaf__hang", {})) : null;
+      await waitUntil(() => has("reached") && has("grandchild"));
+      const group = Number(has("reached"));
+      assert.equal(groupAlive(group), true);
+      if (how === "closeAll") (await connecting).closeAll(); else run.abort();
+      const pool = await connecting;
+      assert.deepEqual(pool.errors, [], "no server of its is reported as broken");
+      if (call) {
+        const r = await call;
+        assert.deepEqual([r.isError, /MCP "deaf": cancelled, the run was stopped or has ended/.test(mcpResultText(r))], [true, true], mcpResultText(r));
+      }
+      await waitUntil(() => !groupAlive(group));
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+test("the abort of the run ends an open HTTP call, and the server sees it", async () => {
+  const http = await import("node:http");
+  let gone = false, hit;
+  const reached = new Promise((r) => { hit = r; });
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      if (msg.method === "tools/call") { res.on("close", () => { gone = true; }); return hit(); }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: msg.method === "tools/list" ? { tools: [{ name: "hang", inputSchema: { type: "object", properties: {} } }] } : {} }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const run = new AbortController();
+  try {
+    const pool = await connectMcpServers({ far: { type: "http", url: `http://127.0.0.1:${server.address().port}/mcp` } }, { signal: run.signal });
+    const call = pool.call("mcp__far__hang", {});
+    await reached;
+    run.abort();
+    assert.match(mcpResultText(await call), /MCP "far": cancelled, the run was stopped or has ended/);
+    await waitUntil(() => gone);
+    assert.match(mcpResultText(await pool.call("mcp__far__hang", {})), /cancelled/, "nor does a later one go out");
+  } finally { server.closeAllConnections?.(); await new Promise((r) => server.close(r)); }
 });

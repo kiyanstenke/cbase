@@ -329,7 +329,7 @@ test("Codex node runs: after_turn - continuation of the SAME node turn before th
     assert.match(r.body.text, /bevor sein Ergebnis weitergeht/);
     gate.open("codex1");
     await runFinished(runId);
-    const p = readJsonl(path.join(root, "codex-prompts.jsonl")).map((x) => x.prompt);
+    const p = readJsonl(path.join(root, "codex-prompts.jsonl")).map((x) => x.prompt.split("[END SYSTEM-DEFAULTS]").pop().trim()); // no rollout, so the defaults come every time
     const one = p.findIndex((t) => t.includes("CODEXHALT"));
     const gone = p.findIndex((t) => t.includes("CODEX-MESSAGE"));
     const two = p.findIndex((t) => t.includes("SECOND"));

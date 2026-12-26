@@ -182,8 +182,13 @@ export function environmentBlock({ cwd = "", addDirs = [], instance = null } = {
     "- Today's date stands as a line “[Today is YYYY-MM-DD.]” before a message as soon as it changes.",
   ].join("\n");
 }
-// Today's date (server local time) as YYYY-MM-DD.
-export function todayIso(now = new Date()) {
+// Today's date as YYYY-MM-DD in the zone of the run, the one its cbase tools read "today" in (toolchain/mcp-config.js
+// CBASE_TIME_ZONE: of the scheduled job, else of the workspace) — the server itself runs in UTC. Without a zone, or with one
+// this Node does not know: server local time.
+export function todayIso(now = new Date(), timeZone = "") {
+  if (timeZone) {
+    try { return now.toLocaleDateString("sv-SE", { timeZone }); } catch { /* unknown zone */ }
+  }
   const z = (n) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${z(now.getMonth() + 1)}-${z(now.getDate())}`;
 }
@@ -377,6 +382,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // monitor/user message.
   let inputOpen = true;
   let idle = false;
+  let turnOpen = false; // killed while a turn was running — not while it stood idle behind its result (contract.js RunResult)
   let wakeInput = null;
   const pendingInputs = [];
   // Readjusting MID-turn (cbase_agent_send to a running subagent): the message arrives in the next tool round — behind
@@ -405,6 +411,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   };
   const runHandle = {
     kill: () => {
+      if (!aborted && !idle && !runFinished) turnOpen = true;
       aborted = true;
       inputOpen = false;
       try { controller.abort(); } catch {}
@@ -598,6 +605,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   const pool = await connectMcpServers(spec.mcpServers || {}, {
     cwd,
     instance: spec.instance || null,
+    signal: controller.signal, // a stop ends the call that is open, not only the next one
     onServerRequest: async (method, params) => {
       if (method === "roots/list") {
         return { roots: [cwd, ...(spec.addDirs || [])].filter(Boolean).map((r) => ({ uri: `file://${r}`, name: r })) };
@@ -697,6 +705,9 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // The graph workflows by the same pair rule — start and stop always, the state (cbase_workflow_status) behind
     // ToolSearch.
     "mcp__cbase__cbase_workflow_start", "mcp__cbase__cbase_workflow_stop",
+    // What THIS run's instructions demand by name (runs/do-run.js: the report tool of a child chat). Everywhere else these
+    // stay behind ToolSearch, and the request prefix stays what it was.
+    ...(Array.isArray(spec.promptedTools) ? spec.promptedTools : []),
   ]);
   const total = coreDefs.length + mcpTools.length;
   const defer = total > DEFER_ABOVE;
@@ -1037,7 +1048,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     }
     // The date, if the history does not carry it yet (see `environmentBlock`).
     if (depth === 0) {
-      const today = todayIso();
+      const today = todayIso(new Date(), spec.mcpServers?.cbase?.env?.CBASE_TIME_ZONE);
       if (today !== seenDate) { seenDate = today; userInput = `${dateLine(today)}\n\n${userInput}`; }
     }
     // Vision: attach the image blocks to the first (top-level) prompt.
@@ -1414,7 +1425,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // evaluators (and the case "only one model") keep working.
   // `errorText`: the text the server's limit detection may read besides stderr. `resultText` is always MODEL TEXT
   // here — its errors (provider, limit, step cap) are on stderr. Empty means: nothing besides stderr.
-  return { code, sessionId, resultText, errorText: "", stderr, ...(providerError && !aborted ? { providerError: true } : {}), ...(tooLong && !aborted ? { tooLong: true } : {}), usage: { ...runUsage, parts: partsWithWaiting() } };
+  return { code, sessionId, resultText, errorText: "", stderr, ...(turnOpen ? { turnOpen: true } : {}), ...(providerError && !aborted ? { providerError: true } : {}), ...(tooLong && !aborted ? { tooLong: true } : {}), usage: { ...runUsage, parts: partsWithWaiting() } };
 }
 
 // What the engine does NOT provide: doubles of the cbase tools cbase_agent (Task), cbase_monitor/_monitor_stop

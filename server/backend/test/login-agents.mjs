@@ -1,45 +1,23 @@
-// The bench of the tests in which agents wait for a sign-in (login-waiting, login-step, login-ends, login-late): real server, real cbase MCP server
-// and agent core; the providers are played, and so are the browser half and the person (login-harness.mjs).
+// The bench of the tests in which agents wait for a sign-in (login-waiting, login-waiting-work, login-step, login-step-back, login-ends, login-late, login-work): real server, real cbase MCP server
+// and agent core; the providers are played (login-providers.mjs), and so are the browser half and the person (login-harness.mjs).
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { dynWorkflowSituation } from "../electron/server/dynworkflows/run.js";
 import { liveAgents } from "../electron/server/runs/agents.js";
 import { fireHooks } from "../electron/server/runs/hooks.js";
-import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
+import { beginWorkflow } from "../electron/server/workflows/driver.js";
+import { json, withAgentsServer } from "./agent-harness.mjs";
 import { gatewayAt, standIn, withLogin } from "./login-harness.mjs";
+import { MODELS, PROVIDERS, fakes } from "./login-providers.mjs";
 
 process.env.CBASE_LOGIN_GRACE_MS = "0"; // nobody answers without being asked: the call returns at once
+process.env.NPX_BIN = "/usr/bin/true"; // the loop engine starts every server of its run, and nobody here needs a browser
 process.env.CBASE_AGENT_IDLE_MS = String(24 * 3_600_000);
 
-// Both roles do what stands behind "DO:" in their input, one tool after the other, and end their turn. Every input is noted with the
-// session it arrived in, every answer of a tool under its tag.
-const body = (who) => `
-  // The instructions of a scheduled job stand in the system prompt.
-  const job = (text.startsWith("Geplanter Lauf") ? joined : text).replaceAll("&quot;", String.fromCharCode(34)); // the first message of a child chat is escaped
-  const session = arg("--resume") || (${JSON.stringify(who)} + "-" + ((/\\{TAG:(\\w+)\\}/.exec(text) || [])[1] || "main"));
-  fs.appendFileSync(path.join(LOCATION, "${who}-inputs"), JSON.stringify({ session, resumed: Boolean(arg("--resume")), text }) + "\\n");
-  say({ type: "system", subtype: "init", session_id: session });
-  const at = job.indexOf("DO:[");
-  const ops = at < 0 || text.includes("<task-notification>") ? [] : JSON.parse(job.slice(at + 3, job.lastIndexOf(":OD")));
-  for (const [i, op] of ops.entries()) {
-    if (op.gate) { await gate(op.gate); continue; }
-    if (op.limit && arg("--resume")) continue;
-    if (op.limit) { process.stderr.write("Claude usage limit reached · resets at " + new Date(Date.now() + 3600000).toISOString() + "\\n"); process.exit(1); }
-    const id = "toolu_" + (op.tag || i) + "_" + process.pid;
-    say({ type: "assistant", message: { id: "m-" + id, content: [{ type: "tool_use", id, name: "mcp__cbase__" + op.w, input: op.args }] } });
-    let t = "";
-    try { t = textOf(await mcpCall(op.w, op.args)); } catch (e) { t = "ERROR " + (e && e.message ? e.message : String(e)); }
-    if (op.tag) fs.writeFileSync(path.join(LOCATION, "result-" + op.tag), t);
-    say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: t }] } });
-  }
-  const last = (/"status":"(\\w+)"/.exec(text) || [])[1];
-  if (last && session.endsWith("held")) await gate(session); // answered, and at work
-  const word = "${who} " + (last ? "heard " + last : "turn over") + " in " + session;
-  say({ type: "assistant", message: { id: "end-" + process.pid + "-" + turn, content: [{ type: "text", text: word }] } });
-  finished();
-  say({ type: "result", result: word, session_id: session });`;
-export const claude = fakeClaude({ main: body("main"), sub: body("sub"), oneshot: "respond(prompt.includes(\"You soberly check\") ? '{\"achieved\": true, \"note\": \"ok\"}' : \"Title\");" });
 export const DO = (...ops) => `DO:${JSON.stringify(ops)}:OD`;
 export const LOGIN = (tag, reason = "to read the invoice") => ({ w: "cbase_login", tag, args: { reason } });
 export const AGENT = (tag, ops, more = {}) => ({ w: "cbase_agent", tag: `agent-${tag}`, args: { description: `Agent ${tag}`, prompt: `{TAG:${tag}} ${DO(...ops)}`, run_in_background: true, ...more } });
@@ -67,12 +45,22 @@ const hopeful = (base, waitForTruthy) => (check, what = "") => {
   }, what);
 };
 
-export async function bench(fn, { model = null, ...opts } = {}) {
+/**
+ * `provider`: the one of the chat, and with it of its agents. `words`: see lastWord in login-providers.mjs. `model` (the fields of the chat) with
+ * `claude`, `codex` or `engine`: a test that plays a provider itself.
+ */
+export async function bench(fn, { provider = "claude", model = null, words = false, ...opts } = {}) {
+  let place = "";
+  const played = fakes({ words, root: () => place });
+  if (provider !== "openrouter") delete played.engine; // its endpoint and its catalogue only where it is needed
   await withLogin(standIn(), (half) => withAgentsServer(async (ctx) => {
     const { base, root } = ctx, waitForTruthy = hopeful(base, ctx.waitForTruthy);
-    const chat = !model ? ctx.chat : await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ctx.ws.id, permissionMode: "default", ...model }) });
+    place = root;
+    const own = model || (provider === "claude" ? null : { ...MODELS[provider], permissionMode: "bypassPermissions" });
+    const chat = !own ? ctx.chat : await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ctx.ws.id, permissionMode: "default", ...own }) });
+    if (own) await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ title: "Sign-ins" }) }); // like the one of the harness: no oneshot for a title
     const b = {
-      ...ctx, waitForTruthy, chat, half, gate: gatewayAt(base),
+      ...ctx, provider, waitForTruthy, chat, half, gate: gatewayAt(base),
       hold: { ...ctx.gate, reached: (name) => waitForTruthy(() => fs.existsSync(path.join(root, "gates", `${name}.waiting`)), `gate ${name}`) },
       say: (text, id = chat.id) => json(`${base}/api/chats/${id}/message`, { method: "POST", body: JSON.stringify({ text }) }),
       result: (tag) => waitForTruthy(() => { try { return fs.readFileSync(path.join(root, `result-${tag}`), "utf8"); } catch { return null; } }, `result ${tag}`),
@@ -89,12 +77,41 @@ export async function bench(fn, { model = null, ...opts } = {}) {
       agents: async () => (await json(`${base}/api/chats/${chat.id}/agents`)).agents ?? [],
       again: async () => { await ctx.restart({ withBackground: true, stopNothing: true }); await fireHooks("restartGrace", {}); },
     };
-    try { await fn(b); } finally { for (const l of store.openLogins()) await fetch(`${base}/api/chats/${l.chatId}/logins/${l.signIn}/done`, { method: "POST", headers: { connection: "close" } }).catch(() => {}); }
-  }, { claude, ...opts }));
+    try {
+      await fn(b);
+      for (const who of ["main", "sub"]) assert.deepEqual(b.inputs(who).filter((i) => i.twice), [], `${who}: an input stands in its request once`);
+    } finally { for (const l of store.openLogins()) await fetch(`${base}/api/chats/${l.chatId}/logins/${l.signIn}/done`, { method: "POST", headers: { connection: "close" } }).catch(() => {}); }
+  }, { ...played, ...opts }));
 }
+/** The same test in a chat of each provider. */
+export const forEachProvider = (name, fn, opts) => { for (const provider of PROVIDERS) test(`${name} [${provider}]`, () => bench(fn, { ...opts, provider })); };
 
 export const WF = (tag, script) => ({ w: "cbase_dynamic_workflow", tag, args: { script: `export const meta = { name: '${tag}', description: 'Sign-ins', phases: [{ title: 'One' }] }\n${script}\n` } });
 export const ask = (tag, ops) => `agent(${JSON.stringify(`{TAG:${tag}} ${DO(...ops)}`)}, { label: '${tag}' })`;
 export const journal = (runId, n) => store.readDynJournal(runId).filter((e) => e.n === n);
 export const runOver = (b, runId) => b.waitForTruthy(() => (store.readDynRun(runId)?.status !== "running" && store.readDynRun(runId)?.status !== "interrupted" ? store.readDynRun(runId) : null), "workflow over");
-export const ultracode = (b) => json(`${b.base}/api/chats/${b.chat.id}`, { method: "PATCH", body: JSON.stringify({ model: "claude-opus-5-5", ultracode: true }) });
+export const ultracode = (b) => json(`${b.base}/api/chats/${b.chat.id}`, { method: "PATCH", body: JSON.stringify({ ...(b.provider === "claude" ? { model: MODELS.claude.model } : {}), ultracode: true }) });
+
+/** An instruction node of a graph. */
+export const step = (id, text) => ({ id, type: "instruction", title: id.toUpperCase(), text });
+/** Starts a graph of two steps, the first with these tools, and gives what the tests ask of it. */
+export const twoSteps = (b, ...ops) => steps(b, `FIRST ${DO(...ops)}`, "SECOND");
+export function steps(b, ...texts) {
+  const nodes = [{ id: "s", type: "start", title: "Start" }, ...texts.map((t, i) => step(String.fromCharCode(97 + i), t)), { id: "end", type: "end", title: "End" }];
+  const graph = { nodes, edges: nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id })) };
+  const now = Date.now();
+  const w = store.createWorkflow({ id: crypto.randomUUID(), workspaceId: b.ws.id, projectId: null, name: `W ${crypto.randomUUID()}`, createdAt: now, updatedAt: now, graph });
+  store.updateWorkflow(w.id, { run: { doneAll: false }, lock: { scope: "off" } });
+  const begun = b.inputs("main").length;
+  beginWorkflow(store.getChat(b.chat.id), store.getWorkflow(w.id), "go");
+  const g = {
+    run: () => store.getWorkflowRun(b.chat.id),
+    pending: () => g.run()?.cursor?.pending || null,
+    /** Held for this request, the oldest one that is open; without it: for any. */
+    held: (row = null) => b.waitForTruthy(() => g.run()?.status === "waiting" && g.pending()?.requestId && (!row || g.pending().requestId === row.signIn), `held at ${row?.id ?? "any"}`),
+    inputs: () => b.inputs("main").slice(begun).map((i) => i.text),
+    second: () => g.inputs().some((t) => t.includes("SECOND")),
+    done: async () => { await b.waitForTruthy(() => !store.workflowOpen(g.run()), "over"); await b.waitForIdle(); return g.run().status; },
+  };
+  return g;
+}

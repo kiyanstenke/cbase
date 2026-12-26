@@ -73,7 +73,8 @@ from `store/dynworkflow-runs.js`, never through this folder).
   `stopped_of`, `args`, `script` — the text the run was started with, the only one a restart continues —, `child_scripts` — likewise those of its `workflow()` calls —, `attempts`, `resume_of`, `budget_total`/`budget_consumed`, `attempt_from_journal`/
   `attempt_from_event` — the boundary of the running attempt, set by `pickUpDynRun` — and `end_ordered` — the latest
   interruption was an ordered server end and does not count as an attempt), `dyn_workflow_journal` (with `phase`),
-  `dyn_workflow_agent_history` (transcript per agent), `dyn_workflow_events` (phase/log/failures/warning),
+  `dyn_workflow_agent_history` (transcript per agent), `dyn_workflow_agent_memory` (what an agent knows whose provider keeps no
+  session; gone with the agent, and with the end of the run unless that is an interruption), `dyn_workflow_events` (phase/log/failures/warning),
   `dyn_workflow_agent_todos` (legacy: DDL and deletion with the chat remain, nothing reads or writes it);
   `store/ultracode-reminder.js` — `ultracode_reminder`.
 - **Hooks in `server.js`** (runs/ does not import this folder, except `runs/routes.js` → `slash.js`, the printed
@@ -128,13 +129,16 @@ from `store/dynworkflow-runs.js`, never through this folder).
   chat's core — `/stop`, `/agent/stop`, `/agents/stop`, idle clean-up, inventory and the cap of 20 subagents do not
   reach it. Before every start the credit gate; consumption is booked per agent at once
   and leaves the park images of the journal in the same write (`store.dynJournalBooked`) — a restart picks an agent up without it.
+  An agent of a provider without a session (`caps.ownsAgentLoop === false`) has its history written along (`deposit.row`) and gets it back when it
+  is picked up (`rowsFor`): the park image alone does not hold its task.
 - **Workflow agent**: the chat's toolset 1:1 (browser included) MINUS `cbase_agent*`, `cbase_dynamic_workflow*`,
   `cbase_monitor*`, `cbase_ask`, `cbase_wakeup` (`runs/agent-set.js workflowAgentSet`); a definition (`agentType`)
   brings role and tool list ∩ toolset and — without `model` in the call — its model. Approval requests are rejected
   without a card (`WORKFLOW_AGENT_REJECTION`). Transcript through the sink into `dyn_workflow_agent_history` (call
   block `dynwf:<runId>:<n>`), in the chat only the two markers. Stall: 180 s without progress ⇒ restart, up to 5
   (`providers/agent-runtime.js workflowStallRule`).
-- **Result**: without a schema the last text through `sanitizeResult`; with a schema the ajv-checked object. Agents
+- **Result**: an agent that had waited and then ends without a word is asked once more (`EMPTY_FOLLOW_UP`); still nothing ⇒ `null` and `failed` in
+  the journal, never an empty result. Without a schema the last text through `sanitizeResult`; with a schema the ajv-checked object. Agents
   the script did not wait for run to their end at the host after an `ok` end and are counted; their answer no longer
   reaches the script (see residual risk). Changed worktrees stay in place and appear in journal, completion notice and
   output file (`worktrees`) — never silently deleted.
@@ -183,7 +187,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
 - **Restart (the normal case)**: a deploy does not wait. At the server end every run becomes "interrupted" (end
   marker), after a crash at the next start (`dynWorkflowsAtStart`, without a marker). The restart hook resumes THE SAME
   run (run id, task id, journal, script text of its start, `args`, budget base); finished agents from the cache, interrupted ones
-  anew, those parked at the limit are picked up parked, those that had continued after it take up their session (not with a schema — the reference belongs to the old server
+  anew, those parked at the limit are picked up parked, those that had continued after it (or after a sign-in) take up their session (not with a schema — the reference belongs to the old server
   run). A pick-up counts `attempts` only after an end that was NOT ordered (crash, throwing continuation); an ordered
   server end does not count and does not give up — otherwise every deploy would cost an attempt. After a crash at the
   cap `DYN_RESUME_CAP` (2) the run is given up (failed, end marker, completion notice "failed" after the hook). A

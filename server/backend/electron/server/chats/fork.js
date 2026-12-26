@@ -1,5 +1,7 @@
 // Forking a chat as ONE function — a new chat with the copied history and the inherited CLI session (`fork_pending` makes the
-// first run split off a session of its own via --fork-session; the original stays untouched). Two callers: the route
+// first run split off a session of its own via --fork-session; the original stays untouched). Where the session cannot be branched off —
+// a provider without `caps.fork`, or a child chat at another provider — the fork has no session, and its first input carries the copied
+// history as text (runs/fork-history.js): the same marker, no session beside it. Two callers: the route
 // `POST /api/chats/:id/fork` (runs/routes.js — the human's fork, with the genus check `forkRefusal` before it) and the start of
 // an agent's child chat with `fork: true` (./child-chats.js). The checks stay with the callers; this only creates.
 
@@ -7,15 +9,20 @@ import crypto from "node:crypto";
 import * as store from "../store.js";
 import * as artifactStore from "../artifacts.js";
 import { T } from "../i18n.js";
-import { providerForChat } from "../providers/index.js";
+import { PROVIDERS, providerForChat } from "../providers/index.js";
 import { instanceNameForChat } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
+import { summaryBefore } from "../runs/fork-history.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 
+/** Can a fork of `chat` at `provider` branch off its session? Only then does it matter whether the session is known yet. */
+export const branchesSession = (chat, provider = providerForChat(chat)) => provider === providerForChat(chat) && PROVIDERS[provider]?.caps?.fork === true;
+
 /**
  * Fork `chat`. → the new chat row.
- * `child` (an agent's child chat, ./child-chats.js): `{ title, parentChatId }` — the fork then carries that title and parent,
+ * `child` (an agent's child chat, ./child-chats.js): `{ title, parentChatId, run }` — the fork then carries that title and parent, `run` =
+ * its provider, model and effort (without it the original's),
  * and it works in the original's instance (a child inherits it), so no hint about a copy is deposited. Without it the human's
  * fork as before: title "Fork: …", no parent, it begins in main.
  */
@@ -26,7 +33,8 @@ export function forkChat(chat, { child = null } = {}) {
   // session that turn has opened meanwhile. After a compaction the memory is not a session but the summary the next one begins
   // with — it goes along (the original keeps its own).
   const parent = store.getChat(id) || chat;
-  const parentSession = parent.claudeSessionId || null;
+  const branches = branchesSession(chat, child?.run?.provider);
+  const parentSession = branches ? parent.claudeSessionId || null : null;
   // The fork is a Coding chat like its original and stays in its folder — it keeps working on the same thing.
   // The schedule binding (`scheduleId`/`scheduleRunId`) does NOT go along: a fork is no run of the schedule —
   // otherwise it would stand as a second chat of the same run in its list, carry the clock marker and die
@@ -47,8 +55,8 @@ export function forkChat(chat, { child = null } = {}) {
     title: child ? child.title : `Fork: ${chat.title}`.slice(0, 120), profile: chat.profile, kind: "normal",
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
     provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",
-    ...(child ? { instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
-  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, contextSummary: parent.contextSummary || "", goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
+    ...(child ? { ...child.run, instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
+  }), { claudeSessionId: parentSession, forkPending: parentSession || !branches ? 1 : 0, contextSummary: parent.contextSummary || (branches ? "" : summaryBefore(id)), goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
   store.dropOpenLoginCards(forked.id, id); // an open sign-in card belongs to the original, whose agent waits
   // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own. Not into a
   // child chat — like the target (goal) above: the child has its own task; the parent's goal and plan would let the goal

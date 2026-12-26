@@ -72,7 +72,6 @@ const PLAN: Record<string, string> = { team: "Team", pro: "Pro", max: "Max", ent
 const CAPS: { key: keyof ProviderCaps; label: string }[] = [
   { key: "permissionPrompt", label: "Permission prompts" },
   { key: "plan", label: "Plan mode" },
-  { key: "fork", label: "Fork" },
   { key: "effort", label: "Reasoning effort" },
   { key: "vision", label: "Images" },
 ];

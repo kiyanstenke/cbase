@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDERS, agentHosts, effortRunning, getConnector, providerForChat, resolveModelFor, runChat } from "../providers/index.js";
+import { PROVIDERS, agentHosts, effortRunning, getConnector, inputRoom, providerForChat, resolveModelFor, runChat } from "../providers/index.js";
 import { liveMonitors, startMonitor, stopMonitor } from "./monitors.js";
 import { wakeupOf } from "./wakeup.js"; // the CHAT's wakeup — only reported, never held
 import { cronPeriodMs, nextCronAt } from "../cron.js";
@@ -50,7 +50,8 @@ import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsCons
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, lastTurnBegan, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
-import { digestSeen, familyPrompt, treeDigest } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
+import { forkHistoryText } from "./fork-history.js";
+import { digestSeen, familyPrompt, reportsToParent, treeDigest, treeForgotten } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
@@ -445,14 +446,16 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       }
     }
 
+    // A fork whose session cannot be branched off (chats/fork.js): a fresh session, and the copied history as text in its input.
+    const forkAsText = Boolean(chat.forkPending) && (!chat.claudeSessionId || PROVIDERS[providerId]?.caps?.fork !== true);
     // Before the spawn the session lies in the home of THIS run's CLI (in the project container the project's home,
     // otherwise the backend's) — after a project switch or relocation it moves here (runs/session-location.js).
     // Without an instance and without any instance row a no-op without file access.
-    const sessionTransaction = noResume ? null : sessionForStart({ sid: chat.claudeSessionId, provider: providerId, instance, cwd });
+    const sessionTransaction = noResume || forkAsText ? null : sessionForStart({ sid: chat.claudeSessionId, provider: providerId, instance, cwd });
     // If the folder `<sid>/` moved along (tool results), the history names it under the old path — deposited BEFORE
     // hintPreamble so this turn already carries it.
     { const t = sessionTransferHint(sessionTransaction); if (t) depositHint(chat.id, t, { source: "session_transfer" }); }
-    const useResume = !noResume && chat.claudeSessionId;
+    const useResume = !noResume && !forkAsText && chat.claudeSessionId;
 
     // After /compact: prepend the compacted summary once to the fresh run (without resume there is no session context
     // any more). It is cleared afterwards.
@@ -486,8 +489,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // the attachments — files, background work, skills (runs/after-compaction.js) —, then the input.
     const attachment = injectSummary && !preambleResumed
       ? afterCompactionAttachment(chat, { withFiles: providerId !== "codex", location: runLocation || undefined }) : "";
-    const rawInput = [injectSummary ? chat.contextSummary.trim() : "", attachment, inputValue].filter(Boolean).join("\n\n---\n\n");
-    const input = rawInput;
+    const inputWith = (history) => [injectSummary ? chat.contextSummary.trim() : "", attachment, history, inputValue].filter(Boolean).join("\n\n---\n\n");
 
     sse(chat.id, { type: "harness", subtype: "run_started", resume: Boolean(useResume), provider: providerId });
 
@@ -519,14 +521,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // The level that really thinks: set ⇒ default ⇒ clamp to the model (providers/index.js).
       effort: effortRunning(providerId, runModel, chat.effort, { report: true }),
       sessionId: useResume ? chat.claudeSessionId : null,
-      forkPending: Boolean(chat.forkPending),
-      input,
+      forkPending: Boolean(chat.forkPending) && !forkAsText,
+      input: inputWith(""),
       // Claude CLI: its builtin ToolSearch added to the `--tools` allowlist (see toolSearchNeeded).
       toolSearch: toolSearchNeeded,
       // Only completion providers (loop engine); native connectors ignore these fields.
       transcript: engineTranscript,
       engine: engineCtx,
       attachments: engineImageAttachments,
+      ...(reportsToParent(chat, toolset) ? { promptedTools: ["mcp__cbase__cbase_child_chat"] } : {}),
       // Autocompact: the engine compacts WITHIN a run from this share of its window — the same stage as the harness
       // after the run. 0 = its own safety valve (COMPACT_AT); the CLIs know no such switch and ignore the field.
       // With an open workflow its values take precedence over the chat's: both helpers read them via `store`
@@ -536,6 +539,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         absolute: autocompactMax(chat),
       }),
     };
+    // The loop engine has it in its look-back.
+    if (forkAsText && ownsLoop) spec.input = inputWith(forkHistoryText(chat.id, { room: inputRoom(providerId, spec) }));
 
     const runStart = Date.now();
     // Workflow assignment for consumption tracking — read HERE, not at the run end. The driver writes the step number
@@ -848,6 +853,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     let resultsSeen = 0;      // completed turns
     let turnActive = true;    // is a turn running right now? (the first begins with the prompt)
     let resultFailed = false; // was the last result an error?
+    let resultError = ""; // … and what it said
     let turnDone = null;      // identifier of the turn the last result ended (human-input.js) — a handover begins the next
     let agentOwedResults = 0; // up to which turn count an agent's report is outstanding
     let agentDrainUntil = 0;  // ABSOLUTE deadline for it (see holdMs) — otherwise it extends endlessly
@@ -1078,7 +1084,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // runs/hints.js). The loop engine only compacts its messages in memory: its next run rebuilds the lookback from
       // the DB, and whether that carries the beginning is said there by `beginningPreserved`. The event itself goes on
       // to the clients.
-      if (isProviderCompaction(evt)) { runCompacted.add(chat.id); if (ownsLoop) earmarkCompaction(chat.id); }
+      if (isProviderCompaction(evt)) { runCompacted.add(chat.id); treeForgotten(chat.id); if (ownsLoop) earmarkCompaction(chat.id); }
       // The wording of a user message as the loop engine sent it out (providers/engine.js): as an input row — model
       // context the next run reproduces byte-identically (providers/transcript.js); the clients do not see it
       // (store/chats.js listMessages) and get no event either. `beginning`: this run's first input, if it carried the
@@ -1297,6 +1303,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         turnActive = false;
         turnDone = currentTurn(chat.id);
         resultFailed = Boolean(evt.is_error) || String(evt.subtype || "").startsWith("error");
+        resultError = "";
         // A turn marked as an error: that too can survive the process (the CLI concludes the turn and waits for the
         // next input). Keep the text for the limit check.
         // Three forms of the wording: the loop engine writes `error.message`; the ERROR variant of the Claude CLI
@@ -1309,6 +1316,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
           const t = String(evt.error?.message || evt.error || errors || evt.result || "").trim();
           const limit = Boolean(t) && limits.detectLimitHit({ events: [t] }).hit;
           turnEvent(chat.id, "fails", { text: t || String(evt.subtype || "error"), limit });
+          resultError = t || String(evt.subtype || "");
           if (t) {
             limitEvidence.push(t.slice(0, 2000));
             if (limit) limitStrikes();
@@ -1524,8 +1532,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // it would run into a 404.
         try { clearAwayRunRow(chat.id); } catch {}
         if (inputRejected()) withdrawSession();
-        scheduleError = `Exit ${res.code}: ${String(res.stderr || "").trim().split("\n").filter(Boolean).pop() || "(no stderr)"}`.slice(0, 300);
-        sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || "").slice(-2000) || "(no stderr)" });
+        // The reason: what the failed result of the turn says (the Claude CLI writes an API error there and nothing to stderr), else
+        // the last line of stderr. Parent chat, scheduled job, hooks and clients read it.
+        const said = turnActive || currentTurn(chat.id) !== turnDone ? "" : resultError.replace(/\s+/g, " "); // a turn begun since then died of something else
+        const reason = said || String(res.stderr || "").trim().split("\n").filter(Boolean).pop() || "(no stderr)";
+        scheduleError = `Exit ${res.code}: ${reason}`.slice(0, 300);
+        sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || said).slice(-2000) || "(no stderr)" });
         fireHooks("afterRunFailed", { chat, code: res.code, aborted: false });
       }
     }

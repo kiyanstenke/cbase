@@ -6,6 +6,8 @@ import { mcpOfTheType } from "./contract.js";
 
 /** `parkReason` of an agent that waits for a sign-in: parked without a date (agent-runtime.js park). */
 export const LOGIN = "login";
+/** The report of an agent that ended without a word. */
+export const NO_REPORT = "(no Report)";
 
 /** Does the agent of this image live on after a restart? It is parked, and something brings it back: a date, or the answer to a sign-in. */
 export const parkedGoesOn = (image) => image?.state === "parked" && (Number(image.parkedUntil) > 0 || image.parkReason === LOGIN);

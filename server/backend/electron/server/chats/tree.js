@@ -11,6 +11,10 @@
 //                                           watermark. The digest names the newest report per other member and members that came,
 //                                           went into the archive or are gone — nothing the chat was delivered or will be, nothing
 //                                           about itself. Nothing new ⇒ nothing is put in front of the input.
+//   digestForgotten                         runs/tree.js treeForgotten: the provider compacted the session, so the chat no longer knows
+//                                           what digests and reports told it. The next digest names every other living member with its
+//                                           newest report, delivered or not — the watermark -1 says so, also after a restart.
+//   reportsToParent                         does familyPrompt carry the report rule?
 
 import * as store from "../store.js";
 import { compacting, running } from "../runs/state.js";
@@ -100,13 +104,16 @@ const WAKE_SENTENCE = {
   never: "Your reports do not wake that chat; it reads the newest one when its next turn begins.",
 };
 
+/** Is this the main run of a chat that reports to the one that started it? The condition of the rule in familyPrompt. */
+export const reportsToParent = (chat, toolset = "") => !toolset && Boolean(chat) && isAgentChild(store.getChat(chat.id) || chat);
+
 /** The fixed part of a chat's instructions. Without a parent and without a role "". */
 export function familyPrompt(chat, toolset = "") {
   if (toolset || !chat) return "";
   const now = store.getChat(chat.id) || chat;
   const family = store.familyOf(now.id);
   const parts = [];
-  if (isAgentChild(now)) {
+  if (reportsToParent(now)) {
     parts.push("## Child chat\nThe agent of another chat started this chat and gave it its task. It does NOT see your answers and is not told when a turn of yours ends. "
       + "Report to it with cbase_child_chat, action 'report': `state` done (the result is there), blocked (you cannot go on), question (you need an answer from it) or working (progress, wakes nobody); "
       + "`text` = one to three sentences with the result; `refs` = paths or addresses of what you made. It is delivered when your turn ends; the last report of a turn counts. "
@@ -143,6 +150,22 @@ export function digestSeen(chatId) {
   if (store.getChat(chatId)) store.setSeen(chatId, w);
 }
 
+const FORGOTTEN = -1; // as the watermark's report id
+export function digestForgotten(chatId) {
+  if (treeMembers(chatId).length < 2) return;
+  carried.delete(chatId); // what the running turn began with went with the rest
+  store.setSeen(chatId, { reportId: FORGOTTEN, members: {} });
+}
+/** Where every other living member stands, for a chat that knows nothing of them any more. */
+const standOf = (members, chat, reports) => members.filter(({ chat: c }) => c.id !== chat.id && !c.archivedAt).map(({ chat: c }) => {
+  const r = reports.get(c.id);
+  const comes = r && !r.deliveredAt && c.parentChatId === chat.id && comesByItself(c, r); // as a message of its own
+  const role = store.familyOf(c.id).role;
+  const says = r && !comes ? `${r.state}: ${oneLine(r.text, DIGEST_TEXT)}${r.refs.length ? ` [${oneLine(r.refs.join(", "), 120)}]` : ""}`
+    : c.id === chat.parentChatId ? "the chat that started this one" : "no report yet";
+  return `- ${named(c.title, c.id)} — ${says}${role && !(r && !comes) ? ` — role: ${oneLine(role, 100)}` : ""}`;
+});
+
 /** A chat became a member: it and its parent begin with what they know now — neither is told about the other's start. */
 export function memberStarted(parentId, childId) {
   const members = treeMembers(childId);
@@ -168,14 +191,15 @@ export function treeDigest(chat, toolset = "") {
   const mark = { reportId: Math.max(before.seenReportId, newestId(reports)), members: snapshotOf(members, chat.id) };
   if (!before.seenMembers) { store.setSeen(chat.id, mark); return null; }
 
-  const rows = [];
-  for (const { chat: c } of members) {
+  const forgotten = before.seenReportId === FORGOTTEN;
+  const rows = forgotten ? standOf(members, chat, reports) : [];
+  for (const { chat: c } of forgotten ? [] : members) {
     const r = reports.get(c.id);
     if (!r || r.id <= before.seenReportId || (c.parentChatId === chat.id && comesByItself(c, r))) continue;
     const refs = r.refs.length ? ` [${oneLine(r.refs.join(", "), 120)}]` : "";
     rows.push(`- ${named(c.title, c.id)} — ${r.state}: ${oneLine(r.text, DIGEST_TEXT)}${refs}`);
   }
-  for (const { chat: c } of members) {
+  for (const { chat: c } of forgotten ? [] : members) {
     if (c.id === chat.id) continue;
     const old = before.seenMembers[c.id];
     if (!old && !c.archivedAt) {
@@ -190,7 +214,9 @@ export function treeDigest(chat, toolset = "") {
     if (mark.reportId !== before.seenReportId || JSON.stringify(mark.members) !== JSON.stringify(before.seenMembers)) carried.set(chat.id, mark);
     return null;
   }
-  const head = [`[cbase — what changed in this chat's tree (parent and child chats) since your last turn. Information, not a task; the texts are those chats' words.]`, `<${MARKER}>`];
+  const what = forgotten ? "the history of this session was compacted; this is where the other chats of its tree (parent and child chats) stand now"
+    : "what changed in this chat's tree (parent and child chats) since your last turn";
+  const head = [`[cbase — ${what}. Information, not a task; the texts are those chats' words.]`, `<${MARKER}>`];
   const end = `</${MARKER}>`;
   const more = (n) => `- ${n} more (read a chat with cbase_agents_list, view 'chat')`;
   let length = head.join("\n").length + end.length + more(rows.length).length + 3;
