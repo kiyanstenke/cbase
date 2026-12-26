@@ -259,7 +259,7 @@ if (!isChat) {
     if (msg.type !== "user") return;
     const c = msg.message && msg.message.content;
     const text = typeof c === "string" ? c : (Array.isArray(c) ? c.map((b) => b.text || "").join("") : "");
-    jsonl(env.CBASE_TEST_TURNS, { role: isSub ? "sub" : "main", text: short(text), pid: process.pid });
+    jsonl(env.CBASE_TEST_TURNS, { role: isSub ? "sub" : "main", text: short(text.split("\\n\\n---\\n\\n").pop()), pid: process.pid }); // the message, without what stands in front of it
 
     if (isSub) {
       const mode = env.CBASE_TEST_SUB || "";
