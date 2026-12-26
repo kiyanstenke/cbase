@@ -25,7 +25,9 @@
 //                       ⇒ the NEXT update waits at gate `update` (the marker is consumed like `hangs-stop`)
 //   run … --name N …    creates N (undoes `gone-N` and `stopped-N`) and writes its limits
 //   start N / stop … N  undoes resp. sets `stopped-N`
-//   ps -q --no-trunc …  the content of `ps-ids` (the ids the meter sees); other `ps` without output
+//   `port-N`            another port than the echo backend's (`port`), for one container
+//   ps -q --no-trunc …  the content of `ps-ids` (the ids the meter sees)
+//   ps -a --filter label=cbase.gateway=1 …  the content of `ps-list` (`gw.listed([names])`); other `ps` without output
 //   info --format …CgroupDriver…  "systemd 2" — the cgroup files then lie under GW_CGROUP_ROOT (test: `gw.cgroup(...)`)
 // A gate: the fake writes `<gate>-waiting` and waits until `<gate>-gate` exists — with the fakes' ripcord
 // (server/backend/test/ripcord.mjs), so a failure does not become a hang.
@@ -91,6 +93,8 @@ export async function startEchoBackend() {
     answer: null,
     /** Writes an event on every open /api/events. */
     event: (value) => { for (const s of streams) s.write(`data: ${JSON.stringify(value)}\n\n`); },
+    /** Ends every open /api/events, as a container that is stopped does. */
+    dropStreams: () => { for (const s of streams) s.destroy(); },
     // Waits for a request that satisfies `check` (also one already seen).
     waitForTruthy(check) {
       const already = seen.find(check);
@@ -144,7 +148,7 @@ case "$1" in
       ST='{"Running":false,"Status":"exited","StartedAt":"2026-10-15T08:00:00Z","FinishedAt":"2026-10-15T09:00:00Z"}'; PORTS='{}'
     else
       ST='{"Running":true,"Status":"running","StartedAt":"2026-10-15T08:00:00Z","FinishedAt":"0001-01-01T00:00:00Z"}'
-      PORTS='{"7718/tcp":[{"HostPort":"'"$(cat "$S/port")"'"}]}'
+      PORTS='{"7718/tcp":[{"HostPort":"'"$(value "port-$N" "$(cat "$S/port")")"'"}]}'
     fi
     NANO=$(awk -v c="$(value "cpus-$N" 0)" 'BEGIN { printf "%.0f", c * 1000000000 }')
     echo '[{"Id":"'"$(value "id-$N" "id-$N")"'","State":'"$ST"',"HostConfig":{"Memory":'"$(value "mem-$N" 0)"',"MemorySwap":'"$(value "swap-$N" 0)"',"NanoCpus":'"$NANO"',"CpuShares":'"$(value "shares-$N" 0)"'},"NetworkSettings":{"Ports":'"$PORTS"'}}]'
@@ -168,6 +172,7 @@ case "$1" in
     for a in "$@"; do LAST="$a"; done; : > "$S/stopped-$LAST" ;;
   ps) case "$*" in
       *--no-trunc*) [ -f "$S/ps-ids" ] && cat "$S/ps-ids" ;;
+      *label=cbase.gateway=1*) [ -f "$S/ps-list" ] && cat "$S/ps-list" ;;
       *name=^cbase-trial-*status=created*) [ -f "$S/trials" ] && cat "$S/trials" ;;
     esac ;;
   info) case "$*" in *CgroupDriver*) echo "systemd 2" ;; esac ;;
@@ -229,15 +234,15 @@ export async function prepareSetup({ env = {}, before = null } = {}) {
     marker: (name) => fs.writeFileSync(path.join(state, name), ""),
     openGate: (name) => fs.writeFileSync(path.join(state, `${name}-gate`), ""),
     calls: () => { try { return fs.readFileSync(path.join(state, "calls.log"), "utf8").trim().split("\n").filter(Boolean); } catch { return []; } },
-    // A container of the fake docker (see head): `{ id, stopped, mem, swap, shares, cpus, gone }` — missing fields stay as they are.
-    container(name, { id, stopped, mem, swap, shares, cpus, gone } = {}) {
+    // A container of the fake docker (see head): `{ id, port, stopped, mem, swap, shares, cpus, gone }` — missing fields stay as they are.
+    container(name, { id, port, stopped, mem, swap, shares, cpus, gone } = {}) {
       const set = (file, w) => {
         const f = path.join(state, `${file}-${name}`);
         if (w === undefined) return;
         if (w === null || w === false) fs.rmSync(f, { force: true });
         else fs.writeFileSync(f, w === true ? "" : String(w));
       };
-      set("id", id); set("stopped", stopped); set("mem", mem); set("swap", swap); set("shares", shares); set("cpus", cpus); set("gone", gone);
+      set("id", id); set("port", port); set("stopped", stopped); set("mem", mem); set("swap", swap); set("shares", shares); set("cpus", cpus); set("gone", gone);
     },
     // The cgroup files of a container under GW_CGROUP_ROOT (systemd driver, cgroup v2; `start()` sets the root to `<tmp>/cgroup`) and
     // the ids `ps -q --no-trunc` reports. Only a container with a 64-digit hex id is measurable (`gw.container(name, { id })`).
@@ -246,6 +251,8 @@ export async function prepareSetup({ env = {}, before = null } = {}) {
       fs.mkdirSync(dir, { recursive: true });
       for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), `${content}\n`);
     },
+    // The containers `listAll` sees, all of them running.
+    listed: (names) => fs.writeFileSync(path.join(state, "ps-list"), names.map((n) => `${n}\trunning\tUp\n`).join("")),
     psIds: (ids) => fs.writeFileSync(path.join(state, "ps-ids"), ids.map((i) => `${i}\n`).join("")),
     // Waits for a line in the gateway's log — or its end (then false). An event, no deadline.
     async waitForLog(pattern) {

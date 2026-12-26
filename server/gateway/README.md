@@ -24,7 +24,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `administration-contract.js` | the administration page's contract between gateway, web and iOS |
 | `public-links.js` | public file links: one file of a chat for anyone with the address, optionally behind a password |
 | `markdown-images.js` | which images a shared Markdown document draws — the only files next to it a link gives out; reads hostile text in one pass |
-| `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container). A request without an answer after 10 s drops the connection and is sent once more; what finally failed stands in the log and next to the device (`push-delivery.test.js`). A device that is offline gets it later: Apple keeps it for a day (`PUSH_KEEP_S`), but only the newest one per app |
+| `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container). A request without an answer after 10 s drops the connection and is sent once more; what finally failed stands in the log and next to the device (`push-delivery.test.js`). A device that is offline gets it later: Apple keeps it for a day (`PUSH_KEEP_S`), but only the newest one per app. Host ports are handed out anew at every start of a container, so the port is looked up before each connection, the minute tick listens to whatever runs, and a container that names another user (`x-cbase-user`; an older image names none) is dropped (`watcher-port.test.js`) |
 | `build-info.js` | what `/gw/info` reports about the running build (`<root>/current/build.json`), and the copy of the API level |
 | `gateway-harness.mjs`, `vault-device.mjs`, `*.test.js` | the tests: the real gateway as a child process against a fake docker; a device in Node that computes what the clients compute |
 
@@ -169,7 +169,8 @@ have no older state to report, so the operator tells the people. What may have b
 ### A sign-in in the container
 
 The container holds no authority at the gateway. The backend announces, the gateway fetches. These routes are the backend's, and the gateway does not
-pass them on from outside. What the container sets off by itself never starts a container that was stopped; a person's request does.
+pass them on from outside. What the container sets off by itself never starts a container that was stopped; a person's request does. Before every question and before a
+value leaves, the gateway looks up the port of this user's container; an answer that names another user is none.
 
 1. The backend writes `{ type: "login-request", id }` on `/api/events` (`id`: 16 to 64 letters, digits, `-`, `_`). A client opens the request with the route above. It may announce the same
    request again at any time. After every connection of its event stream the gateway asks `GET /api/login-gate` for `requestIds`: everything that waits for an answer now, the newest first (it takes the first `waitingPerUser`).

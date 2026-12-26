@@ -230,6 +230,11 @@ import { trackUpgradeSocket } from "./runs/server-end.js";
 // The hook registry's registration list (in startServer, behind setStartGate) runs once per process — see the comment there.
 
 // ── Server ───────────────────────────────────────────────────────────────────
+// Whose container this is, named in every answer to the gateway: host ports are handed out anew, and one that was this user's may be
+// another's a moment later. The gateway drops an answer that names somebody else (server/gateway/proxy.js namesAnother). Without a gateway
+// there is no user and no header; a project network does not learn it.
+const containerUser = () => (/^[\w-]{1,128}$/.test(process.env.CBASE_USER_ID || "") ? process.env.CBASE_USER_ID : "");
+
 // Delay of the restart grace (interrupted runs, queue). 2.5 s in operation. A test that checks the "interrupted" state (active_runs
 // row without a run) switches it off via CBASE_RESTART_GRACE_MS — otherwise it depends on the clock: under load the timer fires
 // later, picks the row up and starts a run.
@@ -979,6 +984,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // without the instance's token. Only with the ops marker (asked synchronously: without it no more await than today); it can
       // replace ctx.req (read body) and filter ctx.res (projectbox/fence.js).
       if (projectboxOps() && !(await fenceRequest(ctx))) return;
+      const user = containerUser();
+      if (user && !ctx.fence) res.setHeader("x-cbase-user", user);
       if (!p.startsWith("/api/")) {
         if (m !== "GET") { res.setHeader("Allow", "GET"); return send(res, 405, { error: "method not allowed" }); }
         return serveStatic(res, webDir, p === "/" ? "/index.html" : p);

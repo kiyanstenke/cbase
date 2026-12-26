@@ -164,6 +164,7 @@ test("every header the backend sets on an answer is one the gateway passes on, o
     connection: "how one connection is run ends at the gateway",
     "x-content-type-options": "the gateway sets it itself",
     "x-cbase-fenced": "only on answers to a project's network, which do not come through the gateway (projectbox/fence.js)",
+    "x-cbase-user": "for the gateway alone, which asks itself whose container answered (`namesAnother`)",
   };
   // Answers that do not come through proxyRequest, or are built from another answer's headers — each looked at by hand.
   const NOT_READ = {

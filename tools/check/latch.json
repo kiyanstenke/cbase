@@ -223,6 +223,7 @@
     "agents-since.test.js",
     "scheduled-cadence.test.js",
     "scheduled-wakeup-seam.test.js",
+    "gateway-user-seam.test.js",
     "scheduled.test.js",
     "git-commit-files.test.js",
     "git-diff-content.test.js",
@@ -578,7 +579,8 @@
     "vault-key.test.js",
     "vault-recovery.test.js",
     "vault-routes.test.js",
-    "vault-grants.test.js"
+    "vault-grants.test.js",
+    "watcher-port.test.js"
   ],
   "Web": [
     "vault-crypto.test.mjs",

@@ -503,6 +503,12 @@ export async function status(userId) {
   };
 }
 
+/** The port of the user's container as it is now — null when it does not run or is just being stopped or removed. */
+export async function runningPort(userId) {
+  const s = await status(userId);
+  return s.state === "running" && !stopping.has(userId) && !teardown.has(userId) ? s.port : null;
+}
+
 // What "busy" means in the response of /api/runs/active. Running dynamic workflows do NOT count in `busy` — the deploy does not
 // wait for them because it restarts the container right away and the restart resumes them. The reaper, however, puts a container
 // to SLEEP, and afterwards nobody wakes it: a workflow in the field `dynWorkflows` is therefore busyness for it. A copy WAITING in

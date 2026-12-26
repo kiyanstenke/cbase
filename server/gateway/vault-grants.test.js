@@ -14,6 +14,8 @@
 //   (6b) what belongs to an outcome: a number or a host in the form, beside its own status, for the device that follows the grant and only as long
 //       as the grant is there; anything else is left out and the outcome counts all the same. It never stands in the log or the database
 //   (7) a hostile backend: every malformed answer gets nothing; one that asks for everything gets one sealed value per approval
+//   (7a) the port may be another user's by now: it is looked up before every question and before the value leaves, and an answer that names
+//       somebody else is none
 //   (8) through the real gateway: event → fill → outcome, after a restart in the middle too; /api/login-gate is not passed on in any
 //       spelling; neither the log nor the database holds a value; a person without a vault follows a grant; a stopped container stays stopped
 //
@@ -27,7 +29,8 @@
 // line ⇒ (6); every error `failed`, or none, `close` not heard in askBackend ⇒ (2); a late refusal ignored or counted twice, open fills not asked before the next use ⇒ (6); `backend` for an announcement,
 // `disconnected` empty, the list of what waits not read ⇒ (6); fillOf for any user ⇒ (1); the route bound to a vault ⇒ (8); a reason of any type, cut in the middle of a
 // one of the two refusals not passed on, or with what is not in the form; `origin` of a no not asked; the name not asked in permitted; rejectedPurpose not asked, `clearRejected` for either purpose, a code in the place of a password ⇒ (1), (2), (4), (6a);
-// character, or with half of one; `code` beside other fields ⇒ (7); candidates by purpose instead of fields ⇒ (3).
+// character, or with half of one; `code` beside other fields ⇒ (7); candidates by purpose instead of fields ⇒ (3); the port of the opening kept
+// for the delivery, or for all outcomes; the name of the container not asked ⇒ (7a); `running` in index.js without a look at docker ⇒ (8).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -97,11 +100,11 @@ async function bench(t) {
   const s = key.seal(Buffer.from("wrap"), []);
   store.createVault(uid, { authHash: "x", wrap: { id: "w", keyGen: 1, wrap: s.sealed, keyId: s.keyId }, proof: { hash: "h", salt: "s", kdfSalt: "", kdfIterations: 1 } });
   const gate = loginGate();
-  const srv = http.createServer((req, res) => { gate.answer(req, res); });
+  const srv = http.createServer((req, res) => { if (b.names) res.setHeader("x-cbase-user", b.names); gate.answer(req, res); });
   const port = await new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
   t.after(() => { srv.closeAllConnections(); srv.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  const b = { uid, key, gate, port, data: path.join(root, "data"), notices: [], now: 1_800_000_000_000, reachable: true, started: 0 };
-  b.grants = vaultGrants({ key, isActive: users.isActive, clock: () => b.now, notice: (_u, use) => b.notices.push(use), running: () => (b.reachable ? port : null), backend: async () => { b.started++; if (!b.reachable) throw new Error("asleep"); return { port }; } });
+  const b = { uid, key, gate, port, at: port, names: null, data: path.join(root, "data"), notices: [], now: 1_800_000_000_000, reachable: true, started: 0 };
+  b.grants = vaultGrants({ key, isActive: users.isActive, clock: () => b.now, notice: (_u, use) => b.notices.push(use), running: async () => (b.reachable ? b.port : null), backend: async () => { b.started++; if (!b.reachable) throw new Error("asleep"); return { port: b.port }; } });
   b.entry = (id, { sites = [SITE], scopes = [{ kind: "all", id: "" }], username = id, hasPassword = true, totp = null, standing = false, password = `placeholder-${id}`, rev = 0 } = {}) => {
     const sealed = standing ? key.seal(Buffer.from(JSON.stringify({ password, totp })), b.grants.standingBound(uid, id, rev + 1, sites)) : null;
     const r = store.putEntries(uid, [{ id, rev, accessRev: store.entryOf(uid, id)?.accessRev, keyGen: 1, sites, username, hasPassword, hasTotp: !!totp, hasNote: false, cipher: "v1.", scopes, standing: sealed && { ...sealed, withTotp: !!totp } }], "entry", b.now);
@@ -578,6 +581,42 @@ test("(7) a hostile backend gets nothing for a malformed answer, and one value p
   assert.equal(b.gate.got.length, 1);
 });
 
+test("(7a) another user's container on the port: nothing is opened, delivered or booked there", async (t) => {
+  const b = await bench(t);
+  b.entry("shop", { standing: true });
+  const asked = () => b.gate.asked.splice(0).map((a) => a.split(" ")[0]);
+  // The port moves on while the container answers an opening: the value stays here, and is given when the request comes again.
+  b.gate.spoil = (kind, answer) => { if (kind === "open") b.port = 1; return answer; };
+  await b.ask(b.gate.wait(requestId(1)));
+  assert.deepEqual([asked(), b.gate.got.length, b.fills().length, b.notices.length], [["open"], 0, 0, 0], "delivered to a port that is no longer this user's");
+  b.port = b.at;
+  b.gate.spoil = (_k, answer) => answer;
+  await b.ask(requestId(1));
+  assert.deepEqual([asked(), b.gate.got.length], [["open", "deliver"], 1]);
+  // Each question looks the port up again, also in the middle of a row of them.
+  store.logRow(b.uid, "fill", { at: b.now, entryId: "shop", site: SITE, requestId: b.gate.wait(requestId(2)), grantId: crypto.randomUUID(), outcome: "sent" });
+  b.gate.spoil = (kind, answer) => { if (kind === "outcomes") b.port = 1; return answer; };
+  await b.grants.connected(b.uid);
+  assert.deepEqual(asked(), ["outcomes"]);
+  b.port = b.at;
+  b.gate.spoil = (_k, answer) => answer;
+  // A container that names somebody else, whatever it answers: no request, no value, no outcome.
+  b.names = "somebody-else";
+  const [fill] = b.gate.got;
+  b.minute();
+  await b.outcome(fill, "rejected");
+  await b.ask(b.gate.wait(requestId(3)));
+  assert.deepEqual([b.gate.got.length, b.fills().map((f) => f.outcome), store.entryOf(b.uid, "shop").rejectedAt], [1, ["sent", "sent"], null]);
+  assert.equal((await b.grants.openFor(b.uid, "s", requestId(3))).code, "BACKEND");
+  assert.equal((await b.grants.decline(b.uid, requestId(3), null)).code, "BACKEND");
+  b.names = b.uid;
+  const o = await b.grants.openFor(b.uid, "s", requestId(3));
+  assert.equal(o.request.origin, SITE, "the own name is no obstacle");
+  b.names = "somebody-else";
+  assert.equal((await b.grants.approve(b.uid, "s", o.grant.id, b.seal(o, "shop"), null)).code, "BACKEND");
+  assert.equal(b.fills()[0].outcome, "failed", "the other container has no key for it");
+});
+
 test("(8) through the real gateway: event, fill, outcome — over a restart; the path is closed from outside; no value in any file", async () => {
   const gw = await prepareSetup();
   const gate = loginGate();
@@ -668,6 +707,15 @@ test("(8) through the real gateway: event, fill, outcome — over a restart; the
       assert.ok(gw.alive() && json.outcome === "sent" && Date.now() - since < RIPCORD_MS, JSON.stringify(json));
     }
     assert.equal((await e.ask("GET", `/gw/vault/grants/${own.grant.id}`)).code, "NOT_FOUND", "a grant of somebody else");
+
+    // The stream still stands, but docker says the container is reachable elsewhere: what comes on it is not answered.
+    gw.container(`cbase-u-${uid}`, { port: 1 });
+    const before = gate.asked.length, looked = gw.calls().length;
+    gw.echo.event({ type: "login-request", id: gate.wait(requestId(5)) });
+    assert.ok(await gw.waitUntil(() => gate.asked.length > before || gw.calls().slice(looked).some((c) => c.startsWith("inspect"))), "the port was not looked up");
+    for (let i = 0; i < 25; i++) await e.ask("GET", "/gw/env");
+    assert.deepEqual(gate.asked.slice(before), [], "asked at a port that is not the container's");
+    gw.container(`cbase-u-${uid}`, { port: null });
 
     // Stopped by an admin while announcements wait their turn: they do not start the container again.
     let release;

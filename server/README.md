@@ -109,7 +109,7 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_TRUSTED_PROXYS` | — (loopback only) | comma list of further addresses whose `CF-Connecting-IP` counts as the real client address (login brake) and whose `X-Forwarded-Proto` is believed (`GW_SECURE`); only needed if cloudflared does not connect over loopback |
 | `GW_USER_QUOTA_GB` | `0` (none) | optional storage quota shown for the own environment |
 | `GW_CGROUP_ROOT` | — | cgroup root override for the consumption meter (tests) |
-| `GW_TICK_MS` | `60000` | period of the gateway's minute tick (retry of pending account deletions, schedule wakeup); tests set it short or very long |
+| `GW_TICK_MS` | `60000` | period of the gateway's minute tick (retry of pending account deletions, event streams of the running containers, schedule wakeup); tests set it short or very long |
 | `GW_PROJECT_STOP_CAP_MS` | derived | cap for the exec that stops project containers before a backend is removed (tests set it small) |
 | `GW_START_REPLACE_MS` | 60 s | a container the daemon refuses to start is replaced (its volumes stay) after three refusals in a row over at least this time, and only if a new one can be created |
 | `GW_HEALTH_GRACE_MS` / `GW_HEALTH_START_MS` | 30 s / 90 s | how long a request waits for a running / a just started backend before it gets a 503 (tests set them small) |

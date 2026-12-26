@@ -205,6 +205,14 @@ export function destroyWhenLeft(socket) {
   return () => { socket.off("readable", look); socket.off("end", left); };
 }
 
+// ── Whose container answers ──────────────────────────────────────────────────────────────────────────────────────────────────
+// Host ports are handed out anew at every start of a container: the port that was one user's may be another's a moment later. The
+// port is therefore looked up before it is used, and as a second safeguard the backend names its user in every answer
+// (server/backend/electron/server/server.js; bound by server/backend/test/gateway-user-seam.test.js). It is only the container's
+// word, and an older image says nothing: a missing name passes, another one does not.
+export const USER_HEADER = "x-cbase-user";
+export const namesAnother = (headers, userId) => !!headers[USER_HEADER] && headers[USER_HEADER] !== userId;
+
 // ── A short question to the container, with cap and deadline ──────────────────────────────────────────────────────────────────
 // The gateway reads an ANSWER from the user container itself in several places (busy, next schedule occurrence, notices to catch
 // up). Collecting the body without a limit (`b += c`) with only http.get's `timeout` — an IDLE deadline of the socket — would let
@@ -214,7 +222,8 @@ export function destroyWhenLeft(socket) {
 // Hence ONE form: total deadline from the start (not idle), cap in bytes, and the result as a value instead of a throw —
 // `{ status, body }` or `{ error }` ("deadline", "too-big" or the socket's message). What an error MEANS is decided by the
 // caller (busy: busy, schedule: unknown) — an error is never "empty" here.
-export function fetchFromBackend(port, path, { deadlineMs = 5000, capBytes = 1024 * 1024 } = {}) {
+// `user`: whose container is meant — the answer of another one is an error ("foreign").
+export function fetchFromBackend(port, path, { deadlineMs = 5000, capBytes = 1024 * 1024, user = null } = {}) {
   return new Promise((resolve) => {
     let finished = false;
     let clock = null;
@@ -225,6 +234,7 @@ export function fetchFromBackend(port, path, { deadlineMs = 5000, capBytes = 102
       resolve(value);
     };
     const req = http.get({ host: "127.0.0.1", port, path: path, agent: false }, (res) => {
+      if (user !== null && namesAnother(res.headers, user)) { end({ error: "foreign" }); req.destroy(); return; }
       const parts = [];
       let size = 0;
       res.on("data", (c) => {

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import http2 from "node:http2";
 import * as users from "./users.js";
-import { fetchJsonFromBackend } from "./proxy.js";
+import { fetchJsonFromBackend, namesAnother } from "./proxy.js";
 
 const TOPIC = process.env.GW_APNS_TOPIC || "dev.cbase.mobile";
 const TEAM_ID = process.env.GW_APNS_TEAM_ID || "";
@@ -14,7 +14,7 @@ const connections = new Map(); // environment -> ClientHttp2Session
 const jwtCache = new Map(); // environment -> { token, at, fingerprint }
 const watchers = new Map(); // userId -> { port, request, retry, violation, responseAt, still }
 // Per user across reconnects: gap before the next reconnect, budget of the current window, last violation.
-const situation = new Map(); // userId -> { gapMs, windowStart, windowCharacter, windowEvents, violations, lastViolation }
+const situation = new Map(); // userId -> { gapMs, windowStart, windowCharacter, windowEvents, violations, lastViolation, misses }
 
 const b64url = (value) => Buffer.from(value).toString("base64url");
 
@@ -310,7 +310,7 @@ const highestId = (notices) => notices.reduce((max, n) => {
 async function fetchNotices(userId, port, { violation = () => {} } = {}) {
   const cursor = users.getPushCursor(userId);
   const since = cursor ?? 0;
-  const r = await fetchJsonFromBackend(port, `/api/services/events?since=${since}`, { deadlineMs: CATCH_UP_DEADLINE_MS, capBytes: CATCH_UP_CAP_BYTES });
+  const r = await fetchJsonFromBackend(port, `/api/services/events?since=${since}`, { deadlineMs: CATCH_UP_DEADLINE_MS, capBytes: CATCH_UP_CAP_BYTES, user: userId });
   if (r.error) {
     if (r.error === "too-big") violation("catch-up-too-big");
     return;
@@ -423,7 +423,7 @@ export function sseSplitter({ cap = PUSH_EVENT_CAP, atEvent }) {
 function situationOf(userId) {
   let l = situation.get(userId);
   if (!l) {
-    l = { gapMs: reasonGapMs(), windowStart: Date.now(), windowCharacter: 0, windowEvents: 0, violations: 0, lastViolation: "" };
+    l = { gapMs: reasonGapMs(), windowStart: Date.now(), windowCharacter: 0, windowEvents: 0, violations: 0, lastViolation: "", misses: 0 };
     situation.set(userId, l);
   }
   return l;
@@ -449,6 +449,16 @@ function bookWindow(l, character, events) {
   return null;
 }
 
+// Where the user's container is reachable now: `(userId) → port | null` (index.js: docker inspect). Asked before every reconnect:
+// after a deploy, a crash or a restart of the docker daemon the container has another port, and the old one may be another user's.
+let portLookup = null;
+export function setPortLookup(fn) { portLookup = fn; }
+// Without an answer the gap grows up to this: a deploy swap is noticed within seconds, a container that stays away costs little.
+const MISS_GAP_MAX_MS = 15_000;
+// So many looks without a running container, then the observer is dropped — the minute tick (index.js) subscribes whatever runs.
+export const MISSES_MAX = 12;
+
+/** Listens to the user's container on `port`, which the caller has just looked up. */
 export function watchBackend(userId, port) {
   // No (re)connection for a locked or deleted user — otherwise the observer would knock forever at a port another container may
   // get later.
@@ -485,6 +495,8 @@ export function watchBackend(userId, port) {
   };
   const request = http.get({ host: "127.0.0.1", port, path: "/api/events" }, (res) => {
     watcher.responseAt = Date.now();
+    l.misses = 0;
+    if (namesAnother(res.headers, userId)) { res.on("error", () => {}); dismiss("foreign-container"); return; }
     const splitter = sseSplitter({
       atEvent: (frame) => {
         if (watcher.violation) return;
@@ -518,10 +530,19 @@ export function watchBackend(userId, port) {
     }
     // A stream that ran long without a violation resets the gap; a short one keeps it.
     if (!watcher.violation && watcher.responseAt && Date.now() - watcher.responseAt >= PUSH_PROVEN_MS) l.gapMs = reasonGapMs();
-    watcher.retry = setTimeout(() => {
+    if (!watcher.responseAt) l.misses += 1;
+    seekLater();
+  };
+  const seekLater = () => {
+    const gap = Math.min(Math.max(l.gapMs, MISS_GAP_MAX_MS), l.gapMs * 2 ** Math.max(0, l.misses - 1));
+    watcher.retry = setTimeout(async () => {
+      const now = portLookup ? await Promise.resolve(portLookup(userId)).catch(() => null) : port;
+      if (watchers.get(userId) !== watcher) return; // stopped, locked or replaced while docker was asked
       watcher.retry = null;
-      if (watchers.get(userId) === watcher) watchBackend(userId, port);
-    }, l.gapMs);
+      if (now) { watchBackend(userId, now); return; }
+      l.misses += 1;
+      if (l.misses > MISSES_MAX) unwatchBackend(userId); else seekLater();
+    }, gap);
     watcher.retry.unref?.();
   };
   request.on("error", reconnect);

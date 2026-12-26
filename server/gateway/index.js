@@ -15,7 +15,7 @@ import { scheduleWakeup } from "./schedule-wakeup.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
 import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, closeStreams, destroyWhenLeft, bridgeUpgrade, isDevtoolsPath, refuseUpgrade, upgradeRequest } from "./proxy.js";
-import { pushConfiguration, pushObserver, pushOwnNotice, sendTestPush, setBackendListener, unwatchBackend, watchBackend } from "./push.js";
+import { pushConfiguration, pushObserver, pushOwnNotice, sendTestPush, setBackendListener, setPortLookup, unwatchBackend, watchBackend } from "./push.js";
 import {
   deviating, lastAdmin, userView, checkAccountDelete, checkCreate, checkPassword, checkPatch, checkResources, ramUnderConsumption, resourcesFields,
   writeDesiredFile, lowersRam, serverView, templateFromEnvironment, valuesFromInspect,
@@ -142,12 +142,24 @@ async function ensureBackend(userId) {
 // The password vault: its routes (vault-routes.js) and what a sign-in in a container gets out of it (vault-grants.js).
 const grants = vaultGrants({
   key: vaultKey, backend: ensureBackend, isActive: users.isActive,
-  // The container whose event stream stands — an announcement of its own must not start one that was stopped.
-  running: (userId) => { const o = pushObserver(userId); return o?.connected ? o.port : null; },
+  // The container whose event stream stands — an announcement of its own must not start one that was stopped. Its port is looked up
+  // each time: a stream that hangs on another port is not (or no longer) the one of this user's container.
+  running: async (userId) => {
+    const port = pushObserver(userId)?.connected ? await containers.runningPort(userId) : null;
+    const o = pushObserver(userId);
+    return port && o?.connected && o.port === port ? port : null;
+  },
   notice: (userId, use) => { pushOwnNotice(userId, (locale) => standingUsed(use, locale)).catch((e) => console.error(`[push] Vault notice for ${userId}:`, e?.message || e)); },
 });
 const vault = vaultRoutes({ users, key: vaultKey, wraps: passwordWraps, prove: account.prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants });
 setBackendListener(grants);
+setPortLookup(containers.runningPort);
+// Listens to whatever runs of an active user and has nobody listening, or somebody on a port it no longer has. watchBackend leaves a
+// stream that stands, and a waiting gap, as they are.
+const subscribe = (userIds) => Promise.all([...userIds].map(async (userId) => {
+  const port = await containers.runningPort(userId);
+  if (port) watchBackend(userId, port); // only for an active user
+}));
 function sweepVault() {
   grants.sweep();
   try { sweepVaults(); users.sweepSessions(); } catch (e) { console.error("[gateway] Vault sweep:", e?.message || e); }
@@ -875,6 +887,7 @@ setInterval(async () => {
   wakeupRunning = true;
   try {
     const running = new Set((await containers.listAll()).filter((c) => c.userId && c.state === "running").map((c) => c.userId));
+    await subscribe(running); // after a deploy, a crash, a restart of the host or an unlock nobody has to open cbase first
     const termine = await Promise.all([...running].map(async (uid) => [uid, await containers.nextScheduleOccurrence(uid)]));
     for (const [uid, nextAt] of termine) if (nextAt !== null) users.setScheduleOccurrence(uid, nextAt);
     wakeUp(running);
@@ -940,11 +953,6 @@ server.listen(PORT, HOST, () => {
   });
   // After a gateway restart user containers keep running thanks to unless-stopped. Re-subscribe to their event streams at once, not
   // at the next app call.
-  containers.listAll().then(async (list) => {
-    for (const item of list) {
-      if (item.state !== "running" || !item.userId) continue;
-      const status = await containers.status(item.userId);
-      if (status.port) watchBackend(item.userId, status.port);
-    }
-  }).catch(() => {});
+  containers.listAll().then((list) => subscribe(list.filter((c) => c.userId && c.state === "running").map((c) => c.userId)))
+    .catch((e) => console.error("[gateway] Event streams:", e?.message || e));
 });

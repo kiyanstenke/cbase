@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { BACKEND_ROUTES, BYTE_FIELDS, EVENTS, FILL_FIELDS, FORMAT, LIMITS, NO_FORM_STATUSES, OUTCOME_FIELDS, OUTCOMES, PURPOSES, REQUEST_ID_FORM, SCOPE_KINDS, STANDING_SITE } from "./vault-contract.js";
+import { namesAnother } from "./proxy.js";
 import * as store from "./vault-store.js";
 import { boundData, fromBase64url, sealFill, totpCode, validPublicKey } from "./vault-crypto.js";
 
@@ -20,13 +21,14 @@ const ASK_MS = 15_000; // measuring the browser takes a moment; a fill itself is
 const ASK_CAP = 64 * 1024;
 
 /** One request to the container with a total deadline and a cap: `{ status, json }`, or `{ error }` — "unreachable" only when no
- *  connection came about, so that nothing of the body can have arrived. */
-export function askBackend(port, method, path, body, { deadlineMs = ASK_MS, capBytes = ASK_CAP } = {}) {
+ *  connection came about, so that nothing of the body can have arrived; "foreign" when the container of another user than `user` answered. */
+export function askBackend(port, method, path, body, { deadlineMs = ASK_MS, capBytes = ASK_CAP, user = null } = {}) {
   return new Promise((resolve) => {
     const payload = body === null ? "" : JSON.stringify(body);
     let clock = null;
     const end = (value) => { clearTimeout(clock); resolve(value); };
     const req = http.request({ host: "127.0.0.1", port, method, path, agent: false, headers: body === null ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } }, (res) => {
+      if (user !== null && namesAnother(res.headers, user)) { end({ error: "foreign" }); req.destroy(); return; }
       const parts = [];
       let size = 0;
       res.on("data", (c) => { size += c.length; if (size > capBytes) { end({ error: "too-big" }); req.destroy(); } else parts.push(c); });
@@ -117,32 +119,32 @@ export function candidatesFor(entries, request) {
 }
 
 /** `backend(uid)`: `{ port }` of the user's container, started if need be. `running(uid)`: the port of the one that runs and is connected,
- *  null otherwise. */
+ *  null otherwise. Both look the port up now, so they are asked again before each question: a port kept from before may be another user's. */
 export function vaultGrants({ key, backend, running, isActive, notice, clock = Date.now }) {
   const grants = new Map(); // id → { uid, session, request, nonce, expires, used, detail }
   const waiting = new Map(); // uid → { ids: [], outcomes: Set, reconnected: bool, running: bool }
   const openings = new Map(); // uid → the times of the openings without a person within the last minute
   const standingBound = (uid, entryId, rev, sites) => ["standing", uid, entryId, rev, [...sites].sort()];
-  const path = (route, requestId) => route.path.replace(":requestId", requestId);
+  const ask = (uid, port, route, requestId, body) => askBackend(port, route.method, route.path.replace(":requestId", requestId), body, { user: uid });
 
   // For a person: the port, null when the container cannot be had.
   const reached = async (uid) => { try { return (await backend(uid)).port; } catch { return null; } };
   const NOT_THERE = { code: "BACKEND", error: "Your environment does not answer right now" };
 
   // Opens the request in the container: it measures the browser now and makes a key for this opening.
-  async function openAt(port, requestId) {
+  async function openAt(uid, port, requestId) {
     const nonce = crypto.randomBytes(BYTE_FIELDS.nonce).toString("base64url");
-    const r = await askBackend(port, BACKEND_ROUTES.open.method, path(BACKEND_ROUTES.open, requestId), { nonce });
+    const r = await ask(uid, port, BACKEND_ROUTES.open, requestId, { nonce });
     const request = r.status === 200 ? openedRequest(requestId, r.json) : null;
     return request ? { request, nonce } : refusalOf(r);
   }
   // The value leaves. Its grant is gone and its row is written — by the caller, in the same step. `failed` stands only for a value that
-  // was surely not taken (no connection, or a refusal). Anything else — no answer in time, a line that broke, an error on the other
+  // was surely not taken (no connection, a refusal, or another user's container, which has no key for it). Anything else — no answer in time, a line that broke, an error on the other
   // side — may have come after the form was filled: the row stays `sent` until the outcome is known.
   async function deliver(uid, requestId, message, port) {
-    const r = port === null ? { error: "unreachable" } : await askBackend(port, BACKEND_ROUTES.deliver.method, path(BACKEND_ROUTES.deliver, requestId), message);
+    const r = port === null ? { error: "unreachable" } : await ask(uid, port, BACKEND_ROUTES.deliver, requestId, message);
     if (r.status >= 200 && r.status < 300) return { ok: true, confirmed: true };
-    if (r.error !== "unreachable" && !(r.status >= 400 && r.status < 500)) return { ok: true, confirmed: false };
+    if (!["unreachable", "foreign"].includes(r.error) && !(r.status >= 400 && r.status < 500)) return { ok: true, confirmed: false };
     store.fillFailed(uid, message.grantId);
     // The container started anew or gave this opening up, and the request still waits: opened once more, it can be answered.
     if (r.status === 410 && r.json?.code === "NONCE") return { code: "GRANT_GONE", error: "This opening is over — open the request again" };
@@ -188,18 +190,18 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
   async function answerStanding(uid, requestId) {
     // The cheap questions first: a container can announce as fast as it likes, and up to the limit of a minute all of it is two lookups.
     if (!store.hasStanding(uid) || store.answeredBefore(uid, requestId)) return;
-    const port = running(uid);
+    const port = await running(uid);
     if (port === null || !mayOpen(uid) || !key.opens()) return;
-    const opened = await openAt(port, requestId);
+    const opened = await openAt(uid, port, requestId);
     if (opened.code || !isActive(uid)) return;
     const { request, nonce } = opened;
-    let use = permitted(uid, request);
+    const first = permitted(uid, request);
+    if (!first) return;
     // The last use may have been refused by the website and the news of it got lost: asked before the same password goes out again.
-    const open = use ? store.openFills(uid, use.entry.id) : [];
-    if (open.length) {
-      await fetchOutcomes(uid, open);
-      use = isActive(uid) ? permitted(uid, request) : null;
-    }
+    await fetchOutcomes(uid, store.openFills(uid, first.entry.id));
+    // Started anew meanwhile, the container has another port and no key for this opening; the old port may be another user's by now.
+    if (await running(uid) !== port) return;
+    const use = isActive(uid) ? permitted(uid, request) : null;
     if (!use) return;
     const grantId = crypto.randomUUID();
     const bound = { grantId, nonce, origin: request.origin, entryId: use.entry.id };
@@ -214,9 +216,9 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
   // The backend announces it, the gateway fetches it — after a reconnect for whatever is still open (`requestIds`).
   async function fetchOutcomes(uid, requestIds) {
     for (const requestId of requestIds) {
-      const port = running(uid);
+      const port = await running(uid);
       if (port === null) return; // the next connection asks again
-      const r = await askBackend(port, BACKEND_ROUTES.outcomes.method, path(BACKEND_ROUTES.outcomes, requestId), null);
+      const r = await ask(uid, port, BACKEND_ROUTES.outcomes, requestId, null);
       if (r.error) return;
       if (r.status === 404 || r.status === 410) { store.closeFills(uid, requestId); continue; } // it no longer knows this request
       for (const o of Array.isArray(r.json?.outcomes) ? r.json.outcomes.slice(0, 20) : []) {
@@ -232,9 +234,9 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
 
   // What was announced while nobody listened. Only worth a question where something could be answered without a person.
   async function stillWaiting(uid) {
-    const port = store.hasStanding(uid) ? running(uid) : null;
+    const port = store.hasStanding(uid) ? await running(uid) : null;
     if (port === null) return [];
-    const r = await askBackend(port, BACKEND_ROUTES.waiting.method, BACKEND_ROUTES.waiting.path, null);
+    const r = await ask(uid, port, BACKEND_ROUTES.waiting, "", null);
     return r.status === 200 && Array.isArray(r.json?.requestIds) ? r.json.requestIds.slice(0, LIMITS.waitingPerUser) : [];
   }
   // What is above the limit waits for the person, who can open it any time.
@@ -284,7 +286,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     async openFor(uid, session, requestId) {
       if (!validRequestId(requestId)) return BAD_ID;
       const port = await reached(uid);
-      const opened = port === null ? NOT_THERE : await openAt(port, requestId);
+      const opened = port === null ? NOT_THERE : await openAt(uid, port, requestId);
       if (opened.code) return opened;
       const { request, nonce } = opened;
       const own = [...grants].filter(([, g]) => g.uid === uid);
@@ -323,7 +325,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       if (!validRequestId(requestId)) return BAD_ID;
       const port = await reached(uid);
       if (port === null) return NOT_THERE;
-      const r = await askBackend(port, BACKEND_ROUTES.decline.method, path(BACKEND_ROUTES.decline, requestId), {});
+      const r = await ask(uid, port, BACKEND_ROUTES.decline, requestId, {});
       if (r.status !== 200) return refusalOf(r);
       const given = [...grants.values()].filter((g) => g.uid === uid && g.request.requestId === requestId);
       for (const g of given) g.used = true;
