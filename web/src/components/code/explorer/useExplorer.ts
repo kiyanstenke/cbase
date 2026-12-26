@@ -23,7 +23,7 @@ import { api, type DirListing, type FileEntry, type GitIgnored, type GitIgnoredR
 import { useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
 import { missingOpen, chainsSeed, openSegments, visibleRows, toggle as toggleIn, ancestors, showExcluded, type TreeRow, type EntryRow } from "@/lib/explorer-tree";
-import { depositPlan, importPlan, checkName, topmost, targetPath, type Deposit, type Import, type NameError } from "@/lib/explorer-names";
+import { depositPlan, existingFiles, importPlan, checkName, topmost, targetPath, type Deposit, type Import, type NameError } from "@/lib/explorer-names";
 import { insertTargets, deleteWarning, select as selectIn, targetFolder as targetFolderOf } from "@/lib/explorer-actions";
 
 export type Editing = { kind: "rename"; path: string } | { kind: "fresh"; type: "file" | "dir"; parent: string };
@@ -528,22 +528,45 @@ export function useExplorer(o: ExplorerOptions) {
 
   // ── Upload ──
   // `rel` is the path under `dir`: for folder selection `webkitRelativePath`, for drag & drop the path in the drop — so the structure is
-  // kept. No confirmation, no filter, no provisioning.
+  // kept (no filter, no provisioning). What is there already is asked about first, once per chosen or dropped name; No skips it. A folder
+  // merges: the question is about the files in it that exist. A large file that replaces one arrives beside it and takes its place at the
+  // end: a broken connection leaves the old one.
   const performUpload = useCallback(async (dir: string | null, files: { rel: string; file: File }[]) => {
     if (dir === null) { unknownLocation(); return; }
-    if (!files.length) return;
-    const total = files.reduce((n, f) => n + Math.max(1, Math.ceil(f.file.size / UPLOAD_CHUNK)), 0);
-    let done = 0;
-    setUpload({ done, total });
+    let list = files.map(({ rel, file }) => ({ rel: rel.replace(/\\/g, "/").replace(/^\/+/, ""), file }));
+    if (!list.length) return;
     try {
-      for (const { rel: raw, file } of files) {
-        const rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+      const present = await existingFiles(dir, list.map((f) => f.rel), async (d) => (await calls<DirListing>(`/files/tree?path=${encodeURIComponent(d)}`)).entries);
+      const perName = new Map<string, number>();
+      for (const rel of present) { const name = rel.split("/")[0]; perName.set(name, (perName.get(name) ?? 0) + 1); }
+      for (const [name, n] of perName) {
+        const text = present.has(name)
+          ? t("A file or folder with the name “{name}” already exists in the destination folder. Do you want to replace it? This action is irreversible.", { name })
+          : t("The folder “{name}” already exists in the destination folder. Files in it that would be replaced: {n}. Do you want to replace them? This action is irreversible.", { name, n });
+        if (!(await question(text, { ok: t("Replace"), danger: true }))) list = list.filter((f) => f.rel.split("/")[0] !== name);
+      }
+      if (!list.length) return;
+      const total = list.reduce((n, f) => n + Math.max(1, Math.ceil(f.file.size / UPLOAD_CHUNK)), 0);
+      let done = 0;
+      setUpload({ done, total });
+      for (const { rel, file } of list) {
         const parts = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK));
-        for (let i = 0; i < parts; i++) {
-          const slice = file.slice(i * UPLOAD_CHUNK, (i + 1) * UPLOAD_CHUNK);
-          const bytes = new Uint8Array(await slice.arrayBuffer());
-          await calls(`/upload`, { method: "POST", body: JSON.stringify({ dir, files: [{ path: rel, dataB64: toBase64(bytes), append: i > 0 }] }) });
-          setUpload({ done: ++done, total });
+        const beside = parts > 1 && present.has(rel) ? `${rel}.${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}.upload` : null;
+        const at = (r: string) => (dir ? `${dir}/${r}` : r);
+        try {
+          for (let i = 0; i < parts; i++) {
+            const slice = file.slice(i * UPLOAD_CHUNK, (i + 1) * UPLOAD_CHUNK);
+            const bytes = new Uint8Array(await slice.arrayBuffer());
+            await calls(`/upload`, { method: "POST", body: JSON.stringify({ dir, files: [{ path: beside ?? rel, dataB64: toBase64(bytes), append: i > 0 }] }) });
+            setUpload({ done: ++done, total });
+          }
+        } catch (e) {
+          if (beside) await calls(`/files?path=${encodeURIComponent(at(beside))}`, { method: "DELETE" }).catch(report); // the reason of the upload follows below
+          throw e;
+        }
+        if (beside) {
+          await calls(`/files?path=${encodeURIComponent(at(rel))}`, { method: "DELETE" });
+          await calls(`/files/rename`, { method: "POST", body: JSON.stringify({ from: at(beside), to: at(rel) }) });
         }
       }
       if (dir) setOpen((prev) => (prev.has(dir) ? prev : new Set(prev).add(dir)));
@@ -553,7 +576,7 @@ export function useExplorer(o: ExplorerOptions) {
     } finally {
       setUpload(null);
     }
-  }, [calls, afterWrite, t, unknownLocation]);
+  }, [calls, afterWrite, t, unknownLocation, question, report]);
 
   // The "ignored" list is capped (the server's cap): not everything ignored is dimmed — the tree says so.
   const ignoredClipped = Boolean(ignored?.some((r) => r.clipped));

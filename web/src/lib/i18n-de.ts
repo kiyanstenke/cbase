@@ -3874,6 +3874,7 @@ export const DE: Record<string, string> = {
   "Move": "Verschieben",
   "Do not ask me again": "Nicht erneut fragen",
   "A file or folder with the name “{name}” already exists in the destination folder. Do you want to replace it? This action is irreversible.": "Eine Datei oder ein Ordner mit dem Namen „{name}“ ist bereits im Zielordner vorhanden. Möchtest du diese bzw. diesen ersetzen? Diese Aktion kann nicht rückgängig gemacht werden.",
+  "The folder “{name}” already exists in the destination folder. Files in it that would be replaced: {n}. Do you want to replace them? This action is irreversible.": "Der Ordner „{name}“ ist bereits im Zielordner vorhanden. Dateien darin, die ersetzt würden: {n}. Möchtest du sie ersetzen? Diese Aktion kann nicht rückgängig gemacht werden.",
   "{n} items were not copied (links or special files).": "{n} Einträge nicht mitkopiert (Verweise oder Sonderdateien).",
   "Are you sure to want to copy folders?": "Möchtest du die Ordner kopieren?",
   "Are you sure to want to copy “{name}”?": "Möchtest du „{name}“ kopieren?",

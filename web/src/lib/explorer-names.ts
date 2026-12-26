@@ -17,6 +17,7 @@
 //                    "name copy.ext" when copying and "occupied" with its target when moving (the "Replace?" question is asked by
 //                    useExplorer). An entry of unknown kind gets no copy name ("empty is not unknown": it would be counted as a file:
 //                    "a.b" → "a copy.b" for a folder).
+//   existingFiles     which files of an upload would replace one (the question before it, useExplorer `performUpload`).
 
 /** The last extension like node `path.extname`: from the last dot, but never a leading dot alone (".env" has none). */
 export function suffixOf(name: string): string {
@@ -131,6 +132,28 @@ export function depositPlan(sources: readonly string[], target: string, kind: "m
  *  it could never work (VS Code `IFileService` `unableToMoveCopyError2`/`4`): "itself" — the target lies inside the source; "contained" —
  *  replacing would delete the folder the source lies in. */
 export type Import = { from: string; to: string; kind: "dir" | "file"; replace: boolean; error: "itself" | "contained" | null };
+
+/**
+ * Which files of an upload are there already: `rels` are their paths below `dir`, `entriesOf` reads a folder. Read are only folders that
+ * exist, each once; a folder where a file would go is none of them (the server refuses it). A folder that cannot be read throws: whether
+ * something would be overwritten is then unknown.
+ */
+export async function existingFiles(dir: string, rels: readonly string[], entriesOf: (dir: string) => Promise<readonly { name: string; type: string }[]>): Promise<Set<string>> {
+  const read = new Map<string, Promise<readonly { name: string; type: string }[]>>();
+  const kindOf = async (parent: string, name: string) => {
+    let list = read.get(parent);
+    if (!list) read.set(parent, (list = entriesOf(parent)));
+    return (await list).find((e) => e.name === name)?.type ?? null;
+  };
+  const out = new Set<string>();
+  for (const rel of rels) {
+    const parts = rel.split("/"), name = parts.pop() ?? "";
+    let at: string | null = dir;
+    for (const p of parts) { if ((await kindOf(at, p)) !== "dir") { at = null; break; } at = at ? `${at}/${p}` : p; }
+    if (at !== null && (await kindOf(at, name)) === "file") out.add(rel);
+  }
+  return out;
+}
 
 /**
  * A drop from the explorer of ANOTHER window at the same location, like VS Code `ExternalFileImport` (fileImportExport.ts): a drag from

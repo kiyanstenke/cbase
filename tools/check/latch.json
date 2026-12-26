@@ -889,7 +889,8 @@
     "workflow-node-i18n.test.mjs",
     "timeAxis.test.mjs",
     "dumpster.test.mjs",
-    "files-drafts.test.mjs"
+    "files-drafts.test.mjs",
+    "explorer-upload.test.mjs"
   ],
   "Client": [
     "browser-rules.test.mjs",
