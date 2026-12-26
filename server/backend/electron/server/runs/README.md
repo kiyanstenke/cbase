@@ -114,7 +114,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 - **`/api/runs/active`:** `busy` is true as soon as a run OR a live background agent exists (an agent that outlives its
   turn has no journal; a swap would lose its work). Running dynamic workflows do NOT count in `busy` — they have a journal
-  and resume after the restart — but are listed. A sign-in that is being filled in counts, one that waits for a person does not. A waiting wakeup counts in neither. A new item of open work needs its
+  and resume after the restart — but are listed. A sign-in that is being filled in counts, one that waits for a person does not. A waiting wakeup counts in neither (but the graph step and the scheduled run that set it wait for it: `../workflows/step-work.js`, `../scheduled/run.js:wakeupToCome`). A new item of open work needs its
   row in `routes.js:openWork` and its subtest in `server/backend/test/quiet.test.js`. A new field is visible from a
   project network only once it is in the fence's allow list (`projectbox/fence.js`).
 - **Gate order in `doRun`:** fetch back from the archive, then the project lock, then the credit gate — all behind

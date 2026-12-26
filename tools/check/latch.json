@@ -292,6 +292,7 @@
     "workflow-verdict-material.test.js",
     "workflow-told.test.js",
     "workflow-step-wakes.test.js",
+    "scheduled-wakeup-run.test.js",
     "communication-read.test.js",
     "communication-send.test.js",
     "communication-search.test.js",

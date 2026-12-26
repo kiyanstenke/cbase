@@ -41,6 +41,7 @@ import { compacting, pendingRunInputs, running } from "../runs/state.js";
 import { backgroundWork, endingWork } from "../runs/background.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { waitsForPerson, withdrawLogins } from "../runs/logins.js";
+import { observeWakeup, wakeupOf } from "../runs/wakeup.js";
 import { coreOfLiving } from "../runs/agents.js";
 import { getMonitorEvents, resolveNotices } from "../services.js";
 import { firstLines, lastOutput } from "../workflows/run-state.js";
@@ -229,8 +230,12 @@ function jobAfterRun(run, jobId, { status, reason, short = "", repeatable }) {
 //     occurrence's turn). A persistent monitor is no work to wait for: it never ends by itself (endingWork).
 //   · the graph workflow the occurrence started in ITS chat (`startId`, `/workflow:` in the instructions): it begins only after
 //     the turn, and its end is the run's end (outcomeOf).
+//   · a wakeup set since the run began ("still running, I look again in 20 minutes"): the turn it starts has the result. Asked
+//     here and not in endingWork: a chat that waits for a clock is not busy.
 // In memory only: scheduledAtStart rebuilds it from what a restart continues.
 const waitsForWork = new Map();
+/** Will a wakeup of this run still start a turn? */
+export const wakeupToCome = (run) => (wakeupOf(run.chatId)?.providedAt || 0) >= (run.startedAt || Infinity);
 const waiting = (run) => (waitsForWork.get(run.chatId) || []).some((w) => w.id === run.id);
 
 // The graph workflows the turn of a run's occurrence started: the one in its own chat (at most one) and those in the background.
@@ -263,7 +268,7 @@ function outcomeOf({ startId = "", background = [] }, resultText) {
 /** The occurrence turn of this run is over, its work is not: it closes with the work. */
 export function waitForWork(run) {
   if (waiting(run)) return;
-  waitsForWork.set(run.chatId, [...(waitsForWork.get(run.chatId) || []), { id: run.id, ...startsOf(run) }]);
+  waitsForWork.set(run.chatId, [...(waitsForWork.get(run.chatId) || []), { id: run.id, chatId: run.chatId, startedAt: run.startedAt, ...startsOf(run) }]);
 }
 
 /**
@@ -302,6 +307,15 @@ export function scheduledWorkEmpty(chatId) {
     scheduledTurnEnd({ chat: { id: chatId } });
   });
 }
+
+// The wakeup went without a turn (cancelled by the human or the agent, taken by the archive): nothing more comes, the run closes with the
+// last answer. Fired, its turn runs or waits by the time this is asked, and closes the run itself.
+observeWakeup((chatId) => {
+  if (waitsForWork.has(chatId)) queueMicrotask(() => {
+    if (endingWork(chatId).length || running.has(chatId) || compacting.has(chatId) || pendingRunInputs.get(chatId)?.length || store.getPendingResume(chatId)) return;
+    scheduledWorkEnd({ chat: { id: chatId } });
+  });
+});
 
 // The run that the start of a turn took over, per chat (a chat has at most one turn, a turn at most one occurrence).
 // In memory only: after a restart no turn is running any more, and a resume takes over its run anew.
@@ -379,7 +393,7 @@ export function scheduledEndHook({ chat, error = "", resultText = "", parked = f
     if (!run) return;
     // The turn has ended, its work has not (see waitsForWork): an error or abort closes immediately, otherwise its end.
     if (error || aborted) { endRun(run.id, { error, resultText, aborted: Boolean(aborted) }); return; }
-    if (endingWork(chat.id).length || startOpen(ownStart(run))) { waitForWork(run); return; }
+    if (endingWork(chat.id).length || startOpen(ownStart(run)) || wakeupToCome(run)) { waitForWork(run); return; }
     endRun(run.id, { ...outcomeOf(startsOf(run), resultText), repeatable: false });
   } catch (e) { console.error("[scheduled] run end:", e?.message || e); }
 }
@@ -388,11 +402,11 @@ export function scheduledEndHook({ chat, error = "", resultText = "", parked = f
 // without a turn). A run whose occurrence turn ended with open work closes now — with the last response (which processed the
 // reports) or the end of its workflow, and without repetition: the occurrence has already had its effect. A parked end keeps
 // waiting (parked is like running — the end of the continuation comes back here), and so does a run whose workflow is still
-// to begin (it waits for its lock).
+// to begin (it waits for its lock) or whose wakeup is still set.
 export function scheduledWorkEnd({ chat, lastResponse = "", error = "", parked = false }) {
   const list = chat?.id ? waitsForWork.get(chat.id) : null;
   if (!list?.length || parked) return;
-  const goesOn = list.filter((w) => w.startId && startOpen(store.graphStart(w.startId)));
+  const goesOn = list.filter((w) => (w.startId && startOpen(store.graphStart(w.startId))) || wakeupToCome(w));
   if (goesOn.length) waitsForWork.set(chat.id, goesOn); else waitsForWork.delete(chat.id);
   try {
     for (const w of list) {
