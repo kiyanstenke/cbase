@@ -114,7 +114,7 @@ const tabClass = (active: boolean, width = "max-w-[280px]") =>
   }`;
 
 export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; chatName: string }) {
-  const { status: state, character } = tabs;
+  const { status: state, character, signIn } = tabs;
   useDiagnosticTick();
   useRootsUpfront(state.tabs.filter(inTarget).map((x) => x.target.apiBase)); // "Copy path" writes without await
   const scroll = useRef<HTMLDivElement>(null);
@@ -195,7 +195,7 @@ export function ChatTabBar({ t, tabs, chatName }: { t: T; tabs: ChatTabsState; c
           {...role(CHAT)}
           aria-selected={chatActive}
           onClick={() => tabs.activate(CHAT)}
-          title={character === "question" ? t("Waiting for your answer") : character === "running" ? t("Generating reply…") : character === "fresh" ? t("New reply") : t("Chat (⌘1)")}
+          title={character === "question" ? (signIn ? t("Waiting for your sign-in") : t("Waiting for your answer")) : character === "running" ? t("Generating reply…") : character === "fresh" ? t("New reply") : t("Chat (⌘1)")}
           className={tabClass(chatActive, "max-w-[280px]")}
           data-chat-tab="chat"
           data-chat-character={character ?? ""}

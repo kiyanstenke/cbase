@@ -123,6 +123,8 @@ export type ChatTabsState = {
   /** Has the code area already been in front in this chat (or is the finder open)? Only then is it mounted. */
   codeMounted: boolean;
   character: ChatSign;
+  /** The question is a sign-in and nothing else. */
+  signIn: boolean;
   unsaved: ReadonlySet<string>;
   /** The instance name of a target if it is NOT the chat's ("prices.ts · Copy 2"); otherwise null. */
   foreignInstance: (z: TabTarget) => string | null;
@@ -501,6 +503,7 @@ export function useChatTabs(e: {
   // running and its end was lost: no nudge, no "new").
   useEffect(() => { setNew(false); busyPrior.current = busy; }, [chatKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const waiting = permReqs.length > 0 || openLogins.some(loginWaits) || waitingForHuman(bubbles);
+  const signIn = waiting && permReqs.length === 0 && !waitingForHuman(bubbles.filter((b) => !b.login));
   const character = chatSign({ waiting, running: busy, fresh });
 
   const bump = useCallback((target: TabTarget, path: string) => setNudge((a) => ({ seq: a.seq + 1, paths: [path], target })), []);
@@ -670,7 +673,7 @@ export function useChatTabs(e: {
     codeMounted: codeVisible || finderOpen || mounted === chatKey,
     mapVisible, mapMounted: mapVisible || mapMounted === chatKey, openAt, jump, mapFocus,
     openFile: lastFileTab(state, chatTarget)?.path ?? null,
-    character, unsaved, foreignInstance,
+    character, signIn, unsaved, foreignInstance,
     activate: useCallback((key: string) => setStatus((s) => activate(s, key)), [setStatus]),
     open: useCallback((tab: CodeTab, o?: { fixed?: boolean; background?: boolean }) => setStatus((s) => open(s, tab, { fixed: Boolean(o?.fixed), background: Boolean(o?.background), unsaved: carriesUnsaved(s) })), [setStatus, carriesUnsaved]),
     keep: useCallback((key: string) => setStatus((s) => keep(s, key)), [setStatus]),

@@ -5,7 +5,7 @@ import { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { run } from "./chat-bench.mjs";
+import { run, workflow } from "./chat-bench.mjs";
 import { bench } from "./component-bench.mjs";
 import { loginGate, REQUEST } from "./login-gate.mjs";
 import { REPO, vaultLib } from "./vault-lib.mjs";
@@ -864,7 +864,7 @@ export const COMPOSER = "components/chat/ChatComposer.tsx", STAGE = "components/
 
 // ── (13) Whoever waits says so where work is listed ──
 export async function lists(replace) {
-  const b = await bench({ replace, entry: `export { GraphRunCard } from "@/components/chat/GraphRunCard"; export { TasksPill } from "@/components/chat/TasksPill"; export { AgentBar } from "@/components/AgentBar";
+  const b = await bench({ replace, entry: `export { GraphRunCard } from "@/components/chat/GraphRunCard"; export { TasksPill } from "@/components/chat/TasksPill"; export { AgentBar } from "@/components/AgentBar"; export { ActiveRunsPill } from "@/components/pills/ActiveRunsPill"; export { WorkflowRunsPane } from "@/components/workflow/WorkflowRunsPane"; export { PromptProvider } from "@/components/Prompts";
     export { agentsList } from "@/lib/agents"; export { runningTasks } from "@/lib/running-tasks";` });
   const said = (text) => b.until(() => b.doc.body.textContent.includes(text), text);
   try {
@@ -879,6 +879,19 @@ export async function lists(replace) {
     b.render(b.h(b.M.TasksPill, { tasks, chatId: "chat-1" }));
     b.click(await b.until(() => b.doc.querySelector("[data-tasks-pill]"), "the pill"));
     await b.until(() => b.doc.querySelector("[data-task-time]")?.textContent.includes("waiting for your sign-in"), "what the subagent waits for");
+    // The active runs and the runs of the workflows: a step, and a chat between two turns.
+    const row = (id, pending) => ({ id, kind: "workflow", chatId: id, title: id, workspaceId: "w1", workspaceName: "", projectId: "", projectName: "", startedAt: 1, phase: "ask", question: "", background: { monitors: 0, agents: 0, tasks: 0, wakeupAt: 0 },
+      workflow: pending === null ? null : { runId: id, workflowId: "w", name: "Invoices", status: "waiting", step: 1, total: 2, nodeTitle: "", origin: "", pending } });
+    b.on("GET", /^\/api\/active-runs/, () => ({ items: [row("step", "agent_login"), row("login:c", null), row("asks", "")], counts: { total: 3, ask: 3 }, copies: [] }));
+    b.render(b.h(b.M.ActiveRunsPill));
+    b.click(await b.until(() => [...b.doc.querySelectorAll("[data-runs-pop] button")].find((x) => x.textContent === "3"), "the active runs"));
+    const waits = await b.until(() => { const l = [...b.doc.querySelectorAll("[data-run]")]; return l.length === 3 && l; }, "the rows");
+    assert.deepEqual(waits.map((x) => [x.textContent.includes("waiting for your sign-in"), x.textContent.includes("Sign in →"), x.textContent.includes("question open"), x.textContent.includes("Answer →")]),
+      [[true, true, false, false], [true, true, false, false], [false, false, true, true]]);
+    b.on("GET", /^\/api\/workflow-runs/, () => ({ runs: ["agent_login", ""].map((pending, i) => ({ id: `r${i}`, chatId: "c", chatGone: false, workflowId: "w", name: `Run ${i}`, status: "waiting", step: 1, total: 2, approx: false, nodeId: "n", nodeTitle: "", question: "", note: "", pending, origin: "", trigger: null, workspaceId: "w1", projectId: null, startedAt: 1, updatedAt: 1, endedAt: 1, durationMs: 1 })) }));
+    b.render(b.h(b.M.PromptProvider, null, b.h(b.M.WorkflowRunsPane, { workspaceId: "w1", projectId: null })));
+    const of = (name) => b.until(() => [...b.doc.querySelectorAll('[role="button"]')].find((x) => x.textContent.includes(name)), name);
+    assert.deepEqual([(await of("Run 0")).textContent.includes("waiting for your sign-in"), (await of("Run 1")).textContent.includes("waiting for answer")], [true, true]);
   } finally { await b.close(); }
 }
 
@@ -920,6 +933,17 @@ export const outside = run(async (s, b) => {
   assert.deepEqual(shown(), ["declined"]);
   await s.go("B");
   assert.deepEqual(shown(), [], "nothing of A over B");
+});
+/** A step of a workflow in this chat waits for a sign-in: nothing asks for an answer in the field, whose words go to the model. */
+export const noQuestion = run(async (s, b) => {
+  b.on("GET", /^\/api\/chats\/A\/logins$/, () => ({ cards: [waitingCard()] }));
+  await s.go("A", { workflow: workflow({ status: "waiting", pending: "agent_login" }) });
+  await b.until(() => s.text().includes("waiting for your sign-in"), "the bar says what is waited for");
+  const tab = () => b.doc.querySelector('[data-chat-tab="chat"]')?.getAttribute("title");
+  assert.deepEqual([s.field().placeholder, s.text().includes("waiting for your answer"), await b.until(tab, "the tab")], ["Message\u2026", false, "Waiting for your sign-in"]);
+  s.harness("A", "workflow_run", { run: workflow({ status: "waiting", pending: "", updatedAt: 11 }) });
+  await b.until(() => s.text().includes("waiting for your answer"), "a question is one");
+  assert.equal(s.field().placeholder, "Answer to the workflow's question\u2026");
 });
 export const lateList = run(async (s, b) => {
   // The list was asked for before the end and answers after it.

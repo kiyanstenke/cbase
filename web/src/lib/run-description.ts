@@ -26,6 +26,9 @@ export const RUN_PHASES: Record<string, RunPhase> = {
 // with tsc), so the time lives here and not there.
 export const clockTime = (ms: number) => new Date(ms).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit" });
 
+/** Whether what the run waits for is a sign-in: a step of a workflow, or a chat between two turns (server runs/routes.js, `login:<chatId>`). */
+export const waitsForSignIn = (run: ActiveRun): boolean => run.phase === "ask" && (run.workflow?.pending === "agent_login" || run.id.startsWith("login:"));
+
 /** The phase of a run. At the round cap or with a requested review the run does not wait for a question node; the mark must say WHAT
  *  it waits for, otherwise one looks for the question in the graph. */
 export function runPhase(run: ActiveRun): RunPhase {
@@ -33,7 +36,9 @@ export function runPhase(run: ActiveRun): RunPhase {
     ? { ...RUN_PHASES.ask, label: "Round cap" }
     : run.workflow?.pending === "review"
       ? { ...RUN_PHASES.ask, label: "review open" }
-      : RUN_PHASES[run.phase] ?? RUN_PHASES.running;
+      : waitsForSignIn(run)
+        ? { ...RUN_PHASES.ask, label: "waiting for your sign-in" }
+        : RUN_PHASES[run.phase] ?? RUN_PHASES.running;
 }
 
 /** What the run is doing right now, as a chain of short details; the waiting reason ("monitor open", "wakes at 14:32") is the real

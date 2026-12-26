@@ -30,6 +30,7 @@ const STATUS: Record<string, { label: string; dot: string; text: string }> = {
   failed: { label: "failed", dot: "bg-danger", text: "text-danger" },
   cancelled: { label: "cancelled", dot: "bg-dim", text: "text-dim" },
 };
+const stateOf = (r: WorkflowRunView) => (r.status === "waiting" && r.pending === "agent_login" ? { ...STATUS.waiting, label: "waiting for your sign-in" } : STATUS[r.status] ?? STATUS.cancelled);
 const FILTERS: { key: string; label: string }[] = [
   { key: "", label: "All" },
   { key: "open", label: "Running" },
@@ -155,7 +156,7 @@ export function WorkflowRunsPane({ workspaceId, projectId }: { workspaceId: stri
           // container that shrinks to the column — scrolling happens in the column above.
           <div className="cb-kit-pane shrink-0 divide-y divide-edge overflow-hidden rounded-2xl">
             {runs.map((r) => {
-              const st = STATUS[r.status] ?? STATUS.cancelled;
+              const st = stateOf(r);
               return (
                 <div
                   key={r.id}
@@ -241,7 +242,7 @@ function RunDetail({ runId, onClose }: { runId: string; onClose: () => void }) {
   }, [onClose]);
 
   const run = data?.run;
-  const st = run ? (STATUS[run.status] ?? STATUS.cancelled) : null;
+  const st = run ? stateOf(run) : null;
   // While the run is still running, its total run time in the timeline header keeps counting.
   const open = run ? isOpenRun(run.status) : false;
   useEffect(() => {

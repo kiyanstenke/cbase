@@ -3,7 +3,7 @@
 import { vaultLib } from "./vault-lib.mjs";
 import { sabotageList } from "./sabotage-parts.mjs";
 import {
-  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, waiting, words,
+  COMPOSER, LIB, STAGE, answers, bell, cannot, codes, deletedMeanwhile, details, embedded, everyWay, foreign, inTheApp, late, later, lists, missing, named, nameless, noQuestion, oneEach, otherSuccess, refused, refusedWhat, secondStep, sentences, shownOnly, slept, stored, swapped, toast, twoPlaces, typed, waiting, words,
 } from "./login-card-works.mjs";
 
 const { add, part, everyPart } = sabotageList("login-card", 3);
@@ -23,6 +23,12 @@ for (const [file, change, work] of [
   [STAGE, ["chatId !== activeId && !chats.some((c) => c.id === chatId)", "false"], deletedMeanwhile],
   ["lib/vault/texts.ts", ['case "ambiguous": return t("There is more', 'case "ambiguous": return null; case "x": return t("There is more'], sentences],
   ["components/NoticeMark.tsx", ['|| e.kind === "login") && !!e.resolved', ") && !!e.resolved"], bell],
+  [COMPOSER, ['wfRun?.status === "waiting" && wfRun.pending !== "agent_login"', 'wfRun?.status === "waiting"'], noQuestion],
+  [STAGE, ['wfRun.pending === "agent_login" ? t("waiting for your sign-in")', 'false ? ""'], noQuestion],
+  ["components/chat/chatTabs.ts", ["const signIn = waiting &&", "const signIn = false &&"], noQuestion],
+  ["lib/run-description.ts", ['run.workflow?.pending === "agent_login" || run.id.startsWith("login:")', 'run.workflow?.pending === "agent_login"'], lists],
+  ["lib/run-description.ts", ['run.workflow?.pending === "agent_login" || run.id', "run.id"], lists],
+  ["components/workflow/WorkflowRunsPane.tsx", ['r.pending === "agent_login"', "false"], lists],
   ["components/NoticeMark.tsx", ['"review", "login", "trigger"', '"review", "trigger"'], toast],
   ["components/ServiceToasts.tsx", ["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n    else if (e.chatId)", "if (false)"], toast],
 ]) add(change[0], () => work({ [file]: [change] }));

@@ -3590,6 +3590,7 @@ export const DE: Record<string, string> = {
   "Tabs": "Tabs",
   "Chat (⌘1)": "Chat (⌘1)",
   "Waiting for your answer": "Wartet auf deine Antwort",
+  "Waiting for your sign-in": "Wartet auf deine Anmeldung",
   "Show/hide the file tree": "Dateibaum ein-/ausblenden",
   "Width of the file tree": "Breite des Dateibaums",
   "Drag to change the width; double-click resets it": "Ziehen ändert die Breite, Doppelklick setzt sie zurück",

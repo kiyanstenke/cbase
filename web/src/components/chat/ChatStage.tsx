@@ -600,7 +600,7 @@ export function ChatStage(props: ChatStageProps) {
             </span>
             {wfRun.status === "waiting" && (
               <span className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-[11px] text-fg/80">
-                {wfRun.pending === "review" ? t("waiting for your review") : t("waiting for your answer")}
+                {wfRun.pending === "review" ? t("waiting for your review") : wfRun.pending === "agent_login" ? t("waiting for your sign-in") : t("waiting for your answer")}
               </span>
             )}
             {/* Total runtime of the run: ticking while it runs or waits. A workflow consists of many turns; the runtime per answer

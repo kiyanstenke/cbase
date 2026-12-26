@@ -124,6 +124,7 @@ function runHistoryView(run, counts = null) {
     workflowId: run.workflowId, name: run.workflowName,
     status: run.status, step: run.step, total: counts ? counts.total : run.total, approx: counts ? counts.approx : false,
     nodeId: run.nodeId, nodeTitle: run.nodeTitle, question: run.question, note: run.note,
+    pending: wf.pendingOf(run.cursor)?.kind || "", // as in workflowRunView: a sign-in is no question to answer
     origin: run.origin || "", trigger: run.triggerEvent || null,
     workspaceId: run.workspaceId, projectId: run.projectId,
     startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: ended,

@@ -12,7 +12,7 @@
 //
 // Sabotages, each seen red: onImage writes `limit`, park.parks for a login ⇒ (4); closeCore without depositHalt, parkInJournal without `login`,
 // agent-restart without parkReason ⇒ (5); dropLogins at the start of a run dropped ⇒ (5); resumeLogins tells nobody ⇒ (5); gates.js without the hold,
-// loginAnswered dropped ⇒ (6); skip, start or end of the workflow without withdrawLogins ⇒ (6); scheduled/run.js reading only openAskOf ⇒ (7), only
+// loginAnswered dropped, `pending` out of runHistoryView ⇒ (6); skip, start or end of the workflow without withdrawLogins ⇒ (6); scheduled/run.js reading only openAskOf ⇒ (7), only
 // the last turn there or in notification.js ⇒ (7b); questionClose without withdrawLogins, or leaving the agents parked ⇒ (7); coreOf without `row`,
 // pickUpParked without rowsFor ⇒ (5) [openrouter]; endDynRun and the end of agent() without dropDynAgentMemory ⇒ (5) [openrouter]; wordless always
 // false ⇒ (5b).
@@ -134,6 +134,9 @@ forEachProvider("(6) a step of a graph workflow is held until the person has ans
     execFileSync(process.execPath, ["-e", LOGIN_WAITING_SCRIPT], { env: { ...process.env, [COPIES_DB_VAR]: path.join(b.dataRoot, "data", "automater.db") }, encoding: "utf8" }).trim()];
   assert.deepEqual(await counted(), [false, 1, "LOGIN_WAITING=1"]);
   assert.deepEqual([run().cursor.pending.node, run().cursor.pending.requestId, run().question], ["a", row.signIn, "Anmeldung: shop.example.com"]);
+  // The lists of the runs say what is waited for: it is no question that a text answers.
+  const [runs, active] = [await json(`${b.base}/api/workflow-runs?workspaceId=${b.ws.id}`), await json(`${b.base}/api/active-runs`)];
+  assert.deepEqual([runs.runs[0].pending, active.items.find((i) => i.chatId === b.chat.id).workflow.pending], ["agent_login", "agent_login"]);
   await b.say("does it have to be this shop?");
   await b.waitForTruthy(() => b.inputs("main").some((i) => i.text.includes("this shop")), "the question is answered");
   await b.turnsOver();

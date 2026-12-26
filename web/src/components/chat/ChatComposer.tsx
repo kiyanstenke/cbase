@@ -499,7 +499,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           }
         }}
         placeholder={
-          wfRun?.status === "waiting"
+          // A step that waits for a sign-in asks nothing here: its login goes through the card, and what is typed in this field goes to the model.
+          wfRun?.status === "waiting" && wfRun.pending !== "agent_login"
             ? wfRun.pending === "review"
               ? t("Your verdict: “looks good” — or the findings to fix…")
               : t("Answer to the workflow's question…")

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, progressDetail, copiesFrom, subscribeGlobalEvents, type ActiveCopy, type ActiveRun, type ActiveRunsView } from "@/lib/api";
 import { loadAfterEvent } from "@/lib/active-runs";
 import { loadActiveRuns } from "@/lib/active-runs-status";
-import { runDetails, runPhase } from "@/lib/run-description";
+import { runDetails, runPhase, waitsForSignIn } from "@/lib/run-description";
 import { useT } from "@/lib/i18n";
 import { ProviderMark } from "@/components/ProviderMarks";
 import { useEdgeClamp } from "@/lib/viewport";
@@ -241,7 +241,7 @@ function RunRow({ run, stopping, onOpen, onStop }: { run: ActiveRun; stopping: b
   const meta = [where, ...bits].filter(Boolean).join(" · ");
   // If the run needs me, the action stands as text on the row; otherwise the row itself opens the chat.
   const action = run.workflow?.pending === "review" ? t("Answer review →")
-    : run.phase === "ask" ? t("Answer →") : null;
+    : waitsForSignIn(run) ? t("Sign in →") : run.phase === "ask" ? t("Answer →") : null;
   const target = t("Open chat →");
   const marker = "shrink-0 truncate rounded-md px-1.5 py-px text-[10px] font-medium";
 

@@ -250,7 +250,7 @@ struct ChatWorkflowStrip: View {
     private func subtitle(_ run: WorkflowRunState) -> String {
         switch run.status {
         case "waiting":
-            return run.pending == "review" ? L("waiting for your review") : L("waiting for your answer")
+            return run.pending == "review" ? L("waiting for your review") : run.pending == "agent_login" ? L("waiting for your sign-in") : L("waiting for your answer")
         case "running":
             var parts = [L("Step {step}/{total}", [
                 "step": String(run.step),

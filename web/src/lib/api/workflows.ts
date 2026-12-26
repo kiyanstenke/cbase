@@ -161,6 +161,8 @@ export interface WorkflowRunView {
   nodeTitle: string;
   question: string;
   note: string;
+  /** As `WorkflowRun.pending`; an older server leaves it out. */
+  pending?: string;
   origin: "" | "trigger";
   trigger: { kind: string; summary: string; url: string; project: string; author: string; ref?: string; node?: string; source?: string } | null;
   workspaceId: string;
