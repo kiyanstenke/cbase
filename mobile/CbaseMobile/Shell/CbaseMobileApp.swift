@@ -21,6 +21,7 @@ struct CbaseMobileApp: App {
         VaultCover.shared.start(vault)
         // A share sheet that ended with the app has not taken its file away.
         VaultExport.clear()
+        PlainTyping.install()
     }
 
     var body: some Scene {

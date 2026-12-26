@@ -697,11 +697,16 @@ private struct McpEditor: View {
                         TextEditor(text: $draft.argsText)
                             .frame(minHeight: 90)
                             .cbFont(13, design: .monospaced)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("mcp-arguments")
                     }
                     Section(L("Environment variables (KEY=VALUE per line)")) {
                         TextEditor(text: $draft.envText)
                             .frame(minHeight: 70)
                             .cbFont(13, design: .monospaced)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                     }
                 } else {
                     Section("URL") {

@@ -477,6 +477,52 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The yes does not close")
     }
 
+    /// Two hyphens and a quote on the keyboard stay what they are where code is written: in a field with a monospaced font, in one without
+    /// autocorrection, and among an MCP server's arguments. In the composer, prose, iOS still replaces them, so the keyboard does it here.
+    /// Counter-test: without `PlainTyping.install` all of them get a dash and a curly quote (red).
+    func testCodeIsKeptAsTyped() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        func typed(_ field: XCUIElement) -> String {
+            XCTAssertTrue(waitUntilHittable(field, timeout: 10))
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            app.typeText("x")
+            app.keyboards.keys["more"].firstMatch.tap()
+            for key in ["-", "-", "\""] { app.keyboards.keys[key].firstMatch.tap() }
+            return field.value as? String ?? ""
+        }
+        try openFirstChat(app)
+        XCTAssertEqual(typed(app.textViews["chat-composer"]).prefix(2), "x—", "The keyboard replaces nothing here: this proves nothing")
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+        app.terminate()
+
+        app.launch()
+        try openArtifacts(app)
+        let new = app.buttons["Paste text as an artifact"]
+        XCTAssertTrue(waitUntilHittable(new, timeout: 20))
+        new.tap()
+        XCTAssertEqual(typed(app.textViews["chat-artifact-text"]), "x--\"")
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openCategory(app, "vars")
+        app.buttons["vars-new"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 8))
+        app.segmentedControls.firstMatch.buttons.element(boundBy: 3).tap()
+        XCTAssertEqual(typed(app.textViews["var-value"]), "x--\"")
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openCategory(app, "mcp")
+        app.buttons["mcp-new"].tap()
+        XCTAssertEqual(typed(app.textViews["mcp-arguments"]), "x--\"")
+        XCTAssertEqual(typed(app.textFields["npx"]), "npxx--\"", "A field of one line, prefilled")
+        attach(app, "Arguments as typed")
+    }
+
     /// The preview stands, the download fails: the reason is said above it, and the button is the next try.
     /// Counter-test: without the line in `FileDownload` nothing happens on the tap (red).
     func testAFailedDownloadSaysSoBesideThePreview() throws {

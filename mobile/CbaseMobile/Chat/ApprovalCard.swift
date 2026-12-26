@@ -120,10 +120,14 @@ struct ApprovalCardView: View {
                         TextField(key, text: textBinding(key), axis: .vertical)
                             .lineLimit(1...6)
                             .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             .accessibilityIdentifier("chat-approval-field-\(key)")
                     default:
                         TextEditor(text: textBinding(key))
                             .chatFont(.fixed(12), design: .monospaced)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             .frame(minHeight: 64)
                             .overlay { RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)) }
                     }

@@ -728,6 +728,8 @@ struct ArtifactTextBody: View {
             if editable && draft.loaded {
                 TextEditor(text: $draft.text)
                     .cbFont(13, design: .monospaced)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .scrollContentBackground(.hidden)
                     .scrollDisabled(true)
                     .frame(minHeight: 240, alignment: .topLeading)

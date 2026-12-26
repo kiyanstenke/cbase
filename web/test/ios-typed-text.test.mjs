@@ -4,6 +4,8 @@
 //       same words, and whatever the chat's own error line holds (ChatViewModel+Artifacts.swift `uploadArtifacts`)
 //   (2) Chat/ChatViewModel+Assignments.swift `attach`: what was chosen holds Send until the last file is there, whatever it takes to fetch it
 //       (a photo from iCloud); a file that cannot be read or is empty is named, as is one of an upload into the project (Code/CodePane.swift)
+//   (3) Kit/PlainTyping.swift: where code is written the keyboard replaces nothing (`--`, `"`), corrects nothing and capitalizes nothing.
+//       Text reading; on the keyboard itself: LateAnswersUITests/testCodeIsKeptAsTyped
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-typed-text.test.mjs
@@ -180,4 +182,42 @@ test("counter-tests (2): the silent ways are caught", () => {
     ["                        unread.append(place.lastPathComponent)\n", "                        _ = place\n"],
     ["            say(unread: unread)\n", ""],
   ]);
+});
+
+// ── (3) Code on the keyboard ──
+/** The fields whose text is run or parsed: file, binding, and the end of the field's own lines. */
+const CODE_FIELDS = [
+  ["Code/McpPane.swift", "TextField(\"npx\", text: $draft.command)", "}"], ["Code/McpPane.swift", "TextEditor(text: $draft.argsText)", "}"],
+  ["Code/McpPane.swift", "TextEditor(text: $draft.envText)", "}"], ["Code/VarsPane.swift", "TextEditor(text: $draft.value)", "}"],
+  ["Code/CodePane.swift", "TextEditor(text: $text)", "}"], ["Code/TerminalPane.swift", "TextField(L(\"Enter command…\"), text: $command)", "Button"],
+  ["Chat/ApprovalCard.swift", "TextField(key, text: textBinding(key), axis: .vertical)", "default:"], ["Chat/ApprovalCard.swift", "TextEditor(text: textBinding(key))", "}"],
+  ["Chat/ChatFolderViews.swift", "TextEditor(text: $draft.text)", "// A `TextEditor`"], ["Settings/AgentHooksSettings.swift", "TextField(L(\"Shell command\"), text: $hook.command, axis: .vertical)", "Button"],
+];
+const source = (file) => read(...file.split("/"));
+function codeFields(sources = source) {
+  const error = [], typing = sources("Kit/PlainTyping.swift");
+  for (const [file, start, end] of CODE_FIELDS) {
+    const field = cut(sources(file), start, end);
+    for (const off of [".textInputAutocapitalization(.never)", ".autocorrectionDisabled()"]) if (!field.includes(off)) error.push(`${file}: ${start} without ${off}`);
+  }
+  if (!sources("Shell/CbaseMobileApp.swift").includes("        PlainTyping.install()\n")) error.push("nobody switches the substitutions off");
+  for (const type of ["UITextField", "UITextView"]) {
+    if (!typing.includes(`${type}.textDidBeginEditingNotification`)) error.push(`${type} is not asked`);
+    const branch = cut(typing, `if let field = field as? ${type},`, "\n        }");
+    for (const off of ["smartDashesType = .no", "smartQuotesType = .no", "smartInsertDeleteType = .no", "reloadInputViews()"]) if (!branch.includes(`field.${off}`)) error.push(`${type}: ${off}`);
+  }
+  if (!typing.includes("correction == .no || font.map(monospaced) == true")) error.push("what counts as code");
+  return error;
+}
+
+test("(3) the keyboard changes nothing where code is written", () => { assert.deepEqual(codeFields(), []); });
+test("counter-tests (3): each missing switch is named", () => {
+  const without = (file, text, to = "") => {
+    assert.ok(source(file).includes(text), `sabotage not found: ${text}`);
+    return codeFields((f) => (f === file ? source(f).replaceAll(text, to) : source(f)));
+  };
+  assert.equal(without("Code/McpPane.swift", ".autocorrectionDisabled()").length, 3);
+  assert.equal(without("Chat/ApprovalCard.swift", ".textInputAutocapitalization(.never)").length, 2);
+  assert.deepEqual(without("Shell/CbaseMobileApp.swift", "PlainTyping.install()"), ["nobody switches the substitutions off"]);
+  assert.deepEqual(without("Kit/PlainTyping.swift", "field.reloadInputViews()"), ["UITextField: reloadInputViews()", "UITextView: reloadInputViews()"]);
 });
