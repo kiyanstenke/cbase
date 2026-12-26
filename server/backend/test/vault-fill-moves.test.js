@@ -21,6 +21,7 @@ const { site, B, signIn, tabAt, agent, measured } = bench;
 
 test("(4) another page than approved, or one that moves", { skip }, async (t) => {
   const s = await browser();
+  await s.cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }); // one of the answers is a download: it would land with whoever runs the test
   site.seen.length = 0;
   t.beforeEach(() => { site.seen.length = 0; });
   const typed = () => site.seen.filter((x) => (x.body + x.url).includes(site.right)).map((x) => x.path);
