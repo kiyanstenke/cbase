@@ -86,8 +86,8 @@ test("inputWithAttachments: without attachments the text, with attachments the s
   assert.equal(inputWithAttachments("please", []), "please");
   assert.equal(inputWithAttachments("please"), "please");
   assert.equal(inputWithAttachments("please", ["/a/b.png", "", 3, "/c.pdf"]),
-    "please\n\n[Attached files — read them first with the Read tool:]\n- /a/b.png\n- /c.pdf");
-  assert.equal(inputWithAttachments("", ["/a.png"]), "[Attached files — read them first with the Read tool:]\n- /a.png");
+    "please\n\n[Attached files — open them first, each with the tool that can read it:]\n- /a/b.png\n- /c.pdf");
+  assert.equal(inputWithAttachments("", ["/a.png"]), "[Attached files — open them first, each with the tool that can read it:]\n- /a.png");
 });
 
 // ── Main seam ────────────────────────────────────────────────────────────────────────────────────────────────────

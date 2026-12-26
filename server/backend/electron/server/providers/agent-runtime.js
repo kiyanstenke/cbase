@@ -706,11 +706,17 @@ export function createAgentRuntime({
   //                     otherwise the run tally would count it a second time.
   // Everything else (text and thinking deltas, tool calls, tool results) passes with parent_tool_use_id — web and iOS
   // client render that indented under the call.
+  const sentAs = new WeakMap(); // row of an input → what the loop engine really sent for it
   function makeForward(rec) {
     return (evt) => {
       if (!evt || typeof evt !== "object") return;
       try { rec.watchdog?.observe(evt); } catch { /* the watchdog must never disturb a subagent */ }
       try { rec.tally.observe(evt); } catch { /* counting must never disturb a subagent */ }
+      if (evt.type === "cbase_input") { // the loop engine's wording of the input just sent (its date line): a follow-up replays exactly that
+        const row = rec.rows.findLast((r) => r.role === "user");
+        if (row && String(evt.text).endsWith(row.text)) sentAs.set(row, evt.text);
+        return;
+      }
       if (evt.type === "result") {
         // A LATER result of the same process: if a background command ends while the last model request is running, it
         // is already finished at the first result (no stop_task), but its notice to the model is pending — and the CLI
@@ -850,8 +856,9 @@ export function createAgentRuntime({
     // that got no answer (the limit) stays.
     const last = rec.rows.at(-1);
     const prior = last?.role === "user" && last.text === input ? rec.rows.slice(0, -1) : rec.rows;
-    const history = rec.sessionId
-      ? buildTranscript(prior, { contextWindow: 0, dropTrailingUser: false, keepFirst: true }) // its first row is its task
+    const replayed = prior.map((r) => (sentAs.has(r) ? { ...r, text: sentAs.get(r) } : r));
+    const history = rec.sessionId || rec.sessionLost
+      ? buildTranscript(replayed, { contextWindow: 0, dropTrailingUser: false, keepFirst: true }) // its first row is its task
       : (rec.inheritContext && typeof forkTranscript === "function" ? forkTranscript() : []);
     // What was earmarked before the first process goes into the input, and as rows of its own into the history: a provider without a
     // session would not know it in its next turn.
@@ -877,6 +884,7 @@ export function createAgentRuntime({
       tools: rec.tools,
       skills: rec.skills,
       sessionId: rec.sessionId,
+      sessionLost: Boolean(rec.sessionLost), // its CLI no longer has the session: the history goes into the input as text
       inheritContext: rec.inheritContext,
       depth: rec.depth,
       parentSet: rec.parentSet, mcp: rec.mcp || null, // the coding MCP servers of the type (contract.js mcpOfTheType)
@@ -906,7 +914,7 @@ export function createAgentRuntime({
     // across the restarts (one watchdog per turn). The same path carries the restart by the human (`restart`):
     // `rec.restart` says who wanted it ("stall" | "human") — only the stall watchdog counts its repetitions.
     const { deadlineMs: deadline, repetitions } = stallRule();
-    const sessionPrior = rec.sessionId;
+    let sessionPrior = rec.sessionId;
     rec.restart = "";
     rec.watchdog = createStallWatchdog({
       deadlineMs: deadline, repetitions, clock: stallClock,
@@ -932,17 +940,28 @@ export function createAgentRuntime({
           onSpawn: (child) => { rec.child = child; if (rec.killRequested || rec.restart) { try { child.kill?.("SIGTERM"); } catch {} } else rec.firstProcess = true; },
         });
         attempts = consumptionPlus(attempts, res?.usage);
+        // The CLI itself says that it no longer has the session (contract.js `sessionMissing`): the same turn once more without it, with
+        // the agent's own history as text — as in the chat (runs/do-run.js).
+        if (res?.sessionMissing && sessionPrior && !rec.restart && !past()) {
+          sessionPrior = "";
+          rec.sessionId = "";
+          rec.sessionLost = true;
+          rec.restart = "session";
+        }
         if (!rec.restart || rec.killRequested || closed) break;
         if (rec.restart === "stall") rec.stallRestarts = (rec.stallRestarts || 0) + 1;
         else if (rec.restart === "human") rec.handRestarts = (rec.handRestarts || 0) + 1;
-        rec.restart = "";
         // The new attempt begins with the session from BEFORE the turn — it does not know what was delivered into the
         // middle of the killed attempt; that goes to its input, as does what was earmarked before the first process
         // (the restart "earmark", see control).
         const addition = [...rec.controlled.splice(0).map((e) => e.beforeStartText || e.text), ...earmarked()].filter(Boolean);
+        const lost = rec.restart === "session";
+        rec.restart = "";
         if (addition.length) {
           inputValue = [inputValue, ...addition].join("\n\n");
           rec.lastInput = inputValue;
+        }
+        if (addition.length || lost) {
           spec = await buildSpecValue();
           if (past()) break; // stopped while the new attempt was being built
         }
@@ -962,6 +981,7 @@ export function createAgentRuntime({
       turnGone(rec, attempts); // also if the turn threw (a restart that could not be built): its attempts are paid
     }
     rec.sessionId = res?.sessionId || rec.sessionId;
+    if (rec.sessionId) rec.sessionLost = false;
     // The same boundary as in makeForward: the connector stores `resultText` from the result event even if that was
     // the error message — that is then in `error`, not in the report. Only if no result event came through
     // makeForward: the connector holds the LAST result — after a notice turn its text, which makeForward did not

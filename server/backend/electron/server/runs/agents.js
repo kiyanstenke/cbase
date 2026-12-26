@@ -36,7 +36,7 @@ import { backendAccessFor } from "./backend-access.js";
 import { lfsLockForStdio } from "./lfs-environment.js";
 import { agentOutputs } from "./outputs.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
-import { forkHistoryText, forkTranscript } from "./fork-history.js";
+import { forkHistoryText, forkTranscript, ownHistoryText } from "./fork-history.js";
 import { readInRuntimeFolder } from "./runtime-limit.js";
 import { holdServerEnd } from "./server-end.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
@@ -261,7 +261,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
   // Deliberately the same shape as the main run's spec (same permissions, same directories, same MCP set) — with three
   // differences: own system prompt, own MCP config (depth → no further delegation, no question, own browser profile)
   // and no builtin agent tool.
-  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, worktree = null, tools, skills, sessionId: sid, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null }) {
+  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, worktree = null, tools, skills, sessionId: sid, sessionLost = false, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null }) {
     const agentInstance = (agentIdentifier || null) === coreIdentifier ? instance : instanceFromIdentifier(agentIdentifier);
     const agentLocation = locationOfTheAgents(runLocation, coreIdentifier, agentIdentifier);
     if (agentLocation !== runLocation) createLocation(agentLocation);
@@ -477,6 +477,10 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       },
       attachments: null,
     };
+    if (sessionLost && ownsAgentLoop && hist?.length) {
+      const own = ownHistoryText(hist, { room: inputRoom(prov, spec) });
+      if (own) spec.input = `${own}\n\n---\n\n${spec.input}`;
+    }
     if (inheritsHistory && !forkNative) {
       const history = forkHistoryText(chat.id, { room: inputRoom(prov, spec), summary: true });
       if (history) spec.input = `${history}\n\n---\n\n${spec.input}`;

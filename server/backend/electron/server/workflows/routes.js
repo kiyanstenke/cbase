@@ -82,7 +82,7 @@ export async function workflowChatRoutes(ctx) {
             attachments.push(withImageDimensions({ name: String(a?.name || file).slice(0, 200), file, mime: attachmentMime(file), size: fs.statSync(path.join(dir, file)).size }, imageDimensionsFromFile(path.join(dir, file)))); // see runs/routes.js
           }
           const input = attachments.length
-            ? [text, "", "[Attached files — read them first with the Read tool:]",
+            ? [text, "", "[Attached files — open them first, each with the tool that can read it:]",
                ...attachments.map((a) => `- ${path.join(location.get(a.file), a.file)}`)].join("\n").trim()
             : text;
           if (chat.title === "New chat") {

@@ -225,7 +225,7 @@ test("success: the model reads the rewritten prompt, the bubble the typed line, 
     assert.ok(p.startsWith("[cbase: The human starts these graph workflows with /workflow:]\n"), p);
     assert.match(p, /- "Order → Ship" \(workflow: order-ship\) — Ships it\. First step: "Plan": Plan the order\. Carefully\./);
     assert.ok(p.includes(`[Their message]\n${typed}\n`), "the message stands in it verbatim");
-    assert.ok(p.includes(`[Attached files — read them first with the Read tool:]\n- ${attachment}`), "the model sees the attachments as well");
+    assert.ok(p.includes(`[Attached files — open them first, each with the tool that can read it:]\n- ${attachment}`), "the model sees the attachments as well");
 
     assert.deepEqual(userRows(c.id), [typed], "the bubble shows the typed line");
     assert.equal(store.getChat(c.id).title, "Order → Ship", "the workflow name is the title, as with a manual start");

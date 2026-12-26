@@ -1066,9 +1066,9 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // and date line. runs/do-run.js stores it as a row of the role `input`, and buildTranscript replays EXACTLY this
     // text in the next run instead of what was typed: otherwise every new run would begin with the bare user text, the
     // prefix cache would break at the first user message, and the model would no longer know the agenda (only
-    // prefixed in the first turn of a session) from turn 2 on. Only the run of the chat itself (depth 0) — a subagent
-    // has no history anyone replays. Not a stream event to the clients (do-run.js does not pass it on).
-    if (depth === 0 && depthOfTheRun === 0) emit({ type: "cbase_input", text: userInput });
+    // prefixed in the first turn of a session) from turn 2 on. A subagent's core (agent-runtime.js) replays it to a
+    // follow-up in the same way. Not a stream event to the clients (neither passes it on).
+    if (depth === 0) emit({ type: "cbase_input", text: userInput });
 
     let finalText = "";
     let errored = false; // did the loop break off because of a complete() error?

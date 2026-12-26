@@ -129,7 +129,7 @@ function inputWithAttachments(input, attachments = []) {
   const text = String(input ?? "");
   const paths = (Array.isArray(attachments) ? attachments : []).filter((p) => typeof p === "string" && p);
   if (!paths.length) return text;
-  return [text, "", "[Attached files — read them first with the Read tool:]", ...paths.map((p) => `- ${p}`)].join("\n").trim();
+  return [text, "", "[Attached files — open them first, each with the tool that can read it:]", ...paths.map((p) => `- ${p}`)].join("\n").trim();
 }
 
 // State of the view from row status and run. `wait` says what is being waited for (graph-wait.js) — and an open

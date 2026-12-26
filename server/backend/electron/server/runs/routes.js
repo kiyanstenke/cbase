@@ -1188,9 +1188,9 @@ export async function messageChatRoutes(ctx) {
           // With `/workflow:` the model reads the rewritten prompt; the skill resolution then does not apply.
           const promptSource = graph ? graph.prompt
             : (typeof b.display === "string" && b.display.trim() ? null : resolveSkillSlash(chat, text)) || text;
-          // Claude gets the attachments as file paths — the Read tool reads all types (images, PDFs, text, notebooks).
+          // The CLIs get the attachments as file paths. No tool by name: Claude has Read for every type, Codex its shell and view_image.
           const prompt = attachments.length
-            ? [promptSource, "", "[Attached files — read them first with the Read tool:]",
+            ? [promptSource, "", "[Attached files — open them first, each with the tool that can read it:]",
                ...attachments.flatMap((a) => {
                  const row = `- ${path.join(attDir(a), a.file)}`;
                  // A text extract next to the attachment: without this note it would lie there and nobody would know of it.
@@ -1211,7 +1211,7 @@ export async function messageChatRoutes(ctx) {
             // The answer carries its attachments ALONG: an answer consisting only of a file would otherwise be empty
             // — the run would move on with an empty answer placeholder, and the file would never reach the model.
             const response = withoutControlCharacters(attachments.length
-              ? [text, "", "[Attached files — read them first with the Read tool:]",
+              ? [text, "", "[Attached files — open them first, each with the tool that can read it:]",
                  ...attachments.map((a) => `- ${path.join(attDir(a), a.file)}`)].join("\n").trim()
               : text);
             // A message from another chat that waited at the gate is in the queue and follows the workflow (runs/queue.js).
