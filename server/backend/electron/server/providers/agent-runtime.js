@@ -33,6 +33,7 @@ import { createUsageTally } from "../usage-tally.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
 import { counterFold, openFromImage, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
 import { LOGIN, NO_REPORT, parkedGoesOn, pasteboardImage, recordFromImage, supplyLaterFromImage } from "./agent-image.js";
+import { inheritedHistory, ownRows, windowBeside } from "./agent-inheritance.js";
 import { createStallWatchdog, realClock } from "./stall-watchdog.js";
 import { AGENT_DEPTH_MAX, remainingDepth } from "../../mcp/visibility.js";
 import { EFFORT_LEVELS, effortSavable } from "../workflows.js";
@@ -245,7 +246,7 @@ export function definitionsList(def) {
  * @param {(rec:Object) => void} [deps.onStart]
  * @param {(rec:Object) => void} [deps.onFinish]
  * @param {(rec:Object) => void} [deps.onStatus]  the status of a LIVING agent changes without an event (parking, resuming)
- * @param {() => Array} [deps.forkTranscript]   history of the parent chat (for subagent_type "fork")
+ * @param {(provider: string) => Array} [deps.forkTranscript]   history of the parent chat (for subagent_type "fork"), for a provider without sessions
  * @param {string|((identifier:string|null) => string)} [deps.worktreeRoot]  root for isolation:"worktree" — a function
  *        returns it per instance IDENTIFIER (the worktrees of a copy live in a folder of their own, runs/runtime-location.js)
  * @param {() => Promise<Array<{name:string, relPath?:string, root:string}>>|Array} [deps.repoCandidates]
@@ -810,7 +811,7 @@ export function createAgentRuntime({
         "",
         "## History",
       ].join("\n");
-      const body = rec.rows.map((r) => `[${r.role}] ${r.text}`).join("\n");
+      const body = ownRows(rec.rows).map((r) => `[${r.role}] ${r.text}`).join("\n");
       const text = `${head}\n${body}\n\n## Report\n${rec.text || NO_REPORT}\n`;
       if (!writeInRuntimeFolder(rec.outputFile, text)) {
         fs.mkdirSync(path.dirname(rec.outputFile), { recursive: true });
@@ -854,12 +855,14 @@ export function createAgentRuntime({
     // per turn: a restart of the turn takes the same history (the rows of the killed attempt do not belong in it).
     // The row of this turn's own input is left out — the engine puts the input behind the history itself. Only this one: a message before it
     // that got no answer (the limit) stays.
-    const last = rec.rows.at(-1);
-    const prior = last?.role === "user" && last.text === input ? rec.rows.slice(0, -1) : rec.rows;
+    const own = ownRows(rec.rows);
+    const last = own.at(-1);
+    const prior = last?.role === "user" && last.text === input ? own.slice(0, -1) : own;
     const replayed = prior.map((r) => (sentAs.has(r) ? { ...r, text: sentAs.get(r) } : r));
-    const history = rec.sessionId || rec.sessionLost
-      ? buildTranscript(replayed, { contextWindow: 0, dropTrailingUser: false, keepFirst: true }) // its first row is its task
-      : (rec.inheritContext && typeof forkTranscript === "function" ? forkTranscript() : []);
+    const goesOn = Boolean(rec.sessionId || rec.sessionLost);
+    const inherited = inheritedHistory(rec, { read: goesOn ? null : forkTranscript, remember: (row) => rowValue(rec, row) });
+    const ownHistory = goesOn ? buildTranscript(replayed, { contextWindow: windowBeside(inherited), dropTrailingUser: false, keepFirst: true }) : []; // its first row is its task
+    const history = inherited.length ? [...inherited, ...ownHistory] : ownHistory;
     // What was earmarked before the first process goes into the input, and as rows of its own into the history: a provider without a
     // session would not know it in its next turn.
     const earmarked = () => rec.beforeStart.splice(0).map((e) => {

@@ -783,7 +783,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // The core's instance — null on the path without an instance (fromCore false).
       return proj?.path ? projectRepos(proj.path, { instance }) : [];
     },
-    forkTranscript: () => forkTranscript(chatId),
+    // Only where the history goes out as messages; the CLIs branch the session off or get it as text (buildAgentSpec above).
+    forkTranscript: (p) => (PROVIDERS[p]?.caps?.ownsAgentLoop === false ? forkTranscript(chatId) : []),
     // Limit parking per agent: only with the run's limit connections (`context.limit` — they live in the runs cycle
     // this file must not import). Without them an agent fails at the limit.
     atLimit: limit ? (a, errorText, { attempts, sessionId }) => agentLimitChoice({

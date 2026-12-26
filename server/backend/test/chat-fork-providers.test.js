@@ -12,6 +12,8 @@
 //   (6) a fork whose first turn dies before any answer begins with the history again
 //   (7) the call that starts a subagent or a child chat is still running in the history it reads: not shown as a failed one, unlike an
 //       earlier call that a stopped turn left open
+//   (8) an OpenRouter subagent "fork" keeps the conversation it was started with in every later turn, also after a restart: what the parent
+//       chat hears after the start stays out, the task stands once, the output file shows only the agent's own words
 //
 // Counter-tests (sabotage ⇒ red):
 //   fork-history.js: `forked` not passed (text / look-back), do-run.js: not for a fork      => (7)
@@ -27,10 +29,13 @@
 //   codex.js codexInputRoom: the block in front not counted                                 => (4)
 //   fork-history.js: `omitted` not said / disarm removed                                    => (4)
 //   fork-history.js: the row that carried the summary not shortened                         => (5) openrouter (twice)
+//   agent-inheritance.js: nothing remembered / read anew in every turn                      => (8)
+//   agent-runtime.js: the inherited row counted among the agent's own rows                  => (8) task twice, output file
 //   fork.js: no summaryBefore / agents.js: `summary` not asked for                          => (5)
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
@@ -245,5 +250,32 @@ test("(7) the reader's own start is no failed call in the history it reads", asy
         }
       }
     }
+  });
+});
+
+test("(8) a subagent that inherited the conversation at OpenRouter still knows it in its later turns", async () => {
+  await withProviders(async (ctx) => {
+    const { restart, turns, waitForQuiet, write } = ctx;
+    const lead = await talked(ctx, "openrouter");
+    await write(lead.id, [["tool", "cbase_agent", { description: "look", prompt: "SUB-TASK", subagent_type: "fork", name: "forky", run_in_background: false }], ["say", "x"]]);
+    await waitForQuiet();
+    const first = turns().filter((t) => t.sub).at(-1);
+    const inherited = first.sees.slice(first.system.length, first.sees.lastIndexOf("SUB-TASK"));
+    assert.ok(inherited.includes("ANSWER-ONE"));
+    await write(lead.id, say("AFTER-THE-START"));
+    await waitForQuiet();
+    for (const follow of ["FOLLOW-ONE", "FOLLOW-TWO"]) {
+      if (follow === "FOLLOW-TWO") await restart();
+      await write(lead.id, [["tool", "cbase_agent_send", { to: "forky", message: follow }], ["say", "x"]]);
+      await waitForQuiet();
+      const t = turns().filter((x) => x.sub).at(-1);
+      assert.ok(t.text.includes(follow), t.text.slice(-300));
+      assert.ok(t.sees.startsWith(first.sees), `${follow}: the request goes on where the first one ended`);
+      const since = t.sees.slice(first.sees.length);
+      assert.deepEqual([count(since, "SUB-TASK"), count(t.sees, "AFTER-THE-START"), count(since, "FOLLOW-ONE")], [0, 0, 1], follow);
+    }
+    const [sub] = store.subagentsOf(lead.id);
+    const file = fs.readFileSync(sub.outputFile, "utf8");
+    assert.deepEqual([file.includes("FOLLOW-TWO"), file.includes("ANSWER-ONE")], [true, false]);
   });
 });
