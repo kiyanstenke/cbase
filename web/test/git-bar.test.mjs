@@ -354,11 +354,11 @@ const code = (s) => s.split("\n").filter((z) => !/^\s*(\/\/|\/\*|\*)/.test(z)).j
 function checkBinding(git) {
   assert.ok(/from "@\/lib\/git-bar"/.test(git), "GitSidebar.tsx does not import the computations from @/lib/git-bar");
   assert.ok(/const p = primaryButton\(repo\);/.test(git) && /data-git-primary=\{p\.kind\}/.test(git), "the primary button does not compute its kind via primaryButton(repo)");
-  assert.ok(/for \(const step of syncSteps\(r\)\)/.test(git), "the sync does not go through syncSteps(r)");
+  assert.ok(/const steps = syncSteps\(r\)\.map\(/.test(git) && /for \(const \[i, s\] of steps\.entries\(\)\) \{\s*await act\(s\.endpoint, s\.body\);/.test(git), "the sync does not go through syncSteps(r)");
   assert.ok(/<CommitArea repo=\{repo\} stagedCount=\{n\.staged\} \/>/.test(git) && /const n = groupCounts\(repo\.counts, /.test(git), "whether anything is staged does not come from groupCounts — a capped list would commit everything");
-  assert.ok(/if \(result\?\.conflicts\) halted\.current = true;/.test(git) && /if \(halted\.current\) return;/.test(git), "the sync goes on to push after a pull that stopped at a conflict");
+  assert.ok(/if \(result\?\.conflicts\) halted\.current = true;/.test(git) && /if \(halted\.current\) \{ setAuthAsk\([^\n]*\); return; \}/.test(git), "the sync goes on to push after a pull that stopped at a conflict");
   assert.ok(/err\.committed \? \{ endpoint: "push", body: \{ repo: body\.repo \} \} : \{ endpoint, body \}/.test(git), "after a login the commit is repeated although only the push is missing");
-  assert.ok(/\.committed\) setMsg\(""\);/.test(git), "the message of a commit that was made stays in the field when the push fails");
+  assert.ok(/\.committed\) used\(\);/.test(git), "the message of a commit that was made stays in the field when the push fails");
   assert.ok(/selectRepo\(tidySelection\(a, keys\), k, addition\)/.test(git) && /shownRepos\(repos, repoKey, choice\)/.test(git), "the selection of repositories does not compute via selectRepo/shownRepos");
   assert.ok(/graphRepo\(repos\.map\(repoKey\), choice, shown\.map\(repoKey\), repos\.filter\(\(r\) => r\.remote\)\.map\(repoKey\)\)/.test(git), "the repo of the graph does not come from graphRepo");
   assert.ok(/readCollapsed\(localStorage\.getItem\(SECTIONS_KEY\)\)/.test(git), "the collapsed sections do not come from storage via readCollapsed");

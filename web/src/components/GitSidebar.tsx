@@ -233,7 +233,7 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   // If auth is missing (private remote, no credentials), a modal opens that saves credentials for the WORKSPACE and repeats the action
   // afterwards. `halted` stops a sequence of steps (sync: pull, then push) as soon as the modal stands or the pull stopped at a conflict; otherwise the second step
   // would ask again and displace the retry of the first.
-  const [authAsk, setAuthAsk] = useState<null | { host: string; ssh: boolean; endpoint: string; body: Record<string, unknown> }>(null);
+  const [authAsk, setAuthAsk] = useState<null | AuthAsk>(null); // `steps`: what is left to do
   const halted = useRef(false);
   const act = useCallback<Act>(async (endpoint, body) => {
     try {
@@ -245,7 +245,7 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       if (err.authRequired) {
         halted.current = true;
         // "Commit & push": if the commit is made already, only the push is still missing; the same request again would commit once more.
-        setAuthAsk({ host: err.host || "", ssh: !!err.ssh, ...(err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }) });
+        setAuthAsk({ host: err.host || "", ssh: !!err.ssh, steps: [err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }] });
         if (err.committed) refresh().catch(() => {});
         return;
       }
@@ -263,9 +263,10 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   // Sync like VS Code (lib/git-bar.ts `syncSteps`): first pull, then push; nothing to do means fetch; without upstream push (publish).
   const synchronize = useCallback(async (r: GitRepo) => {
     halted.current = false;
-    for (const step of syncSteps(r)) {
-      await act(step, { repo: r.relPath });
-      if (halted.current) return;
+    const steps = syncSteps(r).map((endpoint) => ({ endpoint, body: { repo: r.relPath } }));
+    for (const [i, s] of steps.entries()) {
+      await act(s.endpoint, s.body);
+      if (halted.current) { setAuthAsk((ask) => ask && { ...ask, steps: [...ask.steps, ...steps.slice(i + 1)] }); return; } // no modal: a conflict
     }
   }, [act]);
   // Work would be lost, or conflict markers committed: the server asks first. Its question stands here, and only the yes to exactly that
@@ -1140,6 +1141,8 @@ function CommitArea({ repo, stagedCount }: { repo: GitRepo; stagedCount: number 
   }
   // A restored draft with several rows stands at its height right away.
   useLayoutEffect(() => { if (field.current && field.current.value) grow(field.current); }, []);
+  // The message has gone into a commit. Hooks take their time: what was typed since is the next one.
+  const used = () => { if ((DRAFTS.get(ek) ?? "").trim() === text) { setMsg(""); if (field.current) field.current.style.height = "auto"; } };
   async function commit(kind: CommitKind) {
     if (busy) return;
     if (kind !== "amend" && !text) return;
@@ -1150,11 +1153,10 @@ function CommitArea({ repo, stagedCount }: { repo: GitRepo; stagedCount: number 
       // commit keeps its own (server: --no-edit); without staged changes it is a pure message change.
       const all = kind === "all" || (kind !== "amend" && smartAll);
       if (!(await actAsked("commit", "commit", { repo: repo.relPath, message: text, push: kind === "push", all, amend: kind === "amend" }))) return;
-      setMsg("");
-      if (field.current) field.current.style.height = "auto";
+      used();
     } catch (e) {
       // Only the push failed: the message is used up, the same commit again would be a second one.
-      if ((e as { committed?: boolean }).committed) setMsg("");
+      if ((e as { committed?: boolean }).committed) used();
       setError(String((e as Error).message));
     } finally { setBusy(""); }
   }
@@ -1557,18 +1559,24 @@ function HistoryModal({ repo, path, act, onClose, onShow }: { repo: GitRepo; pat
 
 // ── Action buttons ────────────────────────────────────────────────────────────
 // Access modal: appears when a git network operation fails for missing auth. Saves username + token for the WORKSPACE
-// (backend: workspace_git_creds) and repeats the failed action directly; errors stay visible in the modal.
+// (backend: workspace_git_creds) and does directly what is left to do; errors stay visible in the modal.
+interface AuthAsk { host: string; ssh: boolean; steps: { endpoint: string; body: Record<string, unknown> }[] }
 function GitAuthModal({ path, ask, onClose, onSuccess }: {
   path: Path;
-  ask: { host: string; ssh: boolean; endpoint: string; body: Record<string, unknown> };
+  ask: AuthAsk;
   onClose: () => void;
   onSuccess: (tree: GitTree | null) => void;
 }) {
   const t = useT();
 
+  const done = useRef(0); // a step that went through is not repeated after a later one failed
   async function saveAccess(z: GitAccess) {
     await api(path("/git/creds"), { method: "PUT", body: JSON.stringify(z) });
-    const result = await api<GitTree>(path(`/git/${ask.endpoint}`), { method: "POST", body: JSON.stringify(ask.body) });
+    let result: (GitTree & { conflicts?: boolean }) | null = null;
+    for (; done.current < ask.steps.length && !result?.conflicts; done.current++) { // a conflict stops the push behind the pull
+      const step = ask.steps[done.current];
+      result = await api<GitTree & { conflicts?: boolean }>(path(`/git/${step.endpoint}`), { method: "POST", body: JSON.stringify(step.body) });
+    }
     onSuccess(result && Array.isArray(result.repos) ? result : null);
   }
 

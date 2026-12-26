@@ -350,7 +350,8 @@ final class GitModel: ObservableObject {
         }
         // Only the push failed: the message is used up, the same commit again would be a second one — the button now offers the push.
         if committed { await load(quiet: true) }
-        if error == nil || committed { messages[r.id] = nil }
+        // Hooks take their time: what was typed since is the next message.
+        if error == nil || committed, (messages[r.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == text { messages[r.id] = nil }
         return error
     }
 

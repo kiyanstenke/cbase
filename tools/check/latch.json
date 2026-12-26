@@ -893,6 +893,7 @@
     "workflow-node-i18n.test.mjs",
     "timeAxis.test.mjs",
     "dumpster.test.mjs",
+    "git-login.test.mjs",
     "files-drafts.test.mjs",
     "explorer-upload.test.mjs",
     "bell-jump.test.mjs",
