@@ -81,6 +81,14 @@ enum ChatTree {
         return rows
     }
 
+    /// The topmost chat above `id` as far as the list knows them: another one means that the chat is in another tree now.
+    static func top<C: ChatTreeNode>(_ chats: [C], of id: String) -> String {
+        let parents = Dictionary(chats.map { ($0.id, $0.parentChatId ?? "") }) { a, _ in a }
+        var seen: Set<String> = [], at = id
+        while seen.insert(at).inserted, let up = parents[at], !up.isEmpty { at = up }
+        return at
+    }
+
     /// The descendants of `id` the list knows. Archived descendants are not in it: the server counts (409 HAS_CHILDREN).
     static func descendants<C: ChatTreeNode>(_ chats: [C], of id: String) -> [String] {
         var kids: [String: [String]] = [:]

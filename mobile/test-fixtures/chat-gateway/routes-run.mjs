@@ -1,5 +1,5 @@
 // Fixture routes: review-wait, limit-wait, auto-continue, workflow run, background agents, services/events, /fixture/notice, project-services/-resources, port conflicts.
-import { S, body, chatEvent, json, limitWaitState, limitEvent, limitWaitFor, stepsOf, runOf, servicesSeed, serviceResources, SERVICES_HOST_BACKEND, projectId, NEXT } from "./state.mjs";
+import { S, body, chatEvent, json, limitWaitState, limitEvent, limitWaitFor, stepsOf, runOf, servicesSeed, serviceResources, SERVICES_HOST_BACKEND, projectId, workspaceId, NEXT } from "./state.mjs";
 
 export async function routesRun(ctx) {
   const { req, res, url, path, method } = ctx;
@@ -222,6 +222,8 @@ export async function routesRun(ctx) {
         title: String(request.title || "Review angefragt: Kasse umbauen"),
         body: String(request.body || "REVIEW-REQUEST · 2. So testen: npm start"),
         chatId: request.chatId === null ? null : String(request.chatId || S.chat.id),
+        // As the server sends it about an entry of a board: where the chat lives, and the entry ("b3").
+        ...(request.boardEntry ? { boardEntry: String(request.boardEntry), workspaceId: request.workspaceId ?? workspaceId, projectId: request.projectId ?? S.chat.projectId ?? null, requestId: "board:1" } : {}),
       }];
       return json(res, 200, { events: S.notices });
     }

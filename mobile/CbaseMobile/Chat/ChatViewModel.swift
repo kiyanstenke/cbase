@@ -36,6 +36,15 @@ final class ChatViewModel: ObservableObject {
     /// The project files named in answers that are there (Chat/AnswerPaths.swift): links as well.
     @Published var answerPaths: AnswerPaths?
     @Published var fileJump: FileJump?
+    /// The board of this chat's tree. ONE reading for the board, the line in the tasks sheet and the dot on its button; a draft that
+    /// becomes a chat gets a new one.
+    var board: BoardStore {
+        if let known = ownBoard, known.chatId == chat.id { return known }
+        let fresh = BoardStore(chatId: chat.id, client: client)
+        ownBoard = fresh
+        return fresh
+    }
+    private var ownBoard: BoardStore?
     lazy var answerFiles = AnswerFiles(client: client) { [weak self] in if self?.answerPaths != $0 { self?.answerPaths = $0 } }
     @Published var artifactUploading = false
     @Published var queued: [QueuedMessage] = []

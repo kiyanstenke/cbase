@@ -5,7 +5,8 @@ import SwiftUI
 ///   - inbound (role `.message`): heading "Message from <from>" (outer loop: "Outer Loop <from>"), below it the text; a reply
 ///     address `chat:<id>` offers the jump to the sending chat. A delivered report (`kind="report"`): from one child chat the same card
 ///     with its state as a word in the header; from several one line per child with its state and the jump to its chat. In any other
-///     form it is the plain card, an unknown state stays as it came.
+///     form it is the plain card, an unknown state stays as it came. What the board of the tree has to say (`kind="board"`): "From the
+///     board", one row per entry (`BoardMessageLines`). An entry a report names opens on the board of the chat the card stands in.
 ///   - outgoing (role `.messageOut`): this chat's agent wrote to another chat — "Message to <name>", the text and the jump to
 ///     the target chat.
 /// The readings live in `InboundAgentMessage.swift` (without SwiftUI, so the binding can run them alone); web counterpart:
@@ -14,8 +15,12 @@ struct AgentMessageCardView: View {
     @EnvironmentObject private var state: AppState
     var message: InboundAgentMessage? = nil
     var outgoing: OutgoingAgentMessage? = nil
+    /// The chat the card stands in: its tree's board is the one a message speaks of.
+    var chatId = ""
+    @Environment(\.openURL) private var openURL
 
-    private var header: String { outgoing?.header ?? message?.header ?? "" }
+    private var board: [InboundAgentMessage.BoardLine]? { message?.boardLines }
+    private var header: String { outgoing?.header ?? (board == nil ? message?.header : message?.boardHeader) ?? "" }
     private var text: String { outgoing?.text ?? message?.text ?? "" }
     private var target: String? {
         if let outgoing { return outgoing.toChatId.isEmpty ? nil : outgoing.toChatId }
@@ -26,7 +31,7 @@ struct AgentMessageCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // Card shape of the timeline (Chat/StatusForm.swift): symbol muted instead of accent.
-                Image(systemName: outgoing != nil ? "paperplane" : "text.bubble")
+                Image(systemName: outgoing != nil ? "paperplane" : board != nil ? "note.text" : "text.bubble")
                     .chatFont(.fixed(11), weight: .medium)
                     .foregroundStyle(CbColor.textMuted)
                 Text(header)
@@ -52,16 +57,12 @@ struct AgentMessageCardView: View {
                         .truncationMode(.middle)
                 }
             }
-            if let lines = message?.reportLines {
+            if let board {
+                BoardMessageLines(lines: board, open: { state.openBoard(of: chatId, entry: $0) }, report: report)
+            } else if let lines = message?.reportLines {
                 ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                     if i > 0 { Divider() }
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(words(line))
-                            .chatFont(.subheadline)
-                            .foregroundStyle(CbColor.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let id = line.chatId { open(id, identifier: "chat-agent-message-line-\(id)") }
-                    }
+                    report(line)
                 }
             } else {
                 content
@@ -70,6 +71,20 @@ struct AgentMessageCardView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CbColor.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .environment(\.openURL, OpenURLAction { url in
+            if let entry = BoardLinks.entry(of: url) { state.openBoard(of: chatId, entry: entry) } else { openURL(url) }
+            return .handled
+        })
+    }
+
+    private func report(_ line: InboundAgentMessage.ReportLine) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(words(line))
+                .chatFont(.subheadline)
+                .foregroundStyle(CbColor.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let id = line.chatId { open(id, identifier: "chat-agent-message-line-\(id)") }
+        }
     }
 
     /// A line of a report with its state word in the language of the app; a word it does not know stays as it came.
@@ -77,7 +92,7 @@ struct AgentMessageCardView: View {
         let known = ReportWords.word(raw: line.state)
         var state = AttributedString(known.map { L($0.word) } ?? line.state)
         state.foregroundColor = known?.color
-        return AttributedString(line.before) + state + AttributedString(line.text)
+        return AttributedString(line.before) + state + BoardLinks.linked(AttributedString(line.text))
     }
 
     private func open(_ chatId: String, identifier: String) -> some View {
@@ -98,6 +113,7 @@ struct AgentMessageCardView: View {
         MarkdownView(source: text)
             .chatFont(.subheadline)
             .environment(\.chatMarkdownBaseSize, 15)
+            .environment(\.chatOutputPaths, message?.kind == InboundAgentMessage.reportKind ? ChatPaths(entries: true) : nil)
     }
 }
 

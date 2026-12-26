@@ -212,8 +212,14 @@ struct AnswerPaths: Equatable {
 struct ChatPaths: Equatable {
     var outputs: OutputPaths?
     var files: AnswerPaths?
+    /// The entries of the board a report names (Chat/BoardLinks.swift).
+    var entries = false
+    /// For a text on the board itself: the keys of the entries that stand on it.
+    var onBoard: Set<String>?
 
-    var key: String { (outputs?.key ?? "") + "\n" + (files?.key ?? "") }
+    var key: String {
+        (outputs?.key ?? "") + "\n" + (files?.key ?? "") + (entries ? "\nboard" : "") + (onBoard.map { "\non " + $0.sorted().joined(separator: " ") } ?? "")
+    }
 
     /// What of it this message can link, `nil` if nothing.
     func narrowed(to message: String) -> ChatPaths? {
@@ -222,7 +228,8 @@ struct ChatPaths: Equatable {
     }
 
     func linked(_ source: AttributedString) -> AttributedString {
-        let out = outputs?.linked(source) ?? source
+        let named = onBoard.map { BoardLinks.linked(source, onBoard: $0) } ?? (entries ? BoardLinks.linked(source) : source)
+        let out = outputs?.linked(named) ?? named
         return files?.linked(out) ?? out
     }
 }

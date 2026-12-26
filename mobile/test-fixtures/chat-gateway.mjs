@@ -8,6 +8,7 @@ import { routesWorkspace } from "./chat-gateway/routes-workspace.mjs";
 import { routesRun } from "./chat-gateway/routes-run.mjs";
 import { routesGit } from "./chat-gateway/routes-git.mjs";
 import { routesDevtools } from "./chat-gateway/routes-devtools.mjs";
+import { routesBoard } from "./chat-gateway/routes-board.mjs";
 import { routesChat } from "./chat-gateway/routes-chat.mjs";
 import { routesAnswers } from "./chat-gateway/answers.mjs";
 import { routesShowcase, applyShowcase } from "./chat-gateway/showcase.mjs";
@@ -34,6 +35,7 @@ const ROUTERS = [
   routesRun,
   routesGit,
   routesDevtools,
+  routesBoard, // before routes-chat: it lives under /api/chats/<id>
   routesChat,
 ];
 

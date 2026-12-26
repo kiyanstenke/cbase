@@ -120,11 +120,17 @@ enum ReportWords {
     /// The state of a member in one word: what it is doing now comes first, at rest what it reported last.
     static func member(_ m: ChatTreeMember) -> StateWord {
         if m.archived { return StateWord(word: "Archived", tone: .quiet) }
-        switch m.state {
+        if m.state ?? .idle == .idle, let report = m.report { return word(report.state) }
+        return doing(m.state)
+    }
+
+    /// What a chat is doing, without its report.
+    static func doing(_ state: TreeMemberState?) -> StateWord {
+        switch state {
         case .running: return StateWord(word: "Running", tone: .accent)
         case .waitingForHuman: return StateWord(word: "Waiting for you", tone: .warning)
         case .parked: return StateWord(word: "At the limit", tone: .quiet)
-        case .idle, nil: return m.report.map { word($0.state) } ?? StateWord(word: "Idle", tone: .quiet)
+        case .idle, nil: return StateWord(word: "Idle", tone: .quiet)
         }
     }
 }

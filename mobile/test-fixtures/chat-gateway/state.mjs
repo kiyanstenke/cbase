@@ -112,6 +112,8 @@ S.chatFolderCounter = 0;
 // Archive: the state stands BESIDE the chats (id → archivedAt), not on them — `extraChats` is a shared constant, and `reset-run`
 // clears one registry in ONE move (`archiveEmpty()`). Applies to Coding chats and their folders.
 S.archive = archiveEmpty();
+// The chats whose tree has a board with something on it (`board` of a chat); kept by routes-board.mjs.
+S.boards = new Set();
 S.seededHistoryCount = 0;
 S.seededHistoryStress = false;
 S.seededMarkdown = false;
@@ -255,6 +257,11 @@ const fixtureFiles = [
   // Long enough that a line in the middle is out of sight.
   { path: "src/receipt.ts", name: "receipt.ts", type: "file", content: Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n") + "\n" },
 ];
+const filesAtStart = structuredClone(fixtureFiles);
+/** Takes back what a test wrote (`PUT …/files/write`, `POST /fixture/file`). */
+function resetFiles() {
+  fixtureFiles.splice(0, Infinity, ...structuredClone(filesAtStart));
+}
 S.lastDownload = null;
 S.lastUpload = null;
 // ── Workflows (node/edge graph) ──
@@ -892,7 +899,7 @@ function gitViewSmall() {
 // Notifications (German wording of the server, bound by server/backend/test/notify.test.js): global default per kind, plus a registered device with the last APNs answer — without it the test measures the empty
 // state instead of the device list.
 const NOTIFY_KINDS = [
-  { key: "question", chat: true, preset: true, label: "Rückfrage", hint: "Ein Lauf braucht deine Antwort und steht so lange still." },
+  { key: "question", chat: true, preset: true, label: "Rückfrage", hint: "Ein Agent braucht deine Antwort: Ein Lauf steht so lange still, oder eine Frage oder Aufgabe auf einem Board wartet auf dich." },
   { key: "approval", chat: true, preset: true, label: "Freigabe", hint: "Ein Agent will ein Werkzeug ausführen, das deine Freigabe braucht — der Lauf wartet." },
   { key: "login", chat: true, preset: true, label: "Anmeldung", hint: "Ein Agent braucht deine Anmeldung auf einer Website — er wartet, bis du sie erledigst." },
   { key: "review", chat: true, preset: true, label: "Review", hint: "Eine Review-Node wartet auf dein Urteil." },
@@ -1192,9 +1199,9 @@ function approvalRows(id) {
 const messagePartnerId = "20000000-0000-4000-8000-000000000003";
 const messagePartnerName = "Zahlungs-Bug im Checkout";
 const MESSAGE_OUT_TEXT = "Zahlungsfluss geprüft: zwei Stellen offen, Plan liegt bei.";
-S.messageSeed = null; // null = off, otherwise { text } of the sender's card, or { reports: true }: what child chats reported
-function messageSeed(text, reports) {
-  return { text: typeof text === "string" && text ? text : MESSAGE_OUT_TEXT, reports: reports === true };
+S.messageSeed = null; // null = off, otherwise { text } of the sender's card, or { reports: true }: what child chats reported, or { rows }: these messages as they stand
+function messageSeed(text, reports, rows) {
+  return { text: typeof text === "string" && text ? text : MESSAGE_OUT_TEXT, reports: reports === true, rows: Array.isArray(rows) ? rows.map(String) : null };
 }
 // The two forms of a delivered report as the server builds them (chats/report-message.js `messageOf`): one child, and several.
 const REPORT_ROWS = [
@@ -1203,7 +1210,7 @@ const REPORT_ROWS = [
 ];
 function messageRows() {
   if (!S.messageSeed) return [];
-  if (S.messageSeed.reports) return REPORT_ROWS.map((text, i) => ({ role: "user", ts: 1_800_000_300_000 + i, attachments: [], text }));
+  if (S.messageSeed.reports || S.messageSeed.rows) return (S.messageSeed.rows || REPORT_ROWS).map((text, i) => ({ role: "user", ts: 1_800_000_300_000 + i, attachments: [], text }));
   return [
     {
       role: "user", ts: 1_800_000_300_000, attachments: [],
@@ -1293,7 +1300,7 @@ function matchesArchive(page, archived) {
 }
 
 function withArchive(entry) {
-  return { ...entry, archivedAt: S.archive.chats.get(entry.id) ?? null };
+  return { ...entry, archivedAt: S.archive.chats.get(entry.id) ?? null, board: S.boards.has(entry.id) };
 }
 
 /// What the final DELETE deletes on an archived folder — and with it what the confirmation names (GET …/archive). Like `finalSet`
@@ -1370,4 +1377,4 @@ function dynShort(w) {
   return short;
 }
 
-export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, webSearchAnswer, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, messageSeed, messageRows, messagePartnerId };
+export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, resetFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, webSearchAnswer, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, messageSeed, messageRows, messagePartnerId };

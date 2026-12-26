@@ -157,12 +157,12 @@ private struct ChatTreeMemberRow: View {
                 // Open it is there to be read and selected: a tap in it does not open the chat.
                 if whole {
                     if !report.text.isEmpty {
-                        words(report.text)
+                        words(BoardLinks.linked(AttributedString(report.text)))
                             .textSelection(.enabled)
                             .accessibilityIdentifier("chat-tree-report-\(member.id)")
                     }
                     if !report.refs.isEmpty {
-                        Text(report.refs.joined(separator: "\n"))
+                        Text(BoardLinks.linked(AttributedString(report.refs.joined(separator: "\n"))))
                             .font(.caption.monospaced())
                             .foregroundStyle(CbColor.textMuted)
                             .textSelection(.enabled)
@@ -183,7 +183,8 @@ private struct ChatTreeMemberRow: View {
         }
     }
 
-    private func words(_ text: String) -> some View {
+    private func words(_ text: String) -> some View { words(AttributedString(text)) }
+    private func words(_ text: AttributedString) -> some View {
         Text(text)
             .font(.caption)
             .foregroundStyle(CbColor.textSecondary)

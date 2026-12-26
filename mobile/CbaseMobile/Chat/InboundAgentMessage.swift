@@ -6,7 +6,7 @@ import Foundation
 /// The server stores a message with cause "message" under the role `user` (for the recipient it is the input of a turn)
 /// in this form (`server/backend/electron/server/runs/message-marker.js`, `buildMessage`):
 ///
-///     <cbase-message from="<display name>" kind="agent|outer_loop|report" address="<chat:<id>|graph:<startId>|…>"[ state="…"]>
+///     <cbase-message from="<display name>" kind="agent|outer_loop|report|board" address="<chat:<id>|graph:<startId>|…>"[ state="…"]>
 ///     <text, XML-escaped (&amp; &lt; &gt; &quot;)>
 ///     </cbase-message>
 ///
@@ -19,7 +19,7 @@ import Foundation
 struct InboundAgentMessage: Hashable, Sendable {
     /// Display name of the sender: data, not translated.
     var from: String
-    /// `agent` | `outer_loop` | `report`; an unknown value stays as it came.
+    /// `agent` | `outer_loop` | `report` | `board`; an unknown value stays as it came.
     var kind: String
     /// The sender's reply address (`chat:<id>`, `graph:<startId>`, …).
     var address: String
@@ -30,6 +30,8 @@ struct InboundAgentMessage: Hashable, Sendable {
 
     /// The kind of a delivered report: what child chats reported to their parent.
     static let reportKind = "report"
+    /// The kind of what the board of the tree has to say to this chat, reports of its child chats among it.
+    static let boardKind = "board"
     static let marker = "<cbase-message"
     private static let end = "</cbase-message>"
 
@@ -126,33 +128,179 @@ extension InboundAgentMessage {
     /// together. Like `reportLines` on the web.
     var reportLines: [ReportLine]? {
         guard kind == Self.reportKind, senderChatId == nil else { return nil }
-        func without(_ r: NSRegularExpression, _ s: String) -> String {
-            r.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: "")
-        }
         var lines: [ReportLine] = []
         for line in (text as NSString).components(separatedBy: "\n") {
-            let ns = line as NSString, all = NSRange(location: 0, length: ns.length)
-            // The address in its brackets first: a title or a text may name another one.
-            if let at = Self.addressPatterns.lazy.compactMap({ $0.firstMatch(in: line, range: all) }).first {
-                let id = ns.substring(with: at.range(at: 1))
-                let title = without(Self.leading, without(Self.bullet, ns.substring(to: at.range.location)))
-                let rest = without(Self.trailing, ns.substring(from: at.range.location + at.range.length)) as NSString
-                let word = Self.stateWord.firstMatch(in: rest as String, range: NSRange(location: 0, length: rest.length))
-                let tail = word.map { rest.substring(from: $0.range.length) } ?? rest as String
-                lines.append(ReportLine(
-                    chatId: id,
-                    before: title + (word.map { rest.substring(with: $0.range(at: 1)) } ?? ""),
-                    state: word.map { rest.substring(with: $0.range(at: 2)) } ?? "",
-                    text: !title.isEmpty || !without(Self.leading, tail).isEmpty ? tail : id
-                ))
+            if let one = Self.reportLine(line) {
+                lines.append(one)
             } else if let last = lines.last, last.chatId == nil {
                 lines[lines.count - 1].text += "\n" + line
-            } else if !without(Self.leading, line).isEmpty {
+            } else if !Self.isBlank(line) {
                 lines.append(ReportLine(text: line))
             }
         }
         return lines.contains { $0.chatId != nil } ? lines : nil
     }
+
+    private static func without(_ r: NSRegularExpression, _ s: String) -> String {
+        r.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: "")
+    }
+    private static func isBlank(_ line: String) -> Bool { without(leading, line).isEmpty }
+
+    /// The address in its brackets first: a title or a text may name another one.
+    private static func reportLine(_ line: String) -> ReportLine? {
+        let ns = line as NSString, all = NSRange(location: 0, length: ns.length)
+        guard let at = addressPatterns.lazy.compactMap({ $0.firstMatch(in: line, range: all) }).first else { return nil }
+        let id = ns.substring(with: at.range(at: 1))
+        let title = without(leading, without(bullet, ns.substring(to: at.range.location)))
+        let rest = without(trailing, ns.substring(from: at.range.location + at.range.length)) as NSString
+        let word = stateWord.firstMatch(in: rest as String, range: NSRange(location: 0, length: rest.length))
+        let tail = word.map { rest.substring(from: $0.range.length) } ?? rest as String
+        return ReportLine(
+            chatId: id,
+            before: title + (word.map { rest.substring(with: $0.range(at: 1)) } ?? ""),
+            state: word.map { rest.substring(with: $0.range(at: 2)) } ?? "",
+            text: !title.isEmpty || !isBlank(tail) ? tail : id
+        )
+    }
+}
+
+// ── What the board says ─────────────────────────────────────────────────────
+
+/// Written by `server/backend/electron/server/board/board-message.js`; the form of every line stands at its head. What a line IS, only its
+/// beginning says, and only the server writes that: nothing here guesses from the middle of a line, and a line in a form this app does not
+/// know is shown as it came, without a reason or an author. Like `boardLines` on the web.
+extension InboundAgentMessage {
+    /// Why the chat was woken.
+    enum BoardReason: String, Sendable { case answer, assigned, mentioned, free, followed }
+
+    /// Who a line names: the person, a chat (without its id where the line gives no address), or cbase itself.
+    struct BoardNamed: Hashable, Sendable {
+        enum Kind: String, Sendable { case human, chat, system }
+        var kind: Kind
+        var chatId: String?
+        var title = ""
+
+        init(_ s: String) {
+            guard let m = InboundAgentMessage.groups(InboundAgentMessage.namedChat, s) else { kind = s == "cbase" ? .system : .human; return }
+            kind = .chat
+            title = m[1] ?? ""
+            chatId = m[2]
+        }
+    }
+
+    struct BoardEntryLine: Hashable, Sendable {
+        struct Question: Hashable, Sendable {
+            /// The chat in the archive that had asked; `nil` = the reader's own question.
+            var name: String?
+            /// "" = the title is the question.
+            var text: String
+        }
+
+        /// Its id, `b3`.
+        var entry: String
+        /// `nil`: a line in a form this app does not know; `text` is then all of it behind the id.
+        var reason: BoardReason?
+        var by: BoardNamed?
+        /// Only `followed`: how many; `others`: not all of them are of `by`, who made the newest; of an answer: more chats had asked than
+        /// `alsoAsked` names.
+        var changes = 0
+        var others = false
+        var title = ""
+        /// Whose the title or the text is, where it is not `by` who wrote it.
+        var titleOf: BoardNamed?
+        var textOf: BoardNamed?
+        /// Only `answer`: the questions it was given to.
+        var asked: [Question] = []
+        /// Who else had asked there.
+        var alsoAsked: [String] = []
+        var text = ""
+        /// What the person said, in their own words; `nil` = nothing.
+        var said: String?
+    }
+
+    enum BoardLine: Hashable, Sendable {
+        case entry(BoardEntryLine)
+        case report(ReportLine)
+        /// So many more stand on the board; the message had no room for them.
+        case more(Int)
+        case text(String)
+    }
+
+    // `.`, `\d` and `$` as JavaScript means them.
+    private static let any = "[^\\n\\r\\x{2028}\\x{2029}]*"
+    private static let who = "the person|cbase|\"[^\"]*\"(?: \\(chat:[A-Za-z0-9_-]+\\))?"
+    fileprivate static let namedChat = try! NSRegularExpression(pattern: "^\"([^\"]*)\"(?: \\(chat:([A-Za-z0-9_-]+)\\))?\\z")
+    private static let boardEntry = try! NSRegularExpression(pattern: "^- \\[(b[1-9][0-9]*)\\] (\(any))\\z")
+    private static let boardMore = try! NSRegularExpression(pattern: "^- ([0-9]+) more — read the board\\z")
+    private static let quoted = "(?: \"[^\"]*\"(?: and \"[^\"]*\")*)?"
+    private static let asked = "(, to your questions?\(quoted))?((?:, to the questions? of \"[^\"]*\", who is in the archive\(quoted))*)"
+        + "(?:; (?:also )?asked there: (\"[^\"]*\"(?:, \"[^\"]*\")*)( and others)?)?"
+    private static let quote = try! NSRegularExpression(pattern: "\"([^\"]*)\"")
+    private static let archivedAsker = try! NSRegularExpression(pattern: " of \"([^\"]*)\", who is in the archive((?: (?:and )?\"[^\"]*\")*)")
+    private static let boardHead = try! NSRegularExpression(
+        pattern: "^(?:(answer) from the person|(assigned|mentioned) by (\(who))|(free), by (\(who))|(followed), ([0-9]+) changes? by (\(who))( and others)?)"
+            + " — \"([^\"]*)\"(?: \\((text|title) by (\(who))\\))?\(asked)(?:: (\(any)))?\\z")
+
+    /// The groups of a match over `s`, `nil` = it does not match.
+    fileprivate static func groups(_ r: NSRegularExpression, _ s: String) -> [String?]? {
+        let ns = s as NSString
+        guard let m = r.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? nil : ns.substring(with: m.range(at: $0)) }
+    }
+
+    private static func every(_ r: NSRegularExpression, _ s: String) -> [[String]] {
+        let ns = s as NSString
+        return r.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in (1..<m.numberOfRanges).map { ns.substring(with: m.range(at: $0)) } }
+    }
+    private static func quotes(_ s: String) -> [String] { every(quote, s).map { $0[0] } }
+    /// The two parts of a head that say what an answer was given to: the reader's own questions, and those of chats in the archive.
+    private static func questions(_ own: String?, _ instead: String) -> [BoardEntryLine.Question] {
+        func each(_ name: String?, _ texts: [String]) -> [BoardEntryLine.Question] { (texts.isEmpty ? [""] : texts).map { .init(name: name, text: $0) } }
+        return (own.map { each(nil, quotes($0)) } ?? []) + every(archivedAsker, instead).flatMap { each($0[0], quotes($0[1])) }
+    }
+
+    private static func boardEntryLine(_ id: String, _ rest: String) -> BoardEntryLine {
+        guard let h = groups(boardHead, rest), let reason = (h[1] ?? h[2] ?? h[4] ?? h[6]).flatMap(BoardReason.init) else {
+            return BoardEntryLine(entry: id, text: rest)
+        }
+        var line = BoardEntryLine(entry: id, reason: reason, by: BoardNamed(h[3] ?? h[5] ?? h[8] ?? "the person"))
+        line.changes = h[7].flatMap(Int.init) ?? 0
+        line.others = h[9] != nil || h[16] != nil
+        line.title = h[10] ?? ""
+        if h[11] == "title" { line.titleOf = h[12].map(BoardNamed.init) } else { line.textOf = h[12].map(BoardNamed.init) }
+        line.asked = questions(h[13], h[14] ?? "")
+        line.alsoAsked = quotes(h[15] ?? "")
+        line.text = h[17] ?? ""
+        return line
+    }
+
+    /// The lines of a message of the board; `nil` for every other kind. Nothing of the text is lost.
+    var boardLines: [BoardLine]? {
+        guard kind == Self.boardKind else { return nil }
+        var lines: [BoardLine] = []
+        for line in (text as NSString).components(separatedBy: "\n") {
+            if let e = Self.groups(Self.boardEntry, line) {
+                lines.append(.entry(Self.boardEntryLine(e[1] ?? "", e[2] ?? "")))
+            } else if case .entry(var last)? = lines.last, line.utf16.starts(with: "> ".utf16) || line == ">" {
+                // Exactly the server's mark: what follows is the person's Markdown, its own quotes too.
+                let words = String(decoding: Array(line.utf16.dropFirst(2)), as: UTF16.self)
+                last.said = last.said.map { $0 + "\n" + words } ?? words
+                lines[lines.count - 1] = .entry(last)
+            } else if let count = Self.groups(Self.boardMore, line)?[1].flatMap(Int.init) {
+                lines.append(.more(count))
+            } else if line.utf16.starts(with: "- \"".utf16), let report = Self.reportLine(line) {
+                lines.append(.report(report))
+            } else if case .text(let last)? = lines.last {
+                lines[lines.count - 1] = .text(last + "\n" + line)
+            } else if !Self.isBlank(line) {
+                lines.append(.text(line))
+            }
+        }
+        return lines
+    }
+
+    /// The heading of the board's card: the chat all of it comes from stands in it, as far as there is ONE.
+    var boardHeader: String { senderChatId == nil || from.isEmpty ? L("From the board") : "\(L("From the board")) · \(from)" }
 }
 
 /// The SENDER's side of agent communication: when this chat's agent writes to another chat (`cbase_agent_send` to

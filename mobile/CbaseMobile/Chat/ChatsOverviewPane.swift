@@ -161,6 +161,7 @@ private struct ChatsOverviewList: View {
     @State private var deleteError: String?
     /// Deleting a chat with child chats: delete them too, or keep them (they move up one level).
     @State private var childDelete: ChildDeleteAsk?
+    @State private var boardMove: BoardMoveAsk?
 
     private var chats: [Chat] {
         state.visibleChats(model.chats, projects: workspace.projects, folders: model.folders)
@@ -372,8 +373,9 @@ private struct ChatsOverviewList: View {
             Text(L("The history, attachments, and artifacts will be removed."))
         }
         .childDeleteQuestion($childDelete) { ask, choice in
-            Task { await delete(ask.id, children: choice) }
+            Task { await delete(ask.id, children: choice, asked: ask) }
         }
+        .boardMoveQuestion($boardMove)
         .alert(
             L("Delete failed"),
             isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
@@ -421,8 +423,10 @@ private struct ChatsOverviewList: View {
                 Button(L("Notifications"), systemImage: "bell") { notifyFor = chat }
                 ChatFolderPicker(chat: chat, folders: model.folders, read: model.foldersRead) { folderId in
                     Task {
-                        await model.told { try await model.moveChat(chat, toFolder: folderId) }
-                        if let folderId { state.revealChatFolder(folderId) }
+                        await BoardMoveAsk.move(chat, stays: folderId == chat.folderId, model.client, ask: $boardMove) {
+                            await model.told { try await model.moveChat(chat, toFolder: folderId) }
+                            if let folderId { state.revealChatFolder(folderId) }
+                        }
                     }
                 }
                 Button(L("Archive"), systemImage: "archivebox") {
@@ -438,6 +442,14 @@ private struct ChatsOverviewList: View {
     /// Deleting asks: a chat with child chats the list knows asks at once whether they go too or move up one level; any other
     /// asks plainly, and a 409 HAS_CHILDREN (children the list does not show) asks again with the server's number.
     private func askDelete(_ chat: Chat) {
+        guard let board = BoardChat(chat) else { return askPlainly(chat) }
+        let below = !ChatTree.descendants(model.chats, of: chat.id).isEmpty
+        Task {
+            if let ask = await ChildDeleteAsk.about(board, children: below, client) { childDelete = ask } else { askPlainly(chat) }
+        }
+    }
+
+    private func askPlainly(_ chat: Chat) {
         if ChatTree.descendants(model.chats, of: chat.id).isEmpty {
             chatToDelete = chat
         } else {
@@ -461,11 +473,11 @@ private struct ChatsOverviewList: View {
     /// The card is removed only after a 2xx response: a 409 (the chat is running) used to make it disappear
     /// although the chat stayed — and on the next load it was there again. `children`: what happens to the descendants
     /// (`nil` = the plain DELETE; the server refuses it with 409 HAS_CHILDREN for a chat with descendants, which asks).
-    private func delete(_ id: String, children: ChildrenChoice? = nil) async {
+    private func delete(_ id: String, children: ChildrenChoice? = nil, asked: ChildDeleteAsk? = nil) async {
         let below = ChatTree.descendants(model.chats, of: id)
         do {
             if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {
-                childDelete = ChildDeleteAsk(id: id, title: model.chats.first(where: { $0.id == id })?.title ?? "", count: n)
+                childDelete = ChildDeleteAsk(id: id, title: model.chats.first(where: { $0.id == id })?.title ?? "", count: n, after: asked)
                 return
             }
         } catch {
@@ -482,9 +494,33 @@ struct ChildDeleteAsk: Identifiable {
     let id: String
     let title: String
     let count: Int?
+    /// It has child chats; without them there is nothing to choose.
+    var children = true
+    /// What becomes of the board of its tree (`BoardFate`); "" = there is none.
+    var board = ""
+    /// The board goes with it and can be saved first: then the question is a sheet.
+    var keep: BoardChat?
 
-    var message: String {
+    init(id: String, title: String, count: Int?, children: Bool = true, board: String = "", keep: BoardChat? = nil) {
+        self.id = id; self.title = title; self.count = count; self.children = children; self.board = board; self.keep = keep
+    }
+    /// The server refused: there are child chats after all. What was said of the board stays said.
+    init(id: String, title: String, count: Int?, after asked: ChildDeleteAsk?) {
+        self.init(id: id, title: title, count: count, board: asked?.board ?? "", keep: asked?.keep)
+    }
+
+    /// The question about a chat whose tree has a board, read at the tap; `nil`: no board is touched, the plain question is enough.
+    /// `children`: the list knows some.
+    static func about(_ chat: BoardChat, children: Bool, _ client: APIClient) async -> ChildDeleteAsk? {
+        guard let fate = await chat.fate(client) else { return nil }
+        return ChildDeleteAsk(id: chat.id, title: chat.title, count: nil, children: children || fate.children == true, board: fate.onDelete(boardL), keep: fate.root ? chat : nil)
+    }
+
+    var message: String { [chatSentence, board].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    private var chatSentence: String {
         let removed = L("The history, attachments, and artifacts will be removed.")
+        guard children else { return removed }
         guard let n = count else { return removed + " " + L("It has child chats: keep them (they move up one level) or delete them too.") }
         return removed + " " + (n == 1
             ? L("It has 1 child chat: keep it (it moves up one level) or delete it too.")
@@ -528,29 +564,58 @@ enum ChatDelete {
     }
 }
 
+/// The buttons of the question: with child chats delete them too, or keep them (they move up one level); without them the one.
+private enum ChildDeleteWay: CaseIterable {
+    case with, keep, plain
+
+    static func all(_ ask: ChildDeleteAsk) -> [ChildDeleteWay] { ask.children ? [.with, .keep] : [.plain] }
+    var choice: ChildrenChoice? { self == .with ? .delete : self == .keep ? .detach : nil }
+    var label: String { self == .with ? L("Delete with child chats") : self == .keep ? L("Delete, keep child chats") : L("Delete permanently") }
+    var identifier: String { self == .with ? "chat-delete-children-delete" : self == .keep ? "chat-delete-children-detach" : "chat-delete-plain" }
+}
+
+private struct ChildDeleteQuestion: ViewModifier {
+    @Binding var ask: ChildDeleteAsk?
+    let perform: (ChildDeleteAsk, ChildrenChoice?) -> Void
+    /// Chosen in the sheet; done once that is gone, for the view under it may go with the chat.
+    @State private var chosen: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                L("Delete chat \"{title}\"?", ["title": ask?.title ?? ""]),
+                isPresented: Binding(get: { ask != nil && ask?.keep == nil }, set: { if !$0 { ask = nil } }),
+                titleVisibility: .visible,
+                presenting: ask
+            ) { current in
+                ForEach(ChildDeleteWay.all(current), id: \.self) { way in
+                    Button(way.label, role: .destructive) {
+                        ask = nil
+                        perform(current, way.choice)
+                    }
+                    .accessibilityIdentifier(way.identifier)
+                }
+                Button(L("Cancel"), role: .cancel) { ask = nil }
+            } message: { current in
+                Text(current.message)
+            }
+            .sheet(item: Binding(get: { ask?.keep == nil ? nil : ask }, set: { if $0 == nil { ask = nil } }), onDismiss: {
+                chosen?()
+                chosen = nil
+            }) { current in
+                BoardGoesSheet(title: L("Delete chat?"), text: L("Delete chat \"{title}\"?", ["title": current.title]) + " " + current.message, boards: [current.keep].compactMap { $0 },
+                               ways: ChildDeleteWay.all(current).map { way in
+                                   BoardGoesSheet.Way(id: way.identifier, label: way.label) { chosen = { perform(current, way.choice) } }
+                               })
+                    .cbSheet(.half)
+            }
+    }
+}
+
 extension View {
-    /// The child question of `ChatDelete`: delete the child chats too, or keep them (they move up one level).
-    func childDeleteQuestion(_ ask: Binding<ChildDeleteAsk?>, perform: @escaping (ChildDeleteAsk, ChildrenChoice) -> Void) -> some View {
-        confirmationDialog(
-            L("Delete chat \"{title}\"?", ["title": ask.wrappedValue?.title ?? ""]),
-            isPresented: Binding(get: { ask.wrappedValue != nil }, set: { if !$0 { ask.wrappedValue = nil } }),
-            titleVisibility: .visible,
-            presenting: ask.wrappedValue
-        ) { current in
-            Button(L("Delete with child chats"), role: .destructive) {
-                ask.wrappedValue = nil
-                perform(current, .delete)
-            }
-            .accessibilityIdentifier("chat-delete-children-delete")
-            Button(L("Delete, keep child chats"), role: .destructive) {
-                ask.wrappedValue = nil
-                perform(current, .detach)
-            }
-            .accessibilityIdentifier("chat-delete-children-detach")
-            Button(L("Cancel"), role: .cancel) { ask.wrappedValue = nil }
-        } message: { current in
-            Text(current.message)
-        }
+    /// The question of `ChatDelete` for a chat with child chats or with a board.
+    func childDeleteQuestion(_ ask: Binding<ChildDeleteAsk?>, perform: @escaping (ChildDeleteAsk, ChildrenChoice?) -> Void) -> some View {
+        modifier(ChildDeleteQuestion(ask: ask, perform: perform))
     }
 }
 
@@ -559,7 +624,7 @@ extension View {
 /// to open conversations — if the chat is currently open, it then shows the archive bar.
 @MainActor
 func chatJob(_ chat: Chat, model: WorkspaceChatsViewModel, state: AppState) -> ArchiveJob {
-    ArchiveJob(target: .chat(id: chat.id, title: chat.title)) { dismiss in
+    ArchiveJob(target: .chat(id: chat.id, title: chat.title), board: BoardChat(chat)) { dismiss in
         try await model.archive(chat.id, dismissQuestion: dismiss)
         state.reportArchive([chat.id])
     }
@@ -639,6 +704,7 @@ struct ChatsSidebar: View {
     @State private var openFolder: ChatFolder?
     /// Archiving from the context menu of the drawer (row, folder).
     @State private var archiveJob: ArchiveJob?
+    @State private var boardMove: BoardMoveAsk?
 
     private var chats: [Chat] {
         state.visibleChats(model.chats, projects: workspace.projects, folders: model.folders)
@@ -808,6 +874,7 @@ struct ChatsSidebar: View {
                 .cbSheet(.whole)
         }
         .archiveProcedure($archiveJob, client: model.client)
+        .boardMoveQuestion($boardMove)
     }
 
     /// A chat row of the drawer (identical in a folder and outside); a child chat indented below its parent (`ChatTree`).
@@ -837,8 +904,10 @@ struct ChatsSidebar: View {
             .contextMenu {
                 ChatFolderPicker(chat: chat, folders: model.folders, read: model.foldersRead) { folderId in
                     Task {
-                        await model.told { try await model.moveChat(chat, toFolder: folderId) }
-                        if let folderId { state.revealChatFolder(folderId) }
+                        await BoardMoveAsk.move(chat, stays: folderId == chat.folderId, model.client, ask: $boardMove) {
+                            await model.told { try await model.moveChat(chat, toFolder: folderId) }
+                            if let folderId { state.revealChatFolder(folderId) }
+                        }
                     }
                 }
                 Button(L("Archive"), systemImage: "archivebox") {

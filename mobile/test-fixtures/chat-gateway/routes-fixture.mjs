@@ -1,12 +1,20 @@
 // Fixture routes: /fixture/state, seed switches, /api/workspaces, second workspace, code tab (files), one-shot switches, ask, artifacts getter, /fixture/reset-run, download getter.
-import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT, messageSeed } from "./state.mjs";
+import crypto from "node:crypto";
+import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixtureFiles, resetFiles, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT, messageSeed } from "./state.mjs";
 import { dynTreeSeed, mainHistory } from "./seeds.mjs";
 import { resetAccountDelete, resetChatAutoArchive, resetServerApi } from "./routes-settings.mjs";
 import { resetAttachmentUploads, resetAgendaTree, resetFamily } from "./routes-chat.mjs";
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
+import { resetBoard } from "./routes-board.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
 import { resetAnswers } from "./answers.mjs";
+
+const shaOf = (text) => crypto.createHash("sha256").update(text).digest("hex");
+function putFile(at, content) {
+  const there = fileByPath(at);
+  if (there) there.content = content; else fixtureFiles.push({ path: at, name: at.split("/").pop(), type: "file", content });
+}
 
 export async function routesFixture(ctx) {
   const { req, res, url, path, method } = ctx;
@@ -17,9 +25,10 @@ export async function routesFixture(ctx) {
       // Agent messages between the main chat and "Zahlungs-Bug im Checkout" (state.mjs `messageRows`). `text` sets the SENDER's
       // card: where the card's content itself is under test — it renders Markdown in a font it chose explicitly, a different
       // render path than an ordinary reply. That card is the LAST row, at the very bottom of the reversed history, so in view.
-      // `reports: true` seeds two delivered reports of child chats instead.
+      // `reports: true` seeds two delivered reports of child chats instead, `rows` the messages given as they stand in the history (the
+      // examples of server/backend/test/fixtures/board-wire/, say).
       const request = await body(req);
-      S.messageSeed = request.off === true ? null : messageSeed(request.text, request.reports);
+      S.messageSeed = request.off === true ? null : messageSeed(request.text, request.reports, request.rows);
       return json(res, 200, { seeded: S.messageSeed !== null });
     }
     if (path === "/fixture/approval" && method === "POST") {
@@ -280,12 +289,29 @@ export async function routesFixture(ctx) {
     if ([`/api/workspaces/${workspaceId}/files/read`, `/api/projects/${projectId}/files/read`].includes(path) && method === "GET") {
       const at = url.searchParams.get("path") || "";
       const entry = fileByPath(at);
-      if (!entry || entry.type === "dir") return json(res, 400, { error: "Not found" });
+      if (!entry) return json(res, 400, { error: `ENOENT: no such file or directory, stat '${workspace.path}/${at}'` });
+      if (entry.type === "dir") return json(res, 400, { error: "Is a directory" });
       if (entry.image) {
         return json(res, 200, { path: at, size: fixturePng.length, binary: true, image: true, mime: "image/png" });
       }
-      return json(res, 200, { path: at, size: Buffer.byteLength(entry.content || ""), content: entry.content || "" });
+      return json(res, 200, { path: at, size: Buffer.byteLength(entry.content || ""), content: entry.content || "", sha: shaOf(entry.content || "") });
     }
+    // Writing like the server (files.js `writeFile`): `base` is the state that was read, "none" = there was no such file.
+    if ([`/api/workspaces/${workspaceId}/files/write`, `/api/projects/${projectId}/files/write`].includes(path) && method === "PUT") {
+      const b = (await body(req)) || {}, there = fileByPath(b.path);
+      if (b.base && (b.base === "none" ? there : !there || shaOf(there.content || "") !== b.base)) {
+        return json(res, 409, { code: "CHANGED", error: "The file has changed in the meantime — reload or overwrite deliberately.", current: there ? shaOf(there.content || "") : null, missing: !there });
+      }
+      putFile(b.path, b.content);
+      return json(res, 200, { ok: true, path: b.path, size: Buffer.byteLength(b.content), sha: shaOf(b.content) });
+    }
+    // Somebody else writes a file (`content`), or what lies there now (GET ?path=).
+    if (path === "/fixture/file" && method === "POST") {
+      const b = (await body(req)) || {};
+      putFile(b.path, b.content);
+      return json(res, 200, { ok: true });
+    }
+    if (path === "/fixture/file" && method === "GET") return json(res, 200, { content: fileByPath(url.searchParams.get("path"))?.content ?? null });
     if (path === `/api/workspaces/${workspaceId}/files/download` && method === "GET") {
       const at = url.searchParams.get("path") || "";
       const inline = url.searchParams.get("inline") === "1";
@@ -589,6 +615,7 @@ export async function routesFixture(ctx) {
     }
     if (path === "/fixture/reset-run" && method === "POST") {
       resetAnswers();
+      resetFiles();
       clearRun();
       S.queue.length = 0;
       // Reconciliation on open: stored addenda, gap, stream run and counters belong to the test that set them.
@@ -699,6 +726,7 @@ export async function routesFixture(ctx) {
       resetAttachmentUploads();
       resetAgendaTree();
       resetFamily();
+      resetBoard();
       resetMcpAirlock();
       resetScheduled();
       // The git overview: switch, converted fixture project and the record of fetches.

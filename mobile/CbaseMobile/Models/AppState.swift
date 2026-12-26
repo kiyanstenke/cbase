@@ -429,6 +429,11 @@ final class AppState: ObservableObject {
     /// agent as soon as its history is loaded, and clears the request.
     @Published var agentJump: AgentJump?
     @Published var loginJump: LoginJump?
+    @Published var boardJump: BoardJump?
+    /// What the global stream says about boards; an open board (Chat/BoardSheet.swift) reads again on its chat's count.
+    @Published private(set) var boardTicks = BoardTicks()
+    /// This server answered 404 for a board: it is older, and the menu stops offering one.
+    @Published var boardWithoutRoute = false
     /// A file to show over its chat, from a link (Shell/ViewLinks.swift); `MobileChatView` presents it and clears it.
     @Published var viewJump: ViewJump?
 
@@ -584,6 +589,7 @@ final class AppState: ObservableObject {
         unreadNotifications = 0
         client = nil
         chatList = nil
+        boardWithoutRoute = false
         terminals = nil
         codeModel = nil
         browserModel = nil
@@ -1040,6 +1046,12 @@ final class AppState: ObservableObject {
         openChat(id)
     }
 
+    /// Onto the board of the OPEN chat, at `entry` or its list.
+    func openBoard(of chatId: String, entry: String?) {
+        guard !chatId.isEmpty else { return }
+        boardJump = BoardJump(chatId: chatId, entry: entry)
+    }
+
     /// The browser an agent of the chat works in, as the visible category. False only if the environment says that it has none (any more).
     func openBrowser(chatId: String, agentId: String) async throws -> Bool {
         guard let client, let browserModel else { throw CancellationError() }
@@ -1188,6 +1200,8 @@ final class AppState: ObservableObject {
         }
         #endif
         if type == "init" {
+            boardTicks.connected()
+            boardWithoutRoute = false // it may have been updated meanwhile
             runningChats = Set(event["running"]?.arrayValue?.compactMap(\.stringValue) ?? [])
             // An older backend sends no `dynWorkflows`: "none known"; the events after it are still correct.
             var workflows: [String: Set<String>] = [:]
@@ -1233,6 +1247,10 @@ final class AppState: ObservableObject {
             // The server changed a chat (a child was started or reported, a role, a workflow's model) or made a new one: the list shows it,
             // as on the web.
             Task { await chatList?.load() }
+        } else if type == "board" {
+            let chatIds = event["chatIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            boardTicks.heard(chatIds)
+            Task { await chatList?.boardHeard(rootId: event["rootId"]?.stringValue ?? "", chatIds: chatIds) }
         } else if type == "preview/link" {
             previewTick &+= 1
         } else if type == "chat_title",
@@ -1338,6 +1356,7 @@ final class AppState: ObservableObject {
         let chatId = string("chatId")
         // Every push carries `chatId` and opens through `openChat`.
         if string("kind") == LoginCard.role, !chatId.isEmpty { loginJump = LoginJump(chatId: chatId) }
+        if let entry = BoardJump.entry(string("boardEntry")) { openBoard(of: chatId, entry: entry) }
         await openCodingChat(chatId, workspaceId: workspaceId, projectId: projectId)
     }
 

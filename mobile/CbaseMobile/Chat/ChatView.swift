@@ -56,6 +56,8 @@ struct MobileChatView: View {
     @State private var openAfterSheet: String?
     /// The agenda sheet (header button `chat-agenda`) — the agenda, read-only, and the child chats, `Chat/AgendaSheet.swift`.
     @State private var agendaSheet = false
+    /// The board of the chat's tree (⋯ → "Board", also of an archived chat), `Chat/BoardSheet.swift`.
+    @State private var boardSheet = false
     /// The timeline of this chat's project (header button `chat-timeline-button`, Chat/ProjectTimelineSheet.swift) — only with a project.
     @State private var timelineSheet = false
     /// The code map of this chat's project in the chat's instance (header button `chat-codemap`, Code/CodemapSheet.swift) — only with a project.
@@ -74,6 +76,8 @@ struct MobileChatView: View {
     /// "Archive" in the ⋯: the flow with a precheck AFTER the tap. The chat stays open and shows the archive bar — hence
     /// via the model, not via the list.
     @State private var archiveJob: ArchiveJob?
+    /// Moving a child chat to another project takes it off the board of its tree.
+    @State private var boardMove: BoardMoveAsk?
 
     /// `preset`: the values of a draft (`initialChat == nil`) — they go out with the first send.
     init(client: APIClient, workspace: Workspace, initialChat: Chat?, preset: NewChatDraft = NewChatDraft()) {
@@ -196,6 +200,11 @@ struct MobileChatView: View {
             AgendaSheet(model: model, onOpenChat: { openAfterSheet = $0 })
                 .cbSheet(.half)
         }
+        .background { if let list = state.chatList, !model.isDraft { BoardReader(list: list, store: model.board, chat: model.chat) } }
+        .sheet(isPresented: $boardSheet, onDismiss: openRememberedChat) {
+            BoardSheet(model: model, onOpenChat: { openAfterSheet = $0 })
+                .cbSheet(.half)
+        }
         .sheet(isPresented: $timelineSheet) {
             if let client = state.client, let pid = timelineProjectId {
                 ProjectTimelineSheet(client: client, projectId: pid,
@@ -276,8 +285,8 @@ struct MobileChatView: View {
         } message: {
             Text(L("The history, attachments, and artifacts will be removed."))
         }
-        .childDeleteQuestion($childDelete) { _, choice in
-            Task { await deleteChat(children: choice) }
+        .childDeleteQuestion($childDelete) { ask, choice in
+            Task { await deleteChat(children: choice, asked: ask) }
         }
         .task {
             // A draft that is created on the first send stays open in THIS view and counts from then on as the open chat;
@@ -293,6 +302,9 @@ struct MobileChatView: View {
         .task(id: state.agentJump?.id) { await agentJumpLead() }
         // From a notification to the card of the sign-in.
         .task(id: state.loginJump?.id) { await loginJumpLead() }
+        // To the board of this chat, at one entry: from a notification, a card, a report, the line in the tasks sheet.
+        .task(id: state.boardJump?.id) { await boardJumpLead() }
+        .boardMoveQuestion($boardMove)
         .sheet(item: $model.loginSheet) { request in
             Group {
                 switch request {
@@ -371,6 +383,34 @@ struct MobileChatView: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         if !Task.isCancelled, state.loginJump?.id == jump.id { state.loginJump = nil }
+    }
+
+    /// Opens the board, whose sheet then goes to the entry itself (`BoardSheet`). What is only read here makes room for it; a sheet somebody
+    /// writes in does not, and the jump waits for it as long as it is valid.
+    private func boardJumpLead() async {
+        guard let jump = state.boardJump else { return }
+        guard !jump.expired else { state.boardJump = nil; return }
+        guard jump.chatId == model.chat.id else { return }
+        while !Task.isCancelled, state.boardJump?.id == jump.id {
+            if boardSheet { return }
+            guard !jump.expired else { state.boardJump = nil; return }
+            agendaSheet = false
+            agentsSheet = nil
+            tasksSheet = false
+            detailRequest = nil
+            timelineSheet = false
+            codemapSheet = false
+            showingArtifacts = false
+            model.outputJump = nil
+            model.fileJump = nil
+            if !Self.somethingIsPresented { boardSheet = true; return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    /// Also a sheet of the shell, and one that is on its way out: SwiftUI drops a second one presented meanwhile.
+    private static var somethingIsPresented: Bool {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.contains { $0.rootViewController?.presentedViewController != nil }
     }
 
     /// The browser of the agent that waits, where a person can sign in by hand.
@@ -475,16 +515,10 @@ struct MobileChatView: View {
             }
 
             // Agenda: the plan the agent of this chat keeps — read-only. The button is always there (except in a draft, which
-            // has no id yet), for the same reason as the agents button; the dot shows while a step is in progress.
+            // has no id yet), for the same reason as the agents button; the dot shows while a step is in progress, and
+            // while something on the board of the tree waits for the person.
             if !model.isDraft {
-                HeaderButton(
-                    systemImage: "list.bullet.clipboard",
-                    label: L("Agenda"),
-                    identifier: "chat-agenda",
-                    point: model.agendaInWork
-                ) {
-                    agendaSheet = true
-                }
+                AgendaButton(store: model.board, inWork: model.agendaInWork) { agendaSheet = true }
             }
 
             // A PAUSED goal is muted like the other handles and says so — the accent says "a state is in effect" in the head
@@ -507,6 +541,11 @@ struct MobileChatView: View {
                     Task { await model.loadArtifacts() }
                 }
                 .disabled(model.isDraft)
+                if BoardOffer.shown(graphChild: model.chat.instancePinned, noRoute: state.boardWithoutRoute) {
+                    Button(L("Board"), systemImage: "note.text") { boardSheet = true }
+                        .disabled(model.isDraft)
+                        .accessibilityIdentifier("chat-board")
+                }
                 if model.archived {
                     archiveMenu
                 } else {
@@ -519,7 +558,7 @@ struct MobileChatView: View {
         }
     }
 
-    /// The ⋯ of an ARCHIVED chat (read-only): artifacts above, otherwise only the way back and permanent deletion. Anything
+    /// The ⋯ of an ARCHIVED chat (read-only): artifacts and board above, otherwise only the way back and permanent deletion. Anything
     /// else would write — the server would reject it with 409.
     @ViewBuilder
     private var archiveMenu: some View {
@@ -610,7 +649,7 @@ struct MobileChatView: View {
         // Archive: the precheck comes AFTER the tap — a run, a question, a queue then say why not.
         Button(L("Archive"), systemImage: "archivebox") {
             let id = model.chat.id
-            archiveJob = ArchiveJob(target: .chat(id: id, title: model.chat.title)) { dismiss in
+            archiveJob = ArchiveJob(target: .chat(id: id, title: model.chat.title), board: boardChat) { dismiss in
                 try await model.archive(dismissQuestion: dismiss)
                 state.reportArchive([id])
             }
@@ -623,13 +662,31 @@ struct MobileChatView: View {
     }
 
     private func move(to projectId: String?) async {
-        do { try await model.move(to: projectId) } catch { model.addError(error.localizedDescription) }
-        await state.chatList?.load()
+        var chat = model.chat
+        chat.board = boardChat != nil
+        await BoardMoveAsk.move(chat, stays: projectId == model.chat.projectId, model.client, ask: $boardMove) {
+            do { try await model.move(to: projectId) } catch { model.addError(error.localizedDescription) }
+            await state.chatList?.load()
+        }
     }
+
+    /// For the questions before archiving, deleting and moving; `nil` = its tree has no board.
+    private var boardChat: BoardChat? { state.hasBoard(model.chat) ? BoardChat(withBoard: model.chat) : nil }
 
     /// Deleting asks: a chat with child chats the list knows asks at once whether they go too or move up one level (as the
     /// overview); any other asks plainly, and a 409 HAS_CHILDREN asks again with the server's number.
     private func askDelete() {
+        if let boardChat {
+            let below = state.chatList.map { !ChatTree.descendants($0.chats, of: boardChat.id).isEmpty } ?? false
+            Task {
+                if let ask = await ChildDeleteAsk.about(boardChat, children: below, model.client) { childDelete = ask } else { askPlainly() }
+            }
+        } else {
+            askPlainly()
+        }
+    }
+
+    private func askPlainly() {
         if let list = state.chatList, !ChatTree.descendants(list.chats, of: model.chat.id).isEmpty {
             childDelete = ChildDeleteAsk(id: model.chat.id, title: model.chat.title, count: nil)
         } else {
@@ -638,12 +695,12 @@ struct MobileChatView: View {
     }
 
     /// The shared delete flow (`ChatDelete`), then the list settles as in the overview and the screen closes.
-    private func deleteChat(children: ChildrenChoice? = nil) async {
+    private func deleteChat(children: ChildrenChoice? = nil, asked: ChildDeleteAsk? = nil) async {
         let id = model.chat.id
         let below = state.chatList.map { ChatTree.descendants($0.chats, of: id) } ?? []
         do {
             if case .askChildren(let n) = try await model.delete(children: children) {
-                childDelete = ChildDeleteAsk(id: id, title: model.chat.title, count: n)
+                childDelete = ChildDeleteAsk(id: id, title: model.chat.title, count: n, after: asked)
                 return
             }
         } catch {

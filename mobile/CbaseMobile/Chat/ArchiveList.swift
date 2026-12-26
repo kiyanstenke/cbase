@@ -13,20 +13,23 @@ import SwiftUI
 /// list model (the row disappears at once).
 struct ArchiveJob: Identifiable {
     let target: ArchiveTarget
+    /// A chat whose tree has a board: what becomes of it is read at the tap and said.
+    var board: BoardChat?
     let execute: (_ dismissQuestion: Bool) async throws -> Void
     var id: String { target.id }
+    var isFolder: Bool { if case .folder = target { return true } else { return false } }
 }
 
 private enum ArchiveDialog: Identifiable {
     case locked(ArchiveJob, ArchiveHint)
-    /// The confirmation: open shells end, child chats go along (either may be 0).
-    case shells(ArchiveJob, count: Int, children: Int, dismiss: Bool)
+    /// The confirmation: open shells end, child chats go along (either may be 0), a board can then only be read ("" = none).
+    case shells(ArchiveJob, count: Int, children: Int, board: String, dismiss: Bool)
     case error(String)
 
     var id: String {
         switch self {
         case .locked(let a, _): return "locked:\(a.id)"
-        case .shells(let a, _, _, _): return "shells:\(a.id)"
+        case .shells(let a, _, _, _, _): return "shells:\(a.id)"
         case .error(let text): return "error:\(text)"
         }
     }
@@ -69,7 +72,7 @@ struct ArchiveProcedure: ViewModifier {
                         }
                     }
                     Button(L("OK"), role: .cancel) {}
-                case .shells(let a, _, _, let dismiss):
+                case .shells(let a, _, _, _, let dismiss):
                     Button(L("Archive")) { afterwards { await run(a, dismiss: dismiss) } }
                     Button(L("Cancel"), role: .cancel) {}
                 case .error:
@@ -78,7 +81,7 @@ struct ArchiveProcedure: ViewModifier {
             } message: { d in
                 switch d {
                 case .locked(_, let h): Text(h.rows.joined(separator: "\n"))
-                case .shells: EmptyView()
+                case .shells(_, _, _, let board, _): if !board.isEmpty { Text(board) }
                 case .error(let text): Text(text)
                 }
             }
@@ -89,11 +92,11 @@ struct ArchiveProcedure: ViewModifier {
         case .locked(let a, _):
             if case .folder = a.target { return L("Work is still open in this folder — nothing archived") }
             return L("Work is still open in this chat — not archived")
-        case .shells(_, let n, let k, _):
+        case .shells(_, let n, let k, _, _):
             // As the web (`archiveProcedure` in web/src/lib/archive.ts): the shell sentence, then the child chats that go along.
             let shells = n == 0 ? "" : n == 1 ? L("Archive? 1 open shell will be ended.") : L("Archive? {n} open shells will be ended.", ["n": n])
             let children = k == 0 ? "" : k == 1 ? L("Its 1 child chat goes to the archive with it.") : L("Its {n} child chats go to the archive with it.", ["n": k])
-            if shells.isEmpty { return L("Archive?") + " " + children }
+            if shells.isEmpty { return children.isEmpty ? L("Archive?") : L("Archive?") + " " + children }
             return children.isEmpty ? shells : shells + " " + children
         case .error: return L("Archiving failed")
         case nil: return ""
@@ -104,19 +107,32 @@ struct ArchiveProcedure: ViewModifier {
         guard let client else { return nil }
         switch a.target {
         case .chat(let id, _): return ArchiveHint(chat: try await client.archivePrecheck(chat: id))
-        case .folder(let id, _): return ArchiveHint(folder: try await client.archivePrecheck(folder: id))
+        case .folder(let id, _):
+            let read = try await client.archivePrecheck(folder: id)
+            var h = ArchiveHint(folder: read)
+            h.board = BoardFate.onArchive(folder: read.boards, boardL)
+            return h
         }
     }
 
     private func check(_ a: ArchiveJob) async {
-        // Without a pre-check (network, older server) the way stays open — the PUT checks on its own.
-        guard let h = try? await hint(a) else { return await run(a, dismiss: false) }
+        async let board = boardSentence(a)
+        // Without a pre-check (network, older server) the way stays open — the PUT checks on its own. A folder's boards stand in it.
+        let read = try? await hint(a)
+        var h = read ?? ArchiveHint(unread: a.isFolder ? BoardFate.onArchive(folder: nil, boardL) : "")
+        let sentence = await board
+        if !sentence.isEmpty { h.board = sentence }
         if h.locked { dialog = .locked(a, h); return }
         await further(a, h, dismiss: false)
     }
 
+    private func boardSentence(_ a: ArchiveJob) async -> String {
+        guard let client, let fate = await a.board?.fate(client) else { return "" }
+        return fate.onArchive(boardL)
+    }
+
     private func further(_ a: ArchiveJob, _ h: ArchiveHint, dismiss: Bool) async {
-        if h.terminals > 0 || h.children > 0 { dialog = .shells(a, count: h.terminals, children: h.children, dismiss: dismiss); return }
+        if h.terminals > 0 || h.children > 0 || !h.board.isEmpty { dialog = .shells(a, count: h.terminals, children: h.children, board: h.board, dismiss: dismiss); return }
         await run(a, dismiss: dismiss)
     }
 
@@ -164,12 +180,16 @@ struct ArchiveList: View {
     @State private var closed: Set<String> = []
     @State private var chatToDelete: ArchiveEntry?
     @State private var folderDelete: FolderQuestion?
+    /// Chosen in the sheet; done once that is gone.
+    @State private var folderChosen: ChatFolder?
     /// Deleting a chat with child chats: the shared question (`childDeleteQuestion`).
     @State private var childDelete: ChildDeleteAsk?
 
     private struct FolderQuestion: Identifiable {
         let folder: ChatFolder
         let text: String
+        /// They go with the folder and can be saved first: then the question is a sheet.
+        var boards: [BoardChat] = []
         var id: String { folder.id }
     }
 
@@ -225,11 +245,11 @@ struct ArchiveList: View {
             Button(L("Cancel"), role: .cancel) { chatToDelete = nil }
         }
         .childDeleteQuestion($childDelete) { ask, choice in
-            Task { await deleteChat(ask.id, title: ask.title, children: choice) }
+            Task { await deleteChat(ask.id, title: ask.title, children: choice, asked: ask) }
         }
         .confirmationDialog(
             folderDelete?.text ?? "",
-            isPresented: Binding(get: { folderDelete != nil }, set: { if !$0 { folderDelete = nil } }),
+            isPresented: Binding(get: { folderDelete?.boards.isEmpty == true }, set: { if !$0 { folderDelete = nil } }),
             titleVisibility: .visible
         ) {
             Button(L("Delete permanently"), role: .destructive) {
@@ -238,6 +258,23 @@ struct ArchiveList: View {
                 Task { await deleteFolder(f.folder) }
             }
             Button(L("Cancel"), role: .cancel) { folderDelete = nil }
+        }
+        .sheet(item: Binding(get: { folderDelete?.boards.isEmpty == false ? folderDelete : nil }, set: { if $0 == nil { folderDelete = nil } }), onDismiss: {
+            guard let folder = folderChosen else { return }
+            folderChosen = nil
+            Task { await deleteFolder(folder) }
+        }) { question in
+            BoardGoesSheet(title: L("Delete folder?"), text: question.text, boards: question.boards,
+                           ways: [BoardGoesSheet.Way(id: "folder-delete-permanently", label: L("Delete permanently")) { folderChosen = question.folder }])
+                .cbSheet(.half)
+        }
+    }
+
+    /// A chat whose tree has a board says what becomes of it; any other asks plainly.
+    private func askDelete(_ c: ArchiveEntry) {
+        guard let board = BoardChat(c, workspaceId: workspaceId) else { chatToDelete = c; return }
+        Task {
+            if let ask = await ChildDeleteAsk.about(board, children: false, client) { childDelete = ask } else { chatToDelete = c }
         }
     }
 
@@ -386,7 +423,7 @@ struct ArchiveList: View {
             rowMenu(id: c.id) {
                 Task { await fetchBack(chat: c.id) }
             } erase: {
-                chatToDelete = c
+                askDelete(c)
             }
         }
         .padding(.trailing, 2)
@@ -395,7 +432,7 @@ struct ArchiveList: View {
             menuEntries {
                 Task { await fetchBack(chat: c.id) }
             } erase: {
-                chatToDelete = c
+                askDelete(c)
             }
         }
     }
@@ -464,11 +501,11 @@ struct ArchiveList: View {
 
     /// The shared delete flow (`ChatDelete`): a 409 HAS_CHILDREN asks with the server's number and retries with the choice;
     /// afterwards the archive and the normal list reload (detached children moved up, deleted ones are gone).
-    private func deleteChat(_ id: String, title: String, children: ChildrenChoice? = nil) async {
+    private func deleteChat(_ id: String, title: String, children: ChildrenChoice? = nil, asked: ChildDeleteAsk? = nil) async {
         let below = state.chatList.map { ChatTree.descendants($0.chats, of: id) } ?? []
         do {
             if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {
-                childDelete = ChildDeleteAsk(id: id, title: title.isEmpty ? L("Untitled") : title, count: n)
+                childDelete = ChildDeleteAsk(id: id, title: title.isEmpty ? L("Untitled") : title, count: n, after: asked)
                 return
             }
         } catch {
@@ -496,7 +533,8 @@ struct ArchiveList: View {
             error = L("The numbers for the confirmation could not be loaded — nothing was deleted. Please try again.")
             return
         }
-        folderDelete = FolderQuestion(folder: group.folder, text: text)
+        let boards = BoardFate.onDelete(folder: counts.boards, boardL)
+        folderDelete = FolderQuestion(folder: group.folder, text: boards.isEmpty ? text : "\(text) \(boards)", boards: counts.boards.map { BoardChat($0, workspaceId: workspaceId) })
     }
 
     private func deleteFolder(_ folder: ChatFolder) async {

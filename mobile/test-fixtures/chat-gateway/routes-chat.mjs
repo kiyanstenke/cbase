@@ -272,6 +272,7 @@ export async function routesChat(ctx) {
           contextFiles: Number(S.archive.contextFiles[folder.id]) || 0,
           open: activeValue.map((c) => ({ chatId: c.id, title: c.title || "", open: archiveOpen(c.id) })).filter((x) => x.open.length),
           terminals: activeValue.length * S.archive.shells,
+          boards: (archivedValue ? finalSet(folder) : activeValue).filter((c) => !c.parentChatId && S.boards.has(c.id)).map((c) => ({ chatId: c.id, title: c.title || "", projectId: c.projectId ?? null, instance: c.instance ?? null })),
         });
       }
       if (folderSubMatch[2] === "archive" && method === "PUT") {

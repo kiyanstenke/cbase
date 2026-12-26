@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that every translation key L("…") used in the code (English) has a German counterpart in LocDEBase, LocDEMobile,
 # LocDECommunication, LocDEOuterLoop, LocDEProjects, LocDEPreview, LocDEInstances, LocDESkills, LocDEChats, LocDEAgenda,
-# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit, LocDETimeline, LocDECodemap or LocDEVault. The English UI string IS the key — if it is
+# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit, LocDETimeline, LocDECodemap, LocDEVault or LocDEBoard. The English UI string IS the key — if it is
 # missing from the dictionary, the German version shows English.
 #
 #   bash tools/loc-audit.sh          # missing keys only
@@ -36,7 +36,7 @@ entry_pattern = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"', re.MULTILINE)
 # (otherwise the order in LocDE.swift would silently decide). The same holds for LocDEOuterLoop.swift: it may carry no key of the
 # three other tables.
 tables = {}
-for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift", "LocDECodemap.swift", "LocDEVault.swift"):
+for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift", "LocDECodemap.swift", "LocDEVault.swift", "LocDEBoard.swift"):
     file = next(iter(sorted(source.rglob(name))), None)  # may live under Kit/
     if file is None:
         continue
@@ -114,6 +114,11 @@ for key in sorted(tables.get("LocDECodemap.swift", set()) & _other_codemap):
 _other_vault = _other_codemap | tables.get("LocDECodemap.swift", set())
 for key in sorted(tables.get("LocDEVault.swift", set()) & _other_vault):
     duplicates.append(f"LocDEVault.swift (already in one of the seventeen other tables): {key}")
+
+# LocDEBoard.swift: the same rule — no key of the eighteen other tables.
+_other_board = _other_vault | tables.get("LocDEVault.swift", set())
+for key in sorted(tables.get("LocDEBoard.swift", set()) & _other_board):
+    duplicates.append(f"LocDEBoard.swift (already in one of the eighteen other tables): {key}")
 
 if duplicates:
     print(f"{len(duplicates)} DUPLICATE keys (crash at start!):")

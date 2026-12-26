@@ -33,9 +33,17 @@ struct NotificationsView: View {
                         // A requested review or a triggered run opens in the normal chat list.
                         if let chatId = event.chatId, !chatId.isEmpty {
                             dismiss()
-                            // It may lie in another workspace than the one shown: like a push, into the chat's own.
-                            if event.kind == LoginCard.role { state.loginJump = LoginJump(chatId: chatId) }
-                            Task { await state.openOtherChat(chatId) }
+                            if let entry = BoardJump.entry(event.boardEntry) {
+                                state.openBoard(of: chatId, entry: entry)
+                                // Without its place (an older server) the chat is looked up like any other.
+                                if event.workspaceId.isEmpty { Task { await state.openOtherChat(chatId) } } else {
+                                    Task { await state.openCodingChat(chatId, workspaceId: event.workspaceId, projectId: event.projectId) }
+                                }
+                            } else {
+                                // It may lie in another workspace than the one shown: like a push, into the chat's own.
+                                if event.kind == LoginCard.role { state.loginJump = LoginJump(chatId: chatId) }
+                                Task { await state.openOtherChat(chatId) }
+                            }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
@@ -60,7 +68,8 @@ struct NotificationsView: View {
                                     // Done: no longer a prompt — the card is closed.
                                     Text(L("Answered")).font(.caption2).foregroundStyle(.secondary)
                                 } else if event.chatId?.isEmpty == false {
-                                    Text(event.kind == "review" ? L("Answer review →") : event.kind == LoginCard.role ? L("Sign in →") : L("Open chat →"))
+                                    Text(BoardJump.entry(event.boardEntry) != nil ? L("Open on the board →")
+                                         : event.kind == "review" ? L("Answer review →") : event.kind == LoginCard.role ? L("Sign in →") : L("Open chat →"))
                                         .font(.caption2)
                                         .foregroundStyle(.tint)
                                 }

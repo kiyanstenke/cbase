@@ -32,6 +32,24 @@ struct LoginJump: Equatable {
     var expired: Bool { Date().timeIntervalSince(at) > AgentJump.valid }
 }
 
+/// To an entry of the board of a chat (`entry` nil: to its list), from a notification, a card in the history or a report of a child chat:
+/// `MobileChatView` opens the board there. What is gone or in the trash by then, the page of the entry says.
+struct BoardJump: Equatable {
+    let id = UUID()
+    let chatId: String
+    let entry: String?
+    let at = Date()
+    var expired: Bool { Date().timeIntervalSince(at) > AgentJump.valid }
+
+    /// The entry a notification names; anything else opens the chat alone.
+    static func entry(_ raw: String?) -> String? { raw.flatMap { BoardText.isKey($0) ? $0 : nil } }
+
+    /// A banner over the open app: not for the chat on the screen, whose questions stand in its history. A question on the board does not.
+    static func banner(chatId: String, openChat: String?, boardEntry: String?) -> Bool {
+        chatId.isEmpty || chatId != openChat || entry(boardEntry) != nil
+    }
+}
+
 extension ChatViewModel {
     /// Where an "agent in chat" jump leads in the subagent sheet — `nil` while the agent is in no list. Twin of
     /// `agentJumpTarget` in web/src/lib/agent-jump.ts.

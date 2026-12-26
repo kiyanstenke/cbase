@@ -119,5 +119,6 @@ extension ChatViewModel {
             fileDeposit[key] = nil
             errorDeposit[key] = nil
         }
+        BoardDrafts.forget(ids)
     }
 }

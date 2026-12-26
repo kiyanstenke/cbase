@@ -45,12 +45,11 @@ final class CbaseAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     ) {
         // In the foreground SSE and the bell update the UI — but ONLY for the chat that is on screen. A question from
         // another conversation must still reach the user, so the banner is not suppressed wholesale; the comparison
-        // with that chat decides. Every push carries `chatId`.
+        // with that chat decides (`BoardJump.banner`). Every push carries `chatId`.
         let info = notification.request.content.userInfo
-        let chatId = (info["chatId"] as? String) ?? ""
+        let chatId = (info["chatId"] as? String) ?? "", boardEntry = info["boardEntry"] as? String
         Task { @MainActor in
-            let ownChat = !chatId.isEmpty && chatId == PushNotifications.chatOnScreen()
-            completionHandler(ownChat ? [] : [.banner, .sound])
+            completionHandler(BoardJump.banner(chatId: chatId, openChat: PushNotifications.chatOnScreen(), boardEntry: boardEntry) ? [.banner, .sound] : [])
         }
     }
 

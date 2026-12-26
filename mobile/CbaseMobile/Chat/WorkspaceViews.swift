@@ -95,6 +95,16 @@ final class WorkspaceChatsViewModel: ObservableObject {
         }
     }
 
+    /// The first word on the board of a tree: its chats do not carry `board` yet, so the list is read again, ONCE per tree. Every other
+    /// change of a board leaves the list as it is.
+    func boardHeard(rootId: String, chatIds: [String]) async {
+        guard chats.contains(where: { !$0.board && chatIds.contains($0.id) }), boardsAsked.insert(rootId).inserted else { return }
+        let before = loads
+        await load()
+        if loads == before { boardsAsked.remove(rootId) }
+    }
+    private var boardsAsked: Set<String> = []
+
     func applyTitle(_ title: String, to id: String) {
         guard let index = chats.firstIndex(where: { $0.id == id }) else { return }
         chats[index].title = title
@@ -314,6 +324,14 @@ struct ChatRow: View {
                     if let report = ReportWords.rowReport(parent: chat.parentChatId, report: chat.report, running: running) {
                         ReportSign(report: report)
                             .accessibilityIdentifier("chat-report-\(chat.id)")
+                    }
+                    // The board of its tree stands once, at the topmost chat.
+                    if chat.board && (chat.parentChatId ?? "").isEmpty {
+                        Image(systemName: "note.text")
+                            .font(.symbol(11, weight: .medium))
+                            .foregroundStyle(CbColor.textMuted)
+                            .accessibilityLabel(L("Has a board"))
+                            .accessibilityIdentifier("chat-board-sign-\(chat.id)")
                     }
                     if let time {
                         Spacer(minLength: 8)

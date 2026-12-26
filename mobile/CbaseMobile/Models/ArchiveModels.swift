@@ -85,6 +85,8 @@ struct ArchiveFolderPrecheck: Decodable, Sendable {
     let contextFiles: Int?
     let open: [ArchiveLockedChat]
     let terminals: Int
+    /// The topmost chats in it with a board: read-only with the folder, deleted with it. A server without boards names none.
+    let boards: [FolderBoard]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -94,9 +96,10 @@ struct ArchiveFolderPrecheck: Decodable, Sendable {
         contextFiles = c.intOpt(.contextFiles)
         open = c.list(.open, ArchiveLockedChat.self)
         terminals = c.int(.terminals)
+        boards = c.list(.boards, FolderBoard.self)
     }
 
-    enum CodingKeys: String, CodingKey { case archived, archivedAt, chats, contextFiles, open, terminals }
+    enum CodingKeys: String, CodingKey { case archived, archivedAt, chats, contextFiles, open, terminals, boards }
 }
 
 /// The sentence of the question before permanently deleting an archived folder. The NUMBERS come from the server
@@ -204,6 +207,14 @@ struct ArchiveHint: Sendable {
     let terminals: Int
     /// Child chats that go along (only on a chat; a folder's chats take theirs along anyway).
     let children: Int
+    /// What becomes of a board (`BoardFate`); "" = nothing to say.
+    var board = ""
+
+    /// The precheck did not come: nothing is known, the PUT checks on its own.
+    init(unread board: String) {
+        locked = false; onlyQuestion = false; rows = []; terminals = 0; children = 0
+        self.board = board
+    }
 
     init(chat v: ArchivePrecheck) {
         locked = !v.open.isEmpty
@@ -236,6 +247,10 @@ struct ArchiveEntry: Identifiable, Hashable, Sendable {
     /// "user" | "auto"; nil if the server does not name it. Only the row's label reads it (`automatic`); the group
     /// calculation does not know it.
     var archiveReason: String? = nil
+    /// For the questions before deleting: where the chat stands in its tree, whether that has a board, and where it works.
+    var parentChatId: String? = nil
+    var board = false
+    var instance: String? = nil
 
     /// The row carries the label "archived automatically".
     var automatic: Bool { archiveReason == "auto" }
@@ -349,7 +364,7 @@ extension APIClient {
         ], timeout: 20)
         let chats = list.map {
             ArchiveEntry(id: $0.id, title: $0.title, folderId: $0.folderId, projectId: $0.projectId, archivedAt: $0.archivedAt ?? 0,
-                         archiveReason: $0.archiveReason)
+                         archiveReason: $0.archiveReason, parentChatId: $0.parentChatId, board: $0.board, instance: $0.instance)
         }
         return ArchiveInventory(chats: chats, folder: try await folder)
     }

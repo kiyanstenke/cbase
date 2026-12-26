@@ -32,3 +32,5 @@ let LocDE: [String: String] = LocDEBase
     .merging(LocDECodemap) { _, codemap in codemap }
     // Password vault, own password, sign-in
     .merging(LocDEVault) { _, vault in vault }
+    // Board of a tree of chats
+    .merging(LocDEBoard) { _, board in board }

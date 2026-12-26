@@ -98,7 +98,7 @@ struct TimelineRow: View {
             }
         case .message:
             if let message = item.message {
-                AgentMessageCardView(message: message)
+                AgentMessageCardView(message: message, chatId: chatId)
             }
         case .messageOut:
             if let outgoing = item.outgoing {

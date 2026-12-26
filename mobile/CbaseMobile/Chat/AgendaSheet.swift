@@ -29,12 +29,13 @@ import SwiftUI
 /// right — nothing more. The symbol opens a sheet with time and title per event. Read via GET …/timeline/belege (only with a
 /// project), reloaded on the project's SSE event `timeline` (`AppState.timelineTick`).
 ///
-/// Below the agenda the section "Child chats" (`Chat/ChatTreeSection.swift`), only if the chat has a family, whether or not there is an
+/// Below the agenda, once the tree of the chat has one, the line of its board (`Chat/BoardSummaryRow.swift`). Then the section "Child chats" (`Chat/ChatTreeSection.swift`), only if the chat has a family, whether or not there is an
 /// agenda. A tap on a chat closes the sheet first (`onOpenChat`), then it opens.
 struct AgendaSheet: View {
     @ObservedObject var model: ChatViewModel
     let onOpenChat: (String) -> Void
     @StateObject private var family = ChatFamily()
+    @ObservedObject private var board: BoardStore
     @State private var roleSheet = false
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -91,6 +92,7 @@ struct AgendaSheet: View {
     init(model: ChatViewModel, onOpenChat: @escaping (String) -> Void) {
         self.model = model
         self.onOpenChat = onOpenChat
+        board = model.board
         _deviations = State(initialValue: model.agendaDeviations())
         _showDone = State(initialValue: model.agendaShowsDone())
     }
@@ -106,9 +108,10 @@ struct AgendaSheet: View {
             Group {
                 if let agenda = Self.kept(snapshot) {
                     list(agenda, error: snapshot.error)
-                } else if family.shown {
+                } else if family.shown || showsBoard {
                     CbList {
                         Section { hint(snapshot).padding(.vertical, 12) }
+                        boardLine
                         childChats
                     }
                 } else {
@@ -216,6 +219,21 @@ struct AgendaSheet: View {
             .accessibilityIdentifier(identifier)
     }
 
+    private var showsBoard: Bool { BoardSummaryRow.shown(board, has: state.hasBoard(model.chat)) }
+
+    @ViewBuilder
+    private var boardLine: some View {
+        if showsBoard {
+            Section { BoardSummaryRow(store: board) { openBoard(nil) } }
+        }
+    }
+
+    /// The board replaces this sheet (`MobileChatView.boardJumpLead`).
+    private func openBoard(_ entry: String?) {
+        dismiss()
+        state.openBoard(of: model.chat.id, entry: entry)
+    }
+
     @ViewBuilder
     private var childChats: some View {
         if family.shown {
@@ -223,6 +241,11 @@ struct AgendaSheet: View {
                 if id != model.chat.id { onOpenChat(id) }
                 dismiss()
             }, onRole: { roleSheet = true })
+            .environment(\.openURL, OpenURLAction { url in
+                guard let entry = BoardLinks.entry(of: url) else { return .systemAction }
+                openBoard(entry)
+                return .handled
+            })
         }
     }
 
@@ -253,6 +276,7 @@ struct AgendaSheet: View {
                     if agenda.archived > 0 || !archive.isEmpty {
                         archiveSection(count: max(agenda.archived, archive.count))
                     }
+                    boardLine
                     childChats
                 }
             }

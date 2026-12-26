@@ -34,6 +34,11 @@ struct ServiceEvent: Codable, Identifiable, Hashable, Sendable {
     var body: String
     /// Regular chat (workflow trigger, requested review); tapping the notification opens it.
     var chatId: String?
+    /// Where that chat lives: a board may belong to another workspace than the one in front.
+    var workspaceId: String
+    var projectId: String
+    /// With a chat: the entry of its board the notice is about ("b3"), as it came (`BoardJump.entry`).
+    var boardEntry: String?
     /// Question/review: the card is closed (answered or dismissed).
     /// The entry stays but no longer prompts for action.
     var resolved: Bool
@@ -46,6 +51,9 @@ struct ServiceEvent: Codable, Identifiable, Hashable, Sendable {
         title = c.str(.title)
         body = c.str(.body)
         chatId = c.strOpt(.chatId)
+        workspaceId = c.str(.workspaceId)
+        projectId = c.str(.projectId)
+        boardEntry = c.strOpt(.boardEntry)
         resolved = c.bool(.resolved)
     }
 }
