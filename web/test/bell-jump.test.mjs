@@ -4,6 +4,7 @@
 //   (2) in Coding with ANOTHER workspace open too: the chat never opens inside the wrong one
 //   (3) in its own workspace the page stays, the event opens the chat; a notice of old that names no workspace takes the event too
 //   (4) the app: a tap in its notification center opens the chat in the chat's own workspace too (by source)
+//   (5) the badge counts what is newer than the number seen, unless that number is another backend's (`seq` below it)
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/bell-jump.test.mjs
@@ -38,11 +39,33 @@ const wrongOne = async (r) => assert.deepEqual(await click(r, { page: "/workspac
 const sameOne = async (r) => assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w2", notice: { workspaceId: "w2" } }), { went: null, event: "c1" });
 const ofOld = async (r) => assert.deepEqual(await click(r, { page: "/workspaces/", shown: "w2", notice: {} }), { went: null, event: "c1" });
 
+/** The badge with entries 1–2 of a backend that gave `seq` numbers, after entry `seen` was seen in this browser. */
+const badge = (seen, seq, expected) => async (replace) => {
+  const b = await bench({ entry: ENTRY, url: "http://localhost/workspaces/", replace });
+  try {
+    b.w.localStorage.setItem("cbase-notif-seen", String(seen));
+    let asked = 0;
+    b.on("GET", /^\/api\/services\/events/, () => { asked++; return { events: [1, 2].map((id) => ({ id, at: 1, kind: "up", title: `Entry ${id}`, body: "" })), ...(seq === null ? {} : { seq }) }; });
+    b.render(b.h(b.M.NotificationBell));
+    await b.until(() => asked > 0, "the first look");
+    await b.settle();
+    const bell = b.doc.querySelector("button");
+    assert.equal(bell.textContent, expected);
+    b.click(bell);
+    await b.settle();
+    assert.equal(b.doc.querySelector("button").textContent, "", "opened: everything is read");
+    assert.equal(b.w.localStorage.getItem("cbase-notif-seen"), expected ? "2" : String(seen));
+  } finally { await b.close(); }
+};
+
 const onlyTheEvent = { [BELL]: [["if (e.chatId && e.workspaceId) openCodingChat(e.chatId, e.workspaceId);\n                    else if", "if"]] };
 cases(test, assert, {
   "(1) from another page": [elsewhere, onlyTheEvent],
   "(2) never inside another workspace": [wrongOne, onlyTheEvent],
   "(3) in its own workspace the page stays": [sameOne, { [BELL]: [["openCodingChat(e.chatId, e.workspaceId);", "openCodingChat(e.chatId, `${e.workspaceId}x`);"]] }],
+  "(5) another account's number hides nothing": [badge(900, 2, "2"), { [BELL]: [["d.seq < seenRef.current", "d.seq < 0"]] }],
+  "(5) … the own number still counts": [badge(1, 2, "1"), { [BELL]: [["d.seq < seenRef.current", "d.seq > seenRef.current"]] }],
+  "(5) … and an older server that names none says nothing": [badge(900, null, ""), { [BELL]: [['typeof d.seq === "number" && d.seq < seenRef.current', "(d.seq ?? 0) < seenRef.current"]] }],
   "(3) a notice without a workspace": [ofOld, { [BELL]: [["else if (e.chatId) window.dispatchEvent", "else if (false) window.dispatchEvent"]] }],
 });
 

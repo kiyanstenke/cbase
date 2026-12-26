@@ -31,10 +31,15 @@ const SEEN_KEY = "cbase-notif-seen"; // highest event id already seen (localStor
 // marks everything as read.
 export function NotificationBell() {
   const t = useT();
+  const [seenId, setSeenId] = useState(0);
+  const seenRef = useRef(0);
   const read = useRead("events", async () => {
     const r = await fetch(`${API_BASE}/api/services/events?since=0`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const d: { events: ServiceEvent[] } = await r.json();
+    const d: { events: ServiceEvent[]; seq?: number } = await r.json();
+    // `seq` is the highest number this backend ever gave. Below the one seen it is another backend's (another account in this browser, a new data
+    // folder): none of its entries was seen, and without this the badge stayed away until it had passed the old number.
+    if (typeof d.seq === "number" && d.seq < seenRef.current) { seenRef.current = 0; setSeenId(0); }
     return (d.events ?? []).slice().reverse(); // newest first
   });
   const { value, change: setEvents, load } = read;
@@ -44,8 +49,6 @@ export function NotificationBell() {
   // In narrow windows the trigger sits far left after the header wraps; without this
   // correction the right-anchored popover would extend past the left edge.
   const popRef = useEdgeClamp<HTMLDivElement>(open);
-  const [seenId, setSeenId] = useState(0);
-  const seenRef = useRef(0);
 
   useEffect(() => {
     const v = Number(localStorage.getItem(SEEN_KEY) || 0) || 0;

@@ -452,7 +452,8 @@ final class AppState: ObservableObject {
     /// Counts the sign-outs: a list of workspaces asked for before one belongs to the account that went.
     private var signedOut = 0
     private var scopeToken = ""
-    private var seenNotificationId = UserDefaults.standard.integer(forKey: "cbase.mobile.notif-seen")
+    private var seenNotificationId = 0
+    private var seenNotificationKey = ""
 
     private let defaults = UserDefaults.standard
 
@@ -527,6 +528,7 @@ final class AppState: ObservableObject {
         // The UIKit delegate of the notifications cannot reach any EnvironmentObject: this narrow path tells it whose card is on screen.
         PushNotifications.chatOnScreen = { [weak self] in self?.chatOnScreen }
         restorePersisted()
+        readSeenNotifications(server: client.baseURL.absoluteString)
         start = Task {
             await loadWorkspaces(initial: true)
             // The server may still be starting: without the list there is no place and no chat to open.
@@ -579,6 +581,7 @@ final class AppState: ObservableObject {
         eventsTask = nil
         notificationsTask?.cancel()
         notificationsTask = nil
+        unreadNotifications = 0
         client = nil
         chatList = nil
         terminals = nil
@@ -1097,14 +1100,30 @@ final class AppState: ObservableObject {
     }
 
     // ── Notifications (service events) ──
-    func markNotificationsRead(highestId: Int) {
-        guard highestId > seenNotificationId else {
-            unreadNotifications = 0
-            return
+    /// The entries are numbered by ONE backend, and behind a gateway every account has its own: the highest number seen is kept per server
+    /// and account. The one key for all of them from before goes to the account that is there first.
+    private func readSeenNotifications(server: String) {
+        let old = "cbase.mobile.notif-seen"
+        seenNotificationKey = [old, server, account].joined(separator: "\n")
+        if let before = defaults.object(forKey: old) {
+            if defaults.object(forKey: seenNotificationKey) == nil { defaults.set(before, forKey: seenNotificationKey) }
+            defaults.removeObject(forKey: old)
         }
-        seenNotificationId = highestId
-        UserDefaults.standard.set(highestId, forKey: "cbase.mobile.notif-seen")
+        seenNotificationId = defaults.integer(forKey: seenNotificationKey)
+    }
+
+    /// `seq` is the highest number the backend ever gave: below the one seen, it counts anew (another data folder), and nothing of it was
+    /// seen. An older server does not name it.
+    private func countsAnew(_ response: ServiceEventsResponse) {
+        if let seq = response.seq, seq < seenNotificationId { seenNotificationId = 0 }
+    }
+
+    func markNotificationsRead(_ response: ServiceEventsResponse) {
+        countsAnew(response)
         unreadNotifications = 0
+        guard let highest = response.events.map(\.id).max(), highest > seenNotificationId else { return }
+        seenNotificationId = highest
+        defaults.set(highest, forKey: seenNotificationKey)
     }
 
     private func startNotificationPolling() {
@@ -1115,15 +1134,16 @@ final class AppState: ObservableObject {
                     "/api/services/events",
                     query: [URLQueryItem(name: "since", value: "0")]
                 ) {
-                    self?.applyNotifications(response.events)
+                    self?.applyNotifications(response)
                 }
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
         }
     }
 
-    private func applyNotifications(_ events: [ServiceEvent]) {
-        unreadNotifications = events.filter { $0.id > seenNotificationId }.count
+    private func applyNotifications(_ response: ServiceEventsResponse) {
+        countsAnew(response)
+        unreadNotifications = response.events.filter { $0.id > seenNotificationId }.count
     }
 
     // ── Global event stream (running chats / new answers) ──

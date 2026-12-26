@@ -122,7 +122,7 @@ struct NotificationsView: View {
         do {
             let response: ServiceEventsResponse = try await client.get("/api/services/events", query: [URLQueryItem(name: "since", value: "0")])
             events = response.events.reversed()
-            state.markNotificationsRead(highestId: events.map(\.id).max() ?? 0)
+            state.markNotificationsRead(response)
             error = ""
         } catch is CancellationError {
             return

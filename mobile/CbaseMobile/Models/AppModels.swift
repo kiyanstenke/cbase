@@ -52,10 +52,13 @@ struct ServiceEvent: Codable, Identifiable, Hashable, Sendable {
 
 struct ServiceEventsResponse: Codable, Sendable {
     var events: [ServiceEvent]
+    /// The highest number the backend ever gave an entry; an older server does not name it.
+    var seq: Int?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         events = c.list(.events, ServiceEvent.self)
+        seq = c.intOpt(.seq)
     }
 }
 
