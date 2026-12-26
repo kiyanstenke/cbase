@@ -682,6 +682,8 @@ test("execution side: the git sheet calls the bound computations instead of keep
     ["GitModel", model, ["GitBar.normGitGraphLog(", "GitBar.normGitCommitFiles(", "GitBar.normGitCommitFileDiff(", "GitBar.readCollapsed(", "GitBar.writeCollapsed(", "GitBar.readGraphChoice(", "GitGraph.readExtent(", "GitBar.graphRepo(", "GitBar.shownRepos(", "GitBar.selectRepo(", "GitBar.tidySelection(", "GitBar.syncSteps("]],
     ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo(", "GitBar.groupCounts(", "let smartAll = r.groupCounts.staged == 0", "let smartAll = repo.groupCounts.staged == 0"]],
     ["GitModel (open operation)", model, ["GitOperation.loss(", ".openOperation"]],
+    // A pull that stopped at a conflict ends the sync before the push; a commit that was made is not made again when only the push failed.
+    ["GitModel (sync, commit & push)", model, ["if repos.first(where: { $0.id == r.id })?.openOperation != nil { return nil }", "if error == nil || committed { messages[r.id] = nil }", "$0.body?[\"committed\"] == .bool(true)"]],
     ["GitRepo", code("Models/GitModels.swift"), ["GitOperation.norm(operation)", "decode(JSONValue.self, forKey: .operation", "operation == nil && operationError == nil"]],
     ["GitPane (not readable)", pane, ["if repo.knowsNoOperation {", "if repo.knowsNoOperation && !repo.conflicts.isEmpty {", "repo.operationError"]],
     ["GitOperationCard", code("Code/GitOperationCard.swift"), ["operation.canContinue", "operation.title.text", "operation.hint.text", "ForEach(operation.actions"]],
