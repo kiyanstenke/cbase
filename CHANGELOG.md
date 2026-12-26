@@ -105,6 +105,25 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A click on a notice of a chat at the top right opens that chat instead of reloading the page, and a question or a review no longer carries
   a green tick there.
 - A request to the gateway with a body that is no valid JSON is answered with 400.
+- Filing a long text into a project keeps all of it. Before, everything after the first 12,000 characters was dropped, and a short addition to
+  a long entry could delete the end of that entry. A text that is too long to merge becomes an entry of its own, linked to the one it belongs
+  to. A text with a code block is filed under the right category and title again.
+- With OpenRouter as the active provider, chat titles, the goal check, workflow checks, summaries and filing work without choosing a model for
+  each of them. A goal check that cannot run says why in the chat.
+- A code map question that waits says for what and until when, and Stop ends it. A failed answer names the provider and the reason.
+- A notification reaches an iPhone that was offline when it was sent, for up to a day.
+- A skill call is recognised when a line break follows the name or when it starts with a capital letter.
+- Lists of project knowledge apply the status, tag and path filters to knowledge adopted from the workspace too.
+- Git: discarding a file under "Changes" no longer throws away what is already staged, and staging, discarding or comparing a file with brackets
+  in its path (`app/[id]/page.tsx`) no longer touches other files that match it as a pattern.
+- Git: choosing a remote branch in the app switches to a branch that follows it instead of a detached HEAD, where later commits could get lost.
+  Switching to a branch that no longer exists no longer discards changes in a folder of the same name.
+- Git: "Sync Changes" works when both sides have new commits. It merges, unless you have configured Git otherwise, and stops at a conflict.
+- Git: with more than 300 changed files, "Commit" commits only what is staged, and the view says how many more files there are. When "Commit &
+  Push" cannot push, it says that the commit was made, and saving the login retries only the push.
+- Removing a project or workspace stops the services cbase started for it, so their ports are free again.
+- Starting, stopping or relocating a service or an instance yourself no longer reports it as unreachable. A service's start command may have up to
+  2,000 characters.
 
 ### Security
 
