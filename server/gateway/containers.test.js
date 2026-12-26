@@ -525,13 +525,31 @@ test("hostResources: RAM, CPU load and disk of the host in a fixed shape", async
   assert.ok(h.disk === null || (h.disk.totalBytes > 0 && h.disk.freeBytes <= h.disk.totalBytes));
   assert.ok(Math.abs(Date.now() - h.at) < 5000);
   // cbase's share (cbase-share.js, the rules are there): always the six fields, each a number or null. The fake docker
-  // here knows no container (`ps` empty) => RAM, swap and CPU 0 (measured; the CPU at once — no container, no window needed),
+  // here knows no container (`ps` empty) => RAM, swap and CPU 0 (measured),
   // the disk null until the first background measurement — and the measurement itself (`system df`) is only kicked off.
   assert.deepEqual(Object.keys(h.cbase).sort(), ["at", "cpuCores", "diskAt", "diskBytes", "memBytes", "swapBytes"]);
   assert.deepEqual([h.cbase.memBytes, h.cbase.swapBytes, h.cbase.cpuCores, h.cbase.diskBytes], [0, 0, 0, null]);
   await containers.cbaseMeter.diskFinished();
   assert.ok(calls().some((l) => l.startsWith("ps -q --no-trunc --filter label=cbase.gateway=1")), calls().join(" | "));
   assert.ok(calls().some((l) => l.startsWith("system df -v")), calls().join(" | "));
+});
+
+// The CPU of the answer is the one MEASURED from the kernel's counters. They and the load are set here: at every reading 13 % more work and
+// 79 % more waiting for the disk, beside a load of 1.11 per core — so no other number of the machine can stand in. A fresh copy of the module,
+// because its meter must not have a window from the test before.
+// Sabotage: `busy: Math.min(1, load1 / count)` in hostResources, or the gateway's meter without `ticks: cpuTicks` => red.
+test("hostResources: the CPU is the measured share of the counters, not the load", async (t) => {
+  const fresh = await import("./containers.js?counters");
+  let n = 0;
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...rest) =>
+    (file === "/proc/stat" ? `cpu  ${10_000 + 100 * ++n} 0 ${3000 + 30 * n} ${9_000_000 + 80 * n} ${400_000 + 790 * n} 0 0 0 0 0\n` : readFileSync(file, ...rest)));
+  const count = os.cpus().length;
+  t.mock.method(os, "loadavg", () => [1.11 * count, count, count]);
+  const h = await fresh.hostResources();
+  assert.deepEqual(h.cpu, { count, load1: 1.11 * count, load5: count, load15: count, busy: 0.13, iowait: 0.79 });
+  assert.deepEqual(Object.keys(h.cbase), ["memBytes", "cpuCores", "swapBytes", "diskBytes", "at", "diskAt"], "the machine's shares stand in `cpu`, not in cbase's part");
+  await fresh.cbaseMeter.diskFinished();
 });
 
 // The table of all `rm -f` of a user container in containers.js: the behavior tests above run two of the three paths (unhealthy

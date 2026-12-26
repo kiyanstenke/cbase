@@ -26,6 +26,10 @@
 //      per tag instead of per id => likewise red (latest = cand-2 twice).
 //  - Unreadable => null, never 0 (empty is not unknown).
 //      Sabotage: a missing memory.current counts as 0 (`?? 0`) => "unreadable" red.
+//  - The machine's busy share stands in the window of cbase's cores (`ticks`, `machine: true`), also without a container and without docker.
+//      Sabotage: `lastShares = sharesBetween(...)` before the check for a window that is too short => "machine: ..." red (the second asker cuts
+//      the window); needsWindow without the ticks => "machine without containers" red (null in the first answer); the return on a
+//      failed `ps` before the probe => the same test red; `now = clock()` before the `ps` => "docker takes its time" red (1 core, not 2).
 // In containers.test.js ("hostResources ..."): drop `cbase` from the answer of hostResources => red; the gateway's meter without
 // the label filter => red.
 // Run:  cd server/gateway && node --test --test-reporter=tap cbase-share.test.js
@@ -354,6 +358,80 @@ test("base measurement shared: two concurrent queries (gateway start and first p
   open();
   const [h1, h2] = await Promise.all([first, second]);
   assert.deepEqual([h1.cpuCores, h2.cpuCores, pauses], [1, 1, 1], `${JSON.stringify(h1)} · ${JSON.stringify(h2)}`);
+});
+
+// ── the machine in the same window ────────────────────────────────────────────────────────────────────────────────────────────
+// The counters of a machine with 4 cores (100 ticks per second and core): `busy(cores)` is the work during the next pause or step.
+function machineOf(u, cores) {
+  const state = { at: u.now, busy: 5_000_000, idle: 90_000_000, cores };
+  const ticks = () => {
+    const passed = (u.now - state.at) / 10;
+    state.at = u.now;
+    state.busy += passed * state.cores;
+    state.idle += passed * (4 - state.cores);
+    return { busy: state.busy, idle: state.idle };
+  };
+  return { state, ticks };
+}
+
+test("machine: the busy share of all cores in the window of cbase's cores — from the first answer on, and a second asker does not cut it", async () => {
+  const w = rootWith(STATE);
+  const u = clock();
+  const usec = { [A]: STATE[A].usec, [B]: STATE[B].usec };
+  const { state, ticks } = machineOf(u, 3);
+  const m = meterFor({ docker: fakeDocker(), clock: u, root: () => w, wait: work(u, w, usec, 0.5), ticks });
+  const first = await m.measure({ machine: true });
+  assert.deepEqual([first.cpuBusy, first.cpuCores], [0.75, 1], "a fresh window, not the average since boot (0.05)");
+  // On schedule: 20 s with 1 core busy, half of it cbase.
+  state.cores = 1;
+  usec[A] += 10_000_000;
+  setUsec(w, A, usec[A]);
+  u.now += 20_000;
+  // The administration asks first — the same window counts for whoever asks right after it.
+  assert.equal((await m.measure({ perContainer: true })).cpuCores, 0.5);
+  state.cores = 4;
+  u.now += CPU_WINDOW_MIN_MS - 1;
+  const second = await m.measure({ machine: true });
+  assert.deepEqual([second.cpuBusy, second.cpuCores], [0.25, 0.5], "both from the window before, none from the last moments");
+  assert.equal("cpuBusy" in (await m.measure()), false, "only on request");
+});
+
+test("machine without containers and without an answer of docker: measured all the same; without counters null, never 0", async () => {
+  for (const psFails of [false, true]) {
+    const u = clock();
+    const docker = fakeDocker({ container: {} });
+    docker.psFails = psFails;
+    const h = await meter({ docker, clock: u, root: () => tmp, ticks: machineOf(u, 1).ticks }).measure({ machine: true });
+    assert.deepEqual([h.cpuBusy, h.cpuCores], [0.25, psFails ? null : 0], `docker ${psFails ? "does not answer" : "knows no container"}`);
+  }
+  const unreadable = await meter({ docker: fakeDocker(), clock: clock(), root: () => rootWith(STATE), ticks: () => null }).measure({ machine: true });
+  assert.deepEqual([unreadable.cpuBusy, unreadable.cpuIowait], [null, null]);
+});
+
+// Sabotage: `Math.max(0, …)` over the idle time without the check for a jump (host-cpu.js) => red (1, that is 100 % and a red display).
+test("machine: a jump of the idle counter (a core came back) is not measured, once — cbase's cores are, and then the share again", async () => {
+  const w = rootWith(STATE);
+  const u = clock();
+  const usec = { [A]: STATE[A].usec, [B]: STATE[B].usec };
+  const { state, ticks } = machineOf(u, 1);
+  const m = meterFor({ docker: fakeDocker(), clock: u, root: () => w, wait: work(u, w, usec, 0.25), ticks });
+  const ask = async () => { const h = await m.measure({ machine: true }); return [h.cpuBusy, h.cpuCores]; };
+  assert.deepEqual(await ask(), [0.25, 0.5]);
+  u.now += 15_000;
+  state.idle -= 2_000_000;
+  assert.deepEqual(await ask(), [null, 0]);
+  u.now += 15_000;
+  assert.deepEqual(await ask(), [0.25, 0]);
+});
+
+test("docker takes its time: the window begins with the probe, not with the question", async () => {
+  const w = rootWith(STATE);
+  const u = clock();
+  const usec = { [A]: STATE[A].usec, [B]: STATE[B].usec };
+  const inner = fakeDocker();
+  const docker = async (args) => { if (args[0] === "ps") u.now += 1000; return inner(args); };
+  const m = meterFor({ docker, clock: u, root: () => w, wait: work(u, w, usec, 1) });
+  assert.equal((await m.measure()).cpuCores, 2, "two containers with one core each");
 });
 
 // ── per container (administration) ───────────────────────────────────────────────────────────────────────────────────────────

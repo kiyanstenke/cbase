@@ -21,6 +21,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `vault-words.txt`, `vault-common-passwords.txt` | the words a password is suggested from, and the passwords many people have ("The password that opens a vault" below) |
 | `i18n-de.js` | German texts of the gateway's own notifications |
 | `resources.js`, `cbase-share.js` | RAM and CPU per user container as a computation; the server share of all user containers |
+| `host-cpu.js` | how busy the machine's CPU is, from the kernel's counters; the backend carries the same file byte for byte |
 | `administration-contract.js` | the administration page's contract between gateway, web and iOS |
 | `public-links.js` | public file links: one file of a chat for anyone with the address, optionally behind a password |
 | `markdown-images.js` | which images a shared Markdown document draws — the only files next to it a link gives out; reads hostile text in one pass |

@@ -7,6 +7,7 @@ import os from "node:os";
 import http from "node:http";
 import { promisify } from "node:util";
 import { meterFor } from "./cbase-share.js";
+import { cpuTicks } from "./host-cpu.js";
 import { fetchJsonFromBackend } from "./proxy.js";
 import { argsForCreation, argsForUpdate, stateFrom } from "./resources.js";
 
@@ -727,13 +728,16 @@ export async function hostFreeBytes() {
   }
 }
 
-// What the HOST still has in total: RAM (MemAvailable, i.e. including freeable cache), swap, CPU load and the disk of the Docker
+// What the HOST still has in total: RAM (MemAvailable, i.e. including freeable cache), swap, CPU and the disk of the Docker
 // data volume (where the volumes live). For the header's resource pill — under Sysbox the user container sees only its own quota.
 // Same shape as `hostResources` in server/backend/electron/server/host-resources.js (own copy: gateway and backend are rolled out
 // separately). Additionally `cbase`: what the cbase user containers occupy of it (RAM, swap, CPU cores, disk) — the computation and
 // its rules are in cbase-share.js. Only here: the backend does not know the host, and without a gateway (the local server) the
 // field does not exist — the pill then shows the bars as before.
-export const cbaseMeter = meterFor({ docker });
+// `cpu.busy` is the CPU use: the busy share of all cores (0…1, null = not measured) in the window of cbase's cores (host-cpu.js);
+// `cpu.iowait` is the share that was idle but waited for the disk, in the same window — named by the clients, without a color. The
+// load average beside it counts running and waiting threads over minutes; older clients still compute their CPU figure from it.
+export const cbaseMeter = meterFor({ docker, ticks: cpuTicks });
 export async function hostResources() {
   let mem = { totalBytes: os.totalmem(), availableBytes: os.freemem() };
   let swap = null;
@@ -755,9 +759,10 @@ export async function hostResources() {
   } catch {
     try { const s = fs.statfsSync("/"); disk = { path: "/", totalBytes: Number(s.blocks) * Number(s.bsize), freeBytes: Number(s.bavail) * Number(s.bsize) }; } catch { /* without disk */ }
   }
+  const measured = await cbaseMeter.measure({ machine: true }).catch(() => null);
+  const { cpuBusy: busy = null, cpuIowait: iowait = null, ...cbase } = measured ?? {};
   const [load1, load5, load15] = os.loadavg();
-  const cbase = await cbaseMeter.measure().catch(() => null);
-  return { at: Date.now(), cpu: { count: os.cpus().length || 1, load1, load5, load15 }, mem, swap, disk, cbase };
+  return { at: Date.now(), cpu: { count: os.cpus().length || 1, load1, load5, load15, busy, iowait }, mem, swap, disk, cbase: measured && cbase };
 }
 
 export async function listAll() {

@@ -20,6 +20,10 @@
 //          the same tick do not ruin each other's window). A container without a value in the last measurement (just started)
 //          makes the window unknown ⇒ null, once; one that has gone since drops out of the sum. If no cbase container runs, it is
 //          0 cores — measured, without a window.
+//  CPU of the machine: with the seam `ticks` (the gateway's meter has it) every probe also reads the counters of the machine, and
+//          `measure({ machine: true })` adds `cpuBusy`: the busy share of all cores in EXACTLY the window of cbase's cores, so that both
+//          can stand beside each other, and `cpuIowait`, the share that waited for the disk (host-cpu.js: what counts as which). It is measured without a cbase container and without an
+//          answer of docker too, and then opens the window by itself.
 //  Disk    from `docker system df -v`: the volumes `cbase-u-<id>-home`/`-docker`, the images `cbase-*` (per content the
 //          UniqueSize, plus the largest SharedSize ONCE — the shared layers of the candidate images lie on disk once; an
 //          approximation) and the writable layer of the user containers. Expensive (the daemon walks every volume): NEVER in the
@@ -36,21 +40,21 @@
 // Empty is not unknown: if something is missing or unreadable (not Linux, cgroup v1, unknown driver, a file of ONE container
 // missing, docker not answering), the FIELD is `null` — never 0. 0 means: measured, and no cbase container runs.
 //
-// Seams for tests: `meterFor({ docker, read, clock, root, wait })` — `docker(args, {timeout})` returns stdout, `read(path)` the
+// Seams for tests: `meterFor({ docker, read, clock, root, wait, ticks })` — `docker(args, {timeout})` returns stdout, `read(path)` the
 // text of a file, `clock()` ms, `root()` the prefix before /sys/fs/cgroup, `wait(ms)` the base-measurement pause (default
 // setTimeout). The gateway's meter (containers.js) takes the real ones and GW_CGROUP_ROOT as root (default empty = `/`, read at
-// runtime — like CBASE_STORAGE_ROOT in the backend).
+// runtime — like CBASE_STORAGE_ROOT in the backend). `ticks()` returns the machine's counters (cpuTicks in host-cpu.js); without it the
+// machine is not measured.
 // Guard: cbase-share.test.js.
 import fs from "node:fs";
+import { CPU_WINDOW_MAX_MS, CPU_WINDOW_MIN_MS, sharesBetween } from "./host-cpu.js";
 
 export const LABEL = "cbase.gateway=1";
 export const DISK_INTERVAL_MS = 10 * 60_000;
 // Cap for one `docker system df` (takes ≈ 7 s on the server): if the daemon hangs, the measurement fails after two minutes (null).
 export const DISK_CAP_MS = 120_000;
-export const CPU_WINDOW_MIN_MS = 1000;
-// Older than this, a last measurement is no basis any more — `measure()` takes a fresh window (see header, CPU). The pills ask
-// every 15 s (web) or 20 s (iOS); whoever is looking never waits.
-export const CPU_WINDOW_MAX_MS = 60_000;
+// The pills ask every 15 s (web) or 20 s (iOS): whoever is looking stays inside CPU_WINDOW_MAX_MS and never waits.
+export { CPU_WINDOW_MAX_MS, CPU_WINDOW_MIN_MS };
 
 const CBASE_VOLUME = /^cbase-u-.+-(home|docker)$/;
 const CBASE_IMAGE = /^cbase-/;
@@ -140,10 +144,11 @@ const environmentRoot = () => String(process.env.GW_CGROUP_ROOT || "").replace(/
 /** A meter with its own memory (last CPU measurement, last disk state). `measure()` never throws. */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function meterFor({ docker, read: read2 = read, clock = Date.now, root = environmentRoot, wait = sleep } = {}) {
+export function meterFor({ docker, read: read2 = read, clock = Date.now, root = environmentRoot, wait = sleep, ticks = null } = {}) {
   let cgroup = null; // { driver, version } after the first readable `docker info`
-  let last = null; // { at, usec: Map<id, µs> }
+  let last = null; // { at, usec: Map<id, µs> | null, ticks: { busy, idle } | null }
   let lastCores = null;
+  let lastShares = { busy: null, iowait: null }; // the machine's shares in the same window
   let lastPer = new Map(); // id → threads in the last window (or null)
   let reason = null; // the running pause of a base measurement (shared)
   let disk = { bytes: null, at: null };
@@ -169,13 +174,16 @@ export function meterFor({ docker, read: read2 = read, clock = Date.now, root = 
   }
 
   const round = (x) => Math.round(x * 100) / 100;
-  function cores(now, usec, { fresh = false } = {}) {
-    if (usec === null) { last = null; lastCores = null; lastPer = new Map(); return null; }
+  // Close the window [last, now]: sets lastCores, lastPer and lastShares and makes this probe the new base.
+  function closeWindow(now, { usec, ticks: machine }, { fresh = false } = {}) {
     // `fresh`: the base measurement's window — it counts even if the pause was a hair shorter than CPU_WINDOW_MIN_MS.
-    if (!fresh && last && now - last.at < CPU_WINDOW_MIN_MS) return lastCores;
-    let k = usec.size === 0 ? 0 : null; // no cbase container: 0 cores, measured
+    if (!fresh && last && now >= last.at && now - last.at < CPU_WINDOW_MIN_MS) {
+      if (usec === null) { last.usec = null; lastCores = null; lastPer = new Map(); }
+      return;
+    }
+    let k = usec?.size === 0 ? 0 : null; // no cbase container: 0 cores, measured
     const byKey = new Map();
-    if (last && usec.size && now > last.at) {
+    if (last?.usec && usec?.size && now > last.at) {
       const window = (now - last.at) * 1000;
       let sum = 0;
       let known = true;
@@ -187,15 +195,18 @@ export function meterFor({ docker, read: read2 = read, clock = Date.now, root = 
       }
       if (known) k = round(sum / window);
     }
-    last = { at: now, usec };
+    lastShares = sharesBetween(last?.ticks, machine);
+    last = { at: now, usec, ticks: machine };
     lastCores = k;
     lastPer = byKey;
-    return k;
   }
 
   // One probe of the cgroup files: `{ mem, swap, usec, occupied }` over the containers `ids` (see header; an unreadable field ⇒ null);
-  // `occupied` per container (id → working set or null) for `perContainer`.
+  // `occupied` per container (id → working set or null) for `perContainer`; `ticks` the machine's counters at the same moment.
+  // `ids` null (docker does not answer): nothing about cbase, the machine all the same.
   function probe(ids, kind, w) {
+    const machine = ticks ? ticks() : null;
+    if (!ids) return { mem: null, swap: null, usec: null, occupied: new Map(), ticks: machine };
     let mem = 0;
     let swap = 0;
     let usec = new Map();
@@ -209,44 +220,46 @@ export function meterFor({ docker, read: read2 = read, clock = Date.now, root = 
       if (usec && st.usec !== null) usec.set(cid, st.usec);
       else usec = null;
     }
-    return { mem, swap, usec, occupied };
+    return { mem, swap, usec, occupied, ticks: machine };
   }
 
-  async function measure({ perContainer = false } = {}) {
-    let now = clock();
-    kickDiskOn(now);
-    const result = { memBytes: null, cpuCores: null, swapBytes: null, diskBytes: disk.bytes, at: now, diskAt: disk.at };
-    let ids;
+  async function measure({ perContainer = false, machine = false } = {}) {
+    kickDiskOn(clock());
+    const stateOfDisk = disk;
+    let ids = null;
     try {
       ids = String(await docker(["ps", "-q", "--no-trunc", "--filter", `label=${LABEL}`])).split("\n").map((s) => s.trim()).filter(Boolean);
-    } catch { return perContainer ? { ...result, perContainer: null } : result; }
+    } catch { /* nothing about cbase */ }
     let kind = null;
-    if (ids.length) { try { kind = await cgroupKind(); } catch { kind = null; } }
+    if (ids?.length) { try { kind = await cgroupKind(); } catch { kind = null; } }
     const w = root();
+    // The time belongs to the probe, not to the question: docker's answer lies between the two.
+    let now = clock();
     let p = probe(ids, kind, w);
     let fresh = false;
-    if (p.usec && p.usec.size && reason) {
+    const needsWindow = () => (p.usec?.size && !last?.usec) || (p.ticks && !last?.ticks) || now < last.at || now - last.at >= CPU_WINDOW_MAX_MS;
+    if ((p.usec?.size || p.ticks) && reason) {
       // A base measurement is running (gateway start and the first pill at once): its window applies here too.
       await reason;
       now = clock();
-      result.at = now;
       p = probe(ids, kind, w);
-    } else if (p.usec && p.usec.size && (!last || now - last.at >= CPU_WINDOW_MAX_MS)) {
+    } else if ((p.usec?.size || p.ticks) && needsWindow()) {
       // Base measurement: without a (fresh) last one there would be no window — open one and wait (see header, CPU).
-      last = { at: now, usec: p.usec };
+      last = { at: now, usec: p.usec, ticks: p.ticks };
       lastCores = null;
+      lastShares = { busy: null, iowait: null };
       const pause = Promise.resolve().then(() => wait(CPU_WINDOW_MIN_MS)).catch(() => {});
       reason = pause;
       try { await pause; } finally { if (reason === pause) reason = null; }
       now = clock();
-      result.at = now;
       p = probe(ids, kind, w);
       fresh = true;
     }
-    result.memBytes = p.mem;
-    result.swapBytes = p.swap;
-    result.cpuCores = cores(now, p.usec, { fresh });
+    closeWindow(now, p, { fresh });
+    const result = { memBytes: p.mem, cpuCores: lastCores, swapBytes: p.swap, diskBytes: stateOfDisk.bytes, at: now, diskAt: stateOfDisk.at };
+    if (machine) { result.cpuBusy = lastShares.busy; result.cpuIowait = lastShares.iowait; }
     if (!perContainer) return result;
+    if (!ids) return { ...result, perContainer: null };
     const byKey = {};
     for (const cid of ids) byKey[cid] = { ramBytes: p.occupied.get(cid) ?? null, cpuThreads: lastPer.get(cid) ?? null };
     return { ...result, perContainer: byKey };

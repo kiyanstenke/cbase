@@ -1,7 +1,7 @@
 // The tree of a project's instances: GET /api/projects/:pid/instances[?open=main,copy-k1]. A sub-slice of the owner
 // `projectRoutes` (projects/routes.js); ctx carries `pid`, `sub`, `proj`.
 //
-//   → 200 `{ loaded: true, ops: true, asOf, instances: [Instance] }` — main first, then the living copies in creation order
+//   → 200 `{ loaded: true, ops: true, asOf, cores, instances: [Instance] }` — main first, then the living copies in creation order
 //     (store.liveStackCopies: `requested_at`, id), including a WAITING copy that has no instance row yet.
 //   Instance = { name, identifier, state, phase, error, waiting, cpu, memBytes, createdOf, base, container, repos, services, chats,
 //                action, progress }
@@ -13,7 +13,8 @@
 //                 waits for storage (row `stopped` with phase `waiting_storage`, main as well as copy), else null
 //     cpu, memBytes  same source as /api/project-resources (services.js projectResources: ONE `docker stats` over the project
 //                 containers, shared 4 s snapshot, NO `docker exec`) — null when not measured (cap, docker down, instance not in the
-//                 measurement). Never 0 for "unknown".
+//                 measurement). Never 0 for "unknown". `cpu` is docker's percent (100 = one core); `cores` of the tree is the
+//                 machine's number of cores, with which the clients show the share of the whole machine.
 //     createdOf   `{ chatId, title }` of the creating chat (copy via the tool; `title` null if the chat is gone), else null
 //     base        the base instance of a copy (`baseInstance`), null in main
 //     container   `{ loaded, open, error, asOf, list: [{ name, service, running, status }] }` — the inner containers (`docker ps -a`;
@@ -70,6 +71,7 @@
 // server/backend/test/dispatcher.test.js, the fence row in server/backend/test/fence.test.js.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { NEXT, send } from "../runtime/http.js";
@@ -358,7 +360,7 @@ export async function instancesTree(proj, { open = new Set(), fresh = false } = 
   // Entries of torn-down copies drop (the cache grows only with the living instances).
   const names = new Set(rows.map((z) => z.name));
   for (const k of read.keys()) if (k.startsWith(`${pid}/`) && !names.has(k.slice(pid.length + 1))) read.delete(k);
-  return { loaded: true, ops: true, asOf: Date.now(), instances };
+  return { loaded: true, ops: true, asOf: Date.now(), cores: os.cpus().length || null, instances };
 }
 
 // ── The sub-slice ────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -18,7 +18,7 @@ import { DEFAULT_RANGE, claimsPerSpace, findingsInSpace, cwdInside, freePort, in
 import { staleInfo, staleInfoForList, verifyAnchors } from "../okf.js";
 import * as skillsLib from "../skills.js";
 import * as wf from "../workflows.js";
-import { hostResources, quotaResources, storageLimitInQuota } from "../host-resources.js";
+import { measuredHostResources, quotaResources, storageLimitInQuota } from "../host-resources.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { checkCommandSyntax, checkNow, clearMonitorEvents, currentEventSeq, ServiceInstanceError, ServiceRunningError, serviceRunning, getMonitorEvents, portOccupied, projectResources, checkStartFree, recordAgentRun, serviceStatus, startHeld, startSimple, stopService, serviceNeedsRow, forgetServiceRuns, tailLogAny } from "../services.js";
@@ -239,18 +239,18 @@ export async function serviceGlobalRoutes(ctx) {
         // project. In the user container /proc/meminfo shows the HOST, not the quota: the container's limits are separate in
         // `quota` (cgroup memory.max/cpu.max, `null` without a limit), and `memLimitBytes` of a converted project is never
         // above it.
-        let host = null;
-        try { host = hostResources(DIRS?.data || process.cwd()); } catch { /* without numbers, not without an answer */ }
+        // Measured beside the containers: the first question after a pause opens a window for the CPU.
+        const machine = measuredHostResources(DIRS?.data || process.cwd()).catch(() => null); // without numbers, not without an answer
         let quota = null;
         try { quota = quotaResources(); } catch { /* without a quota, not without an answer */ }
         try {
-          const out = await projectResources(byProject, { includeDisk });
+          const [out, host] = await Promise.all([projectResources(byProject, { includeDisk }), machine]);
           let converted = null;
           if (quota) { try { converted = convertedProjects(); } catch { /* uncapped, not without an answer */ } }
           const capped = (rows) => (converted ? rows.map((z) => storageLimitInQuota(z, quota, converted.has(String(z.projectId)))) : rows);
           // `instances` (from two instances on) gets the fields of the contract (projects/instance-fields.js).
           return send(res, 200, { ...(Array.isArray(out) ? { resources: resourcesWithInstances(capped(out)) } : out), host, quota });
-        } catch (e) { return send(res, 200, { error: String(e.message || e), resources: [], host, quota }); }
+        } catch (e) { return send(res, 200, { error: String(e.message || e), resources: [], host: await machine, quota }); }
       }
       // Correct/remove a single scanned service — so that an agent, after really resolving a conflict, sets the scan data
       // straight directly (no re-scan needed; cbase_service_update/_delete).

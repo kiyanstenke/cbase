@@ -1,4 +1,4 @@
-// Resources of the machine THIS process runs on: RAM, swap, CPU load, disk.
+// Resources of the machine THIS process runs on: RAM, swap, CPU, disk.
 //
 // For the resources pill in the header: it used to show only what the running services CONSUME — not what the machine
 // still has. In the local server that is the user's Mac. In the user container (Sysbox) `/proc/meminfo` shows the HOST, NOT
@@ -8,6 +8,11 @@
 // `CBASE_STORAGE_ROOT` (test seam of the storage gate, default empty = `/`). The host's numbers come alongside from the
 // gateway (`GET /gw/host`, same shape, own copy in server/gateway/containers.js because gateway and backend are rolled out
 // separately; the gateway runs on Linux only and does not need the macOS branch below).
+//
+// CPU: `cpu.busy` is the busy share of all cores (0…1) between two readings of the counters (host-cpu.js), null = not measured,
+// `cpu.iowait` the share that was idle but waited for the disk (null also where the system does not tell it: macOS);
+// `measuredHostResources` adds both, because the first question has to open a window. `load1/5/15` count running and waiting threads and
+// are no CPU use; they stay for older clients and as what they are.
 //
 // `/proc/meminfo` before `os.freemem()`: MemAvailable counts cache and buffers, which the kernel frees at any time —
 // `MemFree` alone would read "almost nothing free" on a server with a page cache although everything is fine. Swap exists
@@ -28,6 +33,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { cpuTicks, sharesBetween, CPU_WINDOW_MAX_MS, CPU_WINDOW_MIN_MS } from "./host-cpu.js";
 import { storageSituation } from "./workflows/storage-gate.js";
 
 // The root of the readings (test seam, see header) — read at run time, without a variable `/`.
@@ -109,6 +115,42 @@ export function hostResources(diskPath = "/") {
   const [load1, load5, load15] = os.loadavg();
   const count = os.cpus().length || 1;
   return { at: Date.now(), cpu: { count, load1, load5, load15 }, mem, swap, disk };
+}
+
+/**
+ * A meter for the CPU use of the machine: every call returns the shares `{ busy, iowait }` since the last reading. The windows are those of cbase's part in
+ * the gateway (server/gateway/cbase-share.js): the first question, and one after a gap, opens a fresh window and is answered at its end; who
+ * asks meanwhile gets the same answer; who asks right after another gets that one's value and leaves the window as it is.
+ * Seams for tests: `ticks()`, `clock()`, `wait(ms)`.
+ */
+export function cpuMeterFor({ ticks = () => cpuTicks({ root: root() }), clock = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let last = null; // { at, ticks }
+  let shares = null;
+  let opening = null;
+  const close = () => {
+    const now = { at: clock(), ticks: ticks() };
+    shares = sharesBetween(last.ticks, now.ticks);
+    last = now;
+    return shares;
+  };
+  return async function measure() {
+    if (opening) return opening;
+    const now = clock();
+    if (last?.ticks && now >= last.at && now - last.at < CPU_WINDOW_MAX_MS) return now - last.at < CPU_WINDOW_MIN_MS ? shares : close();
+    last = { at: now, ticks: ticks() };
+    if (!last.ticks) return sharesBetween(null, null);
+    opening = Promise.resolve(wait(CPU_WINDOW_MIN_MS)).then(close).finally(() => { opening = null; });
+    return opening;
+  };
+}
+
+const cpuMeter = cpuMeterFor();
+
+/** `hostResources` plus the measured shares (`cpu.busy`, `cpu.iowait`, see header) — the first answer comes after CPU_WINDOW_MIN_MS. */
+export async function measuredHostResources(diskPath) {
+  const { busy, iowait } = await cpuMeter().catch(() => sharesBetween(null, null));
+  const host = hostResources(diskPath);
+  return { ...host, cpu: { ...host.cpu, busy, iowait } };
 }
 
 // `cpu.max` (cgroup v2): "<quota> <period>" in µs — "200000 100000" = 2 CPUs; "max …", empty, broken ⇒ null.

@@ -29,6 +29,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -251,6 +252,7 @@ test("(1)–(5) contract, summary (memory, fresh, state change, deadline), parti
           assert.equal(r0.status, 200, JSON.stringify(r0.body));
           assert.deepEqual(execsFrom(fd, before0), { [main]: 1, [containerName(p.id, "copy-k1")]: 1 }, "the summary did not read every ready instance exactly once");
           assert.deepEqual([r0.body.loaded, r0.body.ops, typeof r0.body.asOf], [true, true, "number"]);
+          assert.equal(r0.body.cores, os.cpus().length, "the number of cores, without which the CPU of an instance has no scale");
           assert.deepEqual(r0.body.instances.map((i) => i.name), ["main", "copy-k1", "copy-k2"]);
           for (const i of r0.body.instances) assert.deepEqual(Object.keys(i), FIELDS, i.name);
           {
