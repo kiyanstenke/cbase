@@ -99,6 +99,13 @@ const clearSessionCookie = (res) =>
 
 const sessionTokenOf = (req) => parseCookies(req)[COOKIE];
 const sessionOf = (req) => users.getSession(sessionTokenOf(req), clientOf(req));
+// The cookie ends with the session, thirty days after its last use, not after the sign-in. With /gw/info (every start of a client) and
+// /gw/host (asked while one is open) — called right before the answer goes out, so that a session which ended meanwhile, by a new
+// password for instance, does not put its cookie back in place of the new one.
+function renewCookie(req, res) {
+  const token = sessionTokenOf(req);
+  if (token && users.cookieDue(token)) setSessionCookie(res, token);
+}
 // What each session has open — signing out closes it (outerShell.js sessionConnections).
 const connections = sessionConnections();
 
@@ -458,6 +465,7 @@ async function handle(req, res) {
     // ── Gateway API (/gw/*) ──
     if (p === "/gw/info" && m === "GET") {
       const sess = sessionOf(req);
+      renewCookie(req, res);
       return send(res, 200, {
         gateway: true, ...infoVersionFields(readBuildStamp(), VERSION),
         setup: users.countUsers() === 0,
@@ -625,7 +633,11 @@ async function handle(req, res) {
       }
       // What the server still has in total (RAM, swap, load, disk) — for the resource pill. The user container knows only its own
       // quota, hence here at the host.
-      if (p === "/gw/host" && m === "GET") return send(res, 200, await containers.hostResources());
+      if (p === "/gw/host" && m === "GET") {
+        const host = await containers.hostResources();
+        renewCookie(req, res);
+        return send(res, 200, host);
+      }
 
       // ── Admin (administration) ──
       // Every body carries EXACTLY its required fields (missing or foreign ⇒ 400, `null` is a statement); every response to a

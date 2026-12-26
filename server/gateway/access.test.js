@@ -9,13 +9,18 @@
 //       (Sec-Fetch-Site: none; its tunnel sends neither header) and curl pass; public links, the web UI and GET /gw/admin (only a redirect) are not asked.
 //   (3) Signing out closes the event stream and both kinds of tunnels (cookie, ticket) of THIS session; another session of the same
 //       user keeps its own. A ticket ends with the session that fetched it.
+//   (4) The cookie lives as long as the session, thirty days after the last use: a session of an earlier day gets it anew, once a day,
+//       with what the clients ask while they are open. Never without a session, for one that ended, or on a proxied answer.
 //
 // COUNTER-TESTS (index.js): `overHttp` always false ⇒ (1) red; the HSTS line removed ⇒ (1) red; `fromElsewhere` always false ⇒ (2) red,
-// only in upgrade() ⇒ (2) red; `connections.close` removed ⇒ (3) red; closeStreams(userId) in its place ⇒ (3) red (the other device).
+// only in upgrade() ⇒ (2) red; `connections.close` removed ⇒ (3) red; closeStreams(userId) in its place ⇒ (3) red (the other device);
+// `renewCookie` dropped from /gw/info or from /gw/host, or cookieDue every time ⇒ (4) red.
 //
 // No clock: waits on answers, on requests at the echo backend and on closed connections.
 import assert from "node:assert/strict";
 import http from "node:http";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { prepareSetup } from "./gateway-harness.mjs";
@@ -178,6 +183,30 @@ test("(3) signing out closes this session's stream and tunnels, not those of the
     for (const x of open) x.v.end();
     await gw.end();
   }
+});
+
+test("(4) somebody who uses cbase every day stays signed in: the cookie is renewed once a day", async () => {
+  const gw = await prepareSetup({ env: { GW_SECURE: "" } });
+  try {
+    const DAY = 24 * 3600_000, now = Date.now();
+    const old = signedIn(gw, "ada"), other = signedIn(gw, "bob"), fresh = signedIn(gw, "cem"), over = signedIn(gw, "dan");
+    const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    const age = (s, created, seen) => db.prepare("UPDATE sessions SET created_at = ?, last_seen = ? WHERE user_id = ?").run(now - created, now - seen, s.u.id);
+    age(old, 29 * DAY, DAY);
+    age(other, 2 * DAY, 0);
+    age(over, 40 * DAY, 31 * DAY);
+    await gw.start();
+    const given = async (s, at) => (await ask(gw, "GET", at, s ? { cookie: s.cookie } : {})).headers["set-cookie"] ?? null;
+    assert.deepEqual([await given(old, "/api/chats"), await given(old, "/gw/me")], [null, null]);
+    assert.deepEqual(await given(old, "/gw/info"), [`${old.cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`]);
+    assert.deepEqual([await given(old, "/gw/info"), await given(old, "/gw/host")], [null, null], "more than once a day");
+    assert.equal((await given(other, "/gw/host"))?.length, 1, "an app that stays open asks only for this");
+    assert.deepEqual([await given(fresh, "/gw/info"), await given(over, "/gw/info"), await given(null, "/gw/info"), await given({ cookie: "cbase_gw=made-up" }, "/gw/info")], [null, null, null, null]);
+    // A day later once more.
+    assert.equal(db.prepare("UPDATE sessions SET cookie_at = cookie_at - ? WHERE user_id = ?").run(DAY, old.u.id).changes, 1);
+    db.close();
+    assert.equal((await given(old, "/gw/info"))?.length, 1);
+  } finally { await gw.end(); }
 });
 
 test("outerShell: X-Forwarded-Proto counts only from a trusted hop; the https address keeps to the own host; GW_PUBLIC_ORIGIN", () => {

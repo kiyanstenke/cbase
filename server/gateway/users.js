@@ -159,6 +159,8 @@ export function initUsers(dataDir) {
     "ALTER TABLE sessions ADD COLUMN device_id TEXT",
     // 1: opened with the readable password by an app that offered no proof, 0: not, NULL: from before, or by another version of the app.
     "ALTER TABLE sessions ADD COLUMN readable INTEGER",
+    // When the client got its cookie last; NULL: when the session was opened.
+    "ALTER TABLE sessions ADD COLUMN cookie_at INTEGER",
     // The session that registered this phone last (its token_hash): a session that is ended takes its notifications along.
     "ALTER TABLE push_devices ADD COLUMN session TEXT",
   ]) {
@@ -600,6 +602,13 @@ export function getSession(token, client = null) {
   }
   const user = getUser(row.user_id);
   return user && !user.locked ? { user, deviceId: row.device_id ?? null } : null;
+}
+
+/** The cookie carries its own end (thirty days), the session one that moves with its use: once a day the cookie is given out anew.
+ *  true = now, and it is noted; false as well for a session that is no longer there. After getSession, which ends what has run out. */
+export function cookieDue(token) {
+  const now = Date.now();
+  return db.prepare("UPDATE sessions SET cookie_at = ? WHERE token_hash = ? AND COALESCE(cookie_at, created_at) <= ?").run(now, hashToken(token), now - 24 * 60 * 60 * 1000).changes > 0;
 }
 
 /** This session belongs to that device from now on. */
