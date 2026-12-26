@@ -47,6 +47,7 @@
     "archive-store.test.js",
     "archive.test.js",
     "artifacts-api.test.js",
+    "attachment-names.test.js",
     "artifacts.test.js",
     "ask-card.test.js",
     "output-location.test.js",

@@ -38,7 +38,7 @@ import { treeWakeNotice } from "./tree-notice.js";
 import { leavesFamily, settleSoon } from "./child-reports.js";
 import { chatRoleSet, roleSavable } from "./child-chats.js";
 import { JOB_NOTIFICATIONS, chatJobField } from "../scheduled/chat-field.js";
-import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawBody, safeFileName, send, serveRanged } from "../runtime/http.js";
+import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawBody, safeFileName, send, serveRanged, storedFileName, uploadName } from "../runtime/http.js";
 import { servingHeader } from "../runtime/serving.js";
 import { RUN_STREAM_MAX, compacting, runBackground, runContext, runStreamText, runTokens, runWaiting, running } from "../runs/state.js";
 import { liveRows } from "../runs/agents.js";
@@ -1065,15 +1065,15 @@ export async function fileChatRoutes(ctx) {
           }
           // Width and height of an image from its header — the client reserves the space before loading.
           return send(res, 201, withImageDimensions({
-            name: safeFileName(url.searchParams.get("name")), file,
+            name: uploadName(url.searchParams.get("name")), file,
             mime: attachmentMime(file), size: buf.length, artifactPath: copied,
           }, isImageName(file) ? imageDimensions(buf) : null));
         }
         const attachmentMatch = sub.match(/^\/attachments\/([^/]+)$/);
         if (attachmentMatch && m === "GET") {
-          const file = safeFileName(decodeURIComponent(attachmentMatch[1]));
+          const file = storedFileName(decodeURIComponent(attachmentMatch[1]));
           const full = attachmentPath(id, file); // reader with fallback
-          if (!fs.existsSync(full)) return send(res, 404, { error: "attachment not found" });
+          if (!file || !fs.existsSync(full)) return send(res, 404, { error: "attachment not found" });
           // In the runtime folder of a converted project via the checked descriptor: an attachment the project container
           // replaced with a symlink to the outside is not served. Without an instance `null`.
           let fd;

@@ -310,8 +310,24 @@ async function serveDownloadInArea(z, res, { inline }) {
 // The type of a chat attachment. An `image/…` type also sends the file to the model as an image block (runs/do-run.js, providers/engine.js):
 // the formats no model reads stay bytes.
 const attachmentMime = (name) => (["avif", "ico", "heic", "heif", "apng", "tif", "tiff"].includes(extensionOf(name)) ? "application/octet-stream" : fileType(name));
-// Defuse a file name for storage (no paths/special characters); the original name stays in the metadata.
-const safeFileName = (name) => (String(name || "file").split(/[\\/]/).pop() || "file").replace(/[^\w.\- ()À-ſ]/g, "_").slice(0, 120);
+/** An uploaded file's name as the person knows it (a Mac hands letters and their accents over apart: NFC), without folders and without what
+ *  cannot be seen or turns the line around. `/message` takes 200 characters of it. */
+const uploadName = (name) => shortened(String(name || "").normalize("NFC").replace(/[\p{Cc}\p{Cs}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").split(/[\\/]/).pop().trim() || "file", 200);
+/** The same for storage: only letters, digits and what no shell stumbles over; short enough for every disk (255 bytes) with a time in front
+ *  and `.txt` behind. NOT for finding a stored file again — `storedFileName`. */
+const safeFileName = (name) => shortened(uploadName(name).replace(/[^\p{L}\p{M}\p{N}_.\- ()]/gu, "_"), 200, Buffer.byteLength);
+/** The name of a file that is stored already, from a client: exactly as it is, inside its folder. "" = none. */
+const storedFileName = (name) => { const file = String(name || "").split(/[\\/]/).pop(); return /^\.{0,2}$|\0/.test(file) ? "" : file; };
+/** What a person hears when a file of the message (or of a workflow's input) is not there. */
+const attachmentGone = (a) => T`The attachment "${uploadName(a?.name || a?.file)}" is no longer on the server. Remove it, or attach it again.`;
+/** Shortened before the extension: that decides the type, and with it what an agent opens the file with. */
+function shortened(name, max, size = (text) => text.length) {
+  if (size(name) <= max) return name;
+  const ext = path.extname(name), end = size(ext) <= 32 ? ext : "";
+  const front = [...name.slice(0, name.length - end.length)];
+  while (size(front.join("")) + size(end) > max) front.pop();
+  return front.join("") + end;
+}
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -353,4 +369,4 @@ function serveStatic(res, webDir, pathname) {
 // symbol, so no return value of the routes can ever be confused with it.
 export const NEXT = Symbol("route: not responsible");
 
-export { BODY_MAX, attachmentMime, dispositionHeader, supplyBytes, supplyFile, readBody, readBodyOrEmpty, readRawBody, safeFileName, send, serveDownload, serveRanged, serveStatic };
+export { BODY_MAX, attachmentGone, attachmentMime, dispositionHeader, supplyBytes, supplyFile, readBody, readBodyOrEmpty, readRawBody, safeFileName, storedFileName, uploadName, send, serveDownload, serveRanged, serveStatic };

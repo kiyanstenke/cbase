@@ -11,7 +11,7 @@ import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { attachmentFolderToRead } from "../runs/runtime-location.js";
-import { NEXT, attachmentMime, readBody, readBodyOrEmpty, safeFileName, send } from "../runtime/http.js";
+import { NEXT, attachmentGone, attachmentMime, readBody, readBodyOrEmpty, send, storedFileName } from "../runtime/http.js";
 import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-dimensions.js";
 import { beginWorkflow } from "./driver.js";
 import { broadcast, sse } from "../runtime/sse.js";
@@ -75,11 +75,10 @@ export async function workflowChatRoutes(ctx) {
           const location = new Map(); // file → the folder it lives in
           const attachments = [];
           for (const a of Array.isArray(b.attachments) ? b.attachments : []) {
-            const file = safeFileName(a?.file);
-            if (!file) continue;
+            const file = storedFileName(a?.file);
             folder ||= attachmentFolderToRead(id);
-            const dir = folder.find((d) => fs.existsSync(path.join(d, file)));
-            if (!dir) continue;
+            const dir = file && folder.find((d) => fs.existsSync(path.join(d, file)));
+            if (!dir) return send(res, 400, { error: attachmentGone(a) });
             location.set(file, dir);
             attachments.push(withImageDimensions({ name: String(a?.name || file).slice(0, 200), file, mime: attachmentMime(file), size: fs.statSync(path.join(dir, file)).size }, imageDimensionsFromFile(path.join(dir, file)))); // see runs/routes.js
           }

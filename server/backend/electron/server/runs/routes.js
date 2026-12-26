@@ -15,7 +15,7 @@ import { T } from "../i18n.js";
 import { resolveNotices } from "../services.js";
 import { attachmentFolderToRead, fetchAttachmentAtLocation, locationForChat } from "./runtime-location.js";
 import { instanceOfChat } from "./instance.js";
-import { NEXT, attachmentMime, readBody, readBodyOrEmpty, safeFileName, send } from "../runtime/http.js";
+import { NEXT, attachmentGone, attachmentMime, readBody, readBodyOrEmpty, send, storedFileName } from "../runtime/http.js";
 import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-dimensions.js";
 import { answerWorkflow, holdWorkflow } from "../workflows/gates.js";
 import { stopChat } from "../workflows/stop-chat.js";
@@ -1131,11 +1131,10 @@ export async function messageChatRoutes(ctx) {
           const location = new Map(); // file → the folder it lies in
           const attachments = [];
           for (const a of Array.isArray(b.attachments) ? b.attachments : []) {
-            const file = safeFileName(a?.file);
-            if (!file) continue;
+            const file = storedFileName(a?.file);
             folder ||= attachmentFolderToRead(id);
-            let dir = folder.find((d) => fs.existsSync(path.join(d, file)));
-            if (!dir) continue;
+            let dir = file && folder.find((d) => fs.existsSync(path.join(d, file)));
+            if (!dir) return send(res, 400, { error: attachmentGone(a) }); // without a word the agent would work with a part of the files
             if (dir !== folder[0]) {
               const location2 = locationForChat(id);
               if (inContainer === undefined) inContainer = Boolean(instanceOfChat(id, location2)); // the chat carries its copy
