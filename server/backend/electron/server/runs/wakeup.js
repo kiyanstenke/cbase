@@ -160,7 +160,7 @@ export function stopWakeup(chatId, { through = "agent" } = {}) {
   if (!e || !remove(e)) return { ok: true, cancelled: false };
   if (through === "human") {
     const clock = new Date(e.at).toISOString();
-    depositHint(chatId, T`The human stopped your wakeup for ${clock}${e.prompt.trim() ? T` ("${e.prompt.trim().slice(0, 200)}")` : ""} — this chat will not be woken.`, { source: "wakeup" });
+    depositHint(chatId, () => T`The human stopped your wakeup for ${clock}${e.prompt.trim() ? T` ("${e.prompt.trim().slice(0, 200)}")` : ""} — this chat will not be woken.`, { source: "wakeup" });
   }
   report(chatId);
   return { ok: true, cancelled: true };

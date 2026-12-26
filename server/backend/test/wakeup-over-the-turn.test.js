@@ -343,7 +343,7 @@ test("(6) cancel without a turn: stop (agent) and the human's stop (from require
     assert.equal((await connect(base, chat.id)).wakeupAt, 0, "the card disappears");
     // The next turn learns of it (silent hint) — the first cancel by the agent deposited none.
     const { response } = await turn(base, chat.id, "What about the wakeup?");
-    assert.match(response, /Der Mensch hat deinen Wecker .*Second prompt.* gestoppt/);
+    assert.match(response, /The human stopped your wakeup .*Second prompt/);
     assert.doesNotMatch(response, /First/);
   });
 });

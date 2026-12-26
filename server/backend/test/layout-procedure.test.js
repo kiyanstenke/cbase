@@ -377,7 +377,7 @@ test("(A) the whole procedure: folders, worktree, stacks (re-created, superseded
 
     // Hint, event, marker, lock, columns.
     const hint = store.openHints(ctx.chat.id).map((h) => h.text).join("\n");
-    for (const t of ["apps → packages", "stacks/api → api", "Gelöscht: services/db", "Neues Code-Repo: tools"]) assert.ok(hint.includes(t), `${t} is missing in the hint: ${hint}`);
+    for (const t of ["apps → packages", "stacks/api → api", "Deleted: services/db", "New code repository: tools"]) assert.ok(hint.includes(t), `${t} is missing in the hint: ${hint}`);
     await waitForTruthy(() => reader.events.find((e) => e.type === "project/layout" && e.projectId === pid && e.kind === "finished"), "Ereignis fertig");
     assert.equal(rebuildMarkerStands(pid), false);
     assert.equal(lockStands(pid), false);
@@ -960,7 +960,7 @@ test("(Wd) repeatable: an occupied parking place holds BEFORE the turnaround; �
       assert.deepEqual([...job.report.codeRepos].sort(), ["new-a", "new-b"], "both — new-a reported “already a repo” and used to go missing silently");
       assert.equal(git(path.join(w, "new-b"), "rev-list", "--count", "HEAD"), "1", "the half init of new-b got its commit");
       const hint = store.openHints(ctx.chat.id).map((h) => h.text).join("\n");
-      assert.match(hint, /Neues Code-Repo: new-a, new-b|Neues Code-Repo: new-b, new-a/, hint);
+      assert.match(hint, /New code repository: (?:new-a, new-b|new-b, new-a)/, hint);
       assert.ok(!exists(path.join(w, "..old")));
     } finally {
       try { fs.chmodSync(shielded, 0o755); } catch { /* already gone */ }

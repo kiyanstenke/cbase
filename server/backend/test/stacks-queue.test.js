@@ -300,7 +300,7 @@ test("(1) graph older, copy younger, both wait for storage — the gate opens =>
       const kw = store.stackCopy(k.id);
       assert.deepEqual([kw.state, kw.reason], ["waiting_storage", FULL_REASON]);
       assert.equal(hints(kc.id).length, 1);
-      assert.match(hints(kc.id)[0].text, /^Deine Kopie „k1“ wartet auf Speicher: .* und baut dann von selbst/);
+      assert.match(hints(kc.id)[0].text, /^Your copy "k1" is waiting for memory: .* and then builds by itself/);
       assert.equal(wakeStorageQueue(), 0);
       assert.equal(hints(kc.id).length, 1, "one hint per entry, not per pass");
       assert.equal(fromIdx.runs.length, 0);
@@ -493,7 +493,7 @@ test("(4) restart grace: build without a procedure => dismantling under \"copy-d
       assert.match(z.reason, /Neustart des Servers mitten im Aufbau \(Phase „freeze“\) — zurückgebaut, wieder in der Reihe \(alter Platz\)/);
       assert.equal(store.projectInstance("p-restart", "copy-k1"), null);
       assert.equal(hints("c-restart").length, 1);
-      assert.match(hints("c-restart")[0].text, /steht wieder an ihrem alten Platz in der Reihe/);
+      assert.match(hints("c-restart")[0].text, /is queued again at its old place/);
       assert.deepEqual([store.stackCopy(w.id).state, store.stackCopy(w.id).reason], ["waiting_queue", ""], "waiting_* did not stay");
       assert.equal(hints("c-restart-w").length, 0);
       await micro();
@@ -684,7 +684,7 @@ test("(5) safety net: a procedure without a final state (resolved or thrown) => 
         assert.equal(store.projectInstance(pid, "copy-k1"), null);
         assert.equal(projectOccupied(pid), null);
         assert.equal(heavyLoadStatus(), null);
-        assert.match(hints(`c-${pid}`).at(-1).text, /^Deine Kopie „k1“ entstand nicht: Aufbau/);
+        assert.match(hints(`c-${pid}`).at(-1).text, /^Your copy "k1" was not built: Build/);
       }
       assert.equal((await json(`${base}/api/runs/active`)).busy, false);
     } finally {
@@ -755,7 +755,7 @@ test("(6b) main in error => one silent hint with the way, once per reason; the 4
       assert.equal(wakeStorageQueue(), 0);
       let h = hints(chat);
       assert.equal(h.length, 1, `no silent hint when waiting for a main in error: ${JSON.stringify(h)}`);
-      assert.match(h[0].text, /„k1“ wartet\. Das Haupt des Projekts steht auf „error“ und kommt von selbst nicht zurück: .*Turn.*cbase_copy_stack_remove \(name „k1“\)/);
+      assert.match(h[0].text, /"k1" is waiting\. The project's main instance is in "error" and does not come back by itself: .*turn.*cbase_copy_stack_remove \(name "k1"\)/);
       // The same reason in the next pass: no second hint.
       assert.equal(wakeStorageQueue(), 0);
       assert.equal(hints(chat).length, 1, "a second hint for the same reason");
@@ -771,7 +771,7 @@ test("(6b) main in error => one silent hint with the way, once per reason; the 4
       assert.equal(wakeStorageQueue(), 0);
       h = hints(chat);
       assert.equal(h.length, 2, JSON.stringify(h));
-      assert.match(h[1].text, /„k1“ wartet: das Haupt des Projekts ist nicht bereit \(start\) — sie beginnt von selbst/);
+      assert.match(h[1].text, /"k1" is waiting: the project's main instance is not ready \(start\) — it starts by itself/);
       assert.doesNotMatch(h[1].text, /cbase_copy_stack_remove/);
       assert.equal(fromIdx.runs.length, 0);
     } finally {
@@ -805,8 +805,8 @@ test("(6c) main stopped => hint, reason and 409 name the tab \"Instances\" inste
       assert.match(w.reason, /Haupt nicht bereit \(stopped\) — es startet nicht von selbst: im Reiter „Instanzen“ starten/, w.reason);
       const h = hints(chat);
       assert.equal(h.length, 1, JSON.stringify(h));
-      assert.match(h[0].text, /„k1“ wartet\. Die Instanz main des Projekts ist gestoppt \(von Hand\) und startet nicht von selbst: im Reiter „Instanzen“ .*cbase_copy_stack_remove \(name „k1“\)/, h[0].text);
-      assert.doesNotMatch(h[0].text, /du musst nichts tun/);
+      assert.match(h[0].text, /"k1" is waiting\. The instance main of the project is stopped \(by hand\) and does not start by itself: .*"Instances" tab .*cbase_copy_stack_remove \(name "k1"\)/, h[0].text);
+      assert.doesNotMatch(h[0].text, /nothing to do/);
       assert.throws(() => copyRequests({ projectId: pid, name: "k1", chatId: chat }), (e) => {
         assert.equal(e.code, "COPY_OCCUPIED");
         assert.match(e.message, /Die Instanz main des Projekts ist gestoppt \(von Hand\) .*im Reiter „Instanzen“/, e.message);
@@ -832,8 +832,8 @@ test("(6c) main stopped => hint, reason and 409 name the tab \"Instances\" inste
       assert.match(w2.reason, /Vorlage „k1“ nicht bereit \(stopped\) — sie startet nicht von selbst: im Reiter „Instanzen“ starten/, w2.reason);
       const h2 = hints(chatV);
       assert.equal(h2.length, 1, JSON.stringify(h2));
-      assert.match(h2[0].text, /„k2“ wartet: ihre Vorlage „k1“ ist gestoppt\. Die Instanz copy-k1 des Projekts ist gestoppt \(von Hand\)/, h2[0].text);
-      assert.doesNotMatch(h2[0].text, /sie beginnt von selbst, sobald die Vorlage bereit ist/);
+      assert.match(h2[0].text, /"k2" is waiting: its template "k1" is stopped\. The instance copy-k1 of the project is stopped \(by hand\)/, h2[0].text);
+      assert.doesNotMatch(h2[0].text, /it starts by itself once the template is ready/);
       assert.equal(fromIdx.runs.length, 1);
     } finally {
       await end({ control: [fromIdx], ids });

@@ -301,7 +301,7 @@ export function startMonitor(chatId, args, { cwd, env = process.env, instance = 
         historyRow(chatId, "done", t, status);
       }
       if (stopped && e.stopThrough === "human" && !e.silenced) {
-        depositHint(chatId, T`The human stopped the monitor "${t.description}" (${t.taskId}) — it no longer reports. Output so far: ${e.logFile}`, { source: "monitor" });
+        depositHint(chatId, () => T`The human stopped the monitor "${t.description}" (${t.taskId}) — it no longer reports. Output so far: ${e.logFile}`, { source: "monitor" });
       }
       report(chatId, "end");
     },
@@ -332,7 +332,7 @@ export function stopMonitor(chatId, taskId, { through = "agent" } = {}) {
     if (!row) return false;
     appendLog(row.logFile, `\n# ${monitorEndText({ task: row, status: "stopped", info: { through: who } })}\n`);
     historyRow(chatId, "done", row, "stopped");
-    if (who === "human") depositHint(chatId, T`The human stopped the monitor "${row.description}" (${row.taskId}) — it no longer reports. Output so far: ${row.logFile}`, { source: "monitor" });
+    if (who === "human") depositHint(chatId, () => T`The human stopped the monitor "${row.description}" (${row.taskId}) — it no longer reports. Output so far: ${row.logFile}`, { source: "monitor" });
     report(chatId, "end");
     return true;
   }
@@ -431,7 +431,7 @@ export function monitorsRestartGrace() {
     }
     const text = orphanedText(z);
     try { store.addMessage(z.chatId, "hint", text); } catch (err) { console.error("[monitor] note:", err?.message || err); }
-    depositHint(z.chatId, text, { source: "monitor-orphaned" });
+    depositHint(z.chatId, () => orphanedText(z), { source: "monitor-orphaned" });
     reported++;
   }
   refreshInventory();

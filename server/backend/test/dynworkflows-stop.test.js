@@ -82,7 +82,7 @@ const subPid = (root, tag) => Number(fs.readFileSync(path.join(root, `sub-pid-${
 // The fakes (child processes) write the logs while the test reads — only completed lines (jsonl.mjs).
 const inputs = (root) => readJsonl(path.join(root, "inputs.jsonl"));
 const userRows = (log) => log.filter((m) => m.role === "user").map((m) => m.text);
-const STOP_SET = /vom Menschen gestoppt/g;
+const STOP_SET = /was stopped by the human/g;
 const stopHints = (chatId) => store.openHints(chatId).filter((h) => h.source === "dynworkflow-stop");
 
 // Start the workflow through the main agent; returns the tool result.
@@ -214,7 +214,7 @@ function arrived(root, chatId) {
   const e = inputs(root);
   return {
     notices: e.filter((t) => t.includes("<task-notification>")).length,
-    hints: e.filter((t) => t.includes("vom Menschen gestoppt")).length + stopHints(chatId).length,
+    hints: e.filter((t) => t.includes("was stopped by the human")).length + stopHints(chatId).length,
   };
 }
 

@@ -239,7 +239,7 @@ test("(1)+(2) keeper route: marker, body, quiet, version, operations - then mark
     const hints = store.openHints(c.id);
     assert.equal(hints.length, 1);
     assert.equal(hints[0].source, "agenda-keeper");
-    for (const part of ["s1 „A“ open → done", "s2 „B“ in_work → done", "neu s5 „New C“ (in_work)", "Titel „Till“", "cbase_agenda_write"]) {
+    for (const part of ["s1 “A” open → done", "s2 “B” in_work → done", "new s5 “New C” (in_work)", "title “Till”", "cbase_agenda_write"]) {
       assert.ok(hints[0].text.includes(part), `hint names ${part}: ${hints[0].text}`);
     }
     // Without effect: 200 unchanged, no hint, no log, no version.

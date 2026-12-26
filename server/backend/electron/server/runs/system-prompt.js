@@ -7,6 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import { buildTranscript as buildEngineMessages } from "../providers/transcript.js";
 import { BUILTIN_AGENT_TYPES } from "../providers/agent-runtime.js";
 import * as store from "../store.js";
+import { T } from "../i18n.js";
 import { lookBackStart } from "./history-boundary.js";
 import { attachmentFile, chatScratch } from "./runtime-location.js";
 import { instanceForProject, instanceIsCopy, instanceNameFromIdentifier } from "./instance.js";
@@ -894,7 +895,8 @@ function scheduledPrompt(job, { name = "" } = {}) {
     "# Scheduled job of this chat",
     `This chat carries a scheduled job: ${header}. Its instructions apply to EVERY turn:`,
     String(job.instructions || "").trim() || "(no instructions stored)",
-    "A message \"Scheduled run …\" is an occurrence: carry out the instructions. Nobody reads along live; cbase_ask returns at once, the user answers later. The first paragraph of your answer to an occurrence becomes the notification.",
+    // The person reads that message too: it begins in the language of the UI (scheduled/run.js occurrenceText).
+    `A message "${T("Scheduled run")} …" is an occurrence: carry out the instructions. Nobody reads along live; cbase_ask returns at once, the user answers later. The first paragraph of your answer to an occurrence becomes the notification.`,
   ].join("\n");
 }
 

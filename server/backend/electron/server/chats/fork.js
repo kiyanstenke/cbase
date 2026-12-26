@@ -79,7 +79,7 @@ export function forkChat(chat, { child = null } = {}) {
     const copy = chat.projectId ? instanceNameForChat(id, chat.projectId) : "main";
     if (copy !== "main") {
       const name = copy.replace(/^copy-/, "");
-      depositHint(forked.id, T`This chat is a fork of a chat that works in ${copy} (the project's copy "${name}"). This fork works in main; what is in the copy shows up there only after fetching (copy/${name}/… in the main instance). Switching into the copy works with cbase_switch_instance (instance "${copy}").`, { source: "stack-copy" });
+      depositHint(forked.id, () => T`This chat is a fork of a chat that works in ${copy} (the project's copy "${name}"). This fork works in main; what is in the copy shows up there only after fetching (copy/${name}/… in the main instance). Switching into the copy works with cbase_switch_instance (instance "${copy}").`, { source: "stack-copy" });
     }
   } catch (e) { console.error(`[fork] ${forked.id}: hint about the original's copy not deposited:`, e?.message || e); }
   return store.getChat(forked.id);

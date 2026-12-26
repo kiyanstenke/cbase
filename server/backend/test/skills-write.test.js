@@ -470,7 +470,7 @@ test("(8) deletion request: requested, merged, lapses on a change (hint), approv
     assert.equal((await request(base, "GET", `/api/skill-requests/${r1.data.requestId}`)).data.status, "expired");
     const h = store.openHints(chat.id);
     assert.equal(h.length, beforeHint + 1);
-    assert.match(h.at(-1).text, /verfallen/); // German T() output (uiLang de)
+    assert.match(h.at(-1).text, /lapsed: the skill was changed before the decision/);
     assert.equal((await request(base, "POST", `/api/skill-requests/${r1.data.requestId}/decide`, { approve: true })).status, 409);
     // New request on the new version — without a boolean 400, approving deletes, twice 409.
     const v = store.getSkill(a.skill.id).version;
@@ -481,7 +481,7 @@ test("(8) deletion request: requested, merged, lapses on a change (hint), approv
     assert.equal(ok.status, 200);
     assert.equal(ok.data.request.status, "approved");
     assert.ok(!store.getSkill(a.skill.id));
-    assert.match(store.openHints(chat.id).at(-1).text, /freigegeben/); // German T() output (uiLang de)
+    assert.match(store.openHints(chat.id).at(-1).text, /approved/);
     assert.equal((await request(base, "POST", `/api/skill-requests/${r3.requestId}/decide`, { approve: true })).status, 409, "exactly once");
     const deleted = (await request(base, "GET", `/api/workspaces/${ws.id}/skill-deleted`)).data.entries[0];
     assert.equal(deleted.requestId, r3.requestId);
@@ -492,7 +492,7 @@ test("(8) deletion request: requested, merged, lapses on a change (hint), approv
     const no = await request(base, "POST", `/api/skill-requests/${r4.requestId}/decide`, { approve: false });
     assert.equal(no.data.request.status, "rejected");
     assert.ok(store.getSkill(b.skill.id));
-    assert.match(store.openHints(chat.id).at(-1).text, /abgelehnt/); // German T() output (uiLang de)
+    assert.match(store.openHints(chat.id).at(-1).text, /declined/);
     // The chat is gone ⇒ the request stays at the skill page.
     const r5 = (await tool(base, chat.id, { action: "erase", id: b.skill.id, version: b.skill.version })).data;
     assert.ok(r5.requestId);
@@ -606,14 +606,14 @@ test("(12) a merged request reports to each of its chats; a stale one lapses on 
     assert.equal((await request(base, "POST", `/api/skill-requests/${r1.requestId}/decide`, { approve: false })).status, 200);
     assert.equal(store.openHints(chat.id).length, beforeOne + 1);
     assert.equal(store.openHints(second.id).length, beforeTwo + 1, "the merged chat learns the decision too");
-    assert.match(store.openHints(second.id).at(-1).text, /abgelehnt/); // German T() output (uiLang de)
+    assert.match(store.openHints(second.id).at(-1).text, /declined/);
 
     // Lapse through the mutation path: both chats.
     const r3 = (await tool(base, chat.id, { action: "erase", id: a.skill.id, version: a.skill.version })).data;
     await tool(base, second.id, { action: "erase", id: a.skill.id, version: a.skill.version });
     await request(base, "PUT", `/api/workspaces/${ws.id}/skills/${a.skill.id}`, { body: "fresh" });
     assert.equal(store.skillRequest(r3.requestId).status, "expired");
-    assert.match(store.openHints(second.id).at(-1).text, /verfallen/, "the lapse reaches the second chat too"); // German T() output (uiLang de)
+    assert.match(store.openHints(second.id).at(-1).text, /lapsed/, "the lapse reaches the second chat too");
 
     // Changed past the mutation path (a migration, an old release) — the request lapses on the next read.
     const v = store.getSkill(a.skill.id).version;
@@ -629,7 +629,7 @@ test("(12) a merged request reports to each of its chats; a stale one lapses on 
     store.deleteSkill(b.skill.id);
     await request(base, "GET", `/api/workspaces/${ws.id}/skills?area=coding`);
     assert.equal(store.skillRequest(r5.requestId).status, "expired");
-    assert.match(store.openHints(chat.id).at(-1).text, /gibt es nicht mehr/); // German T() output (uiLang de)
+    assert.match(store.openHints(chat.id).at(-1).text, /no longer exists/);
     // A request on an older version is not merged at the next request but lapses.
     const c = (await tool(base, chat.id, { action: "create", name: "third" })).data;
     const r6 = (await tool(base, chat.id, { action: "erase", id: c.skill.id, version: c.skill.version })).data;

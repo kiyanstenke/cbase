@@ -109,9 +109,9 @@ function waitReconcile(z, run) {
   const runChatId = z.childChatId || z.chatId;
   const requestId = `graph:${z.id}:${instance}`;
   openWait.set(z.id, { instance, requestId, chatId: runChatId });
-  const kindWord = Object.hasOwn(KIND_WORD, w.kind) ? KIND_WORD[w.kind]() : w.kind;
+  const kindWord = () => (Object.hasOwn(KIND_WORD, w.kind) ? KIND_WORD[w.kind]() : w.kind);
   const question = truncate(w.question, QUESTION_HINT_MAX);
-  depositHint(z.chatId, T`Your graph workflow "${z.workflowName}" in the background is waiting for the human (${kindWord}): ${question || "—"}. You do not answer — the human answers through the card.`, { source: "graph-workflow" });
+  depositHint(z.chatId, () => T`Your graph workflow "${z.workflowName}" in the background is waiting for the human (${kindWord()}): ${question || "—"}. You do not answer — the human answers through the card.`, { source: "graph-workflow" });
   if (!REPORT.has(w.kind)) return;
   const child = store.getChat(runChatId);
   recordNotice({
@@ -192,7 +192,7 @@ function runEnds(z, runItem, { inCall = false } = {}) {
   // silent hint — unless the start's tool call is still open (`inCall`): then its result says so.
   if (runItem.state === "dismissed") {
     if (!inCall) {
-      depositHint(orch.id, T`Your graph workflow "${z.workflowName}" in the background does not start: ${z.reason}`, { source: "graph-workflow" });
+      depositHint(orch.id, () => T`Your graph workflow "${z.workflowName}" in the background does not start: ${z.reason}`, { source: "graph-workflow" });
     }
     // Its worktree stays with somebody's changes: the restart would check and tell it anew without the marker.
     if (z.worktreePath) reportedMark(z, { startId: z.id, name: z.workflowName, status: "dismissed", note: z.reason, childChatId: z.childChatId, runId: null, lastOutput: "", worktree: worktreeOut(z) });
@@ -247,7 +247,7 @@ function letExpire(z, { childGone = false } = {}) {
   }
   const chats = new Map();
   for (const n of expired) { const c = n.ofChatId || z.chatId; chats.set(c, (chats.get(c) || 0) + 1); }
-  for (const [chatId, n] of chats) if (store.getChat(chatId)) depositHint(chatId, expiredSet(n, z.workflowName), { source: "graph-workflow" });
+  for (const [chatId, n] of chats) if (store.getChat(chatId)) depositHint(chatId, () => expiredSet(n, z.workflowName), { source: "graph-workflow" });
 }
 
 // ── Worktree ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -273,7 +273,7 @@ function worktreeAtEnd(z) {
     if (r.error.length) console.error("[graph-background] worktree removal:", z.id, r.error.join(" · "));
     if (r.removed) return store.changeGraphStart(z.id, { worktreePath: "" }) || z;
     if (!z.background && r.changed && store.getChat(z.chatId)) {
-      depositHint(z.chatId, T`The worktree with changes stays: ${info.dir} (branch ${info.branch}).`, { source: "graph-workflow" });
+      depositHint(z.chatId, () => T`The worktree with changes stays: ${info.dir} (branch ${info.branch}).`, { source: "graph-workflow" });
     }
     return store.graphStart(z.id) || z;
   })().finally(() => worktreeCleans.delete(z.id));
@@ -421,7 +421,7 @@ function graphChatClosed({ chatId }) {
   const orch = store.getChat(z.chatId);
   if (!orch) return;
   reportGraphRun(fresh);
-  depositHint(orch.id, T`The human deleted the background run "${z.workflowName}".`, { source: "graph-workflow" });
+  depositHint(orch.id, () => T`The human deleted the background run "${z.workflowName}".`, { source: "graph-workflow" });
   backgroundEnds(orch.id);
 }
 

@@ -32,7 +32,7 @@
 //   A report the parent has not read yet (it stands in its queue) is added to, not joined by a second message.
 
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, inEnglish } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { amendReport, controlActive, deliverUserPrompt, startableEntries } from "../runs/queue.js";
 import { readMessage } from "../runs/message-marker.js";
@@ -61,22 +61,22 @@ const listChanged = (chatId) => broadcast({ type: "chat_meta", chatId });
 
 /** The child reports. `b` = `{ state, text, refs? }`. The caller has checked the role. */
 export function reportFromChild(chat, b) {
-  if (!isAgentChild(chat)) return refused(400, T("This chat has no parent chat — nobody receives a report. Answer in the chat instead."), "parent");
-  if (!AGENT_STATES.includes(b.state)) return refused(400, T`state must be one of ${AGENT_STATES.join(", ")}`, "state");
+  if (!isAgentChild(chat)) return refused(400, "This chat has no parent chat — nobody receives a report. Answer in the chat instead.", "parent");
+  if (!AGENT_STATES.includes(b.state)) return refused(400, `state must be one of ${AGENT_STATES.join(", ")}`, "state");
   const text = typeof b.text === "string" ? b.text.trim() : "";
-  if (!text) return refused(400, T("text missing — one to three sentences with the result"), "text");
-  if (text.length > REPORT_TEXT_MAX) return refused(400, T`text is too long (at most ${REPORT_TEXT_MAX} characters)`, "text");
+  if (!text) return refused(400, "text missing — one to three sentences with the result", "text");
+  if (text.length > REPORT_TEXT_MAX) return refused(400, `text is too long (at most ${REPORT_TEXT_MAX} characters)`, "text");
   const refs = b.refs === undefined || b.refs === null ? [] : b.refs;
   if (!Array.isArray(refs) || refs.length > REPORT_REFS_MAX || !refs.every((r) => typeof r === "string" && r.trim() && r.length <= REPORT_REF_MAX)) {
-    return refused(400, T`refs must be a list of at most ${REPORT_REFS_MAX} paths or addresses`, "refs");
+    return refused(400, `refs must be a list of at most ${REPORT_REFS_MAX} paths or addresses`, "refs");
   }
   store.addReport(chat.id, { state: b.state, text, refs: refs.map((r) => r.trim()) });
   if (!running.has(chat.id) || runWaiting.has(chat.id)) { closeTurn(chat.id); settleSoon(); } // no turn whose end would deliver it
   listChanged(chat.id);
   const mode = store.familyOf(chat.id).wakeMode;
-  const note = !WAKING.has(b.state) || mode === "never" ? T("recorded — it wakes nobody; the parent chat reads it when its next turn begins")
-    : mode === "all" && b.state === "done" ? T("recorded — it goes to the parent chat together with the results of the other child chats, as soon as none of them is missing any more")
-      : T("recorded — it goes to the parent chat when this turn ends");
+  const note = !WAKING.has(b.state) || mode === "never" ? "recorded — it wakes nobody; the parent chat reads it when its next turn begins"
+    : mode === "all" && b.state === "done" ? "recorded — it goes to the parent chat together with the results of the other child chats, as soon as none of them is missing any more"
+      : "recorded — it goes to the parent chat when this turn ends";
   return { status: 200, body: { ok: true, state: b.state, note } };
 }
 
@@ -287,18 +287,20 @@ function silentPart(chat) {
   const newest = (roles) => store.lastLimitUntil(chat.id, Number.MAX_SAFE_INTEGER, roles) || 0;
   const answerId = newest(["assistant"]);
   const answer = answerId > newest(["user"]) ? String(store.getMessageRow(chat.id, answerId)?.text || "").trim() : "";
-  const text = [
+  const said = () => [
     waitsForPerson(chat.id) || store.loginOpen(chat.id) || standsAtCard(chat.id) ? T("It waits for an answer from the person.") : T("It has stopped working."),
     answer ? `${T("Its last answer")}: ${answer.length > LAST_ANSWER_MAX ? `${answer.slice(0, LAST_ANSWER_MAX)} ${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
   ].join("\n");
-  return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text, refs: [], ...place(chat) };
+  return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text: said(), english: inEnglish(said), refs: [], ...place(chat) };
 }
 
 // The frame of every message, and what a report is — the state is an attribute, the text does not repeat it.
-const reportFrame = () => `${messageFrame()} ${T("This one is a report of child chats of this chat: `state` on the block, or the word in front of each line, says how the work stands — done, blocked, question or error; silent = no report, the child has stopped working.")}`;
+const reportFrame = () => `${messageFrame()} ${"This one is a report of child chats of this chat: `state` on the block, or the word in front of each line, says how the work stands — done, blocked, question or error; silent = no report, the child has stopped working."}`;
 const inputOf = (parts, sentence) => {
   const display = messageOf(parts);
-  return { prompt: `${reportFrame()}\n${display}${sentence ? `\n${sentence}` : ""}`, display, report: { parts, sentence } };
+  // The person reads the server's own words in their language, the model in English.
+  const words = inEnglish(() => messageOf(parts.map((p) => ({ ...p, text: p.english || p.text }))));
+  return { prompt: `${reportFrame()}\n${words}${sentence ? `\n${sentence}` : ""}`, display, report: { parts, sentence } };
 };
 
 function deliver(parent, parts) {

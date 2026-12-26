@@ -216,19 +216,19 @@ function wakeCall(k, state) {
   const chat = store.getChat(k.chatId);
   if (!chat) { console.log(`[stacks] copy ${identifierOf(k)}: "${state}" — the chat is deleted, no wake call`); return false; }
   if (chat.archivedAt) { // a wake call would pull the chat out of the archive
-    hint(k, state === "ready" ? T`Your copy "${k.name}" is ready.` : T`Your copy "${k.name}" was not built: ${String(now.error || "").slice(0, TEXT_MAX)}`);
+    hint(k, () => (state === "ready" ? T`Your copy "${k.name}" is ready.` : T`Your copy "${k.name}" was not built: ${String(now.error || "").slice(0, TEXT_MAX)}`));
     wakeCallRemember(k, state);
     return false;
   }
   if (state === "ready" && restsFor(k, chat)) { // the wake call would say "from this turn on in the copy" — wrong
     const name = (pid) => store.getProject(pid)?.name || pid;
-    const where = chat.projectId ? T`in the project "${name(chat.projectId)}"` : T("without a project");
-    hint(k, T`Your copy "${k.name}" in the project "${name(k.projectId)}" is ready. This chat is ${where} and does not work in it — nothing from here runs in it; a chat of that project gets into it by choosing its instance. It is only removed explicitly.`);
+    const where = () => (chat.projectId ? T`in the project "${name(chat.projectId)}"` : T("without a project"));
+    hint(k, () => T`Your copy "${k.name}" in the project "${name(k.projectId)}" is ready. This chat is ${where()} and does not work in it — nothing from here runs in it; a chat of that project gets into it by choosing its instance. It is only removed explicitly.`);
     wakeCallRemember(k, state);
     return false;
   }
   if (state === "ready" && pinned(chat)) { // a child chat does not move in (above)
-    hint(k, T`Your copy "${k.name}" is ready. This chat is the child chat of a graph run and stays in the instance its run began in — nothing from here runs in it; another chat of the project gets into it by choosing its instance. It is only removed explicitly.`);
+    hint(k, () => T`Your copy "${k.name}" is ready. This chat is the child chat of a graph run and stays in the instance its run began in — nothing from here runs in it; another chat of the project gets into it by choosing its instance. It is only removed explicitly.`);
     wakeCallRemember(k, state);
     return false;
   }
@@ -255,7 +255,7 @@ function backInTheQueue(k) {
     catch (e) { console.error(`[stacks] copy ${identifierOf(k)}: marker of the wake call not released:`, text(e)); }
   }
   const reason = String(k.reason || "").slice(0, TEXT_MAX);
-  hint(k, T`Your copy "${k.name}" is queued again${reason ? `: ${reason}` : ""}. It builds by itself — nothing to do.`);
+  hint(k, () => T`Your copy "${k.name}" is queued again${reason ? `: ${reason}` : ""}. It builds by itself — nothing to do.`);
 }
 
 // ── The transitions ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -358,14 +358,14 @@ export function newAttemptSet(k, h = copyHolds(k)) {
 
 function extract(k, prior) {
   const identifier = identifierOf(k);
-  const incomplete = k.result?.anyway ? ` ${T("It was deleted although its backup was incomplete — its report names what is missing.")}` : "";
+  const incomplete = () => (k.result?.anyway ? ` ${T("It was deleted although its backup was incomplete — its report names what is missing.")}` : "");
   const children = store.graphStartsInstanceBack(identifier);
   for (const id of children) {
     terminalEnd(id, "main");
     turnInstanceSwitched(id);
     try {
       if (store.getChat(id)) {
-        depositHint(id, T`The copy "${k.name}" in which this run began was removed — this chat's next turn works in the main instance (its commits and open work are there under copy/${k.name}/…).` + incomplete, { source: SOURCE });
+        depositHint(id, () => T`The copy "${k.name}" in which this run began was removed — this chat's next turn works in the main instance (its commits and open work are there under copy/${k.name}/…).` + incomplete(), { source: SOURCE });
       }
     } catch (e) { console.error(`[stacks] child chat ${id}: notice:`, text(e)); }
   }
@@ -376,7 +376,7 @@ function extract(k, prior) {
     try {
       chatInstanceSet(id, null);
       terminalEnd(id, "main");
-      hint(k, T`The copy "${k.name}" this chat worked in was removed — its next turn works in main (its commits and open work are there under copy/${k.name}/…).` + incomplete, id);
+      hint(k, () => T`The copy "${k.name}" this chat worked in was removed — its next turn works in main (its commits and open work are there under copy/${k.name}/…).` + incomplete(), id);
     } catch (e) { console.error(`[stacks] moving out ${identifier}: chat ${id}:`, text(e)); }
   }
   // Open: the browser profile of the copy (`proj-<id>@copy-<name>`, devtools/routes.js) stays in the runtime folder —
@@ -422,7 +422,7 @@ function deadPinsBack(live) {
         turnInstanceSwitched(id);
         try {
           if (store.getChat(id)) {
-            depositHint(id, T`The copy "${name}" in which this run began no longer exists — this chat's next turn works in the main instance (its commits are there under copy/${name}/…, if it was saved).`, { source: SOURCE });
+            depositHint(id, () => T`The copy "${name}" in which this run began no longer exists — this chat's next turn works in the main instance (its commits are there under copy/${name}/…, if it was saved).`, { source: SOURCE });
           }
         } catch (e) { console.error(`[stacks] child chat ${id}: notice:`, text(e)); }
       }
@@ -442,7 +442,7 @@ function deadBindingsBack(live) {
     if (name && b.projectId && liveness.has(`${b.projectId}/${copyInstance(name)}`)) continue;
     try {
       chatInstanceSet(b.id, null);
-      hint({ projectId: b.projectId, name: name || b.instance }, T`The copy "${name || b.instance}" this chat worked in no longer exists — its next turn works in main (its commits are there under copy/${name || b.instance}/…, if it was saved).`, b.id);
+      hint({ projectId: b.projectId, name: name || b.instance }, () => T`The copy "${name || b.instance}" this chat worked in no longer exists — its next turn works in main (its commits are there under copy/${name || b.instance}/…, if it was saved).`, b.id);
       console.log(`[stacks] restart: chat ${b.id} was bound to ${b.projectId}/${b.instance} without a live copy — back to main`);
     } catch (e) { console.error(`[stacks] restart: binding ${b.id}:`, text(e)); }
   }

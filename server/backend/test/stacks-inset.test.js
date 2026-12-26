@@ -527,7 +527,7 @@ test("(6) a background run in a copy's chat: graph_starts.instance carries the c
     setCopyState(k.id, "removed");
     assert.equal(store.graphStart(start.startId).instance, "", "the column stayed on the cleared-away copy");
     assert.equal(instanceNameForChat(childId, o.pid), "main");
-    assert.ok(store.openHints(childId).some((h) => h.text.includes("abgeräumt")), "no silent hint in the child chat");
+    assert.ok(store.openHints(childId).some((h) => h.text.includes("was removed")), "no silent hint in the child chat");
     const prior = turns(ctx).length;
     await send(ctx, "Nachlauf", childId);
     await waitingForTurns(ctx, prior + 1, "the child chat's turn in main");
@@ -842,18 +842,18 @@ test("(10) a fork of a chat in the copy runs in main — the silent hint says so
     assert.equal(instanceNameForChat(fork.id, o.pid), "main", "the fork belongs to the original's copy");
     const h = store.openHints(fork.id);
     assert.equal(h.length, 1);
-    assert.ok(h[0].text.includes("Fork eines Chats") && h[0].text.includes("„k1“") && h[0].text.includes("im Haupt"), h[0].text);
+    assert.ok(h[0].text.includes("fork of a chat") && h[0].text.includes('"k1"') && h[0].text.includes("in the main instance"), h[0].text);
     // A copy belongs to no chat — the old sentence "the copy belongs to the original" made the fork agent take it for foreign property.
     // The hint now names where the original works, where the fork works, and the way in. Counter-test (old sentence inserted into
-    // runs/routes.js): red with "the fork takes the copy for the original's property". (The anchor is the German text under uiLang "de".)
-    assert.ok(!h[0].text.includes("gehört dem Original"), `the fork takes the copy for the original's property: ${h[0].text}`);
-    assert.ok(h[0].text.includes("in copy-k1 arbeitet") && h[0].text.includes("Dieser Fork arbeitet in main"), h[0].text);
-    assert.ok(h[0].text.includes("cbase_switch_instance") && h[0].text.includes("„copy-k1“"), `the way into the copy is missing: ${h[0].text}`);
+    // runs/routes.js): red with "the fork takes the copy for the original's property".
+    assert.ok(!h[0].text.includes("belongs to the original"), `the fork takes the copy for the original's property: ${h[0].text}`);
+    assert.ok(h[0].text.includes("works in copy-k1") && h[0].text.includes("This fork works in main"), h[0].text);
+    assert.ok(h[0].text.includes("cbase_switch_instance") && h[0].text.includes('"copy-k1"'), `the way into the copy is missing: ${h[0].text}`);
     await send(ctx, "In the fork", fork.id);
     await waitingForTurns(ctx, 1, "the fork's turn");
     await quiet(ctx);
     assert.equal(turns(ctx)[0].instance, `${o.pid}/main`, "the fork did not run in main");
-    assert.ok(turns(ctx)[0].all.includes("Fork eines Chats"), "the hint did not reach the fork's turn");
+    assert.ok(turns(ctx)[0].all.includes("fork of a chat"), "the hint did not reach the fork's turn");
   });
 });
 
@@ -1157,7 +1157,7 @@ test("(15) the copy becomes ready while the chat stands in another project — i
     assert.equal(t[0].copyParagraph, false);
     // The hint says "ready, this chat does not work in it" — the project switch released the binding, a switch back does not bind
     // again.
-    assert.ok(t[0].all.includes("ist bereit") && t[0].all.includes("arbeitet nicht in ihr"), `no silent hint "ready, not in it": ${t[0].all.slice(0, 900)}`);
+    assert.ok(t[0].all.includes("is ready") && t[0].all.includes("does not work in it"), `no silent hint "ready, not in it": ${t[0].all.slice(0, 900)}`);
     assert.ok(!t[0].all.includes("From this turn on everything you start ANEW"), "the turn got the statement that it runs in the copy");
     for (const p of ptys.slice(before)) if (!p.killed) p.kill?.();
   }).finally(() => corpsesClean(corpses));
@@ -1229,7 +1229,7 @@ test("(17) the restart grace hangs a child pin on a dead copy back into main (si
     assert.equal(copiesWakeRestartGrace(), 0, "a wake-up was made up (the mark stands)");
     assert.equal(store.graphStart(zTot.id).instance, "", "the pin on the dead copy still stands — the child chat would stay locked forever");
     assert.equal(instanceNameForChat(totKind.id, o.pid), "main");
-    assert.ok(store.openHints(totKind.id).some((h) => h.text.includes("„way“") && h.text.includes("gibt es nicht mehr")), "no silent hint in the child chat");
+    assert.ok(store.openHints(totKind.id).some((h) => h.text.includes('"way"') && h.text.includes("no longer exists")), "no silent hint in the child chat");
     assert.equal(store.graphStart(zAlive.id).instance, alive, "the pin on the living copy was released");
     assert.equal(instanceNameForChat(lebKind.id, o.pid), copyInstance("k1"));
     assert.equal(store.openHints(lebKind.id).length, 0);
@@ -1262,7 +1262,7 @@ test("(18) error at server end -> back into the queue -> error in the next attem
         assert.equal(store.stackCopy(k.id).journal?.data?.inset?.wakeCall ?? null, null, "the server end's mark blocks the next attempt");
         const h = store.openHints(ctx.chat.id).filter((x) => x.source === "stack-copy");
         assert.equal(h.length, 1, `silent hint: ${JSON.stringify(h)}`);
-        assert.match(h[0].text, /„k1“.*wieder in der Reihe/);
+        assert.match(h[0].text, /"k1" is queued again/);
       } finally { serverEndMarkerForTest(false); }
       await quiet(ctx);
       assert.equal(turns(ctx).length, 0, "a wake turn from the server end");

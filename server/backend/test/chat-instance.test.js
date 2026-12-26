@@ -301,7 +301,7 @@ test("(3) a binding to a copy that does not exist: 409 COPY_LOCKED with its name
     await quiet(ctx);
     const t = turns(ctx).at(-1);
     assert.equal(t.instance, identifier(o, "main"));
-    assert.ok(t.all.includes("Die Kopie „away“, in der dieser Chat arbeitete, gibt es nicht mehr"), `no silent hint about the dead binding: ${t.all.slice(0, 600)}`);
+    assert.ok(/The copy \\?"away\\?" this chat worked in no longer exists/.test(t.all), `no silent hint about the dead binding: ${t.all.slice(0, 600)}`);
   });
 });
 
@@ -325,7 +325,7 @@ test("(4) a project switch resets the instance in the same UPDATE (separator, si
     await quiet(ctx);
     const t = turns(ctx)[0];
     assert.equal(t.instance, identifier(o, "main"), "the turn did not run in main");
-    assert.ok(t.all.includes("zurück in sie kommt der Chat nur über die Wahl seiner Instanz"), `no silent hint about the project switch: ${t.all.slice(0, 900)}`);
+    assert.ok(t.all.includes("the chat only gets back into it by choosing its instance"), `no silent hint about the project switch: ${t.all.slice(0, 900)}`);
   });
 });
 
@@ -377,7 +377,7 @@ test("(6) after `removed` ALL chats of the copy go back to main — also one tha
     await quiet(ctx);
     const t = turns(ctx)[0];
     assert.equal(t.instance, identifier(o, "main"));
-    assert.ok(t.all.includes("in der dieser Chat arbeitete, wurde abgeräumt"), `no silent hint about the move-out: ${t.all.slice(0, 600)}`);
+    assert.ok(t.all.includes("this chat worked in was removed"), `no silent hint about the move-out: ${t.all.slice(0, 600)}`);
   });
 });
 
@@ -458,9 +458,9 @@ test("(8) a child chat of a graph run ⇒ 409 INSTANCE_PINNED at PATCH and POST 
     await quiet(ctx);
     assert.equal(store.getChat(childRow.id).instance, null, "the child moved into its copy although its pin applies");
     assert.deepEqual(turns(ctx), [], "the child was woken with \"from this turn in the copy\"");
-    const h = store.openHints(childRow.id).map((x) => x.text).find((t) => t.includes("„k2“"));
+    const h = store.openHints(childRow.id).map((x) => x.text).find((t) => t.includes('"k2"'));
     assert.ok(h, `no silent hint to the child: ${JSON.stringify(store.openHints(childRow.id))}`);
-    assert.match(h, /Kind-Chat eines Graph-Laufs und bleibt in der Instanz, in der sein Lauf begann/, h);
+    assert.match(h, /child chat of a graph run and stays in the instance its run began in/, h);
   });
 });
 
@@ -479,7 +479,7 @@ test("(9) PATCH `{ projectId, instance }` from a copy — the silent hint names 
     assert.deepEqual([r.body.projectId, r.body.instance], [second.pid, copyInstance("k2")]);
     const h = store.openHints(ctx.chat.id).filter((x) => x.source === "stack-copy").map((x) => x.text);
     assert.equal(h.length, 1, JSON.stringify(h));
-    assert.match(h[0], /im Projekt „Warehouse“ und arbeitet dort in copy-k2\./, h[0]);
+    assert.match(h[0], /in the project "Warehouse" and works there in copy-k2\./, h[0]);
     await send(ctx, "Where am I");
     await waitingForTurns(ctx, 1, "the turn after the switch");
     await quiet(ctx);

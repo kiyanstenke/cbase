@@ -253,7 +253,7 @@ function decide(id) {
   if (k.state === "ready") {
     z = setCopyState(k.id, "clearAway", { phase: "earmarked", reason: `earmarked (${a.reason})` });
     if (a.from.who === "human") {
-      hint(z, T`Your copy "${z.name}" is marked for removal: it is removed (fetched, backed up, deleted) as soon as nothing runs in it anymore — until then it keeps working.`);
+      hint(z, () => T`Your copy "${z.name}" is marked for removal: it is removed (fetched, backed up, deleted) as soon as nothing runs in it anymore — until then it keeps working.`);
     }
   }
   if (z.state === "clearAway" && z.phase !== "earmarked") return performAction(z, a); // a clear-away without a running procedure: continue
@@ -380,7 +380,7 @@ function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false }
   const already = alreadyReported(a, state);
   if (inside.length && !already) {
     for (const id of inside) {
-      hint(k, T`The copy "${k.name}" this chat works in could not be removed (${a.reason}): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`, id);
+      hint(k, () => T`The copy "${k.name}" this chat works in could not be removed (${a.reason}): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`, id);
     }
   }
   // If an AGENT triggered the clear-away (the tool, `from: { who: "agent", chatId }`), the result wakes ITS chat — it waits
@@ -397,7 +397,7 @@ function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false }
   }
   const location = locationOfThe(chat.id);
   if (ok && wasWaiting) {
-    hint(k, T`Your requested copy "${k.name}" was discarded (${a.reason}) before it was built — this chat works ${locationShown(location)}.`);
+    hint(k, () => T`Your requested copy "${k.name}" was discarded (${a.reason}) before it was built — this chat works ${locationShown(location)}.`);
     return;
   }
   // Woken is only who created with `inset` — and only if an AGENT triggered the clear-away on the old tool path (`from:
@@ -412,16 +412,16 @@ function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false }
   }
   reportedRemember(k, a, state);
   if (ok && neverBuilt) {
-    hint(k, T`Your copy "${k.name}" was never built and is removed (${a.reason}) — there was nothing in it to save; this chat works ${locationShown(location)}.`);
+    hint(k, () => T`Your copy "${k.name}" was never built and is removed (${a.reason}) — there was nothing in it to save; this chat works ${locationShown(location)}.`);
     return;
   }
   if (ok && k.result?.anyway) {
-    hint(k, T`Your copy "${k.name}" was deleted although its backup was incomplete: what could be backed up is in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.` + restOf(k));
+    hint(k, () => T`Your copy "${k.name}" was deleted although its backup was incomplete: what could be backed up is in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.` + restOf(k));
     return;
   }
-  hint(k, ok
+  hint(k, () => (ok
     ? T`Your copy "${k.name}" was removed (${a.reason}): its commits and open work are in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.` + restOf(k)
-    : T`Your copy "${k.name}" could not be removed (${a.reason}): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`);
+    : T`Your copy "${k.name}" could not be removed (${a.reason}): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`));
 }
 
 // The wake-up call to the calling agent chat (report2). → true if this path took over the message. Without `from.chatId` (a
@@ -445,9 +445,9 @@ function wakeCaller(k, a, state, report, { wasWaiting, neverBuilt, inside, alrea
   // The creator (another chat that still lives) learns it silently — it did not trigger the clear-away.
   if (k.chatId && k.chatId !== id && !inside.includes(k.chatId)) {
     const ok = state === "removed";
-    hint(k, ok
+    hint(k, () => (ok
       ? T`Your copy "${k.name}" was removed (${a.reason}, by another chat): its commits and open work are in the main instance under copy/${k.name}/….` + restOf(k)
-      : T`Your copy "${k.name}" could not be removed (${a.reason}, by another chat): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`);
+      : T`Your copy "${k.name}" could not be removed (${a.reason}, by another chat): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`));
   }
   reportedRemember(k, a, state);
   return true;
@@ -556,7 +556,7 @@ export function copyAtProjectSwitch({ chatId, ofProject = null, toProject = null
   const k = { projectId: ofProject, name, chatId };
   const title = (pid) => store.getProject(pid)?.name || pid;
   const there = toProject && toInstance && toInstance !== "main" ? String(toInstance) : "main";
-  hint(k, T`This chat is now ${toProject ? T`in the project "${title(toProject)}"` : T("without a project")} and works there in ${there}. The copy "${name}" in the project "${title(ofProject)}" lives on — nothing from here runs in it; the chat only gets back into it by choosing its instance.`, chatId);
+  hint(k, () => T`This chat is now ${toProject ? T`in the project "${title(toProject)}"` : T("without a project")} and works there in ${there}. The copy "${name}" in the project "${title(ofProject)}" lives on — nothing from here runs in it; the chat only gets back into it by choosing its instance.`, chatId);
 }
 
 /**

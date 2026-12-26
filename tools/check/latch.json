@@ -191,6 +191,7 @@
     "engine-transcript.test.js",
     "look-back-cut.test.js",
     "mid-turn-compaction.test.js",
+    "model-language.test.js",
     "repeated-input.test.js",
     "session-lost.test.js",
     "first-set.test.js",

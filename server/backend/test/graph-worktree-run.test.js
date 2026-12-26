@@ -247,8 +247,8 @@ test("foreground: cwd stays the workspace, --add-dir carries the worktree, the r
     const w = await toolResult(root, "w");
     const z2 = await waitForTruthy(() => { const r = store.graphStart(w.start.startId); return r.runId ? r : null; }, "second run started");
     assert.equal((await runFinished(z2.runId)).status, "done");
-    const hint = await waitForTruthy(() => store.openHints(chat.id).find((h) => h.text.includes("Der Worktree mit Änderungen bleibt:")) || null, "silent hint");
-    assert.equal(hint.text, `Der Worktree mit Änderungen bleibt: ${z2.worktreePath} (Branch cbase/graph-${z2.id.slice(0, 8)}).`);
+    const hint = await waitForTruthy(() => store.openHints(chat.id).find((h) => h.text.includes("The worktree with changes stays:")) || null, "silent hint");
+    assert.equal(hint.text, `The worktree with changes stays: ${z2.worktreePath} (branch cbase/graph-${z2.id.slice(0, 8)}).`);
     assert.ok(fs.existsSync(path.join(z2.worktreePath, "fresh.txt")));
     assert.equal(store.graphStart(z2.id).worktreePath, z2.worktreePath, "the path stays in the view");
     await waitForTruthy(() => !running.has(chat.id), "run chat free");

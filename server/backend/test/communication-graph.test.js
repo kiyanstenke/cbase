@@ -269,7 +269,7 @@ test("child chat at the review gate: earmarked, gate stays open, no turn - a rep
     const r = await sendValue(base, chat.id, `graph:${startId}`, "MESSAGE-ONE");
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.state, "earmarked");
-    assert.match(r.body.text, /vorgemerkt — geht an den nächsten Node/);
+    assert.match(r.body.text, /queued — goes to the next node/);
     assert.equal(messagesIn(childId).length, 1, "the message is in the history of the child chat");
     assert.equal(running.has(childId), false, "no turn for the message");
     assert.equal(store.graphMessages(childId).length, 1);
@@ -326,7 +326,7 @@ test("Codex node runs: after_turn - continuation of the SAME node turn before th
     const r = await sendValue(base, chat.id, `graph:${startId}`, "CODEX-MESSAGE");
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.state, "after_turn");
-    assert.match(r.body.text, /bevor sein Ergebnis weitergeht/);
+    assert.match(r.body.text, /before his result moves on/);
     gate.open("codex1");
     await runFinished(runId);
     const p = readJsonl(path.join(root, "codex-prompts.jsonl")).map((x) => x.prompt.split("[END SYSTEM-DEFAULTS]").pop().trim()); // no rollout, so the defaults come every time
@@ -351,7 +351,7 @@ test("run end: what was earmarked lapses, exactly one note per sender; afterward
 
     const r = await sendValue(base, chat.id, `graph:${startId}`, "EXPIRY-ONE");
     assert.equal(r.body.state, "earmarked", JSON.stringify(r.body));
-    assert.match(r.body.text, /falls einer folgt/, "honest answer: a next node does not always come");
+    assert.match(r.body.text, /if one follows/, "honest answer: a next node does not always come");
     const partner = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "claude", model: "claude-haiku-4-5-20251001" }) });
     nodeWroteTo(childId, partner.id);
     assert.equal((await sendValue(base, partner.id, `chat:${childId}`, "EXPIRY-REPLY")).body.state, "earmarked");
@@ -364,11 +364,11 @@ test("run end: what was earmarked lapses, exactly one note per sender; afterward
     // (graph-background.js graphFollowUps) - waiting for the notice suffices.
     const reportTurn = await waitForTruthy(() => prompts(root).find((t) => t.includes("<task-notification>")) || null, "completion notice in the parent chat");
     assert.deepEqual(store.graphMessages(childId).map((x) => x.status), ["expired", "expired"]);
-    assert.match(reportTurn, /Eine Nachricht an den Graph-Workflow „End Run“ ist nicht zugestellt worden/);
+    assert.match(reportTurn, /A message to the graph workflow "End Run" was not delivered/);
     assert.equal(graphChildRun(childId), null, "after the end the child chat is no child run any more");
     assert.equal(withEarmarked(store.getChat(childId), "JOB"), "JOB", "nothing from an ended run is attached to a job");
     // The replying chat: exactly ONE silent note (a hint, no turn); in the child chat a divider.
-    const notes = () => store.openHints(partner.id).filter((h) => /nicht zugestellt/.test(h.text));
+    const notes = () => store.openHints(partner.id).filter((h) => /was not delivered/.test(h.text));
     assert.equal(notes().length, 1, JSON.stringify(store.openHints(partner.id)));
     assert.equal(running.has(partner.id), false, "the note wakes nobody");
     assert.equal(store.listMessages(childId).filter((m) => m.role === "hint" && /nicht zugestellt/.test(m.text)).length, 1);

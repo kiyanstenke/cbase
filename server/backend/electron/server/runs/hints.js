@@ -15,6 +15,7 @@
 //   - Fenced: foreign text is data, not instruction. A marker inside the content is defused; the fence cannot be
 //     closed from within the content.
 import * as store from "../store.js";
+import { inEnglish } from "../i18n.js";
 
 const MARKER = "cbase-hint";
 
@@ -22,8 +23,12 @@ const MARKER = "cbase-hint";
 const disarm = (s) => String(s ?? "").replace(/<(\s*\/?\s*cbase-hint)/gi, "‹$1");
 const sourceAttr = (q) => String(q || "").replace(/[^a-z0-9_.:-]/gi, "").slice(0, 60);
 
-/** Deposit a hint. Starts no turn, queues none, sends nothing. Returns the id. */
-export function depositHint(chatId, text, { source = "" } = {}) {
+/**
+ * Deposit a hint. Starts no turn, queues none, sends nothing. Returns the id. Only the model reads it: a text built with T() comes as a
+ * function and is asked in English, whatever language the UI speaks.
+ */
+export function depositHint(chatId, words, { source = "" } = {}) {
+  const text = typeof words === "function" ? inEnglish(words) : words;
   if (!chatId || !String(text ?? "").trim()) return 0;
   return store.createHint(String(chatId), String(text), { source });
 }

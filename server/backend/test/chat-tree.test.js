@@ -52,7 +52,6 @@ import { AGENT_STATES } from "../electron/server/chats/report-states.js";
 import { DIGEST_CHARS_MAX, DIGEST_LINES_MAX, treeDigest } from "../electron/server/chats/tree.js";
 import { WAKE_NOTICE_DEFAULT, nextWake, wakesHuman, wakesProgress } from "../electron/server/chats/tree-notice.js";
 import { BODY } from "../electron/server/projectbox/fence.js";
-import { T } from "../electron/server/i18n.js";
 import { plan, withTree } from "./chat-tree-harness.mjs";
 
 const system = (turn) => turn.system;
@@ -223,7 +222,7 @@ test("(4) the counters: every N-th delivery, 5×N in all, both resets, 0 = off, 
     assert.deepEqual([store.treeWakes(chat.id).wakes, store.treeWakes(chat.id).wakesTotal], [1, 1], "the person's word in the child reset them, the report counted");
     assert.match((await reports(chat.id)).at(-1).text, /STUCK/, "delivered all the same");
     const read = turns().filter((t) => t.text.includes("STUCK") && !t.text.includes("PLAN=")).at(-1).text;
-    const sentence = T`[cbase — ${1} automatic messages have gone back and forth between the chats of this tree without a word from the person. Come to an end: write to another chat only if it needs that to go on, and do not answer just to confirm.]`;
+    const sentence = `[cbase — ${1} automatic messages have gone back and forth between the chats of this tree without a word from the person. Come to an end: write to another chat only if it needs that to go on, and do not answer just to confirm.]`;
     assert.ok(read.includes(sentence), read);
     const after = await notices();
     assert.equal(after.length, before + 1);

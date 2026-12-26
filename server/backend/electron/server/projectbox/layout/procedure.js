@@ -823,12 +823,11 @@ function effects(ctx) {
       // The language service (lsp/) knows the old tree — its servers end, the next use starts them anew.
       endLanguageServices(pid, null, "layout");
       if (!ctx.data().hintDeposited) {
-        const text = hintText(end, ctx.report);
         const chats = uniq([
           ...store.chatIdsInProject(pid),
           ...store.chatIdsInWorkspace(ctx.proj.workspaceId).filter((c) => { try { return !store.getChat(c)?.projectId; } catch { return false; } }),
         ]);
-        for (const c of chats) depositHint(c, text, { source: "layout" });
+        for (const c of chats) depositHint(c, () => hintText(end, ctx.report), { source: "layout" });
         await ctx.journal.note({ hintDeposited: true });
       }
       ctx.report.end = { at: Date.now(), ways: end.ways, gone: end.gone, codeRepos: end.codeRepos || [] };

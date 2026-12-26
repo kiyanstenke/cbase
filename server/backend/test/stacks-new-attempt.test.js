@@ -397,9 +397,9 @@ test("(4) clearing away a NEVER built copy reports \"never built\" — without c
       await ctx.waitForQuiet();
       const log3 = await json(`${ctx.base}/api/chats/${three.id}/log`);
       assert.equal(JSON.stringify(log3).includes("<task-id>copy-k3</task-id>"), false, "a human cleared away, and the creator was woken");
-      const h3 = store.openHints(three.id).map((x) => x.text).find((x) => x.includes("„k3“"));
+      const h3 = store.openHints(three.id).map((x) => x.text).find((x) => x.includes('"k3"'));
       assert.ok(h3, `no hint for copy k3: ${JSON.stringify(store.openHints(three.id))}`);
-      assert.match(h3, /nie gebaut.*dieser Chat arbeitet im Haupt/s, h3);
+      assert.match(h3, /never built.*this chat works in the main instance/s, h3);
       without(h3, "Hinweis (Mensch)");
 
       // From "cbase" (automatic): a silent hint — likewise without commits and branches. Deleting the project is the trigger
@@ -410,9 +410,9 @@ test("(4) clearing away a NEVER built copy reports \"never built\" — without c
         await removeCopy(k2.id, { reason: "project-deleted", from: "cbase" });
         await waitForTruthy(() => (store.stackCopy(k2.id)?.state === "removed" ? true : null), "the never built copy is removed");
       });
-      const h = store.openHints(two.id).map((x) => x.text).find((x) => x.includes("„k2“"));
+      const h = store.openHints(two.id).map((x) => x.text).find((x) => x.includes('"k2"'));
       assert.ok(h, `no hint for copy k2: ${JSON.stringify(store.openHints(two.id))}`);
-      assert.match(h, /nie gebaut/, h);
+      assert.match(h, /never built/, h);
       without(h, "Hint");
       await ctx.waitForQuiet();
     } finally {

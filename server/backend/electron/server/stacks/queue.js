@@ -157,14 +157,14 @@ function hint(k, text) {
 // ── Waiting ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // Sets the waiting state — only if state or reason change. On entering the storage wait a silent notice; likewise on
-// entering a reason that brings one along (`atEntrance` = the finished text) — once per reason: the same reason in
+// entering a reason that brings one along (`atEntrance` = its text, asked in English) — once per reason: the same reason in
 // the next pass changes nothing and leaves no second one.
 function wait(k, state, reason, atEntrance = null) {
   if (k.state === state && k.reason === reason) return null;
   setCopyState(k.id, state, { reason });
   if (state === "waiting_storage" && k.state !== "waiting_storage") {
     hint(k,
-      T`Your copy "${k.name}" is ${reason} and then builds by itself — nothing to do.`);
+      () => T`Your copy "${k.name}" is ${storageSituation().reason || reason} and then builds by itself — nothing to do.`);
   } else if (atEntrance) hint(k, atEntrance);
   return null;
 }
@@ -195,9 +195,9 @@ function projectReason(k) {
         reason: stopped
           ? T`waiting: template "${name}" not ready (${like}) — it does not start by itself: start it in the "Instances" tab, then the copy starts`
           : T`waiting: template "${name}" not ready (${like}) — the copy starts once it is ready`,
-        hint: stopped
+        hint: () => (stopped
           ? T`Your copy "${k.name}" is waiting: its template "${name}" is stopped. ${stoppedWay(k, stopped)}`
-          : T`Your copy "${k.name}" is waiting: its template "${name}" is not ready (${like}) — it starts by itself once the template is ready.`,
+          : T`Your copy "${k.name}" is waiting: its template "${name}" is not ready (${like}) — it starts by itself once the template is ready.`),
       };
     }
   }
@@ -209,11 +209,11 @@ function projectReason(k) {
     // (stacks/state.js mainErrorWay, the same sentence as in the 409 COPY_OCCUPIED of its name). A STOPPED main instance
     // likewise — it is not a transitional state; "nothing to do" would be wrong.
     const stopped = baseStopped(k);
-    const hintSet = main.state === "error"
+    const hintSet = () => (main.state === "error"
       ? T`Your copy "${k.name}" is waiting. ${mainErrorWay(k)}`
       : stopped
         ? T`Your copy "${k.name}" is waiting. ${stoppedWay(k, stopped)}`
-        : T`Your copy "${k.name}" is waiting: the project's main instance is not ready (${like}) — it starts by itself once it is ready; nothing to do.`;
+        : T`Your copy "${k.name}" is waiting: the project's main instance is not ready (${like}) — it starts by itself once it is ready; nothing to do.`);
     return {
       reason: stopped
         ? T`waiting: main instance not ready (${like}) — it does not start by itself: start it in the "Instances" tab, then the copy starts`
@@ -264,7 +264,7 @@ function attempts(id) {
   // see the clone helper and the copy container. The row waits unchanged; the next process takes it.
   if (serverEnds()) return null;
   const p = projectReason(k);
-  if (p?.error) return templateLost(k, p.error);
+  if (p?.error) return templateLost(k);
   if (p) return wait(k, "waiting_queue", p.reason, p.hint);
   const s = heavyLoadReason();
   if (s) return wait(k, "waiting_queue", s);
@@ -311,12 +311,13 @@ function start(k) {
 
 // The template of a waiting copy is gone (templateGone) — `error` with a reason and a silent notice; if setting fails,
 // it is logged to the console (the next pass tries again).
-function templateLost(k, reason) {
+function templateLost(k) {
+  const reason = templateGone(k);
   try { setCopyState(k.id, "error", { error: reason }); } catch (e) {
     console.error(`[stacks] copy ${k.projectId}/${k.name}: error state not set (${reason}): ${text(e)}`);
     return null;
   }
-  hint(k, T`Your copy "${k.name}" will not be built: its template is gone (${reason}).`);
+  hint(k, () => T`Your copy "${k.name}" will not be built: its template is gone (${templateGone(k)}).`);
   return null;
 }
 
@@ -328,7 +329,8 @@ const postponed = new Map(); // key → { id, projectId, name, reason }
 export const postponedStarts = () => [...postponed.values()];
 function startFailed(k, e) {
   const code = typeof e?.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(e.code) ? ` (${e.code})` : "";
-  const reason = T`Start failed: ${text(e)}${code}`;
+  const why = () => T`Start failed: ${text(e)}${code}`;
+  const reason = why();
   try {
     setCopyState(k.id, "error", { error: reason });
   } catch (x) {
@@ -336,7 +338,7 @@ function startFailed(k, e) {
     console.error(`[stacks] start ${k.projectId}/${k.name} postponed (${postponed.size} in this process): ${reason} — error state not set: ${text(x)}`);
     return;
   }
-  hint(k, T`Your copy "${k.name}" was not built: ${reason}.`);
+  hint(k, () => T`Your copy "${k.name}" was not built: ${why()}.`);
 }
 
 // Runs the procedure — STILL under project occupancy and procedure marker. If it ends without a final state, the queue dismantles.
@@ -357,15 +359,15 @@ async function runProcedure(run, row, instance, releaseHeavyLoad) {
     console.log(`[stacks] build ${now.projectId}/${instance} ends with the server (phase "${now.phase}") — the restart dismantles`);
     return;
   }
-  const reason = thrown ? T`Build failed (phase "${now.phase}"): ${text(thrown)}` : T`Build ended without a result (phase "${now.phase}")`;
-  let rest = "";
+  const reason = () => (thrown ? T`Build failed (phase "${now.phase}"): ${text(thrown)}` : T`Build ended without a result (phase "${now.phase}")`);
+  let rest = () => "";
   if (dismantling) {
     try { await dismantling({ copy: now, instance, journal: copyJournal(now.id), reason: "procedure-without-end" }); }
-    catch (e) { rest = T` — dismantling failed: ${text(e)}`; }
-  } else rest = T(" — no dismantling wired, leftovers stay");
-  try { setCopyState(now.id, "error", { error: `${reason}${rest}`.slice(0, REASON_MAX * 2) }); }
+    catch (e) { rest = () => T` — dismantling failed: ${text(e)}`; }
+  } else rest = () => T(" — no dismantling wired, leftovers stay");
+  try { setCopyState(now.id, "error", { error: `${reason()}${rest()}`.slice(0, REASON_MAX * 2) }); }
   catch (e) { console.error(`[stacks] build ${now.projectId}/${instance}: error state not set:`, text(e)); }
-  hint(now, T`Your copy "${now.name}" was not built: ${reason}${rest}.`);
+  hint(now, () => T`Your copy "${now.name}" was not built: ${reason()}${rest()}.`);
 }
 
 // ── Candidates for the arbiter ────────────────────────────────────────────────────────────────────────────────────
@@ -419,7 +421,7 @@ function backInTheQueue(k) {
   if (!dismantling) {
     pending.delete(key);
     setCopyState(k.id, "error", { error: T`${where} — no dismantling wired, the leftovers are not dismantled` });
-    hint(k, T`Your copy "${k.name}" was not built: the server restarted mid-build (phase "${k.phase}"); it was not rolled back.`);
+    hint(k, () => T`Your copy "${k.name}" was not built: the server restarted mid-build (phase "${k.phase}"); it was not rolled back.`);
     return;
   }
   // The instance occupancy of the copy: next to the restore of the main instance, but never next to a relocation,
@@ -441,13 +443,13 @@ function backInTheQueue(k) {
     if (!now || now.state !== "build") return;
     if (store.projectInstance(pid, instance)) throw new Error(T("the dismantling left the instance row standing"));
     setCopyState(k.id, "waiting_queue", { reason: T`server restart mid-build (phase "${k.phase}") — rolled back, queued again (same place)` });
-    hint(k, T`Your copy "${k.name}": the server restarted mid-build (phase "${k.phase}"). It was rolled back and is queued again at its old place; it builds by itself.`);
+    hint(k, () => T`Your copy "${k.name}": the server restarted mid-build (phase "${k.phase}"). It was rolled back and is queued again at its old place; it builds by itself.`);
   })).catch((e) => {
     if (!begun) { pending.set(key, k.id); return; } // occupied between look and occupancy: next pass
     const now = store.stackCopy(k.id);
     try { if (now?.state === "build") setCopyState(k.id, "error", { error: T`${where} — dismantling failed: ${text(e)}` }); }
     catch (x) { console.error(`[stacks] restart ${pid}/${instance}: error state not set:`, text(x)); }
-    hint(k, T`Your copy "${k.name}" was not built: the server restarted mid-build (phase "${k.phase}"); rolling back failed (${text(e)}).`);
+    hint(k, () => T`Your copy "${k.name}" was not built: the server restarted mid-build (phase "${k.phase}"); rolling back failed (${text(e)}).`);
   }).finally(() => {
     dismantlingRunning.delete(key);
     wakeQueue();

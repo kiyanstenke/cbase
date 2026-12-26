@@ -45,7 +45,7 @@ export function nextWake(chatId) {
   const due = inARow || total;
   const number = inARow ? wakes + 1 : wakesTotal + 1;
   return {
-    sentence: due ? T`[cbase — ${number} automatic messages have gone back and forth between the chats of this tree without a word from the person. Come to an end: write to another chat only if it needs that to go on, and do not answer just to confirm.]` : "",
+    sentence: due ? `[cbase — ${number} automatic messages have gone back and forth between the chats of this tree without a word from the person. Come to an end: write to another chat only if it needs that to go on, and do not answer just to confirm.]` : "",
     count() {
       store.countTreeWake(rootId, { noticed: due });
       if (due) notify(rootId, number);

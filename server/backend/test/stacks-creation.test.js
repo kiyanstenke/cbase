@@ -735,7 +735,7 @@ test("(6) queue: a leftover instance row => error INSTANCE_CONFLICT with a hint,
     await micro();
     const hints = store.openHints(chatId).filter((h) => h.source === "stack-copy");
     assert.equal(hints.length, 1);
-    assert.match(hints[0].text, /entstand nicht: Start gescheitert/);
+    assert.match(hints[0].text, /was not built: Start failed/);
     assert.equal(store.projectInstance(pid, copyInstance("k1")).error, "leftover from before", "the leftover stays as it is");
     assert.deepEqual(postponedStarts(), []);
     // Another pass starts nothing (the row is in error, no longer in the queue).

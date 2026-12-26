@@ -139,6 +139,6 @@ export function maintainAgenda(chat, body, { now = Date.now() } = {}) {
     throw e;
   }
   if (r.unchanged) return { status: 200, body: { ok: true, unchanged: true, agenda: r.agenda, version: r.agenda.version } };
-  depositHint(chat.id, upkeepHintText(r.changed, r.agenda), { source: "agenda-keeper" });
+  depositHint(chat.id, () => upkeepHintText(r.changed, r.agenda), { source: "agenda-keeper" });
   return { status: 200, body: { ok: true, agenda: r.agenda, version: r.agenda.version, changed: r.changed, touched: r.touched, next: nextStep(r.agenda) } };
 }

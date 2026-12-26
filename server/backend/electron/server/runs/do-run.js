@@ -462,7 +462,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const sessionTransaction = noResume || forkAsText ? null : sessionForStart({ sid: chat.claudeSessionId, provider: providerId, instance, cwd });
     // If the folder `<sid>/` moved along (tool results), the history names it under the old path — deposited BEFORE
     // hintPreamble so this turn already carries it.
-    { const t = sessionTransferHint(sessionTransaction); if (t) depositHint(chat.id, t, { source: "session_transfer" }); }
+    depositHint(chat.id, () => sessionTransferHint(sessionTransaction), { source: "session_transfer" });
     const useResume = !noResume && !forkAsText && chat.claudeSessionId;
 
     // After /compact: prepend the compacted summary once to the fresh run (without resume there is no session context
@@ -926,11 +926,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const child = runChildren.get(chat.id);
       if (typeof child?.cbaseEndInput !== "function") return false;
       yielded = true;
-      const text = yieldNotice({ identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
+      const notice = () => yieldNotice({ identifier: turnIdentifier(chat.id), wakeup: wakeupAt ? { clock: clockText(wakeupAt), prompt: wakeupPrompt } : null,
         crons: [...crons.values()], monitors: [...monitors.values()], bgTasks: [...bgTasks.values()] });
+      const text = notice();
       if (text) {
         try { store.addMessage(chat.id, "hint", text); } catch (e) { console.error("[instance] yield notice:", e?.message || e); }
-        depositHint(chat.id, text, { source: "instance-switch" });
+        depositHint(chat.id, notice, { source: "instance-switch" });
       }
       wakeupRelease(); clearDrain(); publishBackground(); setWaiting(false);
       console.log(`[instance] ${chat.id}: the chat stands in another instance than its turn (${turnIdentifier(chat.id) || "?"}) — the waiting phase ends, the queue runs there`);

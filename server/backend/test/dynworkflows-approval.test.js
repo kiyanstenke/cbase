@@ -229,7 +229,7 @@ test("card: at once \"awaiting_approval\", no script, no agent, no open turn; su
     assert.deepEqual([second.status, second.body.reason, second.body.decision], [409, "decided", "accepted"], "a second click changes nothing");
     assert.equal((await decide(base, chat.id, { requestId: r.requestId, decision: "reject" })).status, 409);
     await waitForTruthy(() => notices(root).some((t) => t.includes('Workflow "card" completed')), "completion notice of the accepted run");
-    assert.ok(notices(root).some((t) => t.includes("Freigabe-Karte des dynamischen Workflows „card“ angenommen")), "the silent hint of accepting travels with the next turn");
+    assert.ok(notices(root).some((t) => t.includes('accepted the approval card of the dynamic workflow "card"')), "the silent hint of accepting travels with the next turn");
     assert.equal(runCount(), 1, "exactly one run");
     assert.equal(fs.readFileSync(path.join(root, "sub-start-c"), "utf8"), "x", "exactly one agent");
     const run = store.readDynRun(turnedOn.body.runId);

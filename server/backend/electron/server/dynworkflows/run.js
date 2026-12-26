@@ -30,7 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import * as store from "../store.js";
-import { T } from "../i18n.js";
+import { T, inEnglish } from "../i18n.js";
 import { effortRunning, getConnector, startGateVerdict } from "../providers/index.js";
 import { probeDelayMs } from "../limits.js";
 import { effortFallback, effortSavable } from "../workflows.js";
@@ -363,7 +363,7 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
       status: 202,
       body: {
         status: "awaiting_approval", requestId, name: card.name,
-        note: T`The workflow "${card.name}" is waiting for the user's approval — the user has not opted into multi-agent orchestration in this turn (no Ultracode mode, no "ultracode" in their message). A card with name, description and phases is shown in the chat. Nothing is running. End your turn now and do not call the tool again: if they accept, the workflow starts and a <task-notification> arrives when it ends; if they reject, you learn it as a system message.`,
+        note: `The workflow "${card.name}" is waiting for the user's approval — the user has not opted into multi-agent orchestration in this turn (no Ultracode mode, no "ultracode" in their message). A card with name, description and phases is shown in the chat. Nothing is running. End your turn now and do not call the tool again: if they accept, the workflow starts and a <task-notification> arrives when it ends; if they reject, you learn it as a system message.`,
       },
     };
   }
@@ -417,7 +417,7 @@ function startChecked(chat, { script, meta, args, callId, before = null, budget 
       status: "started", taskId, runId, scriptPath, name,
       // The ways to the running workflow, named where the agent gets hold of it: a message reaches each of its agents
       // (communication/target-wf.js), so correcting never needs a stop and a restart. Guard: test/start-answers-message-path.test.js.
-      note: T`The workflow "${name}" runs in the background. End your turn now: when it finishes, a <task-notification> arrives with the result. To correct or add to one of its agents, write to it with cbase_agent_send to "wf:${runId}:<n>" (a started agent; cbase_agents_list shows the numbers) — it keeps its work. An agent the script has not started yet you reach by its label, "wf:${runId}:<label>", and every agent it starts from now on with "wf:${runId}": the message goes onto its job. Stop it with cbase_dynamic_workflow_stop and taskId ${taskId} only when the task as a whole no longer holds, then start anew.`,
+      note: `The workflow "${name}" runs in the background. End your turn now: when it finishes, a <task-notification> arrives with the result. To correct or add to one of its agents, write to it with cbase_agent_send to "wf:${runId}:<n>" (a started agent; cbase_agents_list shows the numbers) — it keeps its work. An agent the script has not started yet you reach by its label, "wf:${runId}:<label>", and every agent it starts from now on with "wf:${runId}": the message goes onto its job. Stop it with cbase_dynamic_workflow_stop and taskId ${taskId} only when the task as a whole no longer holds, then start anew.`,
     },
     go: () => {
       run2.end = run(run2, script, args, { old, journalNew: true }).catch((e) => runFailed(run2, e));
@@ -1179,7 +1179,7 @@ export function stopDynWorkflow(chatId, id, { from } = {}) {
   marker(run2, "end", "stopped"); // the completion notice is omitted (baseline), the end marker is not
   run2.sandbox?.abort();
   closeCore(run2);
-  if (ended && from === "human") depositHint(chatId, stopHint(run2), { source: "dynworkflow-stop" });
+  if (ended && from === "human") depositHint(chatId, () => stopHint(run2), { source: "dynworkflow-stop" });
   return { status: 200, body: { ok: true, taskId: row.taskId, runId: row.runId, status: "stopped", running: false, stoppedOf: from } };
 }
 
@@ -1270,8 +1270,7 @@ export function decideApproval(chatId, b = {}, { beforeRuling = null } = {}) {
     // starts a turn — otherwise the turn would end at a waiting run, and nobody would judge it.
     beforeRuling?.(requestId);
     const ruling = writeRuling(chatId, { requestId, decision: "rejected" });
-    const text = rejectionNotice(k.card, job);
-    deliverUserPrompt(chat, { prompt: text, display: text, cause: "agent" });
+    deliverUserPrompt(chat, { prompt: inEnglish(() => rejectionNotice(k.card, job)), display: rejectionNotice(k.card, job), cause: "agent" });
     return { status: 200, body: { ok: true, ...ruling } };
   }
   // Accepting: the same checks as a start — if the card gets stuck on them, it stays open.
@@ -1296,7 +1295,7 @@ export function decideApproval(chatId, b = {}, { beforeRuling = null } = {}) {
   if (!r.go) return r; // the location leads out (409): the card stays open
   const { runId, taskId, scriptPath } = r.body;
   const ruling = writeRuling(chatId, { requestId, decision: "accepted", runId, taskId });
-  depositHint(chatId, T`The user accepted the approval card of the dynamic workflow "${k.card.name}" — it is running (run id ${runId}, task id ${taskId}, script ${scriptPath}). A <task-notification> arrives when it ends; stop it with cbase_dynamic_workflow_stop.`, { source: "dynworkflow-approval" });
+  depositHint(chatId, () => T`The user accepted the approval card of the dynamic workflow "${k.card.name}" — it is running (run id ${runId}, task id ${taskId}, script ${scriptPath}). A <task-notification> arrives when it ends; stop it with cbase_dynamic_workflow_stop.`, { source: "dynworkflow-approval" });
   return { status: 200, body: { ok: true, ...ruling, scriptPath }, go: r.go };
 }
 

@@ -260,7 +260,7 @@ test("(2) archiving does NOT clear away: chat PUT and folder PUT leave the copie
       assert.deepEqual([copyObjects(fd, pid, "k1"), copyObjects(fd, pid, "k2")], [{ container: 1, networks: 1 }, { container: 1, networks: 1 }]);
       for (const x of [a, b]) {
         assert.ok(store.getChat(x.id).archivedAt, `${x.id}: the chat came back from the archive (a wake-up?)`);
-        assert.deepEqual(store.openHints(x.id).filter((y) => y.source === "stack-copy" && /abgeräumt/.test(y.text)), [], "a hint about the clearing away");
+        assert.deepEqual(store.openHints(x.id).filter((y) => y.source === "stack-copy" && /was removed/.test(y.text)), [], "a hint about the clearing away");
       }
     } finally { clean(open); }
   });
@@ -465,7 +465,7 @@ test("(4b) DELETE under the work of a foreign chat: the tool of another chat get
       await ctx.waitForQuiet();
       const logA = await json(`${ctx.base}/api/chats/${a.id}/log`);
       assert.equal(JSON.stringify(logA).includes("<task-id>copy-k1</task-id>"), false, "the creator was woken although B cleared away");
-      assert.match(store.openHints(a.id).map((h) => h.text).join("\n"), /von einem anderen Chat/);
+      assert.match(store.openHints(a.id).map((h) => h.text).join("\n"), /by another chat/);
     } finally { clean(open); }
   }, { claude: CLAUDE_HOLD }).finally(() => copiesRemoveCleanUp());
 });
@@ -506,9 +506,9 @@ test("(4c) a human never wakes: REST DELETE of a copy with `inset` => no turn in
       const logA = await json(`${ctx.base}/api/chats/${a.id}/log`);
       assert.equal(JSON.stringify(logA).includes("<task-id>copy-k1</task-id>"), false, "a human cleared away, and the creator A was woken");
       assert.equal(logA.filter((m) => m.role === "user").length, 0, `a turn in the creator A: ${JSON.stringify(logA).slice(0, 400)}`);
-      const hA = store.openHints(a.id).map((h) => h.text).find((t) => t.includes("Deine Kopie „k1“ ist abgeräumt"));
+      const hA = store.openHints(a.id).map((h) => h.text).find((t) => t.includes('Your copy "k1" was removed'));
       assert.ok(hA, `no silent hint to the creator: ${JSON.stringify(store.openHints(a.id))}`);
-      assert.match(hA, /Deine Kopie „k1“ ist abgeräumt \(rest\).*dieser Chat arbeitet in copy-k2\./s, hA);
+      assert.match(hA, /Your copy "k1" was removed \(rest\).*this chat works in copy-k2\./s, hA);
       assert.equal(store.getChat(a.id).instance, "copy-k2", "clearing k1 away reset the binding to k2");
 
       // The old tool path (token of the copy, WITHOUT its own chat): the creator C is woken — after the move into main.
@@ -585,7 +585,7 @@ test("(6) project switch: 200, the copy lives; the switch resets the binding, th
       assert.equal(instanceNameForChat(chat.id, b), "main", "in B the chat would run in the copy of A");
       const h1 = store.openHints(chat.id).filter((h) => h.source === "stack-copy");
       assert.equal(h1.length, 1);
-      assert.match(h1[0].text, /im Projekt „Beta“ und arbeitet dort in main.*Kopie „k1“ im Projekt „Alpha“ lebt weiter/s);
+      assert.match(h1[0].text, /in the project "Beta" and works there in main.*The copy "k1" in the project "Alpha" lives on/s);
 
       const back = await response(`${ctx.base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: a }) });
       assert.equal(back.status, 200, JSON.stringify(back.body));

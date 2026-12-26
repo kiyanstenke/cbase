@@ -115,7 +115,7 @@ function hintToRequest(a, text) {
   }
 }
 const hintExpired = (a, why) => hintToRequest(a,
-  T`Your deletion request for the skill "${a.skillName}" lapsed: ${why}. If it should still go, read it again (cbase_skill) and request it with the current version.`);
+  () => T`Your deletion request for the skill "${a.skillName}" lapsed: ${why()}. If it should still go, read it again (cbase_skill) and request it with the current version.`);
 function expiredReport(list, why) {
   for (const a of list) {
     hintExpired(a, why);
@@ -187,7 +187,7 @@ export function changeSkill(id, fields, from, { version } = {}) {
     const e = store.createSkillHistory({ id: historyId, skillId: id, workspaceId: old.workspaceId, projectId: old.projectId, kind: "change", ...ofFields(from), prior, after: skillState(sk), at: now });
     return { skill: sk, entry: e, expired: store.expireSkillRequests(id, { version: sk.version, at: now }) };
   });
-  expiredReport(expired, T("the skill was changed before the decision"));
+  expiredReport(expired, () => T("the skill was changed before the decision"));
   reportSkills({ workspaceId: old.workspaceId, projectId: old.projectId, skillId: id, kind: "change" });
   return { skill, entry, unchanged: false };
 }
@@ -215,7 +215,7 @@ export function skillDelete(id, from, { requestId = null } = {}) {
     if (inBin) { try { move(bin, store.skillResourceDir(id)); } catch { /* stays in the trash */ } }
     throw e;
   }
-  expiredReport(result.expired, T("the skill was deleted before the decision"));
+  expiredReport(result.expired, () => T("the skill was deleted before the decision"));
   reportSkills({ workspaceId: old.workspaceId, projectId: old.projectId, skillId: id, kind: "erase" });
   return { entry: result.entry };
 }
@@ -297,7 +297,7 @@ export function revert(entryId) {
       if (inBin) { try { move(bin, store.skillResourceDir(s.id)); } catch { /* stays in the trash */ } }
       throw err;
     }
-    expiredReport(expired, T("creating the skill was undone"));
+    expiredReport(expired, () => T("creating the skill was undone"));
     reportSkills({ workspaceId: e.workspaceId, projectId: e.projectId, skillId: s.id, kind: "back" });
     return { skill: null };
   }
@@ -318,7 +318,7 @@ export function revert(entryId) {
     const fresh = store.getSkill(s.id);
     return { sk: fresh, expired: store.expireSkillRequests(s.id, { version: fresh.version, at: now }) };
   });
-  expiredReport(expired, T("the change to the skill was undone"));
+  expiredReport(expired, () => T("the change to the skill was undone"));
   reportSkills({ workspaceId: e.workspaceId, projectId: e.projectId, skillId: s.id, kind: "back" });
   return { skill: sk };
 }
@@ -332,7 +332,7 @@ export function submitRequest(skill, from, { version, reason = "" } = {}) {
   const references = skillReferences(skill);
   if (references.length) throw referenceError(skill, references, T("deleting"));
   // An open request on an older version can no longer be decided — it lapses instead of swallowing this one.
-  expiredReport(store.expireSkillRequests(skill.id, { version: skill.version }), T("the skill had changed before the decision"));
+  expiredReport(store.expireSkillRequests(skill.id, { version: skill.version }), () => T("the skill had changed before the decision"));
   const open = store.openSkillRequest(skill.id);
   if (open) {
     const a = from?.chat?.id ? store.skillRequestChatAdd(open.id, from.chat.id, from.chat.title ?? null) : open;
@@ -362,7 +362,7 @@ export function decideRequest(id, approve) {
   const now = Date.now();
   if (!requestCurrent(a)) {
     const expired = store.expireSkillRequests(a.skillId, { version: store.getSkill(a.skillId)?.version ?? null, at: now });
-    expiredReport(expired, T("the skill had changed before the decision"));
+    expiredReport(expired, () => T("the skill had changed before the decision"));
     throw new SkillError(409, { error: T("The request has lapsed — the skill changed before the decision."), request: requestView(store.skillRequest(id)) });
   }
   if (approve) {
@@ -373,9 +373,9 @@ export function decideRequest(id, approve) {
   } else if (!store.decideSkillRequest(a.id, "rejected", now)) {
     throw new SkillError(409, { error: T("This request has already been decided."), request: requestView(store.skillRequest(id)) });
   }
-  hintToRequest(a, approve
+  hintToRequest(a, () => (approve
     ? T`Your deletion request for the skill "${a.skillName}" was approved by the human — the skill is deleted.`
-    : T`Your deletion request for the skill "${a.skillName}" was declined by the human — the skill stays.`);
+    : T`Your deletion request for the skill "${a.skillName}" was declined by the human — the skill stays.`));
   reportSkills({ workspaceId: a.workspaceId, projectId: a.projectId, skillId: a.skillId, kind: "decided", requestId: a.id });
   return { request: requestView(store.skillRequest(id)) };
 }
@@ -415,9 +415,9 @@ export function cleanStaleRequests(workspaceId) {
     seen.add(a.skillId);
     const s = store.getSkill(a.skillId);
     if (s && s.version === a.version) continue;
-    expiredReport(store.expireSkillRequests(a.skillId, { version: s ? s.version : null }), s
+    expiredReport(store.expireSkillRequests(a.skillId, { version: s ? s.version : null }), () => (s
       ? T("the skill had changed before the decision")
-      : T("the skill no longer exists"));
+      : T("the skill no longer exists")));
   }
 }
 

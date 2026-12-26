@@ -507,7 +507,7 @@ test("(3c) Clearing away a WAITING request: `discarded`, `removed`, the hint wit
     const hints = store.openHints(cH.id);
     assert.equal(hints.length, 1, JSON.stringify(hints));
     assert.equal(hints[0].source, "stack-copy");
-    assert.match(hints[0].text, /verworfen/);
+    assert.match(hints[0].text, /was discarded/);
     const log = await json(`${ctx.base}/api/chats/${cH.id}/log`);
     assert.equal(JSON.stringify(log).includes("<task-id>copy-k1</task-id>"), false, "a wake call for a discarded request");
   });

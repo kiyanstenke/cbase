@@ -281,7 +281,7 @@ test("(10) a reply to a graph child chat: open run => the node path (\"earmarked
     const r2 = await write(base, other.id, `chat:${child.id}`, "MARKER-EARMARKED");
     assert.equal(r2.status, 200, JSON.stringify(r2.body));
     assert.equal(r2.body.state, "earmarked", JSON.stringify(r2.body));
-    assert.match(r2.body.text, /geht an den nächsten Node/);
+    assert.match(r2.body.text, /goes to the next node/);
     const earmarked = store.graphMessages(child.id, { status: "earmarked" });
     assert.equal(earmarked.length, 1);
     assert.equal(earmarked[0].ofChatId, other.id, "the sender gets the note if it lapses");

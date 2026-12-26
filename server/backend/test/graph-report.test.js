@@ -132,7 +132,7 @@ test("question node: event with wait.kind \"question\", silent hint, notificatio
       // The silent hint — the orchestrator does NOT start for it.
       const h = graphHints(chat.id);
       assert.equal(h.length, 1, JSON.stringify(h));
-      assert.match(h[0].text, /Dein Graph-Workflow „Color Choice“ im Hintergrund wartet auf den Menschen \(Frage-Knoten\): Which color should it be\?\. Du antwortest nicht/);
+      assert.match(h[0].text, /Your graph workflow "Color Choice" in the background is waiting for the human \([^)]+\): Which color should it be\?\. You do not answer/);
       assert.ok(!running.has(chat.id), "the hint does not wake");
       // The notification at the child chat (bell and push of kind "question").
       const [note] = waitingNotes(childId);
@@ -224,7 +224,7 @@ test("review: hint without a notification of its own (the review reports itself)
       const ev = await waitForTruthy(() => s.runs(z.id).find((l) => l.wait?.kind === "review"), "event review");
       assert.equal(ev.wait.round, 1);
       await waitForTruthy(() => graphHints(chat.id).length === 1, "Hint");
-      assert.match(graphHints(chat.id)[0].text, /\(Review\)/);
+      assert.match(graphHints(chat.id)[0].text, /\(review\)/);
       assert.deepEqual(waitingNotes(childId), [], "no double report");
       assert.ok(getMonitorEvents(0).some((e) => e.chatId === childId && e.kind === "review"), "the review notification itself");
       assert.equal((await send(base, childId, "passt")).status, 202);
@@ -330,7 +330,7 @@ test("child deleted: the row becomes \"stopped\" (of \"erase\", without child), 
       assert.deepEqual([fresh.status, fresh.stoppedOf, fresh.childChatId], ["stopped", "erase", null]);
       assert.equal(s.runs(z.id).at(-1).state, "stopped");
       assert.equal(s.runs(z.id).at(-1).chatId, chat.id, "without a child the view shows the chat of the start");
-      assert.ok(graphHints(chat.id).some((h) => h.text === "Der Mensch hat den Hintergrund-Lauf „Gone Run“ gelöscht."));
+      assert.ok(graphHints(chat.id).some((h) => h.text === 'The human deleted the background run "Gone Run".'));
       assert.equal(waitingNotes(childId)[0].resolved, true);
       assert.deepEqual(backgroundWork(chat.id), []);
       assert.deepEqual(notices(chat.id), [], "no completion notice");
