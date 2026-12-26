@@ -88,3 +88,12 @@ test("buildDiff knows only the write tools", () => {
   assert.equal(buildDiff("Bash", { command: "ls" }), null);
   assert.deepEqual(buildDiff("Edit", { old_string: "a", new_string: "b" }), [{ sign: "-", text: "a" }, { sign: "+", text: "b" }]);
 });
+
+// Counter-test: without the `continue` for a refused or open call in toolSummary this is red ("created 2 files", "+4").
+test("A refused write and one that still waits for an approval created no file", () => {
+  const write = (more) => ({ name: "Write", input: { file_path: "/x", content: "one" }, done: true, ...more });
+  const s = toolSummary([write(), write({ resultIsError: true }), write({ done: false }), { name: "Edit", input: { file_path: "/y", old_string: "a", new_string: "b" }, done: true, resultIsError: true }], t);
+  assert.equal(s.text, "Ran 4 commands (2 failed), created one file");
+  assert.deepEqual([s.added, s.removed], [1, 0]);
+  assert.equal(toolSummary([write({ resultIsError: true })], t).files, false);
+});

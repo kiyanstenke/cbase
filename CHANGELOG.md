@@ -81,6 +81,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - OpenRouter: reports of child chats, task lists, messages to other chats and other tools of the conversation no longer wait for an approval
   card, and they work in plan mode, as with Claude and Codex. Tools that change, run or delete something ask as before.
 - OpenRouter: after a stop the next turn knows that the last one was cut off, and "today" follows the time zone of the scheduled job or workspace.
+- Workflow editor: unsaved changes are no longer lost without a word when you leave through the menu; they are there, still unsaved,
+  when you come back. Escape closes a step's dialog while one of its fields has the focus.
+- A question of an agent that a restart of the server interrupted no longer leaves a notice for a card that is gone, and a scheduled run
+  that goes on after a restart no longer says that the next one begins.
+- A refused or failed file change, and one still waiting for your approval, no longer counts as "created one file".
+- Python: finding references or renaming right after a file was created no longer waits ten seconds now and then.
 - Codex: role, report rule and tool names are back after the session was compacted in the middle of a run. With every provider the state of
   the chat tree is told again after a compaction.
 - A child chat of Claude that failed tells the parent chat why instead of "Exit 1: (no stderr)"; the same holds for scheduled jobs.

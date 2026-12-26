@@ -4,6 +4,9 @@
 //       saves the own one with the switch that was meant
 //   (2) what is changed while a save is on its way stays and stays unsaved
 //   (3) before the workflow is read there is nothing to save; leaving with unsaved changes asks
+//   (5) left another way (the menu), what is unsaved is there on the way back, still unsaved, and a save elsewhere meanwhile is noticed;
+//       after "Discard changes" it is gone
+//   (6) Escape closes a dialog from its field, and nothing else while a field has the focus
 //   (4) without a name nothing is sent, neither by "Save" nor by arming, and the reason is said; with one again it is saved
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
@@ -135,10 +138,57 @@ const blankName = run(async (s, b) => {
   assert.ok(!/The workflow needs a name/.test(s.text()));
 });
 
+const away = run(async (s, b) => {
+  const [work, menu] = [s.mount, () => b.render(b.h("div", null, "elsewhere"))];
+  work();
+  await b.until(() => /Step a/.test(s.text()), "the workflow");
+  s.add();
+  await b.until(s.unsaved, "unsaved");
+  menu();
+  await b.until(() => /elsewhere/.test(s.text()) && !/Step a/.test(s.text()), "left");
+  s.elsewhere({ name: "Release two" });
+  work();
+  await b.until(s.unsaved, "back, and still unsaved");
+  b.click(b.button("Save"));
+  await b.until(() => s.row() || s.stored.graph.nodes.length === 3, "the answer");
+  assert.ok(s.row(), "saved elsewhere meanwhile: asked, not overwritten");
+  b.click(b.button("Keep mine"));
+  await b.until(() => s.stored.graph.nodes.length === 3 && !s.unsaved(), "saved");
+  s.add();
+  await b.until(s.unsaved, "unsaved again");
+  s.escape();
+  b.click(b.button("Overview"));
+  await b.until(() => b.button("Discard changes"), "the question");
+  b.click(b.button("Discard changes"));
+  await b.until(() => s.closed === 1, "left");
+  menu();
+  await b.settle();
+  work();
+  await b.until(() => /Step a/.test(s.text()), "the workflow");
+  await b.settle();
+  assert.ok(!s.unsaved(), "discarded is gone");
+});
+
+const escapeKey = run(async (s, b) => {
+  const field = () => [...b.doc.querySelectorAll('[aria-modal="true"] input')].find((x) => /^Condition/.test(x.value) || x.value === "Is it green?");
+  s.mount();
+  await b.until(() => /Step a/.test(s.text()), "the workflow");
+  s.add();
+  await b.until(field, "the dialog of the new step");
+  b.type(field(), "Is it green?");
+  await b.until(() => field()?.value === "Is it green?", "typed");
+  field().dispatchEvent(new b.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await b.settle();
+  assert.ok(!b.doc.querySelector('[aria-modal="true"]'), "closed");
+  assert.ok(s.unsaved() && /Is it green\?/.test(s.text()), "what was typed stays");
+});
+
 test("(1) a workflow saved elsewhere is not overwritten", () => elsewhere());
 test("(2) a change made while saving stays", () => onTheWay());
 test("(3) nothing is saved before it was read, leaving asks", () => first());
 test("(4) a workflow without a name is not saved", () => blankName());
+test("(5) unsaved work waits for the way back", () => away());
+test("(6) Escape closes a dialog from its field", () => escapeKey());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -149,6 +199,10 @@ test("counter-tests: each sabotage is caught", async () => {
     ["everything counts as saved", onTheWay, [["setDirty((Object.keys(sent) as (keyof typeof sent)[]).some((k) => now[k] !== sent[k]));", "setDirty(false);"]]],
     ["saving without having read", first, [["if (!startedFrom.current) return;\n", ""], ["if (!from) return null;", "if (!from) { void api(`${base}/${id}`, { method: \"PUT\", body: JSON.stringify(nowRef.current) }); return null; }"], ["disabled={saving || !dirty || !flow}", "disabled={saving || !dirty}"]]],
     ["a blank name is sent", blankName, [["if (!sent.name.trim()) {", "if (false) {"]]],
+    ["nothing is kept on the way out", away, [["if (unsaved.current && startedFrom.current) keepUnsaved(", "if (false) keepUnsaved("]]],
+    ["the kept state counts as based on the stored one", away, [["      startedFrom.current = kept.from;\n", ""]]],
+    ["what is discarded is kept", away, [["    unsaved.current = null;\n    setDirty(false);\n", ""]]],
+    ["a field swallows Escape", escapeKey, [["(!typing || editing || metaOpen)", "!typing"]]],
     ["leaving without a question", first, [["onClick={() => { void leave(); }}", "onClick={onClose}"]]],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }

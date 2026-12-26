@@ -190,7 +190,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
         </label>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-w-0 flex-col gap-1">
-            <span className={lab}>{t("retry")}</span>
+            <span className={lab}>{t("Repeat")}</span>
             <select value={form.cadence} onChange={(e) => patchForm({ cadence: e.target.value as CadenceValue })} className={select} data-scheduled-cadence>
               {CADENCE_CHOICE.map((r) => <option key={r.value} value={r.value}>{t(r.label)}</option>)}
             </select>

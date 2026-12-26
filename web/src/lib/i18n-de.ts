@@ -2040,7 +2040,7 @@ export const DE: Record<string, string> = {
   "Date and time": "Zeitpunkt",
   "No run yet.": "Noch kein Lauf.",
   "caught up": "nachgeholt",
-  "retry": "Wiederholung",
+  "Repeat": "Wiederholung",
   "ok": "ok",
   "missed": "verpasst",
   "External MCP servers": "Externe MCP-Server",

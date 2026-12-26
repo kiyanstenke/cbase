@@ -11,7 +11,7 @@ import { iconBtn } from "@/components/workflow/workflowForm";
 import { BackButton, Hint, Search, Unread, pillSm } from "@/components/CbKit";
 import { NODE_H, NODE_W, branchKey, cycleEdges, pathOf, pointAlong, route, routeToPoint, wire, type OutPort, type Pos, type Rect, type Side } from "@/lib/graph-geometry";
 import { effectiveCaps, nodeModes, nodesOnCycle, checksEffective, type WfRule } from "@/lib/workflow-node-form";
-import { afterSaving, savedElsewhere, stepsChanged } from "@/lib/workflow-save";
+import { type EditorState, afterSaving, keepUnsaved, savedElsewhere, stepsChanged, takeUnsaved } from "@/lib/workflow-save";
 import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
@@ -204,11 +204,26 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
     setConflict(null);
     setError("");
   }, []);
+  // Left by another way than "Overview" (the menu, another chat), nobody is asked: what is unsaved waits for the way back.
+  const unsaved = useRef<EditorState | null>(null);
+  unsaved.current = dirty ? { name, description, graph, lock, run } : null;
   useEffect(() => {
     let alive = true;
+    const place = `${base}/${id}`;
     startedFrom.current = null;
-    api<Workflow>(`${base}/${id}`).then((w) => { if (alive) take(w); }).catch((e) => { if (alive) setError(String(e)); });
-    return () => { alive = false; };
+    api<Workflow>(place).then((w) => {
+      if (!alive) return;
+      take(w);
+      const kept = takeUnsaved(place);
+      if (!kept) return;
+      startedFrom.current = kept.from;
+      setName(kept.state.name); setDescription(kept.state.description); setGraph(kept.state.graph); setLock(kept.state.lock); setRun(kept.state.run);
+      setDirty(true);
+    }).catch((e) => { if (alive) setError(String(e)); });
+    return () => {
+      alive = false;
+      if (unsaved.current && startedFrom.current) keepUnsaved(place, { from: startedFrom.current, state: unsaved.current });
+    };
   }, [base, id, take]);
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
@@ -421,8 +436,10 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
-      if (e.key === "Escape") { if (sheetTakesEscape(e)) { setEditing(null); setMetaOpen(false); setSelected(null); } return; }
+      const typing = Boolean(el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+      // A dialog closes from its fields too: opened, the title has the focus. What was typed is in the graph already.
+      if (e.key === "Escape" && (!typing || editing || metaOpen)) { if (sheetTakesEscape(e)) { setEditing(null); setMetaOpen(false); setSelected(null); } return; }
+      if (typing) return;
       if (editing || metaOpen || document.querySelector('[aria-modal="true"]')) return;
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); removeNode(selected); }
     };
@@ -478,6 +495,8 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   const conflictSteps = conflict && startedFrom.current ? stepsChanged(startedFrom.current.graph, conflict.theirs.graph) : [];
   async function leave() {
     if (dirty && !(await question(t("Discard the unsaved changes to {name}?", { name: name || t("Workflow name") }), { ok: t("Discard changes") }))) return;
+    unsaved.current = null;
+    setDirty(false);
     onClose();
   }
   // Arming from the modal: the same PUT, but the error goes back to the modal — the hint under the

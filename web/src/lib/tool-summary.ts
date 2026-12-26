@@ -87,6 +87,7 @@ export function toolSummary(blocks: ToolSummaryBlock[], t: Translator): ToolSumm
   const parts: string[] = [];
   let created = 0, edited = 0, added = 0, removed = 0;
   for (const b of blocks) {
+    if (b.resultIsError || b.done === false) continue; // refused, failed or still waiting for an approval: no file was written
     if (b.name === "Write") created += 1;
     else if (["Edit", "MultiEdit", "NotebookEdit", "apply_patch"].includes(b.name)) edited += 1;
     for (const line of buildDiff(b.name, b.input) ?? []) {

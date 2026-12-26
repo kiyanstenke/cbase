@@ -144,7 +144,8 @@ func toolSummary(_ blocks: [ChatBlock]) -> ToolSummary {
     let counter: String? = blocks.count > 1 && error > 0 ? L("({k} failed)", ["k": error]) : nil
     var parts: [String] = []
     var created = 0, edited = 0, added = 0, removed = 0
-    for block in blocks {
+    // Refused, failed or still waiting for an approval: no file was written (the same rule as `tool-summary.ts`).
+    for block in blocks where block.done && !block.resultIsError {
         switch block.toolName ?? "" {
         case "Write": created += 1
         case "Edit", "MultiEdit", "NotebookEdit", "apply_patch": edited += 1

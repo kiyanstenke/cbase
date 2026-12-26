@@ -4,8 +4,22 @@
 //   the server answers 409 `CHANGED` with the stored workflow (`current`) and writes nothing; the editor then offers it or its own.
 // - The answer describes what was SENT. A part the human changed while it was on its way keeps his state and stays unsaved
 //   (`afterSaving`); only an untouched part takes the server's (normalized) one.
+// - What is unsaved when the editor goes away without a question waits in memory, with the state it started from: the way back shows it
+//   as unsaved, and a save elsewhere in between is noticed all the same. A reload of the page forgets it.
 // A leaf module without runtime imports.
-import type { Workflow, WorkflowGraph } from "./api/workflows";
+import type { Workflow, WorkflowGraph, WorkflowLock, WorkflowRunSettings } from "./api/workflows";
+
+/** The parts of a workflow the editor changes. */
+export type EditorState = { name: string; description: string; graph: WorkflowGraph; lock: WorkflowLock; run: WorkflowRunSettings };
+export type Unsaved = { from: { at: number; graph: WorkflowGraph }; state: EditorState };
+const waiting = new Map<string, Unsaved>();
+export const keepUnsaved = (place: string, u: Unsaved): void => { waiting.set(place, u); };
+/** …and forgets it: from here on the editor has it. */
+export function takeUnsaved(place: string): Unsaved | null {
+  const u = waiting.get(place) ?? null;
+  waiting.delete(place);
+  return u;
+}
 
 /** The part after the answer: the saved one if the editor still shows what was sent, else the editor's. Parts are replaced, never
  *  mutated, so identity is equality. */
