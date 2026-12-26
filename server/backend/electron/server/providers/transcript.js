@@ -120,6 +120,7 @@ function rowsOfTheInput(list) {
  *   attachmentPath — instead of the folder a function file name → path (runs/system-prompt.js, the reader with the
  *   project-container fallback: an attachment may still lie in the old runtime folder). It takes precedence.
  *   budgetChars — the budget in characters itself, instead of the one computed from the window (runs/fork-history.js).
+ *   forked — the history of ANOTHER run, taken while its last calls may still be running (one of them started the reader): they did not fail.
  *   keepFirst — the first message stays in front of a cut: a subagent's task (providers/agent-runtime.js).
  * @returns {Array<{role:string, content:string|Array}>}  Plus (non-enumerable) `beginningPreserved`: does the lookback
  *   contain the `input` row that carried the preambles from the start of the session (runs/do-run.js `preambleResumed`)?
@@ -134,7 +135,7 @@ function rowsOfTheInput(list) {
  * `input` (Claude/Codex turns, older chats, a silent abort before sending) stays as it was. The order within the gap
  * does not matter — an injection writes its user row sometimes before, sometimes after the input.
  */
-export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
+export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keepFirst = false, forked = false, dropTrailingUser = true, attachmentDir = "", attachmentPath: attachmentPath2 = null } = {}) {
   const attachmentPath = typeof attachmentPath2 === "function" ? attachmentPath2 : attachmentDir ? (f) => `${attachmentDir}/${f}` : null;
   const list = Array.isArray(rows) ? rows : [];
   const end = list.length;
@@ -282,9 +283,12 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keep
   // Every entry with calls is followed by ONE entry with exactly their results, whatever stood in between (a message sent into the
   // round) and however many there are: no result without its call, no call without a result — the providers reject the whole
   // request otherwise. A run aborted in the middle of a tool leaves a call WITHOUT a result → it is supplied.
+  const branchedAt = forked ? items.findLast((it) => !isResult(it)) : null;
   items = items.filter((it) => !isResult(it)).flatMap((it) => {
     const missing = it.blocks.filter((b) => b.type === "tool_use" && !it.results?.some((r) => r.tool_use_id === b.id))
-      .map((b) => ({ type: "tool_result", tool_use_id: b.id, content: "(The run ended before the result)", is_error: true }));
+      .map((b) => ({ type: "tool_result", tool_use_id: b.id, ...(it === branchedAt
+        ? { content: "(No result here: the call was still running where this history ends.)", is_error: false }
+        : { content: "(The run ended before the result)", is_error: true }) }));
     const blocks = [...(it.results || []), ...missing];
     return blocks.length ? [it, { role: "user", blocks, chars: blocks.reduce((n, b) => n + b.content.length + 64, 0) }] : [it];
   });

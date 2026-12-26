@@ -10,8 +10,12 @@
 //       the instructions in front fits; the fence cannot be closed from inside; a message that alone is too long is cut
 //   (5) after a compaction the summary comes along, once — for a fork and for a subagent
 //   (6) a fork whose first turn dies before any answer begins with the history again
+//   (7) the call that starts a subagent or a child chat is still running in the history it reads: not shown as a failed one, unlike an
+//       earlier call that a stopped turn left open
 //
 // Counter-tests (sabotage ⇒ red):
+//   fork-history.js: `forked` not passed (text / look-back), do-run.js: not for a fork      => (7)
+//   transcript.js: `forked` for every open call                                             => (7)
 //   chats/child-chats.js: a fork at another provider refused                                => (1)
 //   child-chats.js / runs/routes.js: a session asked for where none is branched off         => (2)
 //   chats/fork.js: forkPending only with a session                                          => (1), (2)
@@ -218,5 +222,28 @@ test("(6) a fork that dies before an answer begins with the history again", asyn
     await waitForQuiet();
     const t = turns().at(-1);
     assert.equal(count(t.sees, "ANSWER-ONE") >= 1, true, "it still knows the conversation");
+  });
+});
+
+test("(7) the reader's own start is no failed call in the history it reads", async () => {
+  await withProviders(async (ctx) => {
+    const { turns, waitForQuiet, write } = ctx;
+    for (const p of ["codex", "openrouter"]) { // the fake Claude calls its tools without an event
+      const lead = await ctx.chatAt(p);
+      store.addMessage(lead.id, "user", "OLD-QUESTION");
+      store.addMessage(lead.id, "tool", JSON.stringify({ id: "old", name: "Read", input: { file_path: "/x" } }));
+      store.addMessage(lead.id, "meta", JSON.stringify({ aborted: true }));
+      for (const q of ["codex", "openrouter"]) {
+        await write(lead.id, [["tool", "cbase_agent", { description: "look", prompt: "SUB-TASK", subagent_type: "fork", model: MODEL[q], run_in_background: false }], ["say", "x"]]);
+        await waitForQuiet();
+        const sub = turns().filter((t) => t.sub).at(-1);
+        await write(lead.id, [["tool", "cbase_child_chat", { action: "start", task: plan(say("KID")), title: "Kid", fork: true, model: MODEL[q], wake: "never" }], ["say", "x"]]);
+        await waitForQuiet();
+        const kid = turns().filter((t) => t.text.includes(plan(say("KID")))).at(-1);
+        for (const [who, t] of [["subagent", sub], ["child chat", kid]]) {
+          assert.deepEqual([t?.p, count(t.sees, "the call was still running where this history ends"), count(t.sees, "(The run ended before the result)")], [q, 1, 1], `${p} → ${q}, ${who}`);
+        }
+      }
+    }
   });
 });

@@ -9,7 +9,8 @@
 //                                                `summary`: with the summary of the last compaction in it (a subagent; a forked
 //                                                chat carries it in `contextSummary`)
 //   lookBack(chatId, { contextWindow, summary }) the look-back of a chat of the loop engine as messages, with what its cut may not take in
-//                                                front: the summary of the last compaction, how much is missing and how to read it
+//                                                front: the summary of the last compaction, how much is missing and how to read it. `forked`:
+//                                                its rows are those of another run (transcript.js)
 //   forkTranscript(chatId)                       the same, for a subagent at the loop engine
 //   summaryBefore(chatId)                        that summary as the message a session begins with, "" without one. After a
 //                                                compaction only the session has it — the rows begin behind the mark.
@@ -65,7 +66,7 @@ export function forkHistoryText(chatId, { room, summary = false } = {}) {
   const said = summaryOf(chatId);
   const before = summary ? said : "";
   const nonce = crypto.randomBytes(4).toString("hex");
-  const build = (budgetChars) => buildTranscript(rows, { budgetChars, attachmentPath: (file) => attachmentFile(chatId, file) });
+  const build = (budgetChars) => buildTranscript(rows, { budgetChars, forked: true, attachmentPath: (file) => attachmentFile(chatId, file) });
   // Characters are no bytes, and the marks of the roles come on top: measured, and cut again until it fits.
   let budget = Math.floor(room);
   let messages = build(Math.max(budget, BUDGET_MIN));
@@ -81,8 +82,8 @@ export function forkHistoryText(chatId, { room, summary = false } = {}) {
   return bytes(note) <= room ? note : "";
 }
 
-export function lookBack(chatId, { contextWindow = 0, summary = "" } = {}) {
-  const messages = buildEngineTranscript(chatId, { contextWindow });
+export function lookBack(chatId, { contextWindow = 0, summary = "", forked = false } = {}) {
+  const messages = buildEngineTranscript(chatId, { contextWindow, forked });
   const front = [];
   // The input row that carried the summary into the session of the loop engine still has it — until the cut takes it.
   if (summary && !messages.some((m) => typeof m.content === "string" && m.content.includes(summary))) front.push(summary);
@@ -96,4 +97,4 @@ export function lookBack(chatId, { contextWindow = 0, summary = "" } = {}) {
   return messages;
 }
 
-export const forkTranscript = (chatId) => lookBack(chatId, { summary: summaryOf(chatId) });
+export const forkTranscript = (chatId) => lookBack(chatId, { summary: summaryOf(chatId), forked: true });

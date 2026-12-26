@@ -428,7 +428,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const ctxWindow = (PROVIDERS[providerId]?.models || [])
         .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId)))?.context || 0;
       // A summary not yet brought in goes with this turn's input (injectSummary); later the look-back keeps it in front.
-      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id) });
+      engineTranscript = lookBack(chat.id, { contextWindow: ctxWindow, summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending) });
       engineCtx = {
         requestPermission: (a) => requestPermission(chat.id, a),
         hooks: loadAgentHooks(),
