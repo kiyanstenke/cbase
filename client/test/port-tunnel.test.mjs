@@ -7,10 +7,13 @@
 //   (5) near the last port nothing above it is tried
 //   (6) the client moves to another server: no port leads there any more, and the choice of an instance is over; the same server, also
 //       with another scheme, keeps both
+//   (7) no tunnel outlives its local connection: not when the forward is stopped, not when the client moves to another server, and none is
+//       opened for a connection that went while the ticket was on its way
 //
 // Sabotages, each seen red: destroy in place of `sock.end()` ⇒ (1); `end` for every close ⇒ (2); the first error listener dropped ⇒ (3);
 // EACCES treated like a taken port ⇒ (4); no look at 65535 ⇒ (5);
-// `forgetForwards` dropped, or without the binds under way ⇒ (6), for every connect ⇒ (6).
+// `forgetForwards` dropped, or without the binds under way ⇒ (6), for every connect ⇒ (6); the tunnel not closed with its socket ⇒ (7),
+// no look at the socket after the ticket ⇒ (7).
 //
 // Run:  node --test client/test/port-tunnel.test.mjs
 import test from "node:test";
@@ -176,4 +179,29 @@ test("(6) another server: the forwards and the choice of the old one end — the
   await connect("http://third.test:7719");
   assert.equal((await bind).localPort, port);
   assert.deepEqual([await c.ipc("cbase:ports:list"), await taken(port)], [[], false]);
+});
+
+test("(7) a tunnel ends with its local connection, however that one ends", async (t) => {
+  const c = await client(t);
+  const { local, tunnel } = await connected(c);
+  const [forward] = await c.ipc("cbase:ports:list");
+  local.resume();
+  await c.ipc("cbase:ports:stop", forward.port, forward.instance);
+  await once(local, "close");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tunnel.closed, true, "the service still has a connection nobody uses");
+  // Gone before its ticket came: a tunnel opened now would have nobody who closes it.
+  let go;
+  c.holdTicket = new Promise((r) => { go = r; });
+  const { localPort } = await c.ipc("cbase:ports:forward", await freePort());
+  const connections = async (n) => { while ((await c.ipc("cbase:ports:list"))[0].connections !== n) await new Promise((r) => setImmediate(r)); };
+  const early = nodeNet.connect(localPort, "127.0.0.1");
+  early.on("error", () => {}).resume();
+  await connections(1);
+  await c.ipc("cbase:ports:stop", (await c.ipc("cbase:ports:list"))[0].port);
+  await once(early, "close");
+  const before = c.tunnels.length;
+  go();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(c.tunnels.length, before, "a tunnel without a local connection");
 });

@@ -564,6 +564,7 @@ async function bindForward(containerPort, wantLocal, source, instance) {
     sock.on("close", () => { conns.delete(sock); portsChanged(); });
     (async () => {
       const ticket = await tunnelTicket();
+      if (sock.destroyed) return; // gone meanwhile: nobody would close the tunnel
       const ws = new WebSocket(tunnelWsUrl(containerPort, ticket, entry.instance));
       ws.binaryType = "arraybuffer";
       let pauseTimer = null;
@@ -600,6 +601,8 @@ async function bindForward(containerPort, wantLocal, source, instance) {
         sock.resume(); // what the program still sends has nowhere to go; read on, so that its end is seen
       };
       sock.on("error", teardown);
+      // Destroyed without an error or an end (the forward was stopped, the client moved to another server): the tunnel goes along.
+      sock.on("close", () => { clearInterval(pauseTimer); try { ws.close(); } catch {} });
     })().catch(() => { conns.delete(sock); sock.destroy(); });
   });
 
