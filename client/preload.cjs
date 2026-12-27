@@ -18,6 +18,7 @@ if (location.protocol === "file:") {
     // even in an unfocused window. Its mere PRESENCE is the version switch: an older client lacks
     // it, and the header then draws the grey state itself — hence the three button actions remain.
     const press = (action) => ipcRenderer.invoke("cbase:window-button", action);
+    const machine = async (channel, ...args) => { const r = await ipcRenderer.invoke(channel, ...args); if (r?.refused) throw new Error(r.refused); return r; };
     // One listener per channel, always with an unsubscribe: a React pane mounts and unmounts, and a
     // listener without one would pile up on every tab switch.
     const listeners = (channel, cb) => {
@@ -52,6 +53,13 @@ if (location.protocol === "file:") {
         // An imported website was taken out: this app compares its own browser with the list of the server. No word of which one, and no answer.
         importsChanged: () => ipcRenderer.send("cbase:vault:imports"),
       },
+      // The machine this app runs on (client/machine.js). Every call opens a window of the app or asks one thing, and none takes an argument: whatever a page gives along
+      // is left here. Resolves without a value once the window is closed; throws the reason why it did not go. A function that is missing is the version switch.
+      machine: Object.fromEntries([
+        ["status", () => machine("cbase:machine:status")], // { installed, id, server, state }: `id` only of a machine of whoever is signed in here
+        ["pickFolder", () => machine("cbase:machine:folder")], // a path, or null
+        ...["connect", "allow", "phone", "stop", "start"].map((what) => [what, () => machine("cbase:machine:open", what)]),
+      ]),
     });
     contextBridge.exposeInMainWorld("cbaseClient", {
       // Per instance ("<projectId>/<instance>", none = null): `forward`/`stop` take it as the last argument — a UI that

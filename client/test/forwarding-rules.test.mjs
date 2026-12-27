@@ -448,17 +448,22 @@ test("shipping: every relative file of the shell is in build.files AND in client
   walk("main.js");
   assert.ok(imports.has("vault/crypto.js"), "the walk does not reach the files behind a neighbor");
   // What is loaded by path: the pages with their preloads, what the vault's and the chip's name, and the source of the helper.
-  for (const f of ["preload.cjs", "connect.html", "vault/preload.cjs", "vault/vault.html", "autofill/preload.cjs", "autofill/chip.html", "native/vault-key.swift"]) imports.add(f);
-  for (const [dir, page] of [["vault", "vault.html"], ["autofill", "chip.html"]]) for (const m of read("client", dir, page).matchAll(/(?:src|href)="([^"]+)"/g)) imports.add(`${dir}/${m[1]}`);
+  for (const f of ["preload.cjs", "connect.html", "vault/preload.cjs", "vault/vault.html", "autofill/preload.cjs", "autofill/chip.html", "native/vault-key.swift", "machine/preload.cjs", "machine/page.html"]) imports.add(f);
+  for (const [dir, page] of [["vault", "vault.html"], ["autofill", "chip.html"], ["machine", "page.html"]]) for (const m of read("client", dir, page).matchAll(/(?:src|href)="([^"]+)"/g)) imports.add(path.posix.join(dir, m[1]));
   assert.ok(imports.has("forwarding-rules.js"), "main.js does not import forwarding-rules.js — the anchor reads the wrong file");
   for (const d of imports) {
     assert.ok(files.has(d), `${d} is missing in client/package.json build.files — the bundle would not start without it`);
     assert.ok(deploy.has(d), `${d} is missing in client/shell-files.json — a change to it would silently not ship`);
   }
-  // Four lists and the detector of forms have their one source at the gateway and the backend: packed under another path, compared under it.
+  // Four lists, the detector of forms and the parts of the machine service have their one source elsewhere: packed under another path, compared under it.
   const copied = JSON.parse(read("client", "package.json")).build.files.filter((f) => typeof f === "object")
     .flatMap(({ from, to, filter }) => filter.map((f) => [`${to}/${f}`, path.posix.join("client", from, f)]));
   assert.deepEqual(Object.fromEntries(copied), shared);
-  assert.equal(copied.length, 5);
+  assert.equal(copied.length, 29);
+  // The parts are whole: what one of them loads is packed too, and what parts.js names is among them.
+  const parts = Object.entries(shared).filter(([to]) => to.startsWith("machine/parts/")).map(([to]) => to.slice("machine/parts/".length));
+  const named = [...read("client", "machine", "parts.js").matchAll(/\["platform\/index\.js".*?\]/g)].flatMap(([l]) => JSON.parse(l));
+  assert.ok(named.length > 4 && named.every((f) => parts.includes(f)), named.join(", "));
+  for (const f of parts) for (const m of read("machine", f).matchAll(/from "(\.\.?\/[^"]+)"/g)) assert.ok(parts.includes(path.posix.join(path.posix.dirname(f), m[1])), `${f} loads ${m[1]}, which is not packed with the client`);
   for (const src of Object.values(shared)) assert.ok(fs.existsSync(path.join(here, "..", "..", src)), src);
 });

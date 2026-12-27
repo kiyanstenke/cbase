@@ -77,7 +77,13 @@ async function withTabs(jar) {
   const slow = async () => {
     await page.executeJavaScript(`for (const [p, o] of [["page", {}], ["outlives", { keepalive: true }], ["worker", {}]]) fetch("/slow-" + p, o).catch(() => {}); 1`);
     const under = () => Object.fromEntries(web.held.map((x) => [x.path, x.sid]));
-    await until(() => Object.keys(under()).length === 3);
+    // Seen missing once, all three, in a gate of 28.12.2026 and in none of 54 repetitions: if it happens again, this says who did not answer.
+    await until(() => Object.keys(under()).length === 3).catch(async (e) => {
+      const within = (p) => Promise.race([p.catch(String), new Promise((r) => { setTimeout(r, 2_000, "no answer"); })]);
+      const state = await within(page.executeJavaScript(`navigator.serviceWorker.ready.then((r) => [document.visibilityState, r.active?.state, r.waiting?.state, navigator.serviceWorker.controller?.state].join())`));
+      const past = await within(ses("proj:open").fetch(`${web.other}/passed`).then((r) => r.status));
+      throw new Error(`${e.message}; held: ${JSON.stringify(under())}; page crashed: ${page.isCrashed()}, its worker: ${state}; running workers: ${JSON.stringify(ses("proj:open").serviceWorkers.getAllRunning())}; past the worker: ${past}`);
+    });
     return under();
   };
   await slow();

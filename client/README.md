@@ -15,7 +15,7 @@ the Electron session; in gateway mode the UI shows the login gate, user chip and
   (e.g. OAuth URLs from provider login consoles) go to the default browser.
 - `connect.html` — connect page on first run (enter the server address, check, store).
 - `preload.cjs` — the two narrow IPC bridges: `cbaseClient.connect/getServer` on the local connect
-  page; `cbaseShell` (theme, window buttons, text size, `appVersion` — `app.getVersion()` for Settings → About — and `vault.open`, see "The vault window") and `cbaseClient.ports` / `cbaseClient.browser` ONLY
+  page; `cbaseShell` (theme, window buttons, text size, `appVersion` — `app.getVersion()` for Settings → About —, `vault.open`, see "The vault window", and `machine`, see "This machine") and `cbaseClient.ports` / `cbaseClient.browser` ONLY
   on the configured server origin.
 - `browser.js` — the **native browser**: one `WebContentsView` per tab in the main window, bound to
   the rectangle of the browser pane in the web UI. Sessions `persist:browser-<scope>` per
@@ -61,6 +61,8 @@ the Electron session; in gateway mode the UI shows the login gate, user chip and
   those it opens; `deviceRefused`: camera, microphone, location and the like only for the own origin. Also the two doors of the vault window: `vaultPageRequest`, `vaultSenderAllowed`.
 - `vault/`, `native/vault-key.swift`, `tools/build-helper.mjs` — the vault window, below. `import/` — what it reads of another browser, "Logins from outside".
   `autofill/` — the logins of the vault in the native browser, "At a form in the native browser".
+- `machine.js`, `machine/` — the window for the machine the app runs on, "This machine" below. `machine/parts/` exists only in the bundle: files of the service
+  (`../machine/`), one source for both.
 
 ## The vault window
 
@@ -233,9 +235,44 @@ What only a person can try, in the built client: the Touch ID prompt (its name a
 removed in the System Settings (the password is asked once, then Touch ID can be switched on again), screen lock and sleep with the
 window open, a screenshot (the window is missing in it), and a copied password on an iPhone nearby (it does not arrive there).
 
+## This machine
+
+The app connects the machine it runs on (`../machine/README.md`, `../server/gateway/README.md` "Connected machines") and looks after the service there. It is a second
+door to what `cbase-machine` does in a terminal, never a second way of doing it: `machine/desk.js` starts that program with `--json`, and the program and the service
+decide. The app keeps nothing itself, so it is right again after a crash, an update, or a connection made in the terminal.
+
+- `machine.js` — the window, its channels, the menu "This Machine". Built like the vault window: a page of the app, a session in memory whose every request but its own
+  four files is cancelled, a policy that starts at 'none', no navigation, no second window, no developer tools, left out of pictures. It floats over the other windows
+  of the app while the app is in front, and while it stands no page opens a window of its own.
+- `machine/desk.js` — what it can do. `machine/program.js` — one command of the service, its answers, its end. `machine/parts.js` — what comes from the service: the
+  operating system (`platform/`), checking and laying down a package (`update.js`), the code (`qr.js`). Nothing else here knows which system it is.
+- `machine/page.js` — the screens. A press counts only when a screen has stood for 600 ms, and no button that grants something has the keyboard by itself.
+
+**The server's page** gets `cbaseShell.machine`: `connect`, `allow`, `phone`, `stop`, `start` bring the window up and take no argument; `status` says
+`{ installed, id, server, state }`, `id` only of a machine of whoever is signed in there (otherwise "elsewhere"); `pickFolder` opens the dialog of the system, only on such a
+machine. While the window stands, the page can raise it and no more. A refusal is thrown with its reason. An older app has no `machine`, and the web shows the way over the
+terminal; an older server has no `offers`, and the window says that it has to be updated.
+
+**Connecting.** The window names the account, the server, what it lets in and what is loaded. After "Connect": the package (checksum, signed by the team that signed the app,
+its version), a pairing from the main process, `connect --pairing --user`, the question of the system, the key, the autostart. Whole or not at all: a cancel, a closed window,
+another server, the end of the app, a system that does not start the service undo it on both sides, and what was loaded for it goes too; where the server cannot be told of
+it, the window says so. Once the service is starting there is nothing left to cancel. What died in between, `settle` finishes or clears at the next start of the app; the note
+`attempt` beside the package says that it was only being connected. The clean-up of one attempt ends before the next begins, and the window and the app wait ten
+seconds for it at most: then the program brings it to its end by itself.
+
+One account of one server is connected at a time, per user of the computer. The sign-ins of Claude Code and Codex stay over a disconnect unless the person ticks that they
+go; another account never finds them, and the window says before that they are removed (`machine/sign-ins.js`).
+
+**The end of the app** ends nothing on the machine: the service belongs to the system. It updates itself from its server; the app only brings the first package. **The stop** in the
+menu runs at once, without a server, a sign-in or a question, for every account, and goes on when the window or the app goes. The program of the service does it; where none is left,
+or it fails, the app does the same itself (`machine/stop.js`, among the parts), on every system. A service that hangs is ended with everything it had started, and "no service was
+found" stands there only after a look.
+
+What only a person can try, with a signed app and a signed package: the question of the system, the autostart under "Login Items", the notices, an iPhone at the code.
+
 ## Tests
 
-All but one run without Electron: `cd client && node --test test/*.test.mjs`.
+All but three run without Electron: `cd client && node --test test/*.test.mjs`.
 
 - `test/browser-rules.test.mjs`, `test/forwarding-rules.test.mjs` — the pure rules. The latter also
   holds "every relative file of the shell is in `build.files` AND `SHELL_FILES`".
@@ -264,6 +301,11 @@ All but one run without Electron: `cd client && node --test test/*.test.mjs`.
   presses with input of the browser itself.
 - `test/autofill-offers.test.mjs`, `test/vault-aside.test.mjs` — a new password and "Save this login?": when they are offered, and what the vault makes of them, with the page and the real gateway.
 - `test/vault-helper.test.mjs` — the call of the helper, and the real one as far as it answers without a finger (macOS).
+- `test/machine-connect.test.mjs` — `machine/desk.js` over the real gateway and the real program of the service with the dummy of its starter (`test/machine-bench.mjs`), in a
+  throwaway home, macOS only; `test/machine-halt.test.mjs` — the stop with a service that hangs or is gone (the latter everywhere);
+  `test/machine-ends.test.mjs` — attempts broken off, an app that was killed, for whom an answer is meant. `test/machine-program.test.mjs` — how a command is started and ended, everywhere.
+- `test/machine-window.test.mjs`, `test/machine-page.test.mjs` — the window, its channels, bridge and menu in the fake Electron; its page in a DOM.
+- `test/machine-electron.test.mjs` — the window in the **real** Electron (macOS), never shown: the policy of the page, and what the gateway sees of the requests.
 - `test/services-instances-ios.test.mjs` — text and executed-Swift guards for the iOS services pill.
 
 Whether AppKit really draws the traffic lights visibly is not covered by any test; check it in the

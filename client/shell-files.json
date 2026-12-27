@@ -5,13 +5,38 @@
     "vault/helper.js", "vault/csv.js", "vault/imports.js", "vault/signins.js", "vault/sheet.js", "vault/i18n-de.js", "vault/preload.cjs", "vault/vault.html", "vault/vault.css",
     "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-place.js", "vault/page-confirm.js", "vault/page-import.js", "vault/page-signins.js", "vault/page.js", "native/vault-key.swift",
     "vault/forms.js", "vault/aside.js", "vault/suggest.js", "vault/page-fill.js", "vault/page-keep.js", "autofill/autofill.js", "autofill/offers.js", "autofill/chip.js", "autofill/rules.js", "autofill/in-page.js", "autofill/preload.cjs", "autofill/chip.html", "autofill/chip.css", "autofill/chip-page.js",
-    "import/access.js", "import/browsers.js", "import/database.js", "import/kept.js", "import/native.js", "import/profile.js", "import/reader.js", "import/storage.js", "import/website.js"
+    "import/access.js", "import/browsers.js", "import/database.js", "import/kept.js", "import/native.js", "import/profile.js", "import/reader.js", "import/storage.js", "import/website.js",
+    "machine.js", "machine/desk.js", "machine/program.js", "machine/parts.js", "machine/i18n-de.js", "machine/preload.cjs", "machine/page.html", "machine/page.css", "machine/page.js"
   ],
   "shared": {
     "vault/vault-words.txt": "server/gateway/vault-words.txt",
     "vault/vault-common-passwords.txt": "server/gateway/vault-common-passwords.txt",
     "import/public-suffixes.txt": "server/backend/electron/server/vault/public-suffixes.txt",
     "import/account-sites.json": "server/backend/electron/server/providers/account-sites.json",
-    "autofill/field-detector.js": "server/backend/electron/server/vault/field-detector.js"
+    "autofill/field-detector.js": "server/backend/electron/server/vault/field-detector.js",
+    "machine/parts/approval.js": "machine/approval.js",
+    "machine/parts/gateway.js": "machine/gateway.js",
+    "machine/parts/protocol.js": "machine/protocol.js",
+    "machine/parts/qr.js": "machine/qr.js",
+    "machine/parts/update.js": "machine/update.js",
+    "machine/parts/compose.js": "machine/compose.js",
+    "machine/parts/files.js": "machine/files.js",
+    "machine/parts/journal.js": "machine/journal.js",
+    "machine/parts/local.js": "machine/local.js",
+    "machine/parts/lock.js": "machine/lock.js",
+    "machine/parts/log.js": "machine/log.js",
+    "machine/parts/permissions.js": "machine/permissions.js",
+    "machine/parts/processes.js": "machine/processes.js",
+    "machine/parts/run-program.js": "machine/run-program.js",
+    "machine/parts/state.js": "machine/state.js",
+    "machine/parts/stop.js": "machine/stop.js",
+    "machine/parts/platform/index.js": "machine/platform/index.js",
+    "machine/parts/platform/darwin.js": "machine/platform/darwin.js",
+    "machine/parts/platform/linux.js": "machine/platform/linux.js",
+    "machine/parts/platform/posix-common.js": "machine/platform/posix-common.js",
+    "machine/parts/platform/darwin/launch-agent.js": "machine/platform/darwin/launch-agent.js",
+    "machine/parts/platform/darwin/developer-tools.js": "machine/platform/darwin/developer-tools.js",
+    "machine/parts/platform/darwin/signature.js": "machine/platform/darwin/signature.js",
+    "machine/parts/platform/darwin/starter.js": "machine/platform/darwin/starter.js"
   }
 }

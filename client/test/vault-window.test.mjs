@@ -295,7 +295,7 @@ test("(6) the packed app does not start with a switch that lets another program 
 
 test("(7) the clipboard: closed to the page of the server while a value of the vault may stand there, and as before afterwards", async () => {
   let holds = false;
-  const { world } = await startClient({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) }, "./vault/window.js": { installVault: () => ({ leave: () => false, clipboardHolds: () => holds }) } } });
+  const { world } = await startClient({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) }, "./vault/window.js": { gatewayRequest() {}, installVault: () => ({ leave: () => false, clipboardHolds: () => holds }) } } });
   const asked = (permission) => { let r = null; world.permissionsHandler({}, permission, (x) => { r = x; }, {}); return [r, world.permissionCheck({}, permission)]; };
   try {
     for (const permission of ["clipboard-read", "deprecated-sync-clipboard-read", "clipboard-sanitized-write", "notifications"]) assert.deepEqual(asked(permission), [true, true], permission);

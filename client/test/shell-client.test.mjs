@@ -185,8 +185,8 @@ test("preload: setTheme only for the server origin, in the same branch as the wi
   const shell = server.exposed.cbaseShell;
   assert.ok(shell, "the server origin gets no cbaseShell");
   // Plus the app's text size (`setTextSize`/`onTextSize`, client only).
-  // Plus the desktop app's version (`appVersion`, Settings → About), and the door to the vault window (`vault.open`).
-  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "onTextSize", "setTextSize", "setTheme", "vault", "windowClose", "windowMinimize", "windowZoom"]);
+  // Plus the desktop app's version (`appVersion`, Settings → About), and the doors to the vault window (`vault.open`) and to the one for this machine (`machine`).
+  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "machine", "onTextSize", "setTextSize", "setTheme", "vault", "windowClose", "windowMinimize", "windowZoom"]);
   shell.setTheme("dark");
   assert.deepEqual(server.sent.at(-1), ["send", "cbase:theme", "dark"], "setTheme does not send via \"cbase:theme\"");
   // The connect page (file://) and a foreign origin do not see the bridge.
@@ -1043,6 +1043,11 @@ const CHANNELS = {
     // The vault window has a test file of its own (vault-window.test.mjs); here only that nobody foreign opens it or speaks for it.
     "cbase:vault:open": ["server", [{ page: "logins" }], undefined],
     "cbase:vault:call": ["vault", ["state"], { ok: false, code: "BODY" }],
+    // The window for this machine likewise: machine-window.test.mjs.
+    "cbase:machine:status": ["server", [], { refused: "foreign sender" }],
+    "cbase:machine:folder": ["server", [], { refused: "foreign sender" }],
+    "cbase:machine:open": ["server", ["connect"], { refused: "foreign sender" }],
+    "cbase:machine:call": ["vault", ["look"], { error: { code: "BODY", text: "" } }],
   },
   on: {
     "cbase:theme": ["server", ["dark"]],

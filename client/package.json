@@ -15,7 +15,7 @@
     "dist": "node tools/build-helper.mjs && electron-builder --dir"
   },
   "devDependencies": {
-    "electron": "44.4.4",
+    "electron": "44.13.3",
     "electron-builder": "26.16.1"
   },
   "build": {
@@ -29,10 +29,12 @@
       "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-place.js", "vault/page-confirm.js", "vault/page-import.js", "vault/page-signins.js", "vault/page.js", "native/vault-key.swift",
       "vault/forms.js", "vault/aside.js", "vault/suggest.js", "vault/page-fill.js", "vault/page-keep.js", "autofill/autofill.js", "autofill/offers.js", "autofill/chip.js", "autofill/rules.js", "autofill/in-page.js", "autofill/preload.cjs", "autofill/chip.html", "autofill/chip.css", "autofill/chip-page.js",
       "import/access.js", "import/browsers.js", "import/database.js", "import/kept.js", "import/native.js", "import/profile.js", "import/reader.js", "import/storage.js", "import/website.js",
+      "machine.js", "machine/desk.js", "machine/program.js", "machine/parts.js", "machine/i18n-de.js", "machine/preload.cjs", "machine/page.html", "machine/page.css", "machine/page.js",
       { "from": "../server/gateway", "to": "vault", "filter": ["vault-words.txt", "vault-common-passwords.txt"] },
       { "from": "../server/backend/electron/server/vault", "to": "import", "filter": ["public-suffixes.txt"] },
       { "from": "../server/backend/electron/server/providers", "to": "import", "filter": ["account-sites.json"] },
-      { "from": "../server/backend/electron/server/vault", "to": "autofill", "filter": ["field-detector.js"] }
+      { "from": "../server/backend/electron/server/vault", "to": "autofill", "filter": ["field-detector.js"] },
+      { "from": "../machine", "to": "machine/parts", "filter": ["approval.js", "gateway.js", "protocol.js", "qr.js", "update.js", "compose.js", "files.js", "journal.js", "local.js", "lock.js", "log.js", "permissions.js", "processes.js", "run-program.js", "state.js", "stop.js", "platform/index.js", "platform/darwin.js", "platform/linux.js", "platform/posix-common.js", "platform/darwin/launch-agent.js", "platform/darwin/developer-tools.js", "platform/darwin/signature.js", "platform/darwin/starter.js"] }
     ],
     "mac": {
       "target": "dir",

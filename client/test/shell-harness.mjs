@@ -59,8 +59,8 @@ registerHooks({
       if (worlds.get(run).fakes[spec]) {
         return { url: `cbase-fake:fakes?cbase-run=${run}&spec=${encodeURIComponent(spec)}`, shortCircuit: true };
       }
-      // The one neighbor that imports `electron` itself: it belongs to the same world.
-      if (spec === "./vault/window.js") return { ...next(spec, ctx), url: `${new URL(spec, ctx.parentURL).href}?cbase-run=${run}`, shortCircuit: true };
+      // The neighbors that import `electron` themselves: they belong to the same world.
+      if (["./vault/window.js", "./machine.js"].includes(spec)) return { ...next(spec, ctx), url: `${new URL(spec, ctx.parentURL).href}?cbase-run=${run}`, shortCircuit: true };
     }
     return next(spec, ctx);
   },
@@ -199,8 +199,10 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
     }
     once(ev, fn) { this.on(ev, fn); }
     setContentProtection(on) { this.contentProtection = on; }
+    setAlwaysOnTop(on, level) { this.above = on && level; }
     static fromWebContents(wc) { return window.find((f) => f.webContents === wc) ?? null; }
     static getAllWindows() { return window.filter((f) => !f.destroyed); }
+    static getFocusedWindow() { return null; }
   }
 
   class Notification extends Events {
@@ -238,7 +240,7 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
     getPreferredSystemLanguages: () => ["en-US"],
     commandLine: { removed: [], removeSwitch(name) { this.removed.push(name); }, hasSwitch: (name) => switches.includes(name) },
     exit(code) { this.exitCode = code; },
-    quit() { let go = true; this.emit("before-quit", { preventDefault() { go = false; } }); if (go) this.ended = true; },
+    quit() { let go = true; this.emit("before-quit", { preventDefault() { go = false; }, get defaultPrevented() { return !go; } }); if (go) this.ended = true; },
   };
 
   const powerMonitor = new Events();
@@ -297,9 +299,10 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
           webRequest: { onCompleted(_filter, fn) { world.requestFinished = fn; } },
           setPermissionRequestHandler(fn) { world.permissionsHandler = fn; },
           setPermissionCheckHandler(fn) { world.permissionCheck = fn; },
+          cookies: { get: async ({ url, name }) => (world.cookies ?? []).filter((c) => c.url === url && c.name === name) },
         },
       },
-      shell: { openExternal: async (u) => { extern.push(u); } },
+      shell: { openExternal: async (u) => { extern.push(u); }, openPath: async () => "" },
       webContents: { getAllWebContents: () => window.map((w) => w.webContents) },
       net: {
         fetch: async () => { throw new Error("no network in the fake world"); },

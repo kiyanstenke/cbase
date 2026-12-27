@@ -9,6 +9,7 @@ import nodeNet from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installBrowser } from "./browser.js";
+import { installMachine } from "./machine.js";
 import { installVault } from "./vault/window.js";
 import { clipboardRefused, deviceRefused, externalTarget, ipcSenderAllowed, oauthRelayTarget, REFUSED_SWITCHES, sameServer, schemaOf, securedServerUrl } from "./shell-rules.js";
 import {
@@ -44,6 +45,8 @@ let mainWindow = null;
 let browserBridge = null;
 // The window for passwords and the vault (client/vault/window.js), installed once.
 let vaultWindow = null;
+// The window for the machine this app runs on (client/machine.js), installed once.
+let machineWindow = null;
 const serverUrl = () => readSettings().serverUrl || "";
 const sameOrigin = (u) => { try { return new URL(u).origin === new URL(serverUrl()).origin; } catch { return false; } };
 
@@ -123,7 +126,8 @@ function loadTarget(win) {
 // gone. If the person stays there, nothing here has changed yet.
 function leaveServerOrigin(then) {
   const go = () => { browserBridge?.destroyAll(); then(); };
-  if (!vaultWindow?.leave(go)) go();
+  const machine = () => { if (!machineWindow?.leave(go)) go(); }; // a connection that is half done belongs to the server that goes
+  if (!vaultWindow?.leave(machine)) machine();
 }
 
 // The traffic lights sit CENTERED in the header, level with tabs and buttons. In desktop mode the
@@ -267,6 +271,7 @@ ipcMain.handle("cbase:app-version", onlyOf("server", () => app.getVersion(), () 
 function guardWindow(win) {
   // Popups: same origin (e.g. /gw/admin) as a child window; everything foreign goes to the browser — allowed schemes only.
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (sameOrigin(url) && machineWindow?.stands()) return { action: "deny" }; // nothing of the page comes up beside a question of the app
     if (sameOrigin(url)) return { action: "allow" };
     openExternally(url, "window open");
     return { action: "deny" };
@@ -309,7 +314,7 @@ function createWindow() {
   });
   // Un-zooming can bring back a frame stored on a LARGER display.
   mainWindow.on("unmaximize", () => clampToWorkArea(mainWindow));
-  // The vault's window is a child of this one and would go with it, whatever was typed there: it is asked first.
+  // The vault's window is a child of this one and would go with it, whatever was typed there: it is asked first. The one for this machine may go like that.
   const own = mainWindow;
   own.on("close", (ev) => { if (vaultWindow?.leave(() => { if (!own.isDestroyed()) own.close(); })) ev.preventDefault(); });
   // On close the bridge must be UNREGISTERED, not just forgotten: Electron does not destroy the
@@ -891,6 +896,7 @@ function buildMenu() {
         },
       ],
     },
+    ...(machineWindow ? [{ label: "This Machine", submenu: machineWindow.menu() }] : []),
     { role: "editMenu" },
     viewMenu(),
     { role: "windowMenu" },
@@ -930,6 +936,8 @@ if (!gotLock) {
       mainWindow: () => mainWindow, serverUrl, senderMay: (ev) => pageMay(ev, "server"),
       startOver: () => { if (mainWindow && !mainWindow.isDestroyed()) loadTarget(mainWindow); }, // the account is gone: its page goes, the sign-in comes
     });
+    machineWindow = installMachine({ mainWindow: () => mainWindow, serverUrl, senderMay: (ev) => pageMay(ev, "server") });
+    buildMenu();
     createWindow();
     restoreForwards();
     app.on("activate", () => { if (!mainWindow) createWindow(); });
