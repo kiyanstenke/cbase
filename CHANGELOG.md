@@ -17,6 +17,23 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Usage, limits, credit and consumption are kept per account, and the consumption can be filtered by account; it begins with the account of the open
   workspace. With several accounts the ring in the header names the one it stands for.
 - Another Codex account can sign in with a code, in a browser or on the phone without the desktop app ("Use a code instead").
+- Your own logins in the browsers of cbase: step into a sign-in form and cbase offers the login of your vault that fits the project, the workspace or
+  everywhere. In the streamed browser (web, desktop and iOS app) you confirm with a passkey, Touch ID, Face ID or your password, cbase signs you in and asks for a
+  one-time code where the website wants one. If an agent waits for the same sign-in, your yes answers it too. In the desktop app's own browser cbase fills the
+  form in and you send it.
+- Both browsers suggest a strong password in forms for a new account or a new password. It is in your vault before it is in the page, and stands under
+  "Suggested, not confirmed" in the logins until you save it as a login, for at most 90 days; the list says until when.
+- After you signed in there by hand, cbase offers to save the login, with "Not now" and "Never for this website"; the settings list those websites and
+  take them off again. A password that is replaced this way is kept at the login for 30 days.
+- The desktop app takes over what you have in Chrome, Edge or Brave on your Mac. Passwords go into the vault. Sign-ins (cookies and Local Storage) go,
+  website by website, to a workspace or a project, whose agents are then signed in there; on the way only your own container can read them. Nothing is
+  chosen for you, and the accounts of the AI providers and your cbase server are left out. Where macOS allows it only with Full Disk Access, the app
+  says what that means and reminds you to switch it off again.
+- The websites taken over are listed per workspace and project, with "Remove" (web, desktop and iOS app) and "Refresh" (desktop app).
+- The desktop app also imports logins from the CSV file of another password manager, as the web does.
+- "Credentials" of a workspace or a project has two parts, "Values" and "Logins". "Logins" shows which logins agents may ask for there and where each
+  comes from, with a switch for each login of that place itself and "Allow a login here". What comes from the workspace or from everywhere is
+  changed there. It says beforehand where agents will have to sign in again.
 - Workspace settings, behind the gear at the bottom of the left rail of Coding: rename the workspace, see what is in it, and delete it.
   In the iOS app the gear stands at the bottom of the right drawer and at every workspace in the lists of workspaces.
 - A whole workspace can be deleted. The question before it names what goes for good, in numbers, and which running work has to end first, with the
@@ -29,7 +46,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   not be deleted is named.
 - When a workspace is deleted, every other window and device leaves it by itself and says so. Places in the vault that name it or one of its projects are taken out
   of the logins, and public links to files of its chats end. A login that is left without a place stays in the vault, and no agent can ask for it;
-  replacing its password after a sign-in gives it the place chosen there.
+  replacing its password after a sign-in gives it the place chosen there. The sign-ins kept for the workspace and its projects go with it, and what was
+  imported for them; the question before it names the number of imported websites.
 
 ### Changed
 
@@ -37,6 +55,22 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   showing the raw error, and with a budget whose reset is known it waits for the reset and goes on by itself. An error in the middle of an answer no
   longer passes for an empty answer, and without a saved key a run says where to add one and sends no request.
 - `GET /api/usage/consumption` and `/api/usage/history` name the account they counted (`account`, null = all of the provider); `?account=` counts one.
+- Roll this version out with `--gateway`: with an older gateway the browsers of projects keep no sign-ins, and in a workspace that has projects and was used
+  before this update no browser does. `./deploy server` and `./deploy all` stop without it.
+- A project can have accounts of its own: as soon as a login is allowed for it by name (also beside its workspace or another project), or a website
+  was imported for it, everything its browsers change stays in the project, whatever website it is. Its browsers still start with the workspace's
+  sign-ins beside their own. A new sign-in there counts for this project only, and a website that renews its sign-in there may ask for it again in the
+  workspace. A website that keeps its sign-in in Local Storage may ask for it in the project, although the workspace is signed in there: once the workspace
+  has a new cookie at a website, what the project had taken over of its Local Storage goes, so that two accounts are never mixed.
+- After this update sign in again in every workspace in which a project has a login of its own, in the workspace and in its projects: an older version
+  mixed their accounts in the browser profiles, so none of them is taken over. Everywhere else the workspace stays signed in, and you sign in again
+  only where you were signed in nowhere but in the browser tab of a project.
+- The sign-ins of the agents' browsers are kept per workspace and project instead of in the browser profiles. The next browser has a sign-in within two
+  minutes, also one a subagent made, and the browser tab of a project shares them, cookies and Local Storage. Only a sign-in you make by hand in a project
+  without a login of its own stays with the chat or agent you made it in for 15 minutes, so that you can still save it for the project alone; if the server
+  restarts in that time, it is lost.
+- A `claude` you start by hand, in the folder of a workspace or of a project, keeps its sign-ins in its own browser profile and no longer exchanges anything
+  with the browsers of cbase, neither cookies nor Local Storage.
 - `DELETE /api/workspaces/:id` needs the name of the workspace in its body (`{ "name": "…" }`); `"files": true` also deletes its files and needs `"seen"`, the mark of
   `GET /api/workspaces/:id/deletion/files`.
 - The CPU of services, projects and instances counts in shares of the whole machine (web and iOS), like the machine's own CPU and cbase's part
@@ -55,6 +89,21 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   its disk does not look idle. A server from before this version still shows its load, under that name.
 - The Apps page (web) names a copy by its whole name again. It cut off the first letter: "k1" stood there as "1", and "Remove" asked for a copy
   of that name, which does not exist.
+- Deleting a project ends its browsers. Before, a chat that was left over went on in the one that was signed in for the project, and the profile of the project's
+  browser tab stayed on the server.
+- Signing out in one chat's browser no longer comes back from another one, and a chat with an outdated sign-in no longer signs out the others.
+- When you declined a sign-in and then answer, mention or give a task to the chat on the board, it may ask for that website again, as after a message
+  in the chat.
+- When you move a chat to another project while its agent waits for a sign-in, you are offered the logins of the project whose sign-ins its browser has.
+- Changing where a login is allowed no longer overwrites what another device changed in the meantime.
+
+### Security
+
+- The profile of a browser that has ended no longer contains cookies, and those an older version left in the profiles of chats and projects are removed,
+  also where you were signed in nowhere else (see "Changed").
+  Only the profile of a `claude` you start by hand in a workspace folder keeps its own.
+- Before an agent gets a browser, a password cbase suggested is taken out of the page, and open offers to save a login are dropped.
+- What the vault and the kept sign-ins do not protect from is in the README, "Limits of the vault and the sign-ins".
 
 ## [0.17.0] - 2026-12-26
 

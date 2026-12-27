@@ -26,6 +26,10 @@ workflow while you do something else.
 - **A place to work** — workspaces with projects; a project can get its own container with its own Docker daemon. In the browser:
   a file explorer and editor with language services, terminals, a Git view with branches and diffs, and the agent's
   own browser to watch and take over; preview links through your own ngrok account. VS Code can attach through Remote Tunnels.
+- **Logins** — a password vault per account, encrypted on your devices. Agents of every provider ask for a sign-in, you approve it, and cbase
+  types it into the page; the agent never sees the password. Each login says in which workspaces and projects it may be used, and a project
+  can have an account of its own. You use the same logins yourself in the streamed browser and in the Mac app's own. The Mac app also takes
+  sign-ins and passwords over from Chrome, Edge and Brave. What this does not protect is said below, "Limits of the vault and the sign-ins".
 - **Automation** — scheduled tasks (one chat per job, each run a message), graph and scripted workflows, and agent messages with
   which chats hand work to each other.
 - **Clients** — the web UI, a macOS desktop app around it, and a native iOS app with push notifications. English and German.
@@ -49,6 +53,29 @@ workflow while you do something else.
   boundary, not from a `user_id` on every query.
 - **Own credentials.** Every user signs in to their providers inside their own container. cbase never shares or proxies a login.
 - **One UI.** `web/` is the only source of the interface; the desktop app loads it from the gateway, the iOS app talks to the same API.
+
+## Limits of the vault and the sign-ins
+
+The vault keeps passwords from agents and from whoever reads the server's disk. A browser that is signed in is another matter:
+
+- **Programs in a project container** run as the same user as the browser there. They can read the cookies of that place and, with access to
+  the running browser, also plant some. A sign-in taken over from your Mac into a workspace reaches every project of it but those that have
+  that website to themselves.
+- **An agent with a shell in the backend's container** (a chat without a project container) is practically its administrator. It can read the
+  kept cookies, see for which websites a project has logins, and fetch an offer to save a login or make one up. With a login that may be used
+  without asking, it could get at the password.
+- **What you type into the streamed browser** goes through the server's memory, also when you save it as a login afterwards.
+- **A project with a login of its own**, or with a website imported for it, keeps everything its browsers change to itself, whatever website
+  it is. So a new sign-in in such a project counts for this project only, and a website that renews its sign-in there may ask for it again
+  in the workspace. The other way round it starts with the workspace's sign-ins, but a website that keeps its sign-in in Local Storage and not
+  in a cookie may ask for it in the project all the same. What a `claude` you start by hand signs in to, also in a project's folder, stays in
+  its own browser profile and reaches no browser of cbase. A project without one shares its sign-ins with the workspace. If you sign in there
+  by hand and want the login for that project alone, save it for the project within 15 minutes: after that the sign-in is shared.
+- **Changing where a login may be used** costs a sign-in: a project that gets a login of its own signs in to that website anew, and so does the
+  workspace when a project's login is extended to it.
+- **"Remove"** at a website you took over does not reach copies a program has already made, and does not sign you out there. Do that on the
+  website itself.
+- **A gateway somebody has taken over** can hand out keys of its own and read what is typed or approved from then on.
 
 ## Status
 
