@@ -155,8 +155,10 @@ export async function accountsRoutes({ req, res, p, m }) {
   }
   if (p === "/api/accounts" && m === "POST") return add(req, res);
   const one = /^\/api\/accounts\/([^/]+)$/.exec(p);
-  if (!one || !["PATCH", "DELETE"].includes(m)) return NEXT;
-  const id = one[1], provider = accountProvider(id);
-  if (!provider || !accountsOf(provider).includes(id)) return unknown(res);
-  return m === "PATCH" ? change(req, res, id) : remove(res, id);
+  if (one && ["PATCH", "DELETE"].includes(m)) {
+    const id = one[1], provider = accountProvider(id);
+    if (!provider || !accountsOf(provider).includes(id)) return unknown(res);
+    return m === "PATCH" ? change(req, res, id) : remove(res, id);
+  }
+  return NEXT;
 }

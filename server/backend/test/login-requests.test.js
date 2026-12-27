@@ -604,7 +604,7 @@ test("(7f) used without asking: a notice in cbase's own list, with website and c
   b.half.seen = () => form({ fields: ["code"] });
   await give(true, { code: "287082" });
   assert.deepEqual(used().map((e) => [e.title, e.body, e.chatId, e.push, e.kind]), [[T`Login used without asking: ${"Agent-E2E"}`, "shop.example.com", b.chat.id, false, "info"], [T`One-time code used without asking: ${"Agent-E2E"}`, "shop.example.com", b.chat.id, false, "info"]]);
-  assert.ok(used().every((e) => notificationForEvent({ type: "notice", notice: e }) === null && !JSON.stringify(e).includes("ada")));
+  assert.ok(used().every((e) => notificationForEvent({ type: "notice", notice: e }) === null && !/\bada\b/.test(JSON.stringify(e)))); // the word: an id of hex digits may have the three letters in it
 }));
 
 test("(8) the notice: only when a person is needed, once, with the website and the title, gone with the request", () => bench(async (b) => {

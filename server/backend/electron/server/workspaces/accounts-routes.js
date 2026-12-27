@@ -13,8 +13,12 @@ import * as store from "../store.js";
 export const withAccounts = (ws) => (ws ? { ...ws, accounts: workspaceAccounts(ws.id) } : ws);
 
 export async function accountsWorkspaceRoutes(ctx) {
-  const { req, res, m, wid, sub } = ctx;
-  if (!(sub === "/accounts" && m === "PUT")) return NEXT;
+  const { m, sub } = ctx;
+  if (sub === "/accounts" && m === "PUT") return choose(ctx);
+  return NEXT;
+}
+
+async function choose({ req, res, wid }) {
   const { provider, account } = (await readBody(req)) || {};
   // Both are required: a missing one is no instruction, least of all "the first account".
   if (!isProviderId(provider)) return send(res, 400, { error: T("Unknown provider") });
