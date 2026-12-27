@@ -83,7 +83,7 @@ extension ChatViewModel {
         // The artifacts are a bonus: silent, and a failure leaves the old state.
         Task { [weak self] in await self?.loadArtifacts(quiet: true) }
         async let freshChat: Chat? = try? client.get("/api/chats/\(id)")
-        async let providerData: ProvidersResponse? = try? client.get("/api/providers")
+        async let providerData: ProvidersResponse? = try? client.loadProviders(workspaceId: chat.workspaceId)
         if let updated = await freshChat, updated.id == chat.id {
             chat = updated
             // A running turn tracks its own context state (`connected`, usage events) — only without one does the number

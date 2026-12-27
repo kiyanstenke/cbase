@@ -216,7 +216,7 @@ struct MobileChatView: View {
         }
         .sheet(isPresented: $codemapSheet) {
             if let client = state.client, let pid = timelineProjectId {
-                CodemapSheet(client: client, projectId: pid,
+                CodemapSheet(client: client, workspaceId: model.chat.workspaceId, projectId: pid,
                              projectName: model.projects(in: state).first(where: { $0.id == pid })?.name ?? "",
                              chatInstance: model.chat.instance,
                              // FK2: "Take into the chat" puts the draft behind what the composer holds and closes the map
@@ -298,6 +298,7 @@ struct MobileChatView: View {
             model.afterFirstMessage = { _ in Task { await appState.chatList?.load() } }
             await model.start()
         }
+        .onChange(of: state.accountsTick) { Task { await model.rereadProviders() } }
         // The jump "agent in chat" from outside (`AppState.openChat(_:agent:)`) — on appearing and on arrival.
         .task(id: state.agentJump?.id) { await agentJumpLead() }
         // From a notification to the card of the sign-in.

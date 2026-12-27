@@ -36,3 +36,4 @@ let LocDE: [String: String] = LocDEBase
     .merging(LocDEBoard) { _, board in board }
     // Settings and deletion of a workspace
     .merging(LocDEWorkspaces) { _, workspaces in workspaces }
+    .merging(LocDEAccounts) { _, accounts in accounts }

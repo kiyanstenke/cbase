@@ -362,6 +362,7 @@ struct AppShell: View {
             if usage == nil {
                 let store = UsageStore(client: client)
                 usage = store
+                store.work(in: state.activeWorkspaceId, with: state.activeChoice)
                 store.start()
             }
             // `.task` runs on EVERY appearance of the shell, `onDisappear` below stops it, so the button only asks while the shell is
@@ -374,6 +375,9 @@ struct AppShell: View {
         .onChange(of: state.scopeKey) {
             services?.start(workspaceId: state.activeWorkspaceId, projectId: state.enteredProject?.id)
         }
+        // The rings belong to the accounts of the open workspace.
+        .onChange(of: state.activeWorkspaceId) { usage?.work(in: state.activeWorkspaceId, with: state.activeChoice) }
+        .onChange(of: state.activeChoice) { usage?.work(in: state.activeWorkspaceId, with: state.activeChoice) }
         // Whichever way the chat comes back on screen: what was answered meanwhile is read.
         .onChange(of: state.chatOnScreen) { _, id in state.sawChat(id) }
         .onDisappear { services?.stop() }
@@ -409,7 +413,7 @@ struct AppShell: View {
             NotificationCenter.default.post(name: .cbaseSignedInAgain, object: nil)
             comeBack()
         }
-        .sheet(isPresented: $state.showSettings) {
+        .sheet(isPresented: $state.showSettings, onDismiss: state.settingsClosed) {
             SettingsView()
                 .environmentObject(state)
                 .environmentObject(session)

@@ -12,14 +12,22 @@ import UIKit
 // of the provider: Claude and Codex the RING with their remaining quota (same calculation as the header rings and the usage
 // overview: `subscriptionQuota` in UsageSettings.swift), OpenRouter its CREDIT (`/api/usage/openrouter-credit`; unknown shows
 // nothing, never "$0").
+//
+// Several accounts of a provider: their rows stand in the card in place of its one state (`AccountRow`, AccountRows.swift), each with what is
+// left of it. A sign-in belongs to ONE account and ends when that one is connected.
 struct ProviderSettingsView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var state: AppState
+    @StateObject private var accounts = AccountsModel()
+    @State private var sheet: AccountSheet?
     @State private var data: ProviderInfoResponse?
     @State private var account: AccountStatus?
     @State private var loading = true
     @State private var error = ""
     @State private var switching: String?
-    @State private var connecting: String?
+    @StateObject private var signing = SignInModel()
+    /// Counts the keys stored here (AccountRow).
+    @State private var keys = 0
     @StateObject private var login = LoginConsole()
     @State private var busy: String?
     @State private var claudeUsage: ClaudeUsage?
@@ -47,36 +55,20 @@ struct ProviderSettingsView: View {
             }
             ForEach(subscriptionProvider) { provider in
                 Section {
-                    providerHeader(provider)
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(provider.connected ? Color.green : Color.secondary.opacity(0.35))
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(statusLine(provider))
-                                .font(.subheadline)
-                            if provider.id == "claude", provider.connected, let email = account?.email {
-                                Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        if provider.connected {
-                            PillButton(title: busy == provider.id ? "…" : L("Disconnect"), destructive: true) {
-                                Task { await logout(provider.id) }
-                            }
-                        } else if connecting != provider.id {
-                            PillButton(
-                                title: provider.id == "claude" ? L("Connect with Claude") : L("Connect with ChatGPT"),
-                                prominent: true
-                            ) {
-                                connecting = provider.id
-                            }
-                            .accessibilityIdentifier("provider-connect-\(provider.id)")
-                        }
-                    }
-                    if connecting == provider.id {
+                    let several = accounts.several(provider.id)
+                    providerHeader(provider, several)
+                    if several.isEmpty { stateRow(provider) }
+                    rows(several)
+                    addAccount(provider.id, several)
+                    if connecting?.provider == provider.id {
                         AuthLoginConsoleView(login: login, title: provider.id == "claude" ? L("Claude sign-in") : L("Codex sign-in"))
-                        PillButton(title: L("Cancel")) { connecting = nil }
+                        if let open = connecting, provider.id == "codex", ProviderAccount.further(open.account) != nil, !open.code {
+                            PillButton(title: L("Use a code instead")) { signing.withCode() }
+                                .accessibilityHint(L("For a browser or phone without the desktop app"))
+                                .accessibilityIdentifier("provider-sign-in-code")
+                        }
+                        PillButton(title: L("Cancel")) { Task { await cancelSignIn() } }
+                            .accessibilityIdentifier("provider-sign-in-cancel")
                     }
                     capsRow(provider)
                     defaultModel(provider)
@@ -92,17 +84,35 @@ struct ProviderSettingsView: View {
         .navigationTitle(L("Providers"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .task(id: state.accountsTick) { await accounts.read(session.client) }
+        .sheet(item: $sheet) { sheet in
+            AccountSheetView(sheet: sheet, signOut: { try await signOut($0.provider, $0.further) }, firstKey: { try await saveFirstKey($0) }) {
+                if sheet.deed == .key { keys += 1 }
+                Task { await reread() }
+            }
+            .environmentObject(session)
+            .environmentObject(state)
+            .cbSheet(sheet.deed == .signOut || sheet.deed == .remove ? .half : .whole)
+        }
+        .onAppear { signing.arrive() }
+        .onDisappear { signing.leave(session.client) }
         // While logging in, check regularly whether the connection is up. The task ends with the sign-in, with "Cancel" and with the
         // page: every round starts a process on the server.
         .task(id: connecting) {
-            guard let provider = connecting, let client = session.client else { return }
-            login.start(provider == "claude" ? "/api/account/connect" : "/api/account/codex/connect", client: client)
-            defer { login.end() }
-            while let id = connecting {
+            guard let open = connecting, let client = session.client else { return }
+            let round = login.start(open.provider == "claude" ? "/api/account/connect" : "/api/account/codex/connect", account: ProviderAccount.further(open.account), code: open.code, client: client)
+            defer { login.end(round) }
+            while connecting == open {
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
                 await load()
+                let all = try? await client.loadAccounts()
                 if Task.isCancelled { return }
-                if data?.providers.first(where: { $0.id == id })?.connected == true { connecting = nil }
+                // THIS account: that the provider is connected says nothing about a second one. Without a list (an older server) there is only the first.
+                let mine = all?.first { $0.id == open.account }
+                let first = ProviderAccount.further(open.account) == nil && data?.providers.first(where: { $0.id == open.provider })?.connected == true
+                guard mine?.connected ?? first else { continue }
+                signing.gotThrough()
+                await accounts.read(client)
             }
         }
     }
@@ -111,6 +121,86 @@ struct ProviderSettingsView: View {
     /// An older server may still report free-form ones.
     private var subscriptionProvider: [ProviderInfo] {
         UsageContract.subscriptionProvider.compactMap { id in data?.providers.first(where: { $0.id == id }) }
+    }
+
+    /// The state of a provider with one account: signed in as whom, and the way in or out.
+    private func stateRow(_ provider: ProviderInfo) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(provider.connected ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(statusLine(provider))
+                    .font(.subheadline)
+                if provider.id == "claude", provider.connected, let email = account?.email {
+                    Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            if provider.connected {
+                PillButton(title: busy == provider.id ? "…" : L("Disconnect"), destructive: true) {
+                    Task { await logout(provider.id) }
+                }
+            } else if connecting?.provider != provider.id {
+                PillButton(
+                    title: provider.id == "claude" ? L("Connect with Claude") : L("Connect with ChatGPT"),
+                    prominent: true
+                ) {
+                    signIn(provider.id, provider.id)
+                }
+                .accessibilityIdentifier("provider-connect-\(provider.id)")
+            }
+        }
+    }
+
+    // ── The accounts of a provider ──
+
+    private func rows(_ several: [ProviderAccount]) -> some View {
+        ForEach(several) { a in
+            AccountRow(account: a, reads: accounts.reads, keys: keys, locked: connecting != nil, signIn: { signIn(a.provider, a.id) }) { sheet = AccountSheet(deed: $0, account: a) }
+        }
+    }
+
+    /// Once one is connected; before that its own sign-in is what the card offers.
+    @ViewBuilder private func addAccount(_ provider: String, _ several: [ProviderAccount]) -> some View {
+        if !several.isEmpty || accounts.all?.first(where: { $0.provider == provider })?.connected == true {
+            AddAccountButton(provider: provider, locked: connecting != nil || busy == provider) { Task { await add(to: provider) } }
+        }
+    }
+
+    private func add(to provider: String) async {
+        guard provider != UsageContract.openrouterId else { sheet = AccountSheet(deed: .add); return }
+        guard let client = session.client else { return }
+        busy = provider
+        defer { busy = nil }
+        do {
+            try await signing.add(to: provider, client)
+            error = ""
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private var connecting: SignInModel.Open? { signing.open }
+
+    private func signIn(_ provider: String, _ account: String) {
+        guard let client = session.client else { return }
+        error = ""
+        Task {
+            do { try await signing.begin(.init(provider: provider, account: account), client) } catch { self.error = error.localizedDescription }
+            await accounts.read(client)
+        }
+    }
+
+    private func cancelSignIn() async {
+        guard let client = session.client else { return }
+        do { try await signing.cancel(client) } catch { self.error = error.localizedDescription }
+        await accounts.read(client)
+    }
+
+    /// After a change made here. With one account the server tells nobody of it: whether a second one can be added hangs on the list, too.
+    private func reread(after failure: String = "") async {
+        measuredFor = nil
+        await load(after: failure)
+        await accounts.read(session.client)
     }
 
     private var openRouterInfo: ProviderInfo? {
@@ -123,35 +213,13 @@ struct ProviderSettingsView: View {
     private var openRouterCard: some View {
         if data != nil {
             Section {
-                openRouterHeader
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(openrouter?.keySet == true ? Color.green : Color.secondary.opacity(0.35))
-                        .frame(width: 8, height: 8)
-                    Text(openrouter.map { $0.keySet ? L("Key stored") : L("No key") } ?? "—")
-                        .font(.subheadline)
-                        .accessibilityIdentifier("openrouter-status")
-                    Spacer()
-                    if openrouter?.keySet == true {
-                        PillButton(title: busy == UsageContract.openrouterId ? "…" : L("Remove key"), destructive: true) {
-                            Task { await removeKey() }
-                        }
-                        .accessibilityIdentifier("openrouter-key-remove")
-                    }
-                }
+                let several = accounts.several(UsageContract.openrouterId)
+                openRouterHeader(several)
+                rows(several)
+                if several.isEmpty { keyState }
                 if let access = openrouter {
-                    HStack(spacing: 8) {
-                        SecureField(access.keySet ? L("Enter a new key") : L("API key (sk-or-…)"), text: $key)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .cbFont(13, design: .monospaced)
-                            .accessibilityIdentifier("openrouter-key")
-                        PillButton(title: busy == "openrouter-save" ? "…" : L("Save"), prominent: true) {
-                            Task { await save(access, withKey: true) }
-                        }
-                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("openrouter-key-save")
-                    }
+                    if several.isEmpty { keyField(access) }
+                    addAccount(UsageContract.openrouterId, several)
                     CbSettingRow(
                         title: L("Only providers without data retention")
                     ) {
@@ -199,7 +267,41 @@ struct ProviderSettingsView: View {
         }
     }
 
-    private var openRouterHeader: some View {
+    /// One key: whether it is stored, and a field for another one.
+    private var keyState: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(openrouter?.keySet == true ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 8, height: 8)
+            Text(openrouter.map { $0.keySet ? L("Key stored") : L("No key") } ?? "—")
+                .font(.subheadline)
+                .accessibilityIdentifier("openrouter-status")
+            Spacer()
+            if openrouter?.keySet == true {
+                PillButton(title: busy == UsageContract.openrouterId ? "…" : L("Remove key"), destructive: true) {
+                    Task { await removeKey() }
+                }
+                .accessibilityIdentifier("openrouter-key-remove")
+            }
+        }
+    }
+
+    private func keyField(_ access: OpenRouterAccess) -> some View {
+        HStack(spacing: 8) {
+            SecureField(access.keySet ? L("Enter a new key") : L("API key (sk-or-…)"), text: $key)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .cbFont(13, design: .monospaced)
+                .accessibilityIdentifier("openrouter-key")
+            PillButton(title: busy == "openrouter-save" ? "…" : L("Save"), prominent: true) {
+                Task { await save(access, withKey: true) }
+            }
+            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityIdentifier("openrouter-key-save")
+        }
+    }
+
+    private func openRouterHeader(_ several: [ProviderAccount]) -> some View {
         HStack(alignment: .top, spacing: 9) {
             marker(UsageContract.openrouterId)
                 .padding(.top, 2)
@@ -208,7 +310,7 @@ struct ProviderSettingsView: View {
                     Text(openRouterInfo?.label ?? "OpenRouter").font(.headline)
                     if data?.active == UsageContract.openrouterId { activeMarker }
                 }
-                if data?.active != UsageContract.openrouterId, openRouterInfo?.connected == true {
+                if data?.active != UsageContract.openrouterId, openRouterInfo?.connected == true || several.contains(where: \.connected) {
                     PillButton(title: switching == UsageContract.openrouterId ? L("Switching…") : L("Activate")) {
                         Task { await setActive(UsageContract.openrouterId) }
                     }
@@ -217,7 +319,7 @@ struct ProviderSettingsView: View {
             }
             Spacer(minLength: 8)
             // The credit instead of a ring: OpenRouter has no quota with a reset, but a pot. Unknown shows nothing.
-            if let g = credit, g.known {
+            if several.isEmpty, let g = credit, g.known {
                 VStack(alignment: .trailing, spacing: 2) {
                     CbOverline(L("Credits"))
                     Text(usageUsdText(g.restUsd))
@@ -232,7 +334,7 @@ struct ProviderSettingsView: View {
     }
 
     @ViewBuilder
-    private func providerHeader(_ provider: ProviderInfo) -> some View {
+    private func providerHeader(_ provider: ProviderInfo, _ several: [ProviderAccount]) -> some View {
         HStack(alignment: .top, spacing: 9) {
             marker(provider.id)
                 .padding(.top, 2)
@@ -241,7 +343,8 @@ struct ProviderSettingsView: View {
                     Text(provider.label).font(.headline)
                     if data?.active == provider.id { activeMarker }
                 }
-                if data?.active != provider.id && provider.connected {
+                // Whatever one of them can do the provider can: the first may be signed out while a further one works.
+                if data?.active != provider.id && (provider.connected || several.contains(where: \.connected)) {
                     PillButton(title: switching == provider.id ? L("Switching…") : L("Activate")) {
                         Task { await setActive(provider.id) }
                     }
@@ -249,7 +352,7 @@ struct ProviderSettingsView: View {
                 }
             }
             Spacer(minLength: 8)
-            if provider.connected, let k = subscriptionQuota(provider.id, claude: claudeUsage, codex: codexUsage) {
+            if several.isEmpty, provider.connected, let k = subscriptionQuota(provider.id, claude: claudeUsage, codex: codexUsage) {
                 subscriptionRing(k)
             }
         }
@@ -423,9 +526,10 @@ struct ProviderSettingsView: View {
         do {
             openrouter = try await client.setOpenRouterAccess(body)
             openrouterError = ""
-            if withKey { key = "" }
-            measuredFor = nil
-            await load()
+            guard withKey else { measuredFor = nil; return await load() }
+            key = ""
+            credit = nil // of the key before
+            await reread()
         } catch {
             await loadOpenRouter(after: error.localizedDescription)
         }
@@ -438,8 +542,7 @@ struct ProviderSettingsView: View {
         do {
             openrouter = try await client.removeOpenRouterKey()
             openrouterError = ""
-            measuredFor = nil
-            await load()
+            await reread()
         } catch {
             openrouterError = error.localizedDescription
         }
@@ -466,17 +569,34 @@ struct ProviderSettingsView: View {
     }
 
     private func logout(_ id: String) async {
-        guard let client = session.client else { return }
         busy = id
         defer { busy = nil }
-        await change {
-            // 200 also when the CLI failed: then `ok` is false and `output` carries its text.
-            struct Outcome: Decodable { let ok: Bool?; let output: String? }
-            let r: Outcome = try await client.post(id == "claude" ? "/api/account/logout" : "/api/account/codex/logout")
-            if r.ok == false {
-                throw APIError(status: 200, message: r.output.flatMap { $0.isEmpty ? nil : $0 } ?? L("Signing out failed."))
-            }
+        var failure = ""
+        do { try await signOut(id, nil) } catch { failure = error.localizedDescription }
+        await reread(after: failure)
+    }
+
+    /// `account`: a further one; `nil` = the first.
+    private func signOut(_ provider: String, _ account: String?) async throws {
+        guard let client = session.client else { return }
+        if provider == UsageContract.openrouterId {
+            openrouter = try await client.removeOpenRouterKey()
+            return
         }
+        // 200 also when the CLI failed: then `ok` is false and `output` carries its text.
+        struct Outcome: Decodable { let ok: Bool?; let output: String? }
+        struct Body: Encodable { let account: String? }
+        let r: Outcome = try await client.post(provider == "claude" ? "/api/account/logout" : "/api/account/codex/logout", body: Body(account: account))
+        if r.ok == false {
+            throw APIError(status: 200, message: r.output.flatMap { $0.isEmpty ? nil : $0 } ?? L("Signing out failed."))
+        }
+    }
+
+    /// The key of the first account goes the way it always went: with both toggles as the server holds them.
+    private func saveFirstKey(_ fresh: String) async throws {
+        guard let client = session.client else { return }
+        let access = try await client.loadOpenRouterAccess()
+        openrouter = try await client.setOpenRouterAccess(OpenRouterAccessBody(onlyWithoutSaving: access.onlyWithoutSaving, noDataUsage: access.noDataUsage, apiKey: fresh))
     }
 
     /// Send a change, then show what the server holds, and why the change did not succeed.
@@ -495,13 +615,16 @@ final class LoginConsole: ObservableObject {
     @Published private(set) var error = ""
     private var round = 0
 
-    func start(_ path: String, client: APIClient) {
-        end()
+    /// `account`: a further one signs in, in its own place; `nil` = the first. `code`: a code to enter on the provider's page. The answer is
+    /// what ends this one, and only this one: the page may have begun the next before it lets go of it.
+    func start(_ path: String, account: String?, code: Bool, client: APIClient) -> Int {
+        struct Body: Encodable { let account: String?; let device: Bool? }
+        end(round)
         let mine = round
         // Not cancelled by `end`: what the server starts meanwhile has to be ended, too.
         Task {
             do {
-                let response: TerminalSessionResponse = try await client.post(path)
+                let response: TerminalSessionResponse = try await client.post(path, body: Body(account: account, device: code ? true : nil))
                 guard response.available else {
                     if mine == round { error = response.error ?? L("Login not available") }
                     return
@@ -514,9 +637,11 @@ final class LoginConsole: ObservableObject {
                 if mine == round { self.error = error.localizedDescription }
             }
         }
+        return mine
     }
 
-    func end() {
+    func end(_ mine: Int) {
+        guard mine == round else { return }
         round += 1
         error = ""
         if let terminal { leave(terminal) }

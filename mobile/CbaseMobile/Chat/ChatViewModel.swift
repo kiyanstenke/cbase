@@ -65,6 +65,8 @@ final class ChatViewModel: ObservableObject {
     /// The GLOBALLY active provider (`active` from `/api/providers`): an old chat without a stored
     /// provider computes its effort levels with it — like the web (`activeChat.provider || globalProvider`).
     @Published var activeProvider = ""
+    /// Counts the questions of `rereadProviders`: only the answer to the last one counts.
+    var providersAsked = 0
     @Published var busy = false
     @Published var waiting = false
     /// The running monitors of this chat (cbase_monitor) — they belong to the CHAT, not the turn

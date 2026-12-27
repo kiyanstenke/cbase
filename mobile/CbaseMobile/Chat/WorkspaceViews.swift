@@ -506,7 +506,7 @@ struct NewChatSheet: View {
             }
         }
         do {
-            let providerResponse: ProvidersResponse = try await client.get("/api/providers")
+            let providerResponse: ProvidersResponse = try await client.loadProviders(workspaceId: workspace.id)
             providers = providerResponse.providers
             let active = providers.first(where: { $0.id == providerResponse.active && $0.connected })
                 ?? providers.first(where: \.connected)

@@ -177,7 +177,7 @@ struct WorkflowCanvasEditor: View {
             }
             .sheet(isPresented: $showingMeta) {
                 WorkflowSettings(
-                    client: client, name: $name, description: $description, run: $run, lock: $lock,
+                    client: client, workspaceId: workspaceId, name: $name, description: $description, run: $run, lock: $lock,
                     problems: problems,
                     steps: WorkflowRules.steps(graph.nodes.map(\.type.rawValue)),
                     limits: detail.limits, holding: holding,

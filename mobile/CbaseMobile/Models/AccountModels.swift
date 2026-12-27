@@ -182,9 +182,12 @@ struct ClaudeUsage: Codable, Sendable {
     /// Credit balance — `nil` if the endpoint delivered no `extra_usage` at all. Empty is not unknown: an invented zero balance would
     /// stand in the display like a measurement.
     var credit: CreditStatus?
+    /// Whose numbers these are; empty where the provider has one account.
+    var accountLabel: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        accountLabel = c.str(.accountLabel)
         fiveHour = (try? c.decodeIfPresent(UsageWindow.self, forKey: .fiveHour)) ?? nil
         sevenDay = (try? c.decodeIfPresent(UsageWindow.self, forKey: .sevenDay)) ?? nil
         ring = (try? c.decodeIfPresent(UsageRingWindow.self, forKey: .ring)) ?? nil
@@ -214,9 +217,12 @@ struct CodexUsage: Codable, Sendable {
     var reachedType: String? // primary | secondary | credits | spend
     var ring: UsageRingWindow?
     var blocking: UsageRingWindow?
+    /// As in `ClaudeUsage`.
+    var accountLabel: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        accountLabel = c.str(.accountLabel)
         connected = c.bool(.connected)
         primary = (try? c.decodeIfPresent(CodexWindow.self, forKey: .primary)) ?? nil
         secondary = (try? c.decodeIfPresent(CodexWindow.self, forKey: .secondary)) ?? nil

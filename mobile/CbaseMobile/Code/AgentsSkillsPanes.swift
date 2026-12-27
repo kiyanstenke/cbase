@@ -98,7 +98,7 @@ struct AgentsPane: View {
         }
         .task { await load() }
         .task {
-            let r: ProvidersResponse? = try? await client.get("/api/providers", timeout: 20)
+            let r: ProvidersResponse? = try? await client.loadProviders(workspaceId: workspaceId, timeout: 20)
             provider = r?.providers ?? []
         }
         .sheet(item: $draft) { current in

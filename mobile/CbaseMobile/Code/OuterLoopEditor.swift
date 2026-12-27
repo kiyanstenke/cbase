@@ -443,7 +443,7 @@ struct OuterLoopEditor: View {
     private func loadProviders() async {
         providersLoad.begin()
         do {
-            let r: ProvidersResponse = try await client.get("/api/providers", timeout: 20)
+            let r: ProvidersResponse = try await client.loadProviders(workspaceId: workspaceId, timeout: 20)
             (providers, activeProvider) = (r.providers, r.active)
             providersLoad.read()
         } catch { providersLoad.failed(error) }

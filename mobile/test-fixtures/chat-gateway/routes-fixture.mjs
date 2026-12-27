@@ -7,6 +7,7 @@ import { resetAttachmentUploads, resetAgendaTree, resetFamily } from "./routes-c
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
 import { resetDeletion } from "./routes-deletion.mjs";
+import { resetAccounts } from "./routes-accounts.mjs";
 import { resetBoard } from "./routes-board.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
 import { resetAnswers } from "./answers.mjs";
@@ -728,6 +729,7 @@ export async function routesFixture(ctx) {
       resetFamily();
       resetBoard();
       resetDeletion();
+      resetAccounts();
       resetMcpAirlock();
       resetScheduled();
       // The git overview: switch, converted fixture project and the record of fetches.

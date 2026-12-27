@@ -42,6 +42,7 @@ final class CodemapQuestionsModel: ObservableObject {
     @Published var chips: [CodemapQuestions.Chip] = []
 
     let client: APIClient
+    let workspaceId: String
     let projectId: String
     /// The instance the map shows (`<project>/copy-<name>`, nil = the main) — a new thread binds to it (FK9).
     let instance: String?
@@ -50,8 +51,9 @@ final class CodemapQuestionsModel: ObservableObject {
     /// Prefs and models, once per sheet; after a failure the next try reads them.
     @Published private(set) var metaLoad = FirstLoad()
 
-    init(client: APIClient, projectId: String, instance: String?) {
+    init(client: APIClient, workspaceId: String, projectId: String, instance: String?) {
         self.client = client
+        self.workspaceId = workspaceId
         self.projectId = projectId
         self.instance = instance
     }
@@ -88,7 +90,7 @@ final class CodemapQuestionsModel: ObservableObject {
         metaLoad.begin()
         do {
             let raw: JSONValue = try await client.get("/api/questions/prefs")
-            let r: ProviderInfoResponse = try await client.get("/api/providers")
+            let r: ProviderInfoResponse = try await client.loadProviders(workspaceId: workspaceId)
             prefs = CodemapQuestions.prefs(raw)
             providers = r.providers.filter { $0.connected && !$0.models.isEmpty }
             effortCatalog = r.effortCatalog

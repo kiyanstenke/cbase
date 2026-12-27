@@ -90,6 +90,19 @@ extension ChatViewModel {
         }
     }
 
+    /// Another account of the provider that is at its limit, for the whole workspace. What waits goes on by itself then, and the stream takes the
+    /// strip away.
+    func continueWith(account: String) async {
+        guard let wait = limitWait, !limitBusy else { return }
+        limitBusy = true
+        defer { limitBusy = false }
+        do {
+            _ = try await client.chooseAccount(workspaceId: chat.workspaceId, provider: wait.provider, account: account)
+        } catch {
+            addError(error.localizedDescription)
+        }
+    }
+
     func cancelLimitWait() async {
         guard !isDraft, !limitBusy else { return }
         limitBusy = true

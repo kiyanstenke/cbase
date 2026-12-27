@@ -3,6 +3,8 @@ import SwiftUI
 
 // Usage rings in the header: one ring per connected provider (Claude 5-hour limit, Codex narrowest available window).
 // A briefly failed query does NOT clear the display — as in the desktop client, the last valid value stays.
+// The rings belong to the accounts the open workspace works with. Until those are known nothing is asked, and when one changes its value goes
+// before the new one is asked: a failed query would otherwise leave the numbers of the account before.
 @MainActor
 final class UsageStore: ObservableObject {
     struct Ring: Identifiable, Equatable {
@@ -25,6 +27,8 @@ final class UsageStore: ObservableObject {
 
     private let client: APIClient
     private var task: Task<Void, Never>?
+    private var workspaceId: String?
+    private var choice: AccountChoice?
 
     init(client: APIClient) {
         self.client = client
@@ -50,22 +54,39 @@ final class UsageStore: ObservableObject {
         task = nil
     }
 
+    /// The workspace that is open and what it works with; `nil` = not known yet.
+    func work(in workspaceId: String?, with choice: AccountChoice?) {
+        guard workspaceId != self.workspaceId || choice != self.choice else { return }
+        let before = self.choice
+        (self.workspaceId, self.choice) = (workspaceId, choice)
+        if before?.claude != choice?.claude { claude = nil }
+        if before?.codex != choice?.codex { codex = nil }
+        rebuild()
+        guard task != nil else { return }
+        stop()
+        start()
+    }
+
     func refresh() async {
-        if let providers: ProviderInfoResponse = try? await client.get("/api/providers") {
+        guard let choice else { return }
+        let place = workspaceId
+        /// An answer that comes after a change belongs to the account before.
+        func holds() -> Bool { choice == self.choice && place == workspaceId && !Task.isCancelled }
+        if let providers: ProviderInfoResponse = try? await client.loadProviders(workspaceId: place), holds() {
             activeProvider = providers.active
             claudeConnected = providers.providers.first(where: { $0.id == "claude" })?.connected ?? false
             codexConnected = providers.providers.first(where: { $0.id == "codex" })?.connected ?? false
         }
         // Every response with ANY usage value is adopted: `ring` also covers the cases where fiveHour stays empty
         // (model-specific limit, credits, spend limit).
-        if let usage: ClaudeUsage = try? await client.get("/api/usage"),
+        if let usage: ClaudeUsage = try? await client.ofAccount("/api/usage", ProviderAccount.further(choice.claude)), holds(),
            usage.ring != nil || usage.fiveHour?.utilization != nil {
             claude = usage
         }
-        if let usage: CodexUsage = try? await client.get("/api/usage/codex") {
+        if let usage: CodexUsage = try? await client.ofAccount("/api/usage/codex", ProviderAccount.further(choice.codex)), holds() {
             codex = usage
         }
-        rebuild()
+        if holds() { rebuild() }
     }
 
     // WHICH window belongs in the ring is decided uniformly by the server: `ring` is the SESSION WINDOW (Claude 5 h across
@@ -77,14 +98,14 @@ final class UsageStore: ObservableObject {
         if claudeConnected {
             if let ring = claude?.ring {
                 next.append(Ring(
-                    id: "claude", name: "Claude", windowLabel: Self.label(for: ring),
+                    id: "claude", name: Self.name("Claude", claude?.accountLabel), windowLabel: Self.label(for: ring),
                     percent: ring.percent, resetsAt: Self.parse(ring.resetsAt),
                     active: activeProvider == "claude", reached: ring.reached,
                     blockedBy: Self.blockedLabel(ring: ring, blocking: claude?.blocking)
                 ))
             } else if let value = claude?.fiveHour?.utilization {
                 next.append(Ring(
-                    id: "claude", name: "Claude", windowLabel: "5h", percent: value,
+                    id: "claude", name: Self.name("Claude", claude?.accountLabel), windowLabel: "5h", percent: value,
                     resetsAt: Self.parse(claude?.fiveHour?.resetsAt), active: activeProvider == "claude"
                 ))
             }
@@ -92,7 +113,7 @@ final class UsageStore: ObservableObject {
         if codexConnected, let codex, codex.connected {
             if let ring = codex.ring {
                 next.append(Ring(
-                    id: "codex", name: "Codex", windowLabel: Self.label(for: ring),
+                    id: "codex", name: Self.name("Codex", codex.accountLabel), windowLabel: Self.label(for: ring),
                     percent: ring.percent, resetsAt: Self.parse(ring.resetsAt),
                     active: activeProvider == "codex", reached: ring.reached,
                     blockedBy: Self.blockedLabel(ring: ring, blocking: codex.blocking)
@@ -101,13 +122,18 @@ final class UsageStore: ObservableObject {
                 let window = codex.secondary?.usedPercent != nil ? codex.secondary : codex.primary
                 if let window, let percent = window.usedPercent {
                     next.append(Ring(
-                        id: "codex", name: "Codex", windowLabel: Self.label(forMinutes: window.windowMinutes),
+                        id: "codex", name: Self.name("Codex", codex.accountLabel), windowLabel: Self.label(forMinutes: window.windowMinutes),
                         percent: percent, resetsAt: Self.parse(window.resetsAt), active: activeProvider == "codex"
                     ))
                 }
             }
         }
         rings = next
+    }
+
+    /// Whose usage it is, where the provider has several accounts.
+    private static func name(_ provider: String, _ account: String?) -> String {
+        account.flatMap { $0.isEmpty ? nil : "\(provider) (\($0))" } ?? provider
     }
 
     /// Window label: model-specific limits carry their model name ("Fable"), credits and spend limit have no time

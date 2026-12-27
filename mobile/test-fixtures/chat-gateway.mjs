@@ -1,6 +1,7 @@
 // Entry point of the UI-test fixture gateway: port, server, router order, 404, shutdown. The routes live in chat-gateway/ (map in the README there).
 import http from "node:http";
 import { routesSettings, recordClient } from "./chat-gateway/routes-settings.mjs";
+import { routesAccounts } from "./chat-gateway/routes-accounts.mjs";
 import { routesUsage } from "./chat-gateway/routes-usage.mjs";
 import { routesScheduled } from "./chat-gateway/routes-scheduled.mjs";
 import { routesDeletion } from "./chat-gateway/routes-deletion.mjs";
@@ -28,6 +29,7 @@ const ROUTERS = [
   routesShowcase, // only with CBASE_FIXTURE_SHOWCASE=1 (App Store screenshots); otherwise it answers nothing
   routesAnswers, // answers a test chose for one route (hold, fail); otherwise it only counts
   routesVaultGateway, // a real gateway beside this one, for the sign-in and the vault
+  routesAccounts, // before the usage and the providers: a further account has numbers of its own
   routesSettings,
   routesUsage,
   routesScheduled, // before routes-chat: the job chats live under /api/chats/<id>

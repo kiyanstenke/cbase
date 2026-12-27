@@ -5,6 +5,7 @@
 //   POST /fixture/deletion { deleted: "<id>" }              somebody else deletes this workspace
 //   GET  /fixture/deletion                                  { calls: [{ method, id, body }] }: the renamings and deletions that came
 import { T, setUiLang } from "../../../server/backend/electron/server/i18n.js";
+import { choiceOf } from "./routes-accounts.mjs";
 import { S, json, body, globalEvent, chatId, projectId, workspace, workspace2, NEXT } from "./state.mjs";
 
 let names, gone, more, calls;
@@ -19,6 +20,7 @@ resetDeletion();
 /** The workspaces there are now, under the names they have now. */
 export const listedWorkspaces = () => (S.secondWorkspace ? [workspace, workspace2] : [workspace]).filter((w) => !gone.has(w.id)).map((w) => ({ ...w, name: names.get(w.id) ?? w.name }));
 
+const withChoice = (w) => ({ ...w, accounts: choiceOf(w.id) });
 const said = (rows) => (rows ?? []).map((r) => ({ ...r, text: T(r.text) }));
 const openWork = () => said(more.running);
 const seed = (w) => ({
@@ -50,11 +52,12 @@ export async function routesDeletion(ctx) {
       more = { ...more, ...rest };
       return json(res, 200, { ok: true });
     }
-    if (path === "/api/workspaces" && method === "GET") return json(res, 200, listedWorkspaces());
+    if (path === "/api/workspaces" && method === "GET") return json(res, 200, listedWorkspaces().map(withChoice));
     const at = path.match(/^\/api\/workspaces\/([^/]+)(\/deletion(?:\/files)?)?$/);
     if (!at) return NEXT;
     const w = listedWorkspaces().find((x) => x.id === at[1]);
     if (!w) return json(res, 404, { error: "workspace not found" });
+    if (!at[2] && method === "GET") return json(res, 200, withChoice(w));
     if (at[2] === "/deletion" && method === "GET") return json(res, 200, seed(w));
     if (at[2] === "/deletion/files" && method === "GET") return json(res, 200, reading());
     if (at[2]) return NEXT;

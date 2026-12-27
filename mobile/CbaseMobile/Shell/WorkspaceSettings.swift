@@ -2,8 +2,8 @@ import SwiftUI
 
 // ── The settings of a workspace ─────────────────────────────────────────────────────────────────
 //
-// Behind the gear at the bottom of the right drawer and at every workspace in the pickers: the name, what is in it, and, set apart, its
-// deletion. Twin of web/src/components/WorkspaceSettings.tsx, with the same words. What has a place of its own (instructions,
+// Behind the gear at the bottom of the right drawer and at every workspace in the pickers: the name, what is in it, which account of a
+// provider it works with (only where there are several), and, set apart, its deletion. Twin of web/src/components/WorkspaceSettings.tsx, with the same words. What has a place of its own (instructions,
 // credentials, context, git access) is not repeated here.
 //
 // The deletion names what goes with the server's numbers and what holds it up with the way there; the name has to be typed. The files on
@@ -11,7 +11,7 @@ import SwiftUI
 // Models/WorkspaceDeletion.swift, leaving the deleted workspace is `AppState.workspaceDeleted`.
 //
 // Identifiers: `workspace-name`, `workspace-save`, `workspace-contents`, `workspace-delete`, `workspace-losses-<n>`, `workspace-running-<n>`, `workspace-stops-<n>`,
-// `workspace-files`, `workspace-only-here`, `workspace-confirm`, `workspace-delete-now`, `workspace-refused`; the gears
+// `workspace-account-<provider>`, `workspace-files`, `workspace-only-here`, `workspace-confirm`, `workspace-delete-now`, `workspace-refused`; the gears
 // `drawer-workspace-settings` and `workspace-settings-<id>`.
 
 struct WorkspaceSettingsSheet: View {
@@ -21,6 +21,10 @@ struct WorkspaceSettingsSheet: View {
     let client: APIClient
     @StateObject private var model: WorkspaceDeletionModel
     @StateObject private var told = Told()
+    @StateObject private var accounts = AccountsModel()
+    @StateObject private var choosing = Told()
+    /// What was chosen stands at once and until the server says what holds.
+    @State private var way: (provider: String, account: String)?
     @State private var name: String
     @State private var saving = false
     @State private var deleting = false
@@ -57,6 +61,7 @@ struct WorkspaceSettingsSheet: View {
                         ToldLine(told: told)
                     }
                 }
+                accountSection
                 Section {
                     Button(role: .destructive) {
                         deleting = true
@@ -90,6 +95,7 @@ struct WorkspaceSettingsSheet: View {
         }
         .interactiveDismissDisabled(model.busy)
         .task { await model.read() }
+        .task(id: state.accountsTick) { await accounts.read(client) }
         // Renamed elsewhere while nothing was typed here: the field follows.
         .onChange(of: workspace.name) { old, new in if name == old { name = new } }
         // Deleted elsewhere, or by a request whose answer was lost.
@@ -101,6 +107,62 @@ struct WorkspaceSettingsSheet: View {
     }
 
     private func close() { state.workspaceSettings = nil }
+
+    /// One line per provider with several accounts; without one there is nothing to say.
+    @ViewBuilder private var accountSection: some View {
+        let providers = UsageContract.provider.filter { !accounts.several($0).isEmpty }
+        if !providers.isEmpty {
+            Section {
+                ForEach(providers, id: \.self) { provider in accountLine(provider, accounts.several(provider)) }
+            } header: {
+                Text(L("Accounts"))
+            } footer: {
+                ToldLine(told: choosing)
+            }
+        } else if let reason = accounts.load.unread, !reason.isEmpty {
+            Section { CbUnread(reason: reason) { await accounts.read(client) } }
+        }
+    }
+
+    private func accountLine(_ provider: String, _ all: [ProviderAccount]) -> some View {
+        let chosen = way?.provider == provider ? way?.account ?? "" : workspace.accounts[provider]
+        let current = all.first { $0.id == chosen }
+        // The whole row is the menu, like a system picker's.
+        return Menu {
+            ForEach(all) { a in
+                Button { Task { await choose(a) } } label: {
+                    if a.id == chosen { Label(a.label, systemImage: "checkmark") } else { Text(verbatim: a.label) }
+                    if !a.connected { Text(L("signed out")) }
+                }
+                .disabled(!a.connected || way != nil)
+                .accessibilityIdentifier("workspace-account-option-\(a.id)")
+            }
+        } label: {
+            LabeledContent {
+                HStack(spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(verbatim: current?.label ?? L("unknown")).multilineTextAlignment(.trailing)
+                        if current?.connected == false { Text(L("signed out")).font(.caption).foregroundStyle(.orange) }
+                    }
+                    Image(systemName: "chevron.up.chevron.down").font(.symbol(11, weight: .medium)).foregroundStyle(CbColor.textMuted)
+                }
+                .foregroundStyle(CbColor.textSecondary)
+            } label: {
+                Text(verbatim: usageSubpageWord(provider)).foregroundStyle(Color.primary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(L("{provider} account: {name}", ["provider": usageSubpageWord(provider), "name": current?.label ?? L("unknown")]))
+        .accessibilityIdentifier("workspace-account-\(provider)")
+    }
+
+    private func choose(_ account: ProviderAccount) async {
+        guard way == nil, account.id != workspace.accounts[account.provider] else { return }
+        way = (account.provider, account.id)
+        defer { way = nil }
+        await choosing.send { state.workspaceWorks(given.id, with: try await client.chooseAccount(workspaceId: given.id, provider: account.provider, account: account.id)) }
+    }
 
     private struct Rename: Encodable { let name: String }
 

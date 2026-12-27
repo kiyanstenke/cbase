@@ -361,9 +361,11 @@ struct UsageConsumption: Decodable, Sendable {
     var chatsAdditional: Int
     var background: [UsageBackground]
     var subagentsShare: UsageSubagentsShare?
+    /// Whose consumption this is; `nil` = every account of the provider.
+    var account: String?
 
     enum CodingKeys: String, CodingKey {
-        case provider, window, from, until, windowKnown, sums, models, chats, chatsAdditional, background, subagentsShare
+        case provider, window, from, until, windowKnown, sums, models, chats, chatsAdditional, background, subagentsShare, account
     }
 
     init(from decoder: Decoder) throws {
@@ -380,6 +382,7 @@ struct UsageConsumption: Decodable, Sendable {
         chatsAdditional = c.int(.chatsAdditional)
         background = c.list(.background, UsageBackground.self)
         subagentsShare = (try? c.decodeIfPresent(UsageSubagentsShare.self, forKey: .subagentsShare)) ?? nil
+        account = c.strOpt(.account)
     }
 
     /// The subagents' share of the output (0…1) — from the share itself or from their output against the sum.
@@ -423,8 +426,9 @@ struct UsageHistory: Decodable, Sendable {
     var days: Int
     var offsetMin: Int
     var points: [UsagePoint]
+    var account: String?
 
-    enum CodingKeys: String, CodingKey { case provider, days, offsetMin, points }
+    enum CodingKeys: String, CodingKey { case provider, days, offsetMin, points, account }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -432,6 +436,7 @@ struct UsageHistory: Decodable, Sendable {
         days = c.int(.days)
         offsetMin = c.int(.offsetMin)
         points = c.list(.points, UsagePoint.self)
+        account = c.strOpt(.account)
     }
 }
 
@@ -602,27 +607,28 @@ struct OpenRouterPrices: Codable, Sendable {
 // Paths unencoded, the values as query: `makeURL` encodes itself.
 
 extension APIClient {
-    func loadConsumption(provider: String, window: String) async throws -> UsageConsumption {
+    /// `account`: only what this one used; without it the server counts all of them, or the first where a window resets with one account.
+    func loadConsumption(provider: String, window: String, account: String? = nil) async throws -> UsageConsumption {
         try await get("/api/usage/consumption", query: [
             URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "window", value: window),
-        ], timeout: 20)
+        ] + Self.accountItem(account), timeout: 20)
     }
 
     /// `offsetMin` = minutes east of UTC (the days are calendar days in the device's time zone).
-    func loadHistory(provider: String, days: Int = 30) async throws -> UsageHistory {
+    func loadHistory(provider: String, days: Int = 30, account: String? = nil) async throws -> UsageHistory {
         let offsetMin = TimeZone.current.secondsFromGMT() / 60
         return try await get("/api/usage/history", query: [
             URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "days", value: String(days)),
             URLQueryItem(name: "offsetMin", value: String(offsetMin)),
-        ], timeout: 20)
+        ] + Self.accountItem(account), timeout: 20)
     }
 
-    func loadClaudeLimits() async throws -> ClaudeLimits {
-        try await get("/api/usage/claude-limits", timeout: 20)
+    func loadClaudeLimits(account: String? = nil) async throws -> ClaudeLimits {
+        try await ofAccount("/api/usage/claude-limits", account, timeout: 20)
     }
 
-    func loadOpenRouterCredit() async throws -> OpenRouterCredit {
-        try await get("/api/usage/openrouter-credit", timeout: 20)
+    func loadOpenRouterCredit(account: String? = nil) async throws -> OpenRouterCredit {
+        try await ofAccount("/api/usage/openrouter-credit", account, timeout: 20)
     }
 
     func loadOpenRouterAccess() async throws -> OpenRouterAccess {

@@ -120,12 +120,12 @@ struct CodemapSheet: View {
     /// "Take into the chat" (FK2): the chat puts the draft into its composer; nil = no hand-over (an archived chat).
     let toChat: ((String) -> Void)?
 
-    init(client: APIClient, projectId: String, projectName: String, chatInstance: String?, toChat: ((String) -> Void)? = nil) {
+    init(client: APIClient, workspaceId: String, projectId: String, projectName: String, chatInstance: String?, toChat: ((String) -> Void)? = nil) {
         self.projectName = projectName
         self.toChat = toChat
         let instance = Codemap.instanceParam(projectId: projectId, chatInstance: chatInstance)
         _model = StateObject(wrappedValue: CodemapModel(client: client, apiBase: "/api/projects/\(projectId)", instance: instance))
-        _questions = StateObject(wrappedValue: CodemapQuestionsModel(client: client, projectId: projectId, instance: instance))
+        _questions = StateObject(wrappedValue: CodemapQuestionsModel(client: client, workspaceId: workspaceId, projectId: projectId, instance: instance))
         _notes = StateObject(wrappedValue: CodemapNotesModel(client: client, projectId: projectId))
     }
 

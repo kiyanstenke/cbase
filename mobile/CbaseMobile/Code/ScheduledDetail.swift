@@ -481,7 +481,7 @@ struct JobDialog: View {
         prefilled = true
         if let projectId { draft.projectId = projectId }
         do {
-            let response: ProvidersResponse = try await client.get("/api/providers")
+            let response: ProvidersResponse = try await client.loadProviders(workspaceId: workspaceId)
             providers = response.providers
             let active = providers.first { $0.id == response.active && $0.connected } ?? providers.first(where: \.connected)
             draft.provider = active?.id ?? ""

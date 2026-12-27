@@ -25,6 +25,7 @@ enum PermissionsOptions {
 // swiping would leave "Save" disabled and the change would be lost.
 struct WorkflowSettings: View {
     let client: APIClient
+    let workspaceId: String
     @Binding var name: String
     @Binding var description: String
     @Binding var run: WorkflowRunSettings
@@ -106,7 +107,7 @@ struct WorkflowSettings: View {
     private func loadProviders() async {
         providersLoad.begin()
         do {
-            let r: ProvidersResponse = try await client.get("/api/providers", timeout: 20)
+            let r: ProvidersResponse = try await client.loadProviders(workspaceId: workspaceId, timeout: 20)
             (providers, activeProvider) = (r.providers, r.active)
             providersLoad.read()
         } catch { providersLoad.failed(error) }

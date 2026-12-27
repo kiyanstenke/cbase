@@ -719,6 +719,8 @@ struct LimitWaitState: Decodable, Identifiable, Hashable, Sendable {
     ///
     /// Default `false`: a server that does not carry the field has no gate either.
     let gate: Bool
+    /// The other accounts of the provider that can be chosen now; empty = none.
+    let others: [OtherAccount]
     /// A RUNNING workflow hangs on the waiting row: if it is discarded, the server ends the workflow as failed — a
     /// "running" workflow without a driver would otherwise only hold its lock. The strip must say that BEFORE cancelling.
     /// Default `false`: without the field nothing hangs on it.
@@ -740,11 +742,26 @@ struct LimitWaitState: Decodable, Identifiable, Hashable, Sendable {
         evidence = c.str(.evidence)
         updatedAt = c.dbl(.updatedAt)
         gate = c.bool(.gate)
+        others = c.list(.others, OtherAccount.self)
         workflow = c.bool(.workflow)
     }
 
     enum CodingKeys: String, CodingKey {
-        case chatId, kind, provider, group, label, limitText, reason, dueAt, resetsAt, attempts, maxAttempts, evidence, updatedAt, gate, workflow
+        case chatId, kind, provider, group, label, limitText, reason, dueAt, resetsAt, attempts, maxAttempts, evidence, updatedAt, gate, workflow, others
+    }
+}
+
+/// Another account the person can choose while a chat waits (`others` of the wait view).
+struct OtherAccount: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let label: String
+
+    enum CodingKeys: String, CodingKey { case id, label }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.str(.id)
+        label = c.str(.label, id)
     }
 }
 

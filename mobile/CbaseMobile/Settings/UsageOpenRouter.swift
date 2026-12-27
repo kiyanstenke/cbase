@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Usage → OpenRouter. OpenRouter is no subscription: money and credit count here. At the top the credit (live from OpenRouter,
-// cached for 60 s; unknown ⇒ "—", never $0), below it the windows `30d · total` with the cost as the main number and its
+// cached for 60 s; unknown ⇒ "—", never $0; per key where there are several), below it the windows `30d · total` with the cost as the main number and its
 // SOURCE (reported · queried · estimated · unknown; rows without an amount are "unknown", never 0), per model with the price
 // range per upstream and the price of the last answer, per chat, background (also outer loop and polling) and the history per
 // day.
@@ -12,29 +12,38 @@ import SwiftUI
 // Identifiers: `usage-or-credit`, `usage-cost`, `usage-cost-origin`, `usage-model-<model>`, `usage-chat-<chatId>`.
 struct UsageOpenRouterView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var state: AppState
+    @StateObject private var accounts = AccountsModel()
+    @State private var picked = ""
+    /// Counts the pulls: the credit above reads again.
+    @State private var round = 0
 
     @State private var window = "30d"
     @State private var consumption: [String: UsageConsumption] = [:]
     @State private var error = ""
-    @State private var credit: OpenRouterCredit?
-    @State private var creditError = false
     @State private var history: UsageHistory?
     @State private var historyLoad = FirstLoad()
     /// Prices per upstream, key "provider::model"; `nil` = not there yet (no row).
     @State private var prices: [String: ModelPrices]?
 
     private let provider = UsageContract.openrouterId
+    private var several: [ProviderAccount] { accounts.several(provider) }
+    private var filter: AccountFilter { AccountFilter(picked: picked, ours: state.activeChoice?[provider] ?? "") }
+    /// Under which key an answer lies.
+    private var place: String { "\(window) \(filter.account(several, window: window) ?? "")" }
 
     var body: some View {
         CbList {
-            creditGroup
+            if several.isEmpty { UsageCreditGroup(account: nil, round: round) }
+            ForEach(filter.inOrder(several)) { UsageCreditGroup(account: $0, round: round) }
 
             CbSettingGroup {
                 UsageWindowBar(provider: provider, window: $window)
-                if let v = consumption[window] { usageSinceRow(v) }
+                AccountFilterRow(several: several, window: window, filter: filter, picked: $picked)
+                if let v = consumption[place] { usageSinceRow(v) }
             }
 
-            if let v = consumption[window] {
+            if let v = consumption[place] {
                 if let s = v.sums, !s.empty {
                     costGroup(s)
                     UsageTokenGroup(consumption: v, sums: s)
@@ -61,20 +70,86 @@ struct UsageOpenRouterView: View {
         }
         .navigationTitle(usageSubpageWord(provider))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: window) { await loadConsumption() }
-        .task { await loadRest() }
+        .task(id: place) { await loadConsumption() }
+        .task(id: filter.chosen(several)) { await loadRest() }
+        .task(id: state.accountsTick) { await accounts.read(session.client) }
         .cbRefreshable {
             consumption = [:]
             await loadConsumption()
             await loadRest()
+            round += 1
         }
     }
 
-    // ── Credit ──
+    // ── Cost ──
 
-    @ViewBuilder
-    private var creditGroup: some View {
-        CbSettingGroup(title: L("Credits"), hint: creditStatus) {
+    /// The main number and where it comes from. Rows without an amount show as "unknown", so the sum is a lower bound.
+    private func costGroup(_ s: UsageSums) -> some View {
+        CbSettingGroup(title: L("Cost")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(usageUsdText(s.costUsd))
+                    .cbFont(26, weight: .semibold)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("usage-cost")
+                if let h = s.costOrigin, !h.entries.isEmpty {
+                    Text(h.entries.map { L("{origin}: {n}", ["origin": usageOriginWord($0.origin), "n": $0.count]) }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("usage-cost-origin")
+                    if h.unknown > 0 {
+                        Text(L("Lower bound — {n} runs without an amount.", ["n": h.unknown]))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    // ── Loading ──
+
+    private func loadConsumption() async {
+        guard let client = session.client else { return }
+        let selected = place
+        do {
+            consumption[selected] = try await client.loadConsumption(provider: provider, window: window, account: filter.account(several, window: window))
+            error = ""
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func loadRest() async {
+        guard let client = session.client else { return }
+        // The days of another account are none of this one's.
+        if history?.account != filter.chosen(several) { (history, historyLoad) = (nil, FirstLoad()) }
+        historyLoad.begin()
+        do {
+            history = try await client.loadHistory(provider: provider, account: filter.chosen(several))
+            historyLoad.read()
+        } catch { historyLoad.failed(error) }
+        if let p = try? await client.loadOpenRouterPrices() {
+            prices = Dictionary(p.models.map { ("\($0.provider)::\($0.model)", $0) }, uniquingKeysWith: { a, _ in a })
+        } else if prices == nil {
+            prices = [:]
+        }
+    }
+}
+
+/// The credit of one key; `account: nil` = the only one there is.
+private struct UsageCreditGroup: View {
+    @EnvironmentObject private var session: SessionStore
+    let account: ProviderAccount?
+    /// Counts the pulls of the page.
+    let round: Int
+    @State private var credit: OpenRouterCredit?
+    @State private var creditError = false
+
+    var body: some View {
+        CbSettingGroup(title: account?.label ?? L("Credits"), hint: creditStatus) {
             if let g = credit {
                 if g.known {
                     VStack(alignment: .leading, spacing: 2) {
@@ -112,6 +187,7 @@ struct UsageOpenRouterView: View {
                 CbLoading(compact: true)
             }
         }
+        .task(id: round) { await load() }
     }
 
     private var creditStatus: String? {
@@ -119,64 +195,13 @@ struct UsageOpenRouterView: View {
         return L("As of {time}", ["time": usageClockTime(at)])
     }
 
-    // ── Cost ──
-
-    /// The main number and where it comes from. Rows without an amount show as "unknown", so the sum is a lower bound.
-    private func costGroup(_ s: UsageSums) -> some View {
-        CbSettingGroup(title: L("Cost")) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(usageUsdText(s.costUsd))
-                    .cbFont(26, weight: .semibold)
-                    .monospacedDigit()
-                    .accessibilityIdentifier("usage-cost")
-                if let h = s.costOrigin, !h.entries.isEmpty {
-                    Text(h.entries.map { L("{origin}: {n}", ["origin": usageOriginWord($0.origin), "n": $0.count]) }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("usage-cost-origin")
-                    if h.unknown > 0 {
-                        Text(L("Lower bound — {n} runs without an amount.", ["n": h.unknown]))
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    // ── Loading ──
-
-    private func loadConsumption() async {
-        guard let client = session.client else { return }
-        let selected = window
-        do {
-            consumption[selected] = try await client.loadConsumption(provider: provider, window: selected)
-            error = ""
-        } catch is CancellationError {
-            return
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func loadRest() async {
+    private func load() async {
         guard let client = session.client else { return }
         do {
-            credit = try await client.loadOpenRouterCredit()
+            credit = try await client.loadOpenRouterCredit(account: account?.further)
             creditError = false
         } catch {
             creditError = credit == nil
-        }
-        historyLoad.begin()
-        do {
-            history = try await client.loadHistory(provider: provider)
-            historyLoad.read()
-        } catch { historyLoad.failed(error) }
-        if let p = try? await client.loadOpenRouterPrices() {
-            prices = Dictionary(p.models.map { ("\($0.provider)::\($0.model)", $0) }, uniquingKeysWith: { a, _ in a })
-        } else if prices == nil {
-            prices = [:]
         }
     }
 }

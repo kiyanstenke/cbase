@@ -246,6 +246,8 @@ struct Workspace: Codable, Identifiable, Hashable, Sendable {
     var path: String
     var createdAt: Double
     var projects: [Project]
+    /// Which account of each provider its work uses.
+    var accounts = AccountChoice()
 
     init(id: String, name: String, path: String, createdAt: Double = 0, projects: [Project] = []) {
         self.id = id
@@ -262,6 +264,7 @@ struct Workspace: Codable, Identifiable, Hashable, Sendable {
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
         projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
+        accounts = (try? c.decodeIfPresent(AccountChoice.self, forKey: .accounts)) ?? AccountChoice()
     }
 }
 
@@ -1017,10 +1020,13 @@ struct LimitLine: Hashable, Sendable {
     /// Only for kind "resume": woken before the reset because a newer measurement shows the credit gate as free (account
     /// switch); the heading then does not say "reset".
     var early: Bool = false
+    /// Only for kind "retry": "account" = another account was chosen for the workspace, nobody pressed "Try now".
+    var switched: String = ""
 
     init(json: JSONValue) {
         kind = json["kind"]?.stringValue ?? ""
         early = json["early"]?.boolValue ?? false
+        switched = json["switched"]?.stringValue ?? ""
         group = json["group"]?.stringValue ?? ""
         limitText = json["limitText"]?.stringValue ?? ""
         reason = json["reason"]?.stringValue ?? ""

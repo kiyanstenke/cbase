@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { S, json, framePng, defaultLevelOf, OPENROUTER_MODELS, creditSeed, CREDIT_GATE_THRESHOLD, body, extraChats, workspaceId, artifactMeta, artifactSha, chatId, globalStreams, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, publicQueue, chatStreams, limitWaitFor, chatEvent, clearRun, globalEvent, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, NEXT } from "./state.mjs";
 import { scheduledChats, withJob } from "./routes-scheduled.mjs";
+import { firstConnected } from "./routes-accounts.mjs";
 import { startFixtureRun, mainHistory, historyStatus } from "./seeds.mjs";
 
 // Attachments of the main chat (images from the clipboard): records what was uploaded — name, size and the first eight bytes as
@@ -173,7 +174,7 @@ export async function routesChat(ctx) {
           {
             id: "claude",
             label: "Claude Code",
-            connected: true,
+            connected: firstConnected("claude"),
             authMethod: "",
             defaultModel: S.defaultModel.claude || "claude-sonnet-5",
             defaultEffort: defaultLevelOf("claude"),

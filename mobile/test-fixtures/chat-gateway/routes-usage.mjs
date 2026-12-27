@@ -116,6 +116,9 @@ function history(provider, days, offsetMin) {
   return { provider, days, offsetMin, points };
 }
 
+/** Which account an answer counted: `session` and `week` always one, the first without a word; the longer ones all (null). */
+const accountOf = (url, provider, window) => url.searchParams.get("account") ?? (window === "session" || window === "week" ? provider : null);
+
 /** The access as `GET /api/openrouter` shows it (OPENROUTER_ACCESS_FIELDS) — the key itself never leaves the server. */
 const access = () => ({
   keySet: Boolean(S.openrouter.key),
@@ -132,7 +135,7 @@ export async function routesUsage(ctx) {
     const allowed = provider === "openrouter" ? OPENROUTER_WINDOW : SUBSCRIPTION_WINDOW;
     if (!allowed.includes(window)) return json(res, 400, { error: `unknown window “${window}” for ${provider} — allowed: ${allowed.join(", ")}` });
     if (S.usageDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, S.usageDelayMs));
-    return json(res, 200, consumption(provider, window));
+    return json(res, 200, { ...consumption(provider, window), account: accountOf(url, provider, window) });
   }
   if (path === "/api/usage/history" && method === "GET") {
     const provider = url.searchParams.get("provider") || "";
@@ -141,7 +144,7 @@ export async function routesUsage(ctx) {
     const offsetMin = Number(url.searchParams.get("offsetMin") || 0);
     if (!Number.isInteger(days) || days < 1 || days > 90) return json(res, 400, { error: "days must be a whole number from 1 to 90" });
     if (!Number.isInteger(offsetMin) || offsetMin < -840 || offsetMin > 840) return json(res, 400, { error: "offsetMin must be a whole number from −840 to 840" });
-    return json(res, 200, history(provider, days, offsetMin));
+    return json(res, 200, { ...history(provider, days, offsetMin), account: accountOf(url, provider, "30d") });
   }
   if (path === "/api/usage/claude-limits" && method === "GET") {
     const reset = (h) => new Date(Date.now() + h * HOUR).toISOString();

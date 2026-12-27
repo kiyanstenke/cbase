@@ -40,9 +40,18 @@ struct ChatLimitStrip: View {
                         texts(wait, singleLine: false)
                         Spacer(minLength: 0)
                     }
-                    HStack(spacing: 16) {
-                        buttons(wait)
-                        Spacer(minLength: 0)
+                    // A long name or large text: the other account on a line of its own.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            buttons(wait)
+                            Spacer(minLength: 0)
+                        }
+                        if !wait.others.isEmpty {
+                            VStack(alignment: .leading, spacing: 7) {
+                                account(wait)
+                                HStack(spacing: 16) { actions(wait) }
+                            }
+                        }
                     }
                     // Below the text, not below the symbol: the buttons belong to the statement next to them.
                     .padding(.leading, CbHintMass.symbolColumn + 8)
@@ -95,9 +104,46 @@ struct ChatLimitStrip: View {
         }
     }
 
-    /// "Try now" or "Start anyway" and "Cancel" — the identifiers carry the UI tests.
+    /// Another account of the provider, for the whole workspace: everything that waits at its limit goes on with it. One is one tap, several are a
+    /// menu; without one there is nothing.
+    @ViewBuilder
+    private func account(_ wait: LimitWaitState) -> some View {
+        if wait.others.count == 1, let other = wait.others.first {
+            Button { Task { await model.continueWith(account: other.id) } } label: {
+                Text(L("Continue with {name}", ["name": other.label])).lineLimit(1).truncationMode(.middle)
+            }
+            .cbFont(11.5, weight: .semibold)
+            .buttonStyle(.plain)
+            .foregroundStyle(CbColor.text)
+            .disabled(model.limitBusy)
+            .accessibilityHint(L("For all chats of this workspace"))
+            .accessibilityIdentifier("chat-limit-account")
+        } else if wait.others.count > 1 {
+            Menu {
+                Section(L("For all chats of this workspace")) {
+                    ForEach(wait.others) { other in
+                        Button(other.label) { Task { await model.continueWith(account: other.id) } }
+                            .accessibilityIdentifier("chat-limit-account-\(other.id)")
+                    }
+                }
+            } label: {
+                Text(L("Other account")).cbFont(11.5, weight: .semibold).foregroundStyle(CbColor.text).lineLimit(1).fixedSize()
+            }
+            .disabled(model.limitBusy)
+            .accessibilityHint(L("For all chats of this workspace"))
+            .accessibilityIdentifier("chat-limit-accounts")
+        }
+    }
+
     @ViewBuilder
     private func buttons(_ wait: LimitWaitState) -> some View {
+        account(wait)
+        actions(wait)
+    }
+
+    /// "Try now" or "Start anyway" and "Cancel" — the identifiers carry the UI tests.
+    @ViewBuilder
+    private func actions(_ wait: LimitWaitState) -> some View {
         // "Start anyway" REPLACES "Try now" while the credit gate holds:
         // both buttons side by side would be two ways into the same turn, and one
         // would not say that it costs credit. On a REAL limit hit it does not

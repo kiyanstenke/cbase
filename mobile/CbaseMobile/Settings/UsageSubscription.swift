@@ -5,7 +5,8 @@ import SwiftUI
 // "Last 7 days"). Below it, as the main number, the API equivalent with its breakdown and the hint that the subscription does
 // its own accounting; then tokens (cache read and write SEPARATE: the most expensive item used to be invisible inside
 // "Cache"), subagent share, per model, background tasks per role, chats (+ "N more") and the history over 30 days. Claude
-// additionally: ALL limits of the last snapshot with "measured N min ago" and the credit balance (extra usage).
+// additionally: ALL limits of the last snapshot with "measured N min ago" and the credit balance (extra usage), per account
+// (`UsageLimitGroup`, UsageAccounts.swift, which also holds the filter by account).
 //
 // Only what the server stored is read (`/api/usage/*` reads the database and snapshot, never a fetch from the provider). The
 // credit balance comes from `/api/usage`, the same route as the header rings, which the app asks anyway.
@@ -14,6 +15,7 @@ import SwiftUI
 // `usage-claude-measured`, `usage-credit`.
 struct UsageSubscriptionView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var state: AppState
     let provider: String
 
     @State private var window = "session"
@@ -22,18 +24,26 @@ struct UsageSubscriptionView: View {
     @State private var error = ""
     @State private var history: UsageHistory?
     @State private var historyLoad = FirstLoad()
-    @State private var limits: ClaudeLimits?
-    @State private var limitsLoad = FirstLoad()
-    @State private var claudeUsage: ClaudeUsage?
+    @StateObject private var accounts = AccountsModel()
+    @State private var picked = ""
+    /// Counts the pulls: the limits below read again.
+    @State private var round = 0
+
+    private var several: [ProviderAccount] { accounts.several(provider) }
+    private var filter: AccountFilter { AccountFilter(picked: picked, ours: state.activeChoice?[provider] ?? "") }
+    private var account: String? { filter.account(several, window: window) }
+    /// Under which key an answer lies.
+    private func place(_ window: String) -> String { "\(window) \(filter.account(several, window: window) ?? "")" }
 
     var body: some View {
         CbList {
             CbSettingGroup {
-                UsageWindowBar(provider: provider, window: $window) { consumption[$0]?.windowKnown ?? true }
-                if let v = consumption[window] { usageSinceRow(v) }
+                UsageWindowBar(provider: provider, window: $window) { consumption[place($0)]?.windowKnown ?? true }
+                AccountFilterRow(several: several, window: window, filter: filter, picked: $picked)
+                if let v = consumption[place(window)] { usageSinceRow(v) }
             }
 
-            if let v = consumption[window] {
+            if let v = consumption[place(window)] {
                 if let s = v.sums, !s.empty {
                     UsageEquivalentGroup(sums: s)
                     UsageTokenGroup(consumption: v, sums: s)
@@ -59,118 +69,30 @@ struct UsageSubscriptionView: View {
             }
 
             if provider == "claude" {
-                limitGroup
+                if several.isEmpty { UsageLimitGroup(account: nil, round: round) }
+                ForEach(filter.inOrder(several)) { UsageLimitGroup(account: $0, round: round) }
             }
         }
         .navigationTitle(usageSubpageWord(provider))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: window) { await loadConsumption() }
-        .task { await loadRest() }
+        .task(id: place(window)) { await loadConsumption() }
+        .task(id: filter.chosen(several)) { await loadRest() }
+        .task(id: state.accountsTick) { await accounts.read(session.client) }
         .cbRefreshable {
             consumption = [:]
             await loadConsumption()
             await loadRest()
+            round += 1
         }
-    }
-
-    // ── Claude: all limits and the credit ──
-
-    @ViewBuilder
-    private var limitGroup: some View {
-        CbSettingGroup(title: L("Limits"), hint: measuredText) {
-            if let limits {
-                if limits.window.isEmpty {
-                    Text(L("No usage data available."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(limits.window) { f in limitRow(f) }
-            } else {
-                CbUnread(reason: limitsLoad.unread ?? "") { await loadRest() }
-            }
-            creditRow
-        }
-    }
-
-    /// "measured 4 min ago": the state is a snapshot, and how old it is belongs next to the number.
-    private var measuredText: String? {
-        guard let limits else { return nil }
-        guard let measuredAt = limits.measuredAt else { return L("Never measured.") }
-        let minutes = max(0, Int(Date().timeIntervalSince(measuredAt) / 60))
-        return minutes < 1 ? L("measured just now") : L("measured {n} min ago", ["n": minutes])
-    }
-
-    private func limitRow(_ f: ClaudeLimitWindow) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(f.title).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(f.percent.map { L("{p} % used", ["p": Int(max(0, min(100, $0)).rounded())]) } ?? "—")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-            }
-            if let p = f.percent { CbProgressBar(percent: p, tone: cbToneFor(p)) }
-            if let reset = f.resetsAt {
-                Text(L("resets {reset}", ["reset": locWeekdayTime(reset)]))
-                    .cbFont(10)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 1)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("usage-limit-\(f.id)")
-    }
-
-    /// The credit balance ("extra usage"): shown ONLY when the account has a credit pot at all (`active`); an account without a
-    /// pot and one with an empty pot are two different things. No bar: credit does not run back.
-    @ViewBuilder private var creditRow: some View {
-        if let g = claudeUsage?.credit, g.active {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(L("Credits")).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if let percent = g.percent {
-                        Text(L("{p} % used", ["p": Int(max(0, min(100, percent)).rounded())]))
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                    }
-                }
-                if let text = Self.creditText(g) {
-                    Text(text)
-                        .cbFont(10)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                if g.blocked, !g.reason.isEmpty {
-                    Text(L("Blocked: {reason}", ["reason": g.reason]))
-                        .cbFont(10)
-                        .foregroundStyle(.red)
-                }
-            }
-            .padding(.vertical, 3)
-            .accessibilityIdentifier("usage-credit")
-        }
-    }
-
-    /// "USD 2.40 of USD 20.00 spent", for an explicitly unlimited pot without a cap. Nothing is converted: `limit` and the amount
-    /// spent arrive finished in the server's currency unit.
-    private static func creditText(_ g: CreditStatus) -> String? {
-        guard let consumed = g.consumed else { return nil }
-        let currency = g.currency.isEmpty ? "USD" : g.currency
-        let consumedText = locFormattedMoney(consumed, currency: currency)
-        if g.unlimited { return L("{used} spent (no cap)", ["used": consumedText]) }
-        guard let cap = g.limit else { return L("{used} spent", ["used": consumedText]) }
-        return L("{used} of {limit} spent",
-                 ["used": consumedText, "limit": locFormattedMoney(cap, currency: currency)])
     }
 
     // ── Loading ──
 
     private func loadConsumption() async {
         guard let client = session.client else { return }
-        let selected = window
+        let selected = place(window)
         do {
-            let v = try await client.loadConsumption(provider: provider, window: selected)
+            let v = try await client.loadConsumption(provider: provider, window: window, account: account)
             consumption[selected] = v
             error = ""
         } catch is CancellationError {
@@ -181,21 +103,15 @@ struct UsageSubscriptionView: View {
         }
     }
 
-    /// History, limits and credit are independent of the window, each its own attempt: one failure must not take the numbers
-    /// above with it.
+    /// The history is independent of the window, its own attempt: one failure must not take the numbers above with it.
     private func loadRest() async {
         guard let client = session.client else { return }
+        // The days of another account are none of this one's.
+        if history?.account != filter.chosen(several) { (history, historyLoad) = (nil, FirstLoad()) }
         historyLoad.begin()
         do {
-            history = try await client.loadHistory(provider: provider)
+            history = try await client.loadHistory(provider: provider, account: filter.chosen(several))
             historyLoad.read()
         } catch { historyLoad.failed(error) }
-        guard provider == "claude" else { return }
-        limitsLoad.begin()
-        do {
-            limits = try await client.loadClaudeLimits()
-            limitsLoad.read()
-        } catch { limitsLoad.failed(error) }
-        if let u: ClaudeUsage = try? await client.get("/api/usage") { claudeUsage = u }
     }
 }

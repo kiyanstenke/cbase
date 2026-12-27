@@ -407,7 +407,7 @@ private struct LimitEventView: View {
     private var title: String {
         switch line.kind {
         case "resume": return line.early ? L("Credit gate clear") : L("Limit has reset")
-        case "retry": return L("Tried again")
+        case "retry": return line.switched == "account" ? L("Account changed") : L("Tried again")
         case "credits", "too-long", "gave-up": return L("No automatic continuation")
         case "cancel": return L("Stopped waiting")
         // At the Fable limit the CLI switches the model by itself and only says so in its output ("continuing on …"). That

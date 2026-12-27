@@ -289,6 +289,7 @@ final class AppState: ObservableObject {
     @Published var workspaceError = ""
     /// Whose settings are open (Shell/WorkspaceSettings.swift). They keep THEIR workspace, also while it goes and another one opens behind them.
     @Published var workspaceSettings: Workspace?
+    private var workspaceSettingsNext: Workspace?
     /// Deleted while this session ran, by whomever. An id is never given twice.
     @Published private(set) var deletedWorkspaces: Set<String> = []
     @Published var workspaceNotice: WorkspaceNotice?
@@ -378,6 +379,8 @@ final class AppState: ObservableObject {
     /// Event `outer_loop` (a run of an outer loop agent changes state): the list, the runs and the chat info hang on this counter
     /// and reload, without a polling interval.
     @Published private(set) var outerLoopTick = 0
+    /// Counts what happened to the accounts of the providers: open pages read them again (`AccountsModel`).
+    @Published private(set) var accountsTick = 0
     /// Event `instructions` `{ workspaceId, projectId }`: after every write of a section the "Instructions" page reloads
     /// (`Code/AgentInstructionsPane.swift`).
     @Published private(set) var instructionsTick = 0
@@ -478,6 +481,8 @@ final class AppState: ObservableObject {
     var activeWorkspace: Workspace? {
         workspaces.first(where: { $0.id == activeWorkspaceId })
     }
+    /// Which accounts the open workspace works with, without one the first of each provider; `nil` = the list was not read yet.
+    var activeChoice: AccountChoice? { activeWorkspace?.accounts ?? (listRead > 0 ? AccountChoice() : nil) }
 
     var scopeApiBase: String {
         if let project = enteredProject { return "/api/projects/\(project.id)" }
@@ -1301,6 +1306,7 @@ final class AppState: ObservableObject {
             boardWithoutRoute = false // it may have been updated meanwhile
             // Whatever happened to a workspace while nobody listened stands in the list.
             Task { await loadWorkspaces() }
+            accountsTick &+= 1
             runningChats = Set(event["running"]?.arrayValue?.compactMap(\.stringValue) ?? [])
             // An older backend sends no `dynWorkflows`: "none known"; the events after it are still correct.
             var workflows: [String: Set<String>] = [:]
@@ -1337,6 +1343,10 @@ final class AppState: ObservableObject {
             // A mutation, an undo, a request or a decision: open skill pages and request cards in this workspace's chat reload
             // (`Models/SkillHistoryModels.swift`).
             SkillEvents.shared.report(workspaceId: wid)
+        } else if type == AccountContract.choiceEvent, let id = event["workspaceId"]?.stringValue {
+            workspaceWorks(id, with: AccountChoice(event: event["accounts"]))
+        } else if type == AccountContract.accountsEvent {
+            accountsTick &+= 1
         } else if type == "outer_loop" {
             outerLoopTick &+= 1
         } else if type == "instructions" {
@@ -1509,6 +1519,24 @@ final class AppState: ObservableObject {
 }
 
 extension AppState {
+    /// Which accounts a workspace works with, said by the answer to a choice or by the event of one made elsewhere.
+    func workspaceWorks(_ id: String, with choice: AccountChoice) {
+        accountsTick &+= 1
+        guard let i = workspaces.firstIndex(where: { $0.id == id }), workspaces[i].accounts != choice else { return }
+        workspaces[i].accounts = choice
+    }
+
+    /// The settings of a workspace out of the settings of the app: one sheet comes only when the other is gone (`settingsClosed`).
+    func leaveSettings(for workspace: Workspace) {
+        workspaceSettingsNext = workspace
+        showSettings = false
+    }
+    func settingsClosed() {
+        guard let next = workspaceSettingsNext else { return }
+        workspaceSettingsNext = nil
+        workspaceSettings = next
+    }
+
     /// Opens the settings, optionally straight onto a page (`settingsJump`, e.g. "usage:codex").
     func openSettings(_ jump: String? = nil) {
         settingsJump = jump

@@ -4,22 +4,34 @@ extension ChatViewModel {
 
     func loadDraftOptions() async { // internal, for extensions
         do {
-            let providerResponse: ProvidersResponse = try await client.get("/api/providers")
-            providers = providerResponse.providers
-            activeProvider = providerResponse.active
-
-            let provider = providers.first(where: { $0.id == chat.provider && $0.connected })
-                ?? providers.first(where: { $0.id == providerResponse.active && $0.connected })
-                ?? providers.first(where: \.connected)
-            if chat.provider.isEmpty {
-                chat.provider = provider?.id ?? ""
-            }
-            if chat.model.isEmpty {
-                chat.model = provider?.defaultModel ?? provider?.models.first?.id ?? ""
-            }
+            takeProviders(try await client.loadProviders(workspaceId: chat.workspaceId))
             error = ""
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Something about the accounts changed, or the workspace works with another one: what can be chosen follows, what was chosen stays. A
+    /// failure leaves the list as it is.
+    func rereadProviders() async {
+        providersAsked += 1
+        let mine = providersAsked
+        guard let answer: ProvidersResponse = try? await client.loadProviders(workspaceId: chat.workspaceId), mine == providersAsked else { return }
+        takeProviders(answer)
+    }
+
+    private func takeProviders(_ answer: ProvidersResponse) {
+        providers = answer.providers
+        activeProvider = answer.active
+        guard isDraft else { return }
+        let provider = providers.first(where: { $0.id == chat.provider && $0.connected })
+            ?? providers.first(where: { $0.id == answer.active && $0.connected })
+            ?? providers.first(where: \.connected)
+        if chat.provider.isEmpty {
+            chat.provider = provider?.id ?? ""
+        }
+        if chat.model.isEmpty {
+            chat.model = provider?.defaultModel ?? provider?.models.first?.id ?? ""
         }
     }
 
