@@ -148,7 +148,7 @@ function consumptionRaw(contract, provider, window) {
     chats: [fromFields(contract.CHAT_FIELDS, EXAMPLE.chat, "CHAT_FIELDS")],
     chatsAdditional: 4,
     background: contract.ONCE_ROLES.map((role) => fromFields(contract.BACKGROUND_FIELDS, { role, ...EXAMPLE.background }, "BACKGROUND_FIELDS")),
-    subagentsShare: 0.25,
+    subagentsShare: 0.25, account: "codex-9f8e7d6c",
   }, "CONSUMPTION_FIELDS");
 }
 
@@ -200,7 +200,7 @@ async function webDeviations(m, contract = V) {
   equal([without?.input, without?.equivalentUsd, without?.equivalentComplete, without?.costUsd], [null, null, false, null], "empty sums ⇒ null instead of 0, not complete");
 
   // History, Claude limits, credit, access.
-  const history = fromFields(contract.HISTORY_FIELDS, { provider: "codex", days: 30, offsetMin: 120, points: [fromFields(contract.POINT_FIELDS, EXAMPLE.point, "POINT_FIELDS")] }, "HISTORY_FIELDS");
+  const history = fromFields(contract.HISTORY_FIELDS, { provider: "codex", days: 30, offsetMin: 120, account: "codex-9f8e7d6c", points: [fromFields(contract.POINT_FIELDS, EXAMPLE.point, "POINT_FIELDS")] }, "HISTORY_FIELDS");
   const nv = m.normHistory(history);
   equal(Object.keys(nv), [...contract.HISTORY_FIELDS], "normHistory: keys");
   equal(nv.points[0] && Object.keys(nv.points[0]), [...contract.POINT_FIELDS], "normHistory.points[]: keys");

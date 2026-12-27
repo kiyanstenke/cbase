@@ -10,15 +10,17 @@
 // drawn dashed, not as an empty bar. The history is a plain bar chart without a library: ONE series (no legend — the
 // title names it), thin bars with 2 px gap and a rounded end at the baseline, a tooltip per day over the full column height.
 
-import { type ReactNode } from "react";
-import { Segments } from "@/components/CbKit";
+import { useState, type ReactNode } from "react";
+import { Segments, select as selectCls } from "@/components/CbKit";
 import { ProgressBar, Group, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
 import type { RingWindow } from "@/components/TopNav";
 import { dateLocale, useT } from "@/lib/i18n";
 import { decimal } from "@/lib/decimal";
+import { severalOf, useAccountChoice, useAccounts } from "@/lib/accounts";
+import { useActiveScope } from "@/lib/active-scope";
 import {
   WINDOW_LABEL, WINDOW_SLIDING_LABEL, EQUIVALENT_HINT, roleLabel,
-  type ClaudeLimits, type LimitWindow, type UsageChat, type UsageWindow, type UsageBackground, type UsageModel,
+  type Account, type Provider, type ClaudeLimits, type LimitWindow, type UsageChat, type UsageWindow, type UsageBackground, type UsageModel,
   type UsageSums, type HistoryPoint,
 } from "@/lib/api";
 
@@ -338,6 +340,34 @@ export const restTone = (used: number): Tone => (used >= 90 ? "danger" : used >=
 
 export const resetText = (ms: number | null, loc: string) =>
   ms !== null ? new Date(ms).toLocaleString(loc, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
+
+/**
+ * Whose consumption is shown, where the provider has several accounts. `session` and `week` begin at the reset of ONE account, so there one
+ * is always named: until somebody chooses that of the open workspace, whose ring leads here. The longer windows and the history begin with all.
+ * `accounts`: with that one in front. `known`: false while it is not clear yet whose that is.
+ */
+export function useAccountFilter(provider: Provider, window: UsageWindow): { accounts: Account[]; known: boolean; account?: string; history?: string; bar: ReactNode } {
+  const t = useT();
+  const several = severalOf(useAccounts().value, provider);
+  const scope = useActiveScope(), { choice, read } = useAccountChoice(scope.workspaceId, scope.loaded && several.length > 0);
+  const ours = several.find((a) => a.id === choice?.[provider]) ?? several[0];
+  const [picked, setPicked] = useState("");
+  const chosen = several.some((a) => a.id === picked) ? picked : "";
+  const oneOnly = window === "session" || window === "week";
+  const account = chosen || (oneOnly && ours ? ours.id : "");
+  return {
+    accounts: ours ? [ours, ...several.filter((a) => a !== ours)] : [], known: !several.length || !!choice || !!read.reason, account: account || undefined, history: chosen || undefined,
+    bar: several.length > 0 && (
+      <select value={account} onChange={(e) => setPicked(e.target.value)} aria-label={t("Account")} data-usage-account={account || "all"} className={`${selectCls} max-w-[220px]`}>
+        {!oneOnly && <option value="">{t("All accounts")}</option>}
+        {several.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+      </select>
+    ),
+  };
+}
+
+/** The heading of an account's block: an address stays readable, the capitals of a group title would not. */
+export const accountTitle = (label: string): ReactNode => <span className="text-[12px] normal-case tracking-normal text-fg">{label}</span>;
 
 /** A window as a row: name, remainder, bar, reset. */
 export function WindowRow({ f }: { f: QuotaWindow }) {

@@ -24,6 +24,7 @@ const WEB_ON_PURPOSE = {
   "components/codemap/codemapData.ts:flush": "what did not arrive goes back to pending and is sent again with the next change",
   "lib/api/lsp.ts:post": "questions to the language server and the buffers it answers from; no file is changed",
   "components/terminal-input.tsx:endTerminalBehind": "the terminal's surface is gone, there is no place left to say it",
+  "components/settings/ProviderSettings.tsx:leave": "the page is gone in the middle of a sign-in; the account created for it stands in the list and can be removed there",
   "components/TopNav.tsx:TopNav": "the language at the start: nobody chose anything, the next start sends it again",
   "lib/gateway.tsx:startEnvironment": "every request of the app goes to that environment and says itself what is wrong with it",
   "lib/tts.ts:toggleSpeak": "changes nothing; without the server's voice the system's reads",
@@ -32,6 +33,7 @@ const IOS_ON_PURPOSE = {
   "Chat/SpeechService.swift:toggle": "changes nothing; without the server's voice the system's reads",
   "Code/GitPane.swift:showDiff": "only reads (the diff is asked for by POST)",
   "Models/LoginStore.swift:send": "no answer: the card says that nobody knows whether it arrived, and the gateway is asked (ios-login-gateway.test.mjs (4))",
+  "Models/ProviderAccounts.swift:leave": "as on the web: the page is gone in the middle of a sign-in, the account stands in the list and can be removed there",
   "Models/SessionStore.swift:holds": "only asks, after a password change without a clear answer; what cannot be found out is said (ios-vault-password.test.mjs (3))",
   "Models/SessionStore.swift:deleteAccount": "the deletion right after it takes the server's row of this device along",
   "Models/SessionStore.swift:registerPushToken": "nobody chose anything, every start registers again",
@@ -114,7 +116,7 @@ test("web, counter-test: a silent change put back into the app is found", () => 
 });
 
 test("web: a sign-out of a provider that failed inside a good answer (200 with `ok: false`) is said", () =>
-  assert.match(fs.readFileSync(file("components/settings/ProviderSettings.tsx"), "utf8"), /async function logoutNative[\s\S]{0,700}if \(r\.ok === false\) setError\(r\.output \|\| t\(/));
+  assert.match(fs.readFileSync(file("components/settings/ProviderSettings.tsx"), "utf8"), /async function signOut\([\s\S]{0,700}if \(r\.ok === false\) throw new Error\(r\.output \|\| t\([\s\S]*async function logoutNative\([\s\S]{0,120}signOut\(id\)\.catch\(\(e\) => \{ failed = [\s\S]{0,120}setError\(failed\)/));
 
 const swift = swiftSources(ios);
 test("iOS: every change says its failure, or stands in the list with a reason", () => {

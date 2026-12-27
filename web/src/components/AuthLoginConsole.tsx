@@ -28,7 +28,9 @@ const liveTheme = (): Record<string, string> => {
   return xtermWithAccent(THEMES[mode], mode, getAccent());
 };
 
-export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect", title = "Claude sign-in" }: { onExit: () => void; connectPath?: string; title?: string }) {
+/** `account`: a further account signs in, in its own place; without it the first one. `code`: with a code to type in instead of the browser
+ *  coming back to this computer (Codex). */
+export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect", title = "Claude sign-in", account, code = false }: { onExit: () => void; connectPath?: string; title?: string; account?: string; code?: boolean }) {
   const t = useT();
   const holder = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"init" | "ready" | "unavailable">("init");
@@ -64,7 +66,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
     (async () => {
       let sess: { id: string; available: boolean; error?: string };
       try {
-        sess = await api(connectPath, { method: "POST", body: JSON.stringify({}) });
+        sess = await api(connectPath, { method: "POST", body: JSON.stringify({ ...(account ? { account } : {}), ...(code ? { device: true } : {}) }) });
       } catch (e) { if (!disposed) { setErr(String((e as Error).message)); setStatus("unavailable"); } return; }
       if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
       if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
@@ -113,8 +115,9 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
   if (status === "unavailable") {
     return (
       <div className="rounded-2xl border border-edge bg-bg p-4 text-[12.5px] text-dim">
-        {t("Login not available")}{err ? `: ${err}` : ""}. {t("Alternatively, sign in from the terminal with")}{" "}
-        <code className="rounded bg-panel px-1 font-mono text-[11px]">claude auth login</code>{t(".")}
+        {t("Login not available")}{err ? `: ${err}` : ""}.{" "}
+        {/* Typed in a terminal it would sign in the first account. */}
+        {!account && <>{t("Alternatively, sign in from the terminal with")}{" "}<code className="rounded bg-panel px-1 font-mono text-[11px]">claude auth login</code>{t(".")}</>}
       </div>
     );
   }

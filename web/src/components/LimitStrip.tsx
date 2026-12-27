@@ -7,7 +7,8 @@
 //
 // What the strip shows: the window (`limitText`), the reason, the time of continuation
 // (countdown only while a clock runs; at the gate the time is a promise by the server, but
-// the button is the answer), "Try now" or "Start anyway (spends credits)", and "Cancel". The
+// the button is the answer), "Continue with <account>" where another one can be chosen (it counts
+// for the whole workspace), "Try now" or "Start anyway (spends credits)", and "Cancel". The
 // gate's percentage comes from the SERVER (`threshold` from /api/credit-gate, see
 // useGateThreshold); the constant in lib/credit.ts only holds until the server has answered.
 //
@@ -15,12 +16,12 @@
 // variant is a class in globals.css because the surface is unlayered CSS and any utility on
 // the element would lose against it.
 
-import { useEffect, useState } from "react";
-import { api, type LimitWait } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, normOthers, type LimitWait } from "@/lib/api";
 import { CREDIT_GATE_PERCENT, isGateWaitRow, loadCreditGate } from "@/lib/credit";
 import { useT } from "@/lib/i18n";
 import { clockTime } from "@/lib/chat-format";
-import { ic } from "@/components/CbKit";
+import { Menu, MenuEntry, ic, menuHeader } from "@/components/CbKit";
 import { StatusLine } from "@/components/chat/StatusLine";
 
 // History row about the usage limit (persisted as role "limit").
@@ -52,6 +53,8 @@ export interface LimitLine {
   /** Only for kind "resume": woken before the reset because a newer reading shows the credit gate clear
    *  (account switch); the header then does not say "reset". */
   early?: boolean;
+  /** Only for kind "retry": "account" = another account was chosen for the workspace, nobody pressed "Try now". */
+  switched?: string;
   text?: string;
   at?: number;
 }
@@ -108,17 +111,20 @@ const ClockIcon = () => (
  * displace the first, it waits behind it).
  */
 export function LimitStrip({
-  wait, threshold, onNow, onAnyway, onAbort, queued = false,
+  wait, threshold, onNow, onAnyway, onAbort, onAccount, queued = false,
 }: {
   wait: LimitWait | null;
   threshold: number;
   onNow: () => void | Promise<void>;
   onAnyway: () => void | Promise<void>;
   onAbort: () => void | Promise<void>;
+  /** Another account of the provider for the whole workspace; everything that waits at its limit goes on with it. */
+  onAccount: (id: string) => void | Promise<void>;
   queued?: boolean;
 }) {
   const t = useT();
   const [running, setRunning] = useState(false);
+  const going = useRef(false); // a second click can come before the render
   // One-second tick ONLY while a run hangs at the limit, for the countdown.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -130,9 +136,10 @@ export function LimitStrip({
   if (!wait) return null;
   const gate = isGateWaitRow(wait);
   const perform = async (fn: () => void | Promise<void>) => {
-    if (running) return;
+    if (going.current) return;
+    going.current = true;
     setRunning(true);
-    try { await fn(); } finally { setRunning(false); }
+    try { await fn(); } finally { going.current = false; setRunning(false); }
   };
   // The gate has no countdown, but the promise is still shown: the gate row is self-sustaining
   // and continues by itself at the reset. Without the time the strip read like "nothing happens
@@ -141,8 +148,10 @@ export function LimitStrip({
   const gateTime = wait.resetsAt
     ? t("continues at {time} or when released", { time: clockTime(wait.dueAt) })
     : t("Reset time unknown — checking back regularly.");
+  const others = normOthers(wait.others), scope = t("For all chats of this workspace");
+  const accountButton = "min-w-0 max-w-[220px] shrink truncate rounded-full border border-edge px-2 py-0.5 text-[11px] text-fg hover:bg-hover disabled:opacity-40";
   return (
-    <div className="cb-kit-pane flex items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 text-[12px]" data-limit-strip>
+    <div className={`cb-kit-pane flex items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 text-[12px]${others.length ? " flex-wrap gap-y-1" : ""}`} data-limit-strip>
       <span className="shrink-0 text-dim"><ClockIcon /></span>
       <span className="shrink-0 text-fg/75">{wait.limitText}</span>
       <span className="min-w-0 flex-1 truncate text-dim">
@@ -157,6 +166,17 @@ export function LimitStrip({
         {wait.attempts > 0 ? ` · ${t("Attempt {n}", { n: wait.attempts + 1 })}` : ""}
         {queued ? ` · ${t("Queued — runs after the waiting continuation")}` : ""}
       </span>
+      {others.length === 1 && (
+        <button type="button" onClick={() => perform(() => onAccount(others[0].id))} disabled={running} data-limit-account={others[0].id} title={scope} className={accountButton}>
+          {t("Continue with {name}", { name: others[0].label })}
+        </button>
+      )}
+      {others.length > 1 && (
+        <Menu label={t("Other account")} width={240} shrinks button={{ content: t("Other account"), className: accountButton, data: { "data-limit-accounts": "" } }}>
+          <div className={menuHeader}>{scope}</div>
+          {others.map((o) => <MenuEntry key={o.id} label={o.label} disabled={running} data={{ "data-limit-account": o.id }} onClick={() => void perform(() => onAccount(o.id))} />)}
+        </Menu>
+      )}
       {/* At the credit gate "Try now" would run into the same check and park again at once, so
           the release for this one turn stands in its place. Conversely the release must NEVER
           appear for the time window: it would only send the request into a wall. */}
@@ -216,7 +236,7 @@ export function LimitRow({ line: l }: { line: LimitLine }) {
   const started = l.kind === "gate-free";
   const annotation = l.kind === "gate-stale";
   const head = resumed ? (l.early ? t("Credit gate clear") : t("Limit has reset"))
-    : retried ? t("Tried again")
+    : retried ? (l.switched === "account" ? t("Account changed") : t("Tried again"))
     : switched ? t("Model switched")
     : hard ? t("No automatic continuation")
     : l.kind === "cancel" ? t("Stopped waiting")

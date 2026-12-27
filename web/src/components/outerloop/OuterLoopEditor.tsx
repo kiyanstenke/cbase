@@ -14,7 +14,7 @@ import { useConfirm } from "@/components/Prompts";
 import { type EffortCatalog, effortEntries, effortPicker, effortStandardLabel } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
 import type { Room } from "@/lib/modal-room";
-import { useRead } from "@/lib/useRead";
+import { useProviders } from "@/lib/accounts";
 import { fixedName, upkeepTallyText, ineffectiveText } from "@/components/outerloop/outerLoopText";
 
 // The editor of an outer-loop agent — ONE sheet for all three origins and the summarizer, by portal on the body (kit `Modal`:
@@ -142,8 +142,8 @@ export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [err, setErr] = useState("");
-  const providersRead = useRead("providers", async () => (await api<{ providers: ProviderMeta[] }>("/api/providers")).providers || []);
-  const providers = providersRead.value ?? NO_PROVIDERS;
+  const providersRead = useProviders<{ providers?: ProviderMeta[] }>(workspaceId);
+  const providers = providersRead.value?.providers ?? NO_PROVIDERS;
   // Takeover per project: the projects where the workspace agent is switched off (saved at once, its own route).
   const [not, setNot] = useState<string[]>(agent?.notTakenOverIn ?? []);
   const [toggles, setToggles] = useState<string | null>(null);

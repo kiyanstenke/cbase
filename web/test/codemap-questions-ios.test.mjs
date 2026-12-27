@@ -345,10 +345,11 @@ test("(2) the web's composer append is still `toComposer` as compared above", ()
 test("(2) the sheet asks the contract's routes", () => {
   const paths = new Set([...VIEW.matchAll(/client\.(get|post|put|patch|send)\(("[^"]*"|base)/g)].map((m) => `${m[1]} ${m[2]}`));
   for (const want of [
-    'get "\\(base)/marks"', 'get "/api/questions/prefs"', 'get "/api/providers"', "get base", 'get "/api/questions/\\(id)/turns"',
+    'get "\\(base)/marks"', 'get "/api/questions/prefs"', "get base", 'get "/api/questions/\\(id)/turns"',
     'post "/api/questions/\\(id)/ask"', "post base", 'send "/api/questions/\\(id)/stop"', 'patch "/api/questions/\\(id)"',
     'send "/api/questions/\\(id)"', 'put "/api/questions/prefs"',
   ]) assert.ok(paths.has(want), `missing call: ${want} (have ${[...paths].join(", ")})`);
+  assert.match(VIEW, /client\.loadProviders\(workspaceId: workspaceId\)/, "the models of the chat's workspace");
   assert.match(VIEW, /private var base: String \{ "\/api\/projects\/\\\(projectId\)\/questions" \}/);
   assert.match(VIEW, /client\.send\("\/api\/questions\/\\\(id\)", method: \.delete\)/);
   assert.match(VIEW, /CodemapQuestions\.listQuery\(archived: archived, q: search, fn: fn\)/);

@@ -1,18 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Hint, Loading, Modal, ModalTitle, Overline, Unread, field, ghost, ghostSm, primary, quietDanger } from "@/components/CbKit";
-import { deleteWorkspace, loadUnsavedWork, loadWorkspaceDeletion, normUnsavedWork, renameWorkspace, subscribeGlobalEvents, type UnsavedPlace, type UnsavedRepo, type UnsavedWork, type Workspace, type WorkspaceDeletion } from "@/lib/api";
+import { Chevron, Hint, Loading, Menu, MenuEntry, Modal, ModalTitle, Overline, Unread, field, ghost, ghostSm, primary, quietDanger } from "@/components/CbKit";
+import { PROVIDER, SUBPAGE_LABEL, chooseAccount, deleteWorkspace, loadUnsavedWork, loadWorkspaceDeletion, normUnsavedWork, renameWorkspace, subscribeGlobalEvents, type UnsavedPlace, type UnsavedRepo, type Account, type Provider, type UnsavedWork, type Workspace, type WorkspaceDeletion } from "@/lib/api";
+import { severalOf, useAccountChoice, useAccounts } from "@/lib/accounts";
 import { openCodingChat } from "@/lib/chat-jump";
 import { useT } from "@/lib/i18n";
 import { showProject } from "@/lib/project-jump";
-import { useRead } from "@/lib/useRead";
+import { useRead, type Read } from "@/lib/useRead";
 import { deletedHere, sayWorkspaceGone } from "@/lib/workspace-gone";
 
 // ── The settings of the open workspace ──────────────────────────────────────
 //
-// Behind the gear at the bottom of the rail (`SymbolRail` `foot`, app/workspaces/page.tsx): the name, what is in it, and, set apart, its
-// deletion. What has a place of its own (instructions, credentials, context, git access) is not repeated here.
+// Behind the gear at the bottom of the rail (`SymbolRail` `foot`, app/workspaces/page.tsx): the name, what is in it, which account of a
+// provider it works with (only where there are several), and, set apart, its deletion. What has a place of its own (instructions, credentials, context, git access) is not repeated here.
 //
 // The deletion names what goes with the server's numbers and what holds it up with the way there; the name has to be typed. The files on
 // the server go only when that is ticked, and then what exists nowhere else is named first. Both are read again with every change of a chat,
@@ -34,6 +35,7 @@ export function WorkspaceSettings({ workspace, gone, onClose, onRenamed, onDelet
 }) {
   const t = useT();
   const read = useRead(`workspace-deletion:${workspace.id}`, () => loadWorkspaceDeletion(workspace.id));
+  const accounts = useAccounts();
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (gone && !busy) onDeleted(); }, [gone, busy, onDeleted]);
@@ -51,12 +53,68 @@ export function WorkspaceSettings({ workspace, gone, onClose, onRenamed, onDelet
       <div className="mt-3 min-h-[18px] text-[12px] text-dim" data-workspace-contents>
         {c && [one(c.projects, t("1 project"), t("{n} projects", { n: c.projects ?? "?" })), one(c.chats, t("1 chat"), t("{n} chats", { n: c.chats ?? "?" }))].join(" · ")}
       </div>
-      <Unread of={read} name="workspace-contents" />
+      <Unread of={[read, accounts]} name="workspace-contents" />
+      <Accounts workspaceId={workspace.id} accounts={accounts} />
       <div className="mt-4 flex items-center justify-between gap-2 border-t border-edge pt-4">
         <button type="button" data-workspace-delete onClick={() => { void read.load(); setDeleting(true); }} className={quietDanger}>{t("Delete workspace")}</button>
         <button type="button" onClick={close} className={ghost}>{t("Close")}</button>
       </div>
     </Modal>
+  );
+}
+
+/** Which account the work of this workspace uses, one line per provider that has several; without one there is nothing to say. */
+function Accounts({ workspaceId, accounts }: { workspaceId: string; accounts: Read<Account[]> }) {
+  const t = useT();
+  const { choice, read } = useAccountChoice(workspaceId);
+  const providers = PROVIDER.filter((p) => severalOf(accounts.value, p).length);
+  if (!providers.length || (!choice && !read.reason)) return null;
+  return (
+    <div className="mt-4" data-workspace-accounts>
+      <Overline>{t("Accounts")}</Overline>
+      <Unread of={read} name="workspace-accounts" className="px-0" />
+      {choice && <div className="divide-y divide-edge border-t border-edge">
+        {providers.map((p) => <AccountRow key={p} workspaceId={workspaceId} provider={p} accounts={severalOf(accounts.value, p)} chosen={choice[p]} reread={read.load} />)}
+      </div>}
+    </div>
+  );
+}
+
+function AccountRow({ workspaceId, provider, accounts, chosen: stored, reread }: { workspaceId: string; provider: Provider; accounts: Account[]; chosen: string; reread: () => Promise<unknown> }) {
+  const t = useT();
+  // What was chosen stands at once and until the server says what holds.
+  const [way, setWay] = useState<{ to: string } | null>(null);
+  const [error, setError] = useState("");
+  const chosen = way?.to ?? stored;
+  const current = accounts.find((a) => a.id === chosen);
+  const out = (a: Account | undefined) => a && !a.connected && <span className="shrink-0 text-[11.5px] text-warn">{t("signed out")}</span>;
+  async function choose(id: string) {
+    if (way || id === stored) return;
+    setWay({ to: id });
+    setError("");
+    try { await chooseAccount(workspaceId, provider, id); } catch (e) { setError(String((e as Error).message || e)); }
+    await reread();
+    setWay(null);
+  }
+  return (
+    <div className="py-1.5" data-workspace-account={provider}>
+      <div className="flex items-center gap-3">
+        <span className="shrink-0 text-[13px]">{SUBPAGE_LABEL[provider]}</span>
+        <span className="flex-1" />
+        <Menu
+          label={t("{provider} account: {name}", { provider: SUBPAGE_LABEL[provider], name: current?.label ?? t("unknown") })}
+          width={260} shrinks
+          button={{
+            className: "flex min-w-0 max-w-full items-center gap-2 rounded-full px-2.5 py-1 text-[12.5px] transition-colors hover:bg-hover aria-expanded:bg-hover",
+            data: { "data-account-choice": chosen },
+            content: (open) => <><span className="min-w-0 truncate">{current?.label ?? t("unknown")}</span>{out(current)}<span className="shrink-0 text-dim"><Chevron open={open} /></span></>,
+          }}
+        >
+          {accounts.map((a) => <MenuEntry key={a.id} label={a.label} selected={a.id === chosen} disabled={!a.connected || !!way} right={out(a)} data={{ "data-account-option": a.id }} onClick={() => void choose(a.id)} />)}
+        </Menu>
+      </div>
+      {error && <div className="mt-1.5"><Hint tone="danger">{error}</Hint></div>}
+    </div>
   );
 }
 

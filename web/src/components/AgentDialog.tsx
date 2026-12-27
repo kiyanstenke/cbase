@@ -1,9 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { useRead, type Read } from "@/lib/useRead";
+import { type Read } from "@/lib/useRead";
+import { useProviders } from "@/lib/accounts";
 import type { Room } from "@/lib/modal-room";
 import { useDiscard } from "@/components/useDiscard";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -89,9 +89,8 @@ export function AgentDialog({
 
   // Providers that can PROVIDE a subagent: every connected provider with models. cbase_agent starts Claude/Codex (own CLI,
   // runs/agents.js) like third-party providers (loop engine), so do not filter on `ownsAgentLoop`.
-  const providers = useRead("providers", async () =>
-    ((await api<{ providers: ProviderInfo[] }>("/api/providers")).providers || []).filter((p) => p.connected && p.models.length));
-  const hosts = providers.value ?? [];
+  const providers = useProviders<{ providers?: ProviderInfo[] }>(workspaceId);
+  const hosts = (providers.value?.providers ?? []).filter((p) => p.connected && p.models.length);
   // A stored value that appears in no group (provider removed, model retired) must stay visible anyway; otherwise opening the
   // dialog silently resets the agent.
   const known = d.model === "" || !providers.value

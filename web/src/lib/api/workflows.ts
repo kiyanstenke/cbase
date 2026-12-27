@@ -1,4 +1,5 @@
 import type { Project } from "./events.js";
+import type { OtherAccount } from "./accounts.js";
 // Copies being created, in the "Active runs" pill: type and allowlist in the leaf copy-progress.ts (the tree reads it too).
 import type { ActiveCopy } from "./copy-progress.js";
 
@@ -246,6 +247,8 @@ export interface LimitWait {
   createdAt: number;
   updatedAt: number;
   text: string;
+  /** The other accounts of this provider somebody can choose now (lib/api/accounts.ts); missing = none. */
+  others?: OtherAccount[];
 }
 
 export interface ActiveRun {

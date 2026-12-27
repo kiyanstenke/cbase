@@ -11,7 +11,9 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { SETTINGS_OPEN, SETTINGS_CLOSE, settingsFromAddress, openSettings } from "@/lib/settings-jump";
-import { ADMINISTRATION_PAGE, usageJump } from "@/lib/api";
+import { ADMINISTRATION_PAGE, furtherAccount, loadProviders, usageJump, usagePath } from "@/lib/api";
+import { useAccountChoice } from "@/lib/accounts";
+import { useActiveScope } from "@/lib/active-scope";
 import { syncLangToBackend, useT, dateLocale } from "@/lib/i18n";
 import { useGateway } from "@/lib/gateway";
 import { ProviderMark } from "@/components/ProviderMarks";
@@ -94,14 +96,16 @@ const tabClass = (active: boolean) =>
 const drag = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const noDrag = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
+// `accountLabel`: whose usage it is; only where the provider has several accounts.
 interface UsageLimits {
   fiveHour: { utilization: number | null; resetsAt: string | null };
   sevenDay: { utilization: number | null; resetsAt: string | null };
   ring?: RingWindow | null;
   blocking?: RingWindow | null;
+  accountLabel?: string;
 }
 interface CodexWindow { usedPercent: number | null; windowMinutes: number | null; resetsAt: string | null }
-interface CodexUsage { connected: boolean; primary?: CodexWindow | null; secondary?: CodexWindow | null; planType?: string; reachedType?: string; ring?: RingWindow | null; blocking?: RingWindow | null }
+interface CodexUsage { connected: boolean; primary?: CodexWindow | null; secondary?: CodexWindow | null; planType?: string; reachedType?: string; ring?: RingWindow | null; blocking?: RingWindow | null; accountLabel?: string }
 
 // Window data from the server (limits.js). `ring` = the SESSION WINDOW (Claude: 5 h across all models), also with a value
 // when the endpoint leaves the legacy fields empty. `blocking` = the window currently at its limit (e.g. a model-specific
@@ -119,12 +123,13 @@ export interface RingWindow {
 // provider is lit softly in the accent colour. A BUTTON: a click opens Settings → Usage on the provider's subpage
 // (`usageJump`, bound to the contract in web/test/usage-binding.test.mjs) — the question about the ring is almost always
 // "where did it go", and the answer is there.
-function UsageRing({ pct, resetsAt, provider, windowLabel, active, reached, blockedBy }: { pct: number; resetsAt: string | null; provider: "claude" | "codex"; windowLabel: string; active?: boolean; reached?: boolean; blockedBy?: string }) {
+function UsageRing({ pct, resetsAt, provider, account, windowLabel, active, reached, blockedBy }: { pct: number; resetsAt: string | null; provider: "claude" | "codex"; account?: string; windowLabel: string; active?: boolean; reached?: boolean; blockedBy?: string }) {
   const t = useT();
   const C = 2 * Math.PI * 8;
   // ANOTHER exhausted window does not colour the ring — the ring value is the session window.
   const color = reached || pct >= 90 ? "text-danger" : pct >= 70 ? "text-warn" : "text-accent";
-  const name = provider === "codex" ? "Codex" : "Claude";
+  // `account`: its name, where the provider has several (the workspace says which one the ring stands for).
+  const name = `${provider === "codex" ? "Codex" : "Claude"}${account ? ` (${account})` : ""}`;
   const reset = resetsAt ? new Date(resetsAt).toLocaleString(dateLocale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
   return (
     <button
@@ -242,16 +247,21 @@ export function TopNav() {
   // Unheard: nobody chose anything here, and the next start sends it again.
   useEffect(() => { void syncLangToBackend().catch(() => {}); }, []);
 
+  // The rings belong to the accounts the open workspace works with. Until those are known nothing is asked, and when one changes its last
+  // value goes first: a failed poll would otherwise leave the numbers of the account before.
+  const scope = useActiveScope();
+  const { choice } = useAccountChoice(scope.workspaceId, scope.loaded);
+  const claudeAccount = choice?.claude ?? null, codexAccount = choice?.codex ?? null;
   // Connection status of the providers (rarely changing) — controls which rings appear.
   // AbortSignal timeout: a hanging request must not block the poll chain for minutes.
   // Focus listener: after sleep/window switch update immediately instead of waiting for the interval.
   useEffect(() => {
+    if (!claudeAccount) return; // the choice is not known yet
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      fetch("/api/providers", { signal: AbortSignal.timeout(10_000) })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { active?: string; providers?: { id: string; connected: boolean }[] } | null) => {
+      loadProviders<{ active?: string; providers?: { id: string; connected: boolean }[] } | null>(scope.workspaceId, { signal: AbortSignal.timeout(10_000) })
+        .then((d) => {
           if (alive && d?.providers) {
             const on = (id: string) => !!d.providers!.find((x) => x.id === id)?.connected;
             setConn({ claude: on("claude"), codex: on("codex") });
@@ -273,14 +283,15 @@ export function TopNav() {
     window.addEventListener("focus", onFocus);
     window.addEventListener("cbase-provider-changed", onSwitch);
     return () => { alive = false; clearTimeout(timer); window.removeEventListener("focus", onFocus); window.removeEventListener("cbase-provider-changed", onSwitch); };
-  }, []);
+  }, [scope.workspaceId, claudeAccount, codexAccount]);
 
   // Poll Codex usage (local rate-limit snapshot) regularly.
   useEffect(() => {
+    if (!codexAccount) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      fetch("/api/usage/codex", { signal: AbortSignal.timeout(10_000) })
+      fetch(usagePath("/api/usage/codex", furtherAccount(codexAccount)), { signal: AbortSignal.timeout(10_000) })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: CodexUsage | null) => { if (alive && d) setCodexUsage(d); })
         .catch(() => {})
@@ -289,18 +300,19 @@ export function TopNav() {
     const onFocus = () => { clearTimeout(timer); tick(); };
     tick();
     window.addEventListener("focus", onFocus);
-    return () => { alive = false; clearTimeout(timer); window.removeEventListener("focus", onFocus); };
-  }, []);
+    return () => { alive = false; clearTimeout(timer); window.removeEventListener("focus", onFocus); setCodexUsage(null); };
+  }, [codexAccount]);
 
   // Poll the 5h limit regularly (server caches 60 s). IMPORTANT: a briefly failed request (503/network blip/rate limit
   // 429) must NOT clear the display — otherwise the ring vanishes until the next successful poll. So update only on a
   // valid response, otherwise keep the last value. While no data has ever arrived, poll faster (15 s), afterwards at the resting rate (60 s).
   useEffect(() => {
+    if (!claudeAccount) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     let gotData = false;
     const tick = () => {
-      fetch("/api/usage", { signal: AbortSignal.timeout(15_000) })
+      fetch(usagePath("/api/usage", furtherAccount(claudeAccount)), { signal: AbortSignal.timeout(15_000) })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: UsageLimits | null) => {
           // Every response that carries ANY utilization value is accepted — `ring` also covers the cases where
@@ -324,8 +336,9 @@ export function TopNav() {
       alive = false;
       clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
+      setUsage(null);
     };
-  }, []);
+  }, [claudeAccount]);
 
   // The centred indicator (Workspace › Project) is ABSOLUTE and used to know nothing about its neighbours: with long
   // project names it slid over the usage rings. Instead of shortening it or sacrificing the rings, the FREE BAND between
@@ -497,7 +510,7 @@ export function TopNav() {
             const r = usage.ring;
             rings.push(
               <UsageRing
-                key="claude" provider="claude" active={activeProvider === "claude"}
+                key="claude" provider="claude" account={usage.accountLabel} active={activeProvider === "claude"}
                 windowLabel={r ? ringLabel(r, t) : "5h"}
                 pct={r ? r.percent : usage.fiveHour!.utilization!}
                 resetsAt={r ? r.resetsAt : usage.fiveHour.resetsAt}
@@ -510,10 +523,10 @@ export function TopNav() {
             const r = codexUsage.ring;
             const w = codexUsage.secondary?.usedPercent != null ? codexUsage.secondary : codexUsage.primary;
             if (r) {
-              rings.push(<UsageRing key="codex" provider="codex" windowLabel={ringLabel(r, t)} pct={r.percent} resetsAt={r.resetsAt} active={activeProvider === "codex"} reached={r.reached} blockedBy={blockedLabel(r, codexUsage.blocking, t)} />);
+              rings.push(<UsageRing key="codex" provider="codex" account={codexUsage.accountLabel} windowLabel={ringLabel(r, t)} pct={r.percent} resetsAt={r.resetsAt} active={activeProvider === "codex"} reached={r.reached} blockedBy={blockedLabel(r, codexUsage.blocking, t)} />);
             } else if (w && w.usedPercent != null) {
               const wl = w.windowMinutes === 300 ? "5h" : w.windowMinutes === 10080 ? t("7-day") : w.windowMinutes ? `${Math.round(w.windowMinutes / 60)}h` : "";
-              rings.push(<UsageRing key="codex" provider="codex" windowLabel={wl} pct={w.usedPercent} resetsAt={w.resetsAt ?? null} active={activeProvider === "codex"} />);
+              rings.push(<UsageRing key="codex" provider="codex" account={codexUsage.accountLabel} windowLabel={wl} pct={w.usedPercent} resetsAt={w.resetsAt ?? null} active={activeProvider === "codex"} />);
             }
           }
           {/* Hidden below md: the rings are mainly information — and the controls should not slip into a third row on

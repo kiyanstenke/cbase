@@ -50,8 +50,9 @@ const ON_PURPOSE = {
   "components/settings/ProviderSettings.tsx:ProviderSettings:data": "the account and the key beside it say \"state unknown\"",
   "components/settings/UsageOverview.tsx:UsageOverview:consumption": OWN_STATE,
   "components/settings/UsageSubscription.tsx:UsageSubscription:known": BESIDE,
-  "components/settings/UsageSubscription.tsx:UsageSubscription:limits": OWN_STATE,
+  "components/settings/UsageSubscription.tsx:Limits:limits": OWN_STATE,
   "components/workflow/WorkflowEditor.tsx:WorkflowEditor:flow": "a refresh after a test, the workflow stands",
+  "lib/accounts.ts:useAccounts:read": "only a 404 becomes empty: a server without the route has one account per provider",
   "lib/gateway.tsx:GatewayGate:info": "without the gateway's answer the app runs as a local one",
 };
 

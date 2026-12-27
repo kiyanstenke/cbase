@@ -89,7 +89,7 @@ import type { ChatTabsState } from "@/components/chat/chatTabs";
 // - `wfRun`/`wfTicking`/`wfNow`/`wfBusy`, `limitWait`, `queued`, `permReqs`, `busy`/`waiting`/`compacting`/`controlRunning`/
 //   `streamingText`/`statusPair`, `wait*`, `goal`/`goalPaused`, `ctxTokens`/`inTokens`/`outTokens`, `bubbles`/`chatLoading`/
 //   `activeId`/`activeChat`: stream state (onEvent, open()).
-// - the handlers (`retryLimitNow`, `cancelLimitWait`, `skipWorkflowStep`, `cancelWorkflow`, `clearGoal`, `pauseGoal`, `control`,
+// - the handlers (`retryLimitNow`, `continueWithAccount`, `cancelLimitWait`, `skipWorkflowStep`, `cancelWorkflow`, `clearGoal`, `pauseGoal`, `control`,
 //   `dismissQueued`, `compact`, `decidePermission`, `answerAsk`, `copyBubble`, `renameChat`/`togglePin`/`deleteChat`, which the list
 //   menu also uses, `open`, `pickHeroProject`, `pushInfo`, `onAgentOpen`, which picks the agent for the right bar; `agentStates`, the
 //   subagents' states from the agent list, which the right bar also reads) and the provider derivations (`currentProvider`,
@@ -170,6 +170,7 @@ export type ChatStageProps = {
   addFiles: (source: UploadSource) => Promise<void>; // drop target (the DataTransfer itself: folders are walked)
   pushInfo: (title: string, body: string) => void; // info bubble (context bar)
   retryLimitNow: (anyway?: boolean) => Promise<void>; // limit strip
+  continueWithAccount: (account: string) => Promise<void>; // another account of the provider, for the whole workspace
   cancelLimitWait: () => Promise<void>;
   skipWorkflowStep: () => Promise<void>; // workflow banner
   cancelWorkflow: () => Promise<void>;
@@ -231,7 +232,7 @@ export function ChatStage(props: ChatStageProps) {
     projPickerOpen, setProjPickerOpen, ctxTokens, outTokens, inTokens, statusPair, streamingText, controlRunning,
     compacting, goal, goalPaused, wfRun, limitWait, wfBusy, wfNow, wfTicking, permReqs, openLogins, takeLoginCard, providers,
     runStartRef, msgsRef, stickRef, headerMenu, setHeaderMenu, activeIdRef, folderChats,
-    open, addFiles, pushInfo, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
+    open, addFiles, pushInfo, retryLimitNow, continueWithAccount, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
     copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
     control, dismissQueued, decidePermission, showRequest, answerAsk, renameChat, togglePin, deleteChat, activeChat,
     pickHeroProject, instanceOptions, activeInstance, pickInstance, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
@@ -569,6 +570,7 @@ export function ChatStage(props: ChatStageProps) {
             onNow={() => retryLimitNow()}
             onAnyway={() => retryLimitNow(true)}
             onAbort={cancelLimitWait}
+            onAccount={continueWithAccount}
             queued={queued.length > 0}
           />
         )}
@@ -656,7 +658,7 @@ export function ChatStage(props: ChatStageProps) {
         {/* The code map of the chat's instance (the bar's + menu): brings its own head; once shown it stays mounted (hidden), per target. */}
         {chatTabs.mapMounted && (
           <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.mapVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="codemap">
-            <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
+            <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} workspaceId={workspace.id} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
               visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt}
               agentWrites={agentWrites} onShowInChat={showInChat} onDraft={archived ? undefined : draftToChat} />
           </div>

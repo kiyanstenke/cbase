@@ -30,6 +30,7 @@ import { TabFade } from "@/components/TabFade";
 import { CaretMini, WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 import { SymbolRail } from "@/components/SymbolRail";
 import { WorkspaceSettings } from "@/components/WorkspaceSettings";
+import { WORKSPACE_SETTINGS_EVENT, WORKSPACE_SETTINGS_PARAMETER } from "@/lib/workspace-settings-jump";
 import { forgetAllGone, forgetPlaces, sayWorkspaceGone, workspaceGoneOf } from "@/lib/workspace-gone";
 import { HeadersMiddle } from "@/components/HeadersMiddle";
 import {
@@ -122,6 +123,8 @@ export default function WorkspacesPage() {
   const [workspaceDialog, setWorkspaceDialog] = useState(false);
   // The settings of a workspace (the gear of the rail): they keep THEIR workspace, also while it goes and another one opens behind them.
   const [settingsOf, setSettingsOf] = useState<Workspace | null>(null);
+  // Asked for from elsewhere (lib/workspace-settings-jump.ts): opened as soon as the list knows the workspace.
+  const [settingsWish, setSettingsWish] = useState<string | null>(null);
   // The project menu in the header: on narrow windows the correction pushes it back into view (via the translate property).
   const projSwitchRef = useEdgeClamp<HTMLDivElement>(headerMenu === "project");
   // Escape and a pointer press outside close the open menu; a click catcher over the page would no longer work: the content area is
@@ -191,12 +194,30 @@ export default function WorkspacesPage() {
       for (const k of JUMP_PARAMETER) u.searchParams.delete(k);
       window.history.replaceState({}, "", u.toString());
     }
+    if (params.has(WORKSPACE_SETTINGS_PARAMETER)) {
+      setSettingsWish(wanted);
+      const u = new URL(window.location.href);
+      u.searchParams.delete(WORKSPACE_SETTINGS_PARAMETER);
+      window.history.replaceState({}, "", u.toString());
+    }
     if (target) {
       open(target);
       if (wantedChat) setTab("chats");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const wish = (e: Event) => { e.preventDefault(); setSettingsWish((e as CustomEvent<string>).detail); };
+    window.addEventListener(WORKSPACE_SETTINGS_EVENT, wish);
+    return () => window.removeEventListener(WORKSPACE_SETTINGS_EVENT, wish);
+  }, []);
+  useEffect(() => {
+    if (!settingsWish || !listRead.value) return;
+    const ws = listRead.value.find((w) => w.id === settingsWish);
+    setSettingsWish(null);
+    if (ws) setSettingsOf(ws);
+  }, [settingsWish, listRead.value]);
 
   // Renamed or deleted somewhere: the list follows at once. After a break of the stream (`init`) it is read again, what was missed is in it.
   const changeList = listRead.change;

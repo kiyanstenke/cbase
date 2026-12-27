@@ -1,6 +1,7 @@
 import { API_BASE, api } from "./core.js";
 import type { ChatReport, ChatWakeMode } from "./chat-tree.js";
 import type { ChatJob } from "./scheduled.js";
+import type { AccountChoice } from "./accounts.js";
 
 // ── Global event stream (/api/events) ────────────────────────────────────────
 // ONE connection for ALL consumers, deliberately a module singleton.
@@ -309,6 +310,8 @@ export interface Workspace {
   path: string;
   createdAt: number;
   projects: Project[];
+  /** Which account of each provider its work uses (lib/api/accounts.ts); an older server does not say it. */
+  accounts?: AccountChoice;
 }
 
 export interface Chat {

@@ -261,7 +261,7 @@ export function ChatPane({
   // reconcile functions read goes in as a GETTER (`loadArtifacts` is declared further down, an object would hit the TDZ).
   const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
-  const { permReqs, openLogins, takeLoginCard, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
+  const { permReqs, openLogins, takeLoginCard, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, continueWithAccount, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ wsId, activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
   const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ filesChat, place, ensureChat, addErrorTo });
   const timeWindow = windowOf(activeId); // the open chat's window (older rows before it? chat/chatOlder.ts, chatRowsJump.ts)
@@ -1511,7 +1511,7 @@ export function ChatPane({
   // Model and effort choice (chat/chatModelChoice.ts): provider lists (all for the levels, connected ones for the model picker),
   // preselection of the next chat, provider default, EFFECTIVE model with its label, level with its label, and `pickEffort`.
   // `pickModel` and the provider switch stay here.
-  const { describeModel, providers, providersRead, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen, currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel, currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation } = useModelChoice({ activeId, activeChat, activeIdRef, loadList });
+  const { describeModel, providers, providersRead, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen, currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel, currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation } = useModelChoice({ wsId, activeId, activeChat, activeIdRef, loadList });
   // Instance of the chat (chat/chatInstance.ts): choice in the empty chat next to the project choice, switch in the header via PATCH.
   const { instanceOptions, activeInstance, pickInstance, instanceForCreation, copyCreate, selectInstancePreselection } = useChatInstance({ workspace, projectId: activeChat ? activeChat.projectId : newChatProjectId(), activeChat, setChats, pushInfo });
   // Code tabs in the chat (chat/chatTabs.ts): tab bar, code area, shortcuts; the stage gets the state as ONE prop.
@@ -1769,6 +1769,7 @@ export function ChatPane({
         addFiles={addFiles}
         pushInfo={pushInfo}
         retryLimitNow={retryLimitNow}
+        continueWithAccount={continueWithAccount}
         cancelLimitWait={cancelLimitWait}
         skipWorkflowStep={skipWorkflowStep}
         cancelWorkflow={cancelWorkflow}

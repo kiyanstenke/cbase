@@ -14,7 +14,7 @@ import { effectiveCaps, nodeModes, nodesOnCycle, checksEffective, type WfRule } 
 import { type EditorState, afterSaving, keepUnsaved, savedElsewhere, stepsChanged, takeUnsaved } from "@/lib/workflow-save";
 import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
-import { useRead } from "@/lib/useRead";
+import { useProviders } from "@/lib/accounts";
 import { RoomContext, useModalRoom } from "@/lib/modal-room";
 import { sheetTakesEscape } from "@/lib/escape-level";
 
@@ -156,7 +156,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   const [run, setRun] = useState<WorkflowRunSettings>(EMPTY_RUN);
   // ALL providers, including unconnected ones — the modal does the `connected` filtering (provider/model
   // among the connected ones, effort levels from the whole list).
-  const providersRead = useRead("providers", () => api<{ active?: string; providers: WfeProvider[] }>("/api/providers"));
+  const providersRead = useProviders<{ active?: string; providers: WfeProvider[] }>(workspaceId);
   const providers = providersRead.value?.providers ?? NO_PROVIDERS;
   // The globally active provider: "Default (global)" in the run is computed with it, not with "".
   const activeProvider = providersRead.value?.active || "";

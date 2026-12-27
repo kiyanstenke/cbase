@@ -3,12 +3,13 @@
 // focus (FK14). Paths and shapes: lib/api/questions.ts; the pure rules: lib/codemap-questions.ts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  QUESTION_LIST_POLL_MS, QUESTION_POLL_MS, QUESTION_PREFS_DEFAULT, QUESTION_SEARCH_PAUSE_MS, QUESTION_WARM_GAP_MS, api, questionsAsk, questionsCreate, questionsDelete, questionsList, questionsMarks,
+  QUESTION_LIST_POLL_MS, QUESTION_POLL_MS, QUESTION_PREFS_DEFAULT, QUESTION_SEARCH_PAUSE_MS, QUESTION_WARM_GAP_MS, questionsAsk, questionsCreate, questionsDelete, questionsList, questionsMarks,
   questionsPatch, questionsPrefsGet, questionsPrefsPut, questionsStop, questionsTurns, questionsWarm,
   type QuestionChip, type QuestionPatch, type QuestionPrefs, type QuestionThread, type QuestionTurn,
 } from "@/lib/api";
 import { warmDue } from "@/lib/codemap-questions";
 import { useRead } from "@/lib/useRead";
+import { useProviders } from "@/lib/accounts";
 import type { ProviderMeta } from "@/components/ProviderModel";
 
 /** A provider of `/api/providers` with what the effort choice reads (lib/effort.ts `EffortCatalog`). */
@@ -16,13 +17,13 @@ export type QuestionProvider = ProviderMeta & { defaultModel?: string; defaultEf
 
 const NO_PROVIDERS: QuestionProvider[] = [], NO_THREADS: QuestionThread[] = [];
 
-export function useQuestions(projectId: string | null, instance: string | null, active: boolean) {
+export function useQuestions(workspaceId: string | null, projectId: string | null, instance: string | null, active: boolean) {
   // Prefs and the model list: once the column is used.
   const used = useRef(false);
   if (active) used.current = true;
   const prefsRead = useRead(used.current ? "prefs" : null, questionsPrefsGet), setPrefsRaw = prefsRead.change;
   const prefs = prefsRead.value ?? QUESTION_PREFS_DEFAULT;
-  const providersRead = useRead(used.current ? "providers" : null, () => api<{ active?: string; providers?: QuestionProvider[] }>("/api/providers"));
+  const providersRead = useProviders<{ active?: string; providers?: QuestionProvider[] }>(workspaceId, used.current);
   const providers = providersRead.value?.providers ?? NO_PROVIDERS, globalProvider = providersRead.value?.active ?? "";
   const [marks, setMarks] = useState<ReadonlyMap<string, number>>(new Map());
   // null = not read: no "0" and no empty sentence then.

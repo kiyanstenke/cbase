@@ -171,8 +171,9 @@ const readFilters = (): CodemapFilters => {
 /** A sentence of lib/codemap-sync.ts translated (keys from its tables; a nested sentence fills `{reason}`). */
 const say = (t: T, s: Sentence): string => t(s.key, { ...(s.values ?? {}), ...(s.sub ? { reason: say(t, s.sub) } : {}) });
 
-export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode, agentWrites = NO_WRITES, onShowInChat, onDraft }: {
+export function CodemapView({ t, workspaceId, target, targetName, visible, focus, openFile, onOpenInCode, agentWrites = NO_WRITES, onShowInChat, onDraft }: {
   t: T;
+  workspaceId: string;
   target: TabTarget;
   targetName: string;
   visible: boolean;
@@ -383,7 +384,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   useEffect(() => { setNoteOpen(null); }, [target.apiBase, target.instance]);
 
   // ── Questions (spec "Fragen zur Codekarte") ──
-  const q = useQuestions(projectIdOf(target), target.instance, visible);
+  const q = useQuestions(workspaceId, projectIdOf(target), target.instance, visible);
   const [askDraft, setAskDraft] = useState("");
   const [extraChips, setExtraChips] = useState<QuestionChip[]>([]);
   const [dismissed, setDismissed] = useState<string | null>(null);

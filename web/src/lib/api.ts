@@ -23,6 +23,7 @@ export * from "./api/board.js";
 export * from "./api/scheduled.js";
 export * from "./api/administration.js";
 export * from "./api/usage.js";
+export * from "./api/accounts.js";
 export * from "./api/gitView.js";
 export * from "./api/lsp.js";
 export * from "./api/outputs.js";

@@ -6,7 +6,7 @@
 // Every answer belongs to the chat it was asked for: after an await the id is compared with the open chat, an error goes to its chat
 // (`addErrorTo`), and `leaveAround` clears everything on a switch, so nothing of the chat being left stands over the next one.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type LimitWait, type WorkflowRun } from "@/lib/api";
+import { api, chooseAccount, type LimitWait, type WorkflowRun } from "@/lib/api";
 import { type ApprovalRuling } from "@/components/ApprovalCard";
 import { type PermReq } from "@/components/PermissionPrompt";
 import { markApprovalDecided, takeLogin } from "@/components/chat/chatBubbles";
@@ -14,6 +14,7 @@ import type { Bubble, ChatEvent } from "@/components/chat/chatBubbles";
 import { LOGIN_SUBTYPE, openAfter, readLoginCard, type LoginCardData } from "@/lib/login-card";
 
 export type AroundDeps = {
+  wsId: string;
   activeId: string | null;
   activeIdRef: { readonly current: string | null };
   setBubbles: React.Dispatch<React.SetStateAction<Bubble[]>>;
@@ -28,7 +29,7 @@ const requestOf = (r: ChatEvent): PermReq => ({
 });
 const text = (e: unknown) => String((e as Error)?.message || e);
 
-export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp }: AroundDeps) {
+export function useAround({ wsId, activeId, activeIdRef, setBubbles, addErrorTo, catchUp }: AroundDeps) {
   // Open interactive tool approvals: what the SERVER holds open, nothing else. It names them in the "connected", every request and every
   // ruling is an event; the end of a run clears none (a background agent's request outlives the turn). One being decided here is only
   // hidden: if the decision fails, the card is back exactly if the server still holds it.
@@ -139,6 +140,13 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
       if (activeIdRef.current === id) applyLimitWait(r.wait);
     } catch (e) { addErrorTo(id, text(e)); }
   }
+  // Another account of the provider that is at its limit, for the whole workspace. What waits goes on by itself then (server runs/
+  // account-switch.js), and the stream takes the strip away.
+  async function continueWithAccount(account: string) {
+    const id = activeId, wait = limitWait;
+    if (!id || !wait) return;
+    try { await chooseAccount(wsId, wait.provider, account); } catch (e) { addErrorTo(id, text(e)); }
+  }
   async function cancelLimitWait() {
     const id = activeId;
     if (!id) return;
@@ -214,6 +222,6 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
 
   return {
     permReqs, openLogins, takeLoginCard, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround,
-    retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest,
+    retryLimitNow, continueWithAccount, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest,
   };
 }

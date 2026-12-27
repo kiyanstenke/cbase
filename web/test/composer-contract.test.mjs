@@ -512,7 +512,7 @@ test("ChatStage: drop target, approval cards and limit strip are wired to the ha
   assert.ok(around.includes("async function decidePermission(") && !stage.includes("async function decidePermission("), "decidePermission lives in the hook");
   // Limit strip: "Try now" and "Start anyway" go to retryLimitNow from ChatPane (body {anyway}).
   const strip = stage.slice(stage.indexOf("<LimitStrip"), stage.indexOf("/>", stage.indexOf("<LimitStrip")));
-  assert.ok(strip.includes("onNow={() => retryLimitNow()}") && strip.includes("onAnyway={() => retryLimitNow(true)}") && strip.includes("onAbort={cancelLimitWait}"), "limit strip on retryLimitNow/cancelLimitWait");
+  assert.ok(strip.includes("onNow={() => retryLimitNow()}") && strip.includes("onAnyway={() => retryLimitNow(true)}") && strip.includes("onAbort={cancelLimitWait}") && strip.includes("onAccount={continueWithAccount}"), "limit strip on retryLimitNow/cancelLimitWait");
   assert.ok(strip.includes("threshold={gateThreshold}") && stage.includes("const gateThreshold = useGateThreshold(isGateWaitRow(limitWait));"), "the gate threshold comes via useGateThreshold in the stage");
   assert.equal(inPaneStage.get("retryLimitNow"), "retryLimitNow");
   assert.ok(around.includes("async function retryLimitNow(anyway = false) {") && around.includes("JSON.stringify({ anyway })"), "retryLimitNow lives in the hook and sends {anyway}");
@@ -1052,13 +1052,13 @@ test("useModelChoice: once, unconditionally, behind `activeChat`; ChatPane takes
   // It reads `activeChat` — so it stands behind it (before it would be a TDZ in the render).
   assert.ok(pane.indexOf("const activeChat = ") > 0 && pane.indexOf("const activeChat = ") < pane.indexOf("= useModelChoice("), "useModelChoice stands behind `activeChat`");
   // What the hook holds does not exist in ChatPane again.
-  for (const marker of ['"/api/providers"', "useRead(\"providers\"", "const globalProvider = ", "setEffortSel", "DEFAULT_MODEL_FALLBACK", "modelLabelFor(", "effortLabel(", "async function pickEffort(", "function providerDefault(", "async function setUltracode(", "setUltracodeSel"]) {
+  for (const marker of ["useProviders<", "const globalProvider = ", "setEffortSel", "DEFAULT_MODEL_FALLBACK", "modelLabelFor(", "effortLabel(", "async function pickEffort(", "function providerDefault(", "async function setUltracode(", "setUltracodeSel"]) {
     assert.ok(!pane.includes(marker), `remnant of the model choice in ChatPane: ${marker}`);
     assert.ok(modelChoice.includes(marker), `missing in the hook: ${marker}`);
   }
   // pickModel and the provider switch stay in ChatPane (see ProviderSwitchModal test) — they read the history.
   assert.ok(!withoutComments(modelChoice).includes("function pickModel(") && !withoutComments(modelChoice).includes("doProviderSwitch"), "pickModel/doProviderSwitch are not in the hook");
-  assert.deepEqual(hookCallsIn(modelChoice, "useModelChoice"), ["useState", "useState", "useState", "useState", "useRead", "useState"], "the hook calls five useState (incl. ultracodeSel) and one useRead — and nothing else");
+  assert.deepEqual(hookCallsIn(modelChoice, "useModelChoice"), ["useState", "useState", "useState", "useState", "useProviders", "useState"], "the hook calls five useState (incl. ultracodeSel) and one useProviders — and nothing else");
 });
 
 test("useBackground: ONE hook — ChatPane neither holds nor sets the wait states itself, ONE semantics", () => {

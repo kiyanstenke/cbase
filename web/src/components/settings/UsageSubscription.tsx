@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   api, SUBSCRIPTION_WINDOW, loadClaudeLimits, loadConsumption, loadHistory,
-  type SubscriptionProvider, type ClaudeLimits, type UsageWindow, type UsageConsumption, type UsageHistory,
+  furtherAccount, usagePath, type Account, type SubscriptionProvider, type ClaudeLimits, type UsageWindow, type UsageConsumption, type UsageHistory,
 } from "@/lib/api";
 import { creditAmount, creditReasonSentence, normCredit, type Credit } from "@/lib/credit";
 import { claudeEmptySentence, codexEmptySentence, statusValue, type State as State } from "@/lib/usage-status";
@@ -13,7 +13,7 @@ import { Unread } from "@/components/CbKit";
 import { ProgressBar, Group, Row } from "@/components/settings/SettingsKit";
 import {
   ChatList, WindowBar, WindowRow, EquivalentSurface, BackgroundList, ModelList, TokenSurface, HistoryProgressBar,
-  claudeWindow, codexWindow, sinceText, sumKnown, tok, usd, beforeText, type CodexState,
+  accountTitle, claudeWindow, codexWindow, sinceText, sumKnown, tok, usd, beforeText, useAccountFilter, type CodexState,
 } from "@/components/settings/UsageKit";
 
 // Settings → Usage → Claude or Codex. The question "where does my quota go" — for EXACTLY one provider: mixing Claude
@@ -28,64 +28,38 @@ import {
 // snapshot ("measured N min ago") and the credit (extra usage). Only this view remembers the window choice.
 // Limits and Codex state are three-valued as in the overview (lib/usage-status.ts): while they load, "Loading…"
 // stands, after an error "Not retrievable" — never "no measurement" or "not connected", only an answer says that.
+// Several accounts: the limits stand once per account under its label, and the numbers below have a choice of the account.
 
 export function UsageSubscription({ provider }: { provider: SubscriptionProvider }) {
   const t = useT();
   const loc = dateLocale();
   const [window, setWindow] = useState<UsageWindow>("session");
   const [known, setKnown] = useState<Partial<Record<UsageWindow, boolean>>>({});
-  const historyRead = useRead<UsageHistory>(`${provider} history`, () => loadHistory(provider, 30));
-  const history = historyRead.value;
+  const { accounts, known: whose, account, history: ofHistory, bar } = useAccountFilter(provider, window);
+  const historyRead = useRead<UsageHistory>(`${provider} history ${ofHistory ?? ""}`, () => loadHistory(provider, 30, undefined, ofHistory), provider);
+  const history = historyRead.value ?? historyRead.old;
   // While another window is on its way the old one stays, dimmed.
-  const read = useRead<UsageConsumption>(`${provider} ${window}`, async () => {
-    const v = await loadConsumption(provider, window);
+  const read = useRead<UsageConsumption>(whose ? `${provider} ${window} ${account ?? ""}` : null, async () => {
+    const v = await loadConsumption(provider, window, account);
     setKnown((old) => ({ ...old, [window]: v.windowKnown }));
     return v;
   }, provider);
   const data = read.value ?? read.old, loading = !read.value && !read.reason;
-  const [limits, setLimits] = useState<State<ClaudeLimits>>(null);
-  const [codex, setCodex] = useState<State<CodexState>>(null);
-  const [credit, setCredit] = useState<Credit | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    let cancelled = false;
-    setLimits(null);
-    setCodex(null);
-    if (provider === "claude") {
-      loadClaudeLimits().then((l) => { if (!cancelled) setLimits(l); }).catch(() => { if (!cancelled) setLimits("error"); });
-      // The credit (extra usage) is only in the response of /api/usage — the same way as the header rings.
-      api<{ credit?: unknown; extra_usage?: unknown }>("/api/usage").then((d) => { if (!cancelled) setCredit(normCredit(d?.credit ?? d?.extra_usage)); }).catch(() => {});
-    } else {
-      api<CodexState>("/api/usage/codex").then((c) => { if (!cancelled) setCodex(c); }).catch(() => { if (!cancelled) setCodex("error"); });
-    }
-    const clock = setInterval(() => setNow(Date.now()), 30_000);
-    return () => { cancelled = true; clearInterval(clock); };
-  }, [provider]);
 
   const s = data?.sums ?? null;
   const empty = !!read.value && (!s || !(sumKnown(s.input, s.output, s.cacheRead, s.cacheWrite, s.cacheUnsplit) ?? 0));
   const since = data && data.window === window ? sinceText(window, data.from, data.windowKnown, loc, t) : null;
-  const lim = statusValue(limits);
-  const limitWindow = provider === "claude" ? claudeWindow(lim, t) : codexWindow(statusValue(codex), t);
 
   return (
     <div>
-      <Group
-        title={provider === "claude" ? t("Limits") : t("Quota")}
-        hint={provider === "claude" && lim?.measuredAt ? t("measured {before}", { before: beforeText(lim.measuredAt, now, t) }) : undefined}
-      >
-        <div className="px-3.5 pb-3" data-usage-limits={provider}>
-          {limitWindow.length
-            ? limitWindow.map((f) => <WindowRow key={f.key} f={f} />)
-            : <div className="pt-3 text-[12.5px] text-dim">{t(provider === "claude" ? claudeEmptySentence(limits) : codexEmptySentence(codex))}</div>}
-        </div>
-        {provider === "claude" && credit && <CreditRow g={credit} />}
-      </Group>
+      {accounts.length
+        ? accounts.map((a) => <Limits key={a.id} provider={provider} account={a} />)
+        : <Limits key={provider} provider={provider} />}
 
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <WindowBar window={SUBSCRIPTION_WINDOW} value={window} onChoice={setWindow} known={known} />
         {since && <span className="text-[12px] text-dim" data-usage-since>{since}</span>}
+        {bar}
       </div>
       <Unread of={[read, historyRead]} name="usage" className="mt-2 px-0" />
 
@@ -111,6 +85,47 @@ export function UsageSubscription({ provider }: { provider: SubscriptionProvider
         </div>
       )}
     </div>
+  );
+}
+
+/** What is left of one account. Without `account` the provider has only one. */
+function Limits({ provider, account }: { provider: SubscriptionProvider; account?: Account }) {
+  const t = useT();
+  const which = furtherAccount(account?.id), connected = account?.connected ?? true;
+  const [limits, setLimits] = useState<State<ClaudeLimits>>(null);
+  const [codex, setCodex] = useState<State<CodexState>>(null);
+  const [credit, setCredit] = useState<Credit | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    setLimits(null);
+    setCodex(null);
+    if (provider === "claude") {
+      loadClaudeLimits(which).then((l) => { if (!cancelled) setLimits(l); }).catch(() => { if (!cancelled) setLimits("error"); });
+      // The credit (extra usage) is only in the response of /api/usage — the same way as the header rings.
+      api<{ credit?: unknown; extra_usage?: unknown }>(usagePath("/api/usage", which)).then((d) => { if (!cancelled) setCredit(normCredit(d?.credit ?? d?.extra_usage)); }).catch(() => {});
+    } else {
+      api<CodexState>(usagePath("/api/usage/codex", which)).then((c) => { if (!cancelled) setCodex(c); }).catch(() => { if (!cancelled) setCodex("error"); });
+    }
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => { cancelled = true; clearInterval(clock); };
+  }, [provider, which, connected]);
+
+  const lim = statusValue(limits);
+  const limitWindow = !connected ? [] : provider === "claude" ? claudeWindow(lim, t) : codexWindow(statusValue(codex), t);
+  return (
+    <Group
+      title={account ? accountTitle(account.label) : provider === "claude" ? t("Limits") : t("Quota")}
+      hint={provider === "claude" && connected && lim?.measuredAt ? t("measured {before}", { before: beforeText(lim.measuredAt, now, t) }) : undefined}
+    >
+      <div className="px-3.5 pb-3" data-usage-limits={account?.id ?? provider}>
+        {limitWindow.length
+          ? limitWindow.map((f) => <WindowRow key={f.key} f={f} />)
+          : <div className="pt-3 text-[12.5px] text-dim">{t(!connected ? "Not signed in" : provider === "claude" ? claudeEmptySentence(limits) : codexEmptySentence(codex))}</div>}
+      </div>
+      {provider === "claude" && connected && credit && <CreditRow g={credit} />}
+    </Group>
   );
 }
 

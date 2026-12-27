@@ -91,12 +91,11 @@ test("(b) the pages take the sentences from the sheet; UsageSubscription keeps l
     assert.ok(!text.includes('t("incomplete — not every model has a price")'), `${name} does not guess the reason itself`);
     assert.ok(!/type State<T> =/.test(text), `${name} has no state type of its own`);
   }
-  assert.match(overview, /empty=\{t\(claudeEmptySentence\(limits\)\)\}/);
-  assert.match(overview, /empty=\{t\(codexEmptySentence\(codex\)\)\}/);
+  assert.match(overview, /empty=\{!connected \? t\("Not signed in"\) : claude \? t\(claudeEmptySentence\(limits\)\) : t\(codexEmptySentence\(codex\)\)\}/);
   assert.match(overview, /const set = incompleteSet\(statusValue\(consumption\[a\] \?\? null\)\);/);
   assert.match(subscription, /useState<State<ClaudeLimits>>\(null\)/);
   assert.match(subscription, /useState<State<CodexState>>\(null\)/);
-  assert.match(subscription, /loadClaudeLimits\(\)\.then\(\(l\) => \{ if \(!cancelled\) setLimits\(l\); \}\)\.catch\(\(\) => \{ if \(!cancelled\) setLimits\("error"\); \}\);/, "an error of the limits is \"unavailable\"");
-  assert.match(subscription, /api<CodexState>\("\/api\/usage\/codex"\)\.then\(\(c\) => \{ if \(!cancelled\) setCodex\(c\); \}\)\.catch\(\(\) => \{ if \(!cancelled\) setCodex\("error"\); \}\);/, "an error of the Codex state is \"unavailable\"");
-  assert.match(subscription, /\{t\(provider === "claude" \? claudeEmptySentence\(limits\) : codexEmptySentence\(codex\)\)\}/);
+  assert.match(subscription, /loadClaudeLimits\(which\)\.then\(\(l\) => \{ if \(!cancelled\) setLimits\(l\); \}\)\.catch\(\(\) => \{ if \(!cancelled\) setLimits\("error"\); \}\);/, "an error of the limits is \"unavailable\"");
+  assert.match(subscription, /api<CodexState>\(usagePath\("\/api\/usage\/codex", which\)\)\.then\(\(c\) => \{ if \(!cancelled\) setCodex\(c\); \}\)\.catch\(\(\) => \{ if \(!cancelled\) setCodex\("error"\); \}\);/, "an error of the Codex state is \"unavailable\"");
+  assert.match(subscription, /\{t\(!connected \? "Not signed in" : provider === "claude" \? claudeEmptySentence\(limits\) : codexEmptySentence\(codex\)\)\}/);
 });

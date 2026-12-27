@@ -51,7 +51,7 @@ export type OnceRole = (typeof ONCE_ROLES)[number];
 // `USAGE_CONSUMPTION_FIELDS` is called `CONSUMPTION_FIELDS` in the contract; the name is already taken in the facade `lib/api.ts`
 // (administration.ts, the consumption of a user container); the binding test keeps the mapping in its table `MIRROR`.
 export const USAGE_CONSUMPTION_FIELDS = [
-  "provider", "window", "from", "until", "windowKnown", "sums", "models", "chats", "chatsAdditional", "background", "subagentsShare",
+  "provider", "window", "from", "until", "windowKnown", "sums", "models", "chats", "chatsAdditional", "background", "subagentsShare", "account",
 ] as const;
 export const SUMS_FIELDS = [
   "input", "output", "cacheRead", "cacheWrite", "cacheUnsplit", "runs",
@@ -68,7 +68,7 @@ export const CHAT_FIELDS = [
 export const BACKGROUND_FIELDS = [
   "role", "input", "output", "cacheRead", "cacheWrite", "runs", "equivalentUsd", "costUsd",
 ] as const;
-export const HISTORY_FIELDS = ["provider", "days", "offsetMin", "points"] as const;
+export const HISTORY_FIELDS = ["provider", "days", "offsetMin", "points", "account"] as const;
 export const POINT_FIELDS = ["day", "input", "output", "cacheRead", "cacheWrite", "equivalentUsd", "costUsd"] as const;
 export const CLAUDE_LIMITS_FIELDS = ["measuredAt", "window"] as const;
 export const LIMIT_WINDOW_FIELDS = ["id", "group", "area", "percent", "resetsAt"] as const;
@@ -178,13 +178,15 @@ export type UsageConsumption = {
   background: UsageBackground[];
   /** Subagents' share of the output as a fraction 0…1; `null` = not said or no output. */
   subagentsShare: number | null;
+  /** The account that was counted; `null` = all of the provider (or an older server). */
+  account: string | null;
 };
 export type HistoryPoint = {
   /** Calendar day in the client's time zone, as the server writes it (YYYY-MM-DD). */
   day: string; input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null;
   equivalentUsd: number | null; costUsd: number | null;
 };
-export type UsageHistory = { provider: Provider | null; days: number | null; offsetMin: number | null; points: HistoryPoint[] };
+export type UsageHistory = { provider: Provider | null; days: number | null; offsetMin: number | null; points: HistoryPoint[]; account: string | null };
 export type LimitWindow = {
   /** As limits.js (session, weekly_all, weekly_opus, …). */
   id: string;
@@ -325,6 +327,7 @@ export function normUsageConsumption(raw: unknown): UsageConsumption {
     chatsAdditional: count(r.chatsAdditional),
     background: list(r.background).map(normBackground).filter(withoutNull),
     subagentsShare: share !== null && share >= 0 && share <= 1 ? share : null,
+    account: str(r.account) || null,
   };
 }
 
@@ -337,7 +340,7 @@ export function normPoint(raw: unknown): HistoryPoint | null {
 /** GET /api/usage/history: gapless, oldest first (as the server writes it; nothing is filled in here). */
 export function normHistory(raw: unknown): UsageHistory {
   const r = obj(raw) ?? {};
-  return { provider: one(PROVIDER, r.provider), days: count(r.days), offsetMin: count(r.offsetMin), points: list(r.points).map(normPoint).filter(withoutNull) };
+  return { provider: one(PROVIDER, r.provider), days: count(r.days), offsetMin: count(r.offsetMin), points: list(r.points).map(normPoint).filter(withoutNull), account: str(r.account) || null };
 }
 
 export function normLimitWindow(raw: unknown): LimitWindow | null {
@@ -402,22 +405,26 @@ export function normOpenRouterPrices(raw: unknown): Record<string, ModelPrices> 
 /** Minutes east of UTC (the server expects −840…840), for the history's calendar days. */
 export const offsetMinNow = (): number => Math.max(-840, Math.min(840, -new Date().getTimezoneOffset()));
 
-export async function loadConsumption(provider: Provider, window: UsageWindow): Promise<UsageConsumption> {
-  const q = new URLSearchParams({ provider, window });
-  return normUsageConsumption(await api<unknown>(`/api/usage/consumption?${q}`));
+/** The address of a usage route for an account; without one the server means the first (`30d`, `total` and the history: all). */
+export function usagePath(path: string, account?: string, query: Record<string, string> = {}): string {
+  const q = new URLSearchParams(account ? { ...query, account } : query);
+  return q.size ? `${path}?${q}` : path;
 }
 
-export async function loadHistory(provider: Provider, days = 30, offsetMin = offsetMinNow()): Promise<UsageHistory> {
-  const q = new URLSearchParams({ provider, days: String(days), offsetMin: String(offsetMin) });
-  return normHistory(await api<unknown>(`/api/usage/history?${q}`));
+export async function loadConsumption(provider: Provider, window: UsageWindow, account?: string): Promise<UsageConsumption> {
+  return normUsageConsumption(await api<unknown>(usagePath("/api/usage/consumption", account, { provider, window })));
 }
 
-export async function loadClaudeLimits(): Promise<ClaudeLimits> {
-  return normClaudeLimits(await api<unknown>("/api/usage/claude-limits"));
+export async function loadHistory(provider: Provider, days = 30, offsetMin = offsetMinNow(), account?: string): Promise<UsageHistory> {
+  return normHistory(await api<unknown>(usagePath("/api/usage/history", account, { provider, days: String(days), offsetMin: String(offsetMin) })));
 }
 
-export async function loadOpenRouterCredit(): Promise<OpenRouterCredit> {
-  return normOpenRouterCredit(await api<unknown>("/api/usage/openrouter-credit"));
+export async function loadClaudeLimits(account?: string): Promise<ClaudeLimits> {
+  return normClaudeLimits(await api<unknown>(usagePath("/api/usage/claude-limits", account)));
+}
+
+export async function loadOpenRouterCredit(account?: string): Promise<OpenRouterCredit> {
+  return normOpenRouterCredit(await api<unknown>(usagePath("/api/usage/openrouter-credit", account)));
 }
 
 export async function loadOpenRouterPrices(): Promise<Record<string, ModelPrices>> {

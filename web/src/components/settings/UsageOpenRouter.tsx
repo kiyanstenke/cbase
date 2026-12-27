@@ -4,14 +4,14 @@ import { useEffect, useState } from "react";
 import {
   ORIGIN_LABEL, ORIGIN_TALLY_FIELDS, OPENROUTER_WINDOW, OPENROUTER_ID,
   loadOpenRouterCredit, loadOpenRouterPrices, loadConsumption, loadHistory,
-  type ModelPrices, type UsageWindow, type UsageModel, type UsageConsumption, type UsageHistory, type OpenRouterCredit,
+  furtherAccount, type Account, type ModelPrices, type UsageWindow, type UsageModel, type UsageConsumption, type UsageHistory, type OpenRouterCredit,
 } from "@/lib/api";
 import { dateLocale, useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
 import { Unread } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import {
-  ChatList, WindowBar, BackgroundList, ModelList, TokenSurface, HistoryProgressBar, sumKnown, usd, beforeText,
+  ChatList, WindowBar, BackgroundList, ModelList, TokenSurface, HistoryProgressBar, accountTitle, sumKnown, usd, beforeText, useAccountFilter,
 } from "@/components/settings/UsageKit";
 
 // Settings → Usage → OpenRouter. OpenRouter accounts in money, not against a quota: on top the account credit (live from
@@ -42,28 +42,57 @@ function PriceRow({ p }: { p: ModelPrices | undefined }) {
   );
 }
 
-export function UsageOpenRouter() {
+/** The credit of one account. Without `account` there is only one. */
+function Credits({ account }: { account?: Account }) {
   const t = useT();
   const loc = dateLocale();
-  const [window, setWindow] = useState<UsageWindow>("30d");
+  const which = furtherAccount(account?.id), connected = account?.connected ?? true;
   const [credit, setCredit] = useState<OpenRouterCredit | null | "error">(null);
-  const pricesRead = useRead<Record<string, ModelPrices>>("prices", loadOpenRouterPrices);
-  const historyRead = useRead<UsageHistory>("history", () => loadHistory(OPENROUTER_ID, 30));
-  const prices = pricesRead.value, history = historyRead.value;
-  // While another window is on its way the old one stays, dimmed.
-  const read = useRead<UsageConsumption>(window, () => loadConsumption(OPENROUTER_ID, window), "consumption");
-  const data = read.value ?? read.old, loading = !read.value && !read.reason;
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
-    loadOpenRouterCredit().then((g) => { if (!cancelled) setCredit(g); }).catch(() => { if (!cancelled) setCredit("error"); });
+    loadOpenRouterCredit(which).then((g) => { if (!cancelled) setCredit(g); }).catch(() => { if (!cancelled) setCredit("error"); });
     const clock = setInterval(() => setNow(Date.now()), 30_000);
     return () => { cancelled = true; clearInterval(clock); };
-  }, []);
+  }, [which, connected]);
+
+  const g = credit === "error" || !connected ? null : credit;
+  return (
+    <Group title={account ? accountTitle(account.label) : t("Credits")} hint={g?.at ? t("fetched {before}", { before: beforeText(g.at, now, t) }) : undefined}>
+      {credit === null && connected ? (
+        <Row title={<span className="text-dim">{t("Loading…")}</span>} />
+      ) : !g || !g.known ? (
+        <Row title={connected ? t("Unavailable") : t("No key")} />
+      ) : (
+        <>
+          <Row title={t("Left")}><span className="text-[15px] font-semibold tabular-nums" data-or-credit-rest>{usd(g.restUsd, loc)}</span></Row>
+          <Row title={t("Spent")}><span className="text-[13px] tabular-nums">{usd(g.consumedUsd, loc)}</span></Row>
+          <Row title={t("Topped up")}><span className="text-[13px] tabular-nums">{usd(g.totalUsd, loc)}</span></Row>
+          {g.keyLimitUsd !== null && (
+            <Row title={t("Key limit")} hint={g.keyRestUsd !== null ? t("{rest} left", { rest: usd(g.keyRestUsd, loc) }) : undefined}>
+              <span className="text-[13px] tabular-nums">{usd(g.keyLimitUsd, loc)}</span>
+            </Row>
+          )}
+        </>
+      )}
+    </Group>
+  );
+}
+
+export function UsageOpenRouter() {
+  const t = useT();
+  const loc = dateLocale();
+  const [window, setWindow] = useState<UsageWindow>("30d");
+  const { accounts, known, account, history: ofHistory, bar } = useAccountFilter(OPENROUTER_ID, window);
+  const pricesRead = useRead<Record<string, ModelPrices>>("prices", loadOpenRouterPrices);
+  const historyRead = useRead<UsageHistory>(`history ${ofHistory ?? ""}`, () => loadHistory(OPENROUTER_ID, 30, undefined, ofHistory), "history");
+  const prices = pricesRead.value, history = historyRead.value ?? historyRead.old;
+  // While another window is on its way the old one stays, dimmed.
+  const read = useRead<UsageConsumption>(known ? `${window} ${account ?? ""}` : null, () => loadConsumption(OPENROUTER_ID, window, account), "consumption");
+  const data = read.value ?? read.old, loading = !read.value && !read.reason;
 
   const s = data?.sums ?? null;
-  const g = credit === "error" ? null : credit;
   const origin = s?.costOrigin;
   const originSet = origin
     ? ORIGIN_TALLY_FIELDS.filter((h) => (origin[h] ?? 0) > 0).map((h) => `${origin[h]} ${t(ORIGIN_LABEL[h])}`).join(" · ")
@@ -72,27 +101,13 @@ export function UsageOpenRouter() {
 
   return (
     <div>
-      <Group title={t("Credits")} hint={g?.at ? t("fetched {before}", { before: beforeText(g.at, now, t) }) : undefined}>
-        {credit === null ? (
-          <Row title={<span className="text-dim">{t("Loading…")}</span>} />
-        ) : !g || !g.known ? (
-          <Row title={t("Unavailable")} />
-        ) : (
-          <>
-            <Row title={t("Left")}><span className="text-[15px] font-semibold tabular-nums" data-or-credit-rest>{usd(g.restUsd, loc)}</span></Row>
-            <Row title={t("Spent")}><span className="text-[13px] tabular-nums">{usd(g.consumedUsd, loc)}</span></Row>
-            <Row title={t("Topped up")}><span className="text-[13px] tabular-nums">{usd(g.totalUsd, loc)}</span></Row>
-            {g.keyLimitUsd !== null && (
-              <Row title={t("Key limit")} hint={g.keyRestUsd !== null ? t("{rest} left", { rest: usd(g.keyRestUsd, loc) }) : undefined}>
-                <span className="text-[13px] tabular-nums">{usd(g.keyLimitUsd, loc)}</span>
-              </Row>
-            )}
-          </>
-        )}
-      </Group>
+      {accounts.length
+        ? accounts.map((a) => <Credits key={a.id} account={a} />)
+        : <Credits key={OPENROUTER_ID} />}
 
-      <div className="mt-5">
+      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <WindowBar window={OPENROUTER_WINDOW} value={window} onChoice={setWindow} />
+        {bar}
       </div>
       <Unread of={[read, pricesRead, historyRead]} name="usage" className="mt-2 px-0" />
 

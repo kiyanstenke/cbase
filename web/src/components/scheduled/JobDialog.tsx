@@ -30,6 +30,7 @@ import { useT } from "@/lib/i18n";
 import type { Room } from "@/lib/modal-room";
 import { useDiscard } from "@/components/useDiscard";
 import { useRead } from "@/lib/useRead";
+import { useProviders } from "@/lib/accounts";
 import {
   DAYS_OF_MONTH, CADENCE_CHOICE, type CadenceForm, type CadenceValue, WEEKDAYS, jobChange, ownTimeZone, formFromJob, foreignZone, levelToSave,
   emptyCadenceForm, planFromForm,
@@ -72,7 +73,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   const [chatState, setChatState] = useState<Chat | null>(null);
   const [expanded, setExpanded] = useState(false);
   // Without the list "Default" stays: nothing wrong is saved, and the reason stands under "Advanced".
-  const providersRead = useRead("providers", () => api<{ active?: string; providers?: ProviderMeta[] }>("/api/providers"));
+  const providersRead = useProviders<{ active?: string; providers?: ProviderMeta[] }>(workspace.id);
   const providers = providersRead.value?.providers ?? NO_PROVIDERS, active = providersRead.value?.active || "";
   const [error, setError] = useState<string | null>(null);
   // If the chat could not be loaded there are no run values to show: "Advanced" would otherwise show the DEFAULTS (full access,

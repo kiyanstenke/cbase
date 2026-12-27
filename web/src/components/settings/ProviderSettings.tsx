@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  api, removeOpenRouterKey, loadOpenRouterAccess, loadConsumption, setOpenRouterAccess, OPENROUTER_ID,
-  type AccountStatus, type OpenRouterAccess,
+  api, addAccount, furtherAccount, loadAccounts, removeAccount, removeOpenRouterKey, loadOpenRouterAccess, loadConsumption, setOpenRouterAccess, OPENROUTER_ID,
+  type Account, type AccountStatus, type OpenRouterAccess, type Provider,
 } from "@/lib/api";
+import { severalOf, useAccounts } from "@/lib/accounts";
 import { AuthLoginConsole } from "@/components/AuthLoginConsole";
 import { useT, dateLocale } from "@/lib/i18n";
 import { defaultLevelEntries } from "@/lib/effort";
@@ -13,7 +14,10 @@ import { ModelChoice, type ModelGroup, type ModelOption } from "@/components/Mod
 import { field, ghostSm, primary, quietDangerSm, Toggle, Unread, select as selectCls } from "@/components/CbKit";
 import { Group, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
 import { usd } from "@/components/settings/UsageKit";
-import type { RingWindow } from "@/components/TopNav";
+import {
+  AccountList, AccountSheetView, AddAccount, claudeQuota, codexQuota, Dot, planName,
+  type AccountDeed, type AccountSheet, type ClaudeUsage, type CodexUsage, type Quota,
+} from "@/components/settings/ProviderAccounts";
 
 // Settings → Providers. EXACTLY three: Claude and Codex with their subscription (PTY login), OpenRouter with a key. "Add
 // provider", the free-endpoint editor (preset, base URL, model list, tier mapping, extra fields, capabilities) and the
@@ -22,6 +26,7 @@ import type { RingWindow } from "@/components/TopNav";
 // account/usage-contract.js, bound in web/test/usage-binding.test.mjs). Models, prices and context windows come from the
 // OpenRouter catalog — several hundred models, so the default-model row picks through the shared search
 // (components/ModelChoice.tsx).
+// Several accounts of a provider: the list in its card and the sheets are in ProviderAccounts.tsx; the sign-in of every account runs here.
 type ProviderCaps = { ownsAgentLoop?: boolean; permissionPrompt: boolean; fork: boolean; effort: boolean; plan: boolean; vision?: boolean; streaming?: boolean; reasoning?: boolean };
 interface ProviderInfo {
   id: string;
@@ -36,6 +41,15 @@ interface ProviderInfo {
   defaultEffort?: string;
 }
 interface ProvidersResp { active: string; providers: ProviderInfo[]; }
+type SignIn = { provider: Provider; account: string; fresh: boolean; code: boolean };
+// An account created for this sign-in goes with it — with "Cancel", with the page, with another sign-in in its place —, unless the sign-in
+// got through in the same moment. If that cannot be told it stays, and the list offers its removal.
+async function letGo(c: SignIn | null) {
+  if (!c?.fresh) return;
+  const mine = (await loadAccounts()).find((a) => a.id === c.account);
+  if (mine && !mine.connected) await removeAccount(c.account);
+}
+const leave = (c: SignIn | null) => { letGo(c).catch(() => {}); };
 
 // ── The numbers on the cards come from the SAME routes as the "Usage" page ──────────────────
 // `/api/usage` (Claude), `/api/usage/codex` and `/api/usage/consumption` (OpenRouter, 30 days). The number appears in
@@ -43,31 +57,7 @@ interface ProvidersResp { active: string; providers: ProviderInfo[]; }
 // for a week — two lists that drift apart.
 // The window choice is not reinvented either: `ring` is the session window and carries a value even when the legacy
 // fields stay empty (exactly at the limit) — the header in `TopNav` follows the same order.
-interface ClaudeUsage {
-  fiveHour: { utilization: number | null; resetsAt: string | null };
-  sevenDay: { utilization: number | null; resetsAt: string | null };
-  ring?: RingWindow | null;
-  blocking?: RingWindow | null;
-}
-interface CodexWindow { usedPercent: number | null; windowMinutes: number | null; resetsAt: string | null }
-interface CodexUsage { connected: boolean; primary?: CodexWindow | null; secondary?: CodexWindow | null; planType?: string; ring?: RingWindow | null; blocking?: RingWindow | null }
-
-/**
- * What stands at the top right of the card.
- *
- * `window` is a subscription quota with a reset — the card draws the ring for it.
- * `cost` is the answer for OpenRouter: there is no quota, only a price per token. A ring needs a denominator; without a
- * cap the card would have to invent one, and a ring at 100% ("everything left") would simply be a lie for a credit
- * account. The cost of the last 30 days answers the same question — "how much is gone" — with the only number this
- * provider has for it (the same as under Usage → OpenRouter).
- */
-type Quota =
-  | { kind: "window"; utilization: number; resetsAt: string | null; name: string }
-  | { kind: "cost"; text: string }
-  | null;
-
 const NATIVE = new Set(["claude", "codex"]);
-const PLAN: Record<string, string> = { team: "Team", pro: "Pro", max: "Max", enterprise: "Enterprise", free: "Free" };
 
 const CAPS: { key: keyof ProviderCaps; label: string }[] = [
   { key: "permissionPrompt", label: "Permission prompts" },
@@ -76,7 +66,6 @@ const CAPS: { key: keyof ProviderCaps; label: string }[] = [
   { key: "vision", label: "Images" },
 ];
 
-function Dot({ ok }: { ok: boolean }) { return <span className={`h-2 w-2 shrink-0 rounded-full ${ok ? "bg-[#1a7f37]" : "bg-dim/40"}`} />; }
 // Card frame — ONE shape for native and third-party cards, so a new provider does not look different from a built-in
 // one. `edge`/accent edge means "active" here.
 const card = (on: boolean) =>
@@ -139,15 +128,6 @@ function QuotaBlock({ k }: { k: Quota }) {
   );
 }
 
-// Window name — the same mapping as the bars of the usage page: credits and spend cap have no time window at all, a
-// model-specific limit carries its model name.
-function windowName(r: RingWindow, t: (s: string, p?: Record<string, string | number>) => string): string {
-  if (r.group === "credits") return t("Credits");
-  if (r.group === "spend") return t("Spend limit");
-  if (r.scope) return t("{name} limit", { name: r.scope });
-  return r.group === "weekly" ? t("7-day limit") : t("5-hour limit");
-}
-
 export function ProviderSettings() {
   const t = useT();
   const loc = dateLocale();
@@ -155,7 +135,15 @@ export function ProviderSettings() {
   const [account, setAccount] = useState<AccountStatus | null>(null);
   const [error, setError] = useState("");
   const [switching, setSwitching] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
+  // Who is signing in: the account, whether it was created for this sign-in (then it goes again when that does not get through), and whether
+  // Codex shows a code instead of waiting for the browser to come back to this computer.
+  const [connecting, setShown] = useState<SignIn | null>(null);
+  // `open`: the same at once, for the moment the page goes.
+  const open = useRef<SignIn | null>(null), here = useRef(true);
+  const setConnecting = useCallback((c: SignIn | null) => { open.current = c; setShown(c); }, []);
+  const accountsRead = useAccounts(), { load: loadAll } = accountsRead;
+  const [sheet, setSheet] = useState<AccountSheet | null>(null);
+  const [keys, setKeys] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [savingModel, setSavingModel] = useState<string | null>(null);
   const [claudeUsage, setClaudeUsage] = useState<ClaudeUsage | null>(null);
@@ -181,12 +169,49 @@ export function ProviderSettings() {
 
   useEffect(() => {
     if (!connecting) return;
+    let over = false;
     const iv = setInterval(async () => {
-      const d = await load();
-      if (d?.providers.find((p) => p.id === connecting)?.connected) setConnecting(null);
+      const [d, all] = await Promise.all([load(), loadAccounts().catch(() => null)]);
+      if (over) return;
+      // Closed when THIS account is connected; that the provider is says nothing about a second one. Without a list (an older server)
+      // there is only the first.
+      const mine = all?.find((a) => a.id === connecting.account);
+      if (mine ? mine.connected : !furtherAccount(connecting.account) && d?.providers.find((p) => p.id === connecting.provider)?.connected) { setConnecting(null); void loadAll(); }
     }, 2500);
-    return () => clearInterval(iv);
-  }, [connecting, load]);
+    return () => { over = true; clearInterval(iv); };
+  }, [connecting, setConnecting, load, loadAll]);
+
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; leave(open.current); };
+  }, []);
+
+  const signIn = (provider: Provider, account: string, fresh = false) => {
+    setError("");
+    if (open.current && open.current.account !== account) void endSignIn();
+    setConnecting({ provider, account, fresh, code: false });
+  };
+  async function addTo(provider: Provider) {
+    if (provider === OPENROUTER_ID) return setSheet({ deed: "add" });
+    setBusy(provider); setError("");
+    try {
+      const a = await addAccount({ provider });
+      if (a && !here.current) return await letGo({ provider, account: a.id, fresh: true, code: false }); // the page went meanwhile
+      if (a) signIn(provider, a.id, true);
+      await loadAll();
+    } catch (e) { setError(String((e as Error).message)); }
+    finally { setBusy(null); }
+  }
+  async function endSignIn() {
+    const c = open.current;
+    setConnecting(null);
+    if (!c?.fresh) return;
+    try { await letGo(c); } catch (e) { setError(String((e as Error).message)); }
+    await loadAll();
+  }
+  function deed(what: AccountDeed, account: Account) {
+    if (what === "signIn") signIn(account.provider, account.id); else setSheet({ deed: what, account });
+  }
 
   // The quotas do NOT hang on the 2.5-second poll of the sign-in flow: they change by the minute, not by the second.
   // They are measured again when the set of connected providers changes — after a sign-in and after a disconnect.
@@ -229,13 +254,20 @@ export function ProviderSettings() {
     finally { setSavingModel(null); }
   }
 
+  async function signOut(provider: string, account?: string) {
+    // The command of the provider may fail although the request went through: 200 with `ok: false` and its output.
+    const r = await api<{ ok?: boolean; output?: string }>(provider === "claude" ? "/api/account/logout" : "/api/account/codex/logout", { method: "POST", body: JSON.stringify(account ? { account } : {}) });
+    if (r.ok === false) throw new Error(r.output || t("Signing out failed."));
+  }
+  // With one account the server tells nobody of a change: whether a second one can be added hangs on the list, too.
+  const reread = () => Promise.all([load(), loadAll()]);
   async function logoutNative(id: string) {
     setBusy(id); setError("");
     try {
-      // The command of the provider may fail although the request went through: 200 with `ok: false` and its output.
-      const r = await api<{ ok?: boolean; output?: string }>(id === "claude" ? "/api/account/logout" : "/api/account/codex/logout", { method: "POST", body: JSON.stringify({}) });
-      await load();
-      if (r.ok === false) setError(r.output || t("Signing out failed."));
+      let failed = "";
+      await signOut(id).catch((e) => { failed = String((e as Error).message); });
+      await reread();
+      setError(failed);
     } catch (e) { setError(String((e as Error).message)); }
     finally { setBusy(null); }
   }
@@ -245,13 +277,13 @@ export function ProviderSettings() {
   // response: the server decides what is stored.
   async function saveOpenRouter(toggle: { onlyWithoutSaving: boolean; noDataUsage: boolean }, apiKey?: string) {
     setBusy(OPENROUTER_ID); setError("");
-    try { await setOpenRouterAccess(toggle, apiKey); await load(); return true; }
+    try { await setOpenRouterAccess(toggle, apiKey); await (apiKey ? reread() : load()); return true; }
     catch (e) { setError(String((e as Error).message)); return false; }
     finally { setBusy(null); }
   }
   async function removeOpenRouter() {
     setBusy(OPENROUTER_ID); setError("");
-    try { await removeOpenRouterKey(); await load(); }
+    try { await removeOpenRouterKey(); await reread(); }
     catch (e) { setError(String((e as Error).message)); }
     finally { setBusy(null); }
   }
@@ -265,35 +297,18 @@ export function ProviderSettings() {
   // nothing to choose.
   const withModels = (data?.providers || []).filter((p) => p.models.filter((m) => m.id).length > 0);
 
-  function quotaFor(p: ProviderInfo): Quota {
-    if (!p.connected) return null;
-    if (p.id === "claude") {
-      const r = claudeUsage?.ring;
-      // A credit pot is NOT a window. `ring` reports it as `{group:"credits", percent:100}` as soon as it is not open —
-      // the 100 mean "not available", not "used up". Led as a ring, the card claimed "0% left" while the 5-hour window
-      // stood at 84%. The pot has its own row on the usage page; here the card falls back to the window the user
-      // really consumes.
-      if (r && r.group !== "credits") return { kind: "window", utilization: r.percent, resetsAt: r.resetsAt, name: windowName(r, t) };
-      if (claudeUsage?.fiveHour?.utilization != null) {
-        return { kind: "window", utilization: claudeUsage.fiveHour.utilization, resetsAt: claudeUsage.fiveHour.resetsAt, name: t("5-hour limit") };
-      }
-      return null;
-    }
-    if (p.id === "codex") {
-      if (!codexUsage?.connected) return null;
-      const r = codexUsage.ring;
-      // The same clamp as for Claude — `ring` is the same field for both providers, and what does not occur here today
-      // will with the next provider update.
-      if (r && r.group !== "credits") return { kind: "window", utilization: r.percent, resetsAt: r.resetsAt, name: windowName(r, t) };
-      const lang = codexUsage.secondary?.usedPercent != null;
-      const w = lang ? codexUsage.secondary : codexUsage.primary;
-      if (w?.usedPercent != null) {
-        return { kind: "window", utilization: w.usedPercent, resetsAt: w.resetsAt ?? null, name: lang ? t("Long window") : t("Short window") };
-      }
-      return null;
-    }
-    return null;
-  }
+  const quotaFor = (p: ProviderInfo): Quota => (!p.connected ? null : p.id === "claude" ? claudeQuota(claudeUsage, t) : p.id === "codex" ? codexQuota(codexUsage, t) : null);
+  // The list of a provider's accounts, or with one account the button for a second.
+  const accountsOf = (provider: Provider) => {
+    const several = severalOf(accountsRead.value, provider), one = accountsRead.value?.find((a) => a.provider === provider);
+    const locked = !!connecting || busy === provider;
+    return {
+      // Whatever one of them can do the provider can: the first may be signed out while a further one works.
+      connected: several.some((a) => a.connected),
+      list: several.length ? <AccountList accounts={several} keys={keys} busy={locked} onDeed={deed} /> : null,
+      add: several.length || one?.connected ? <AddAccount provider={provider} busy={locked} onAdd={() => void addTo(provider)} /> : null,
+    };
+  };
 
   return (
     <div>
@@ -303,16 +318,17 @@ export function ProviderSettings() {
       <div className="grid grid-cols-1 gap-3 @2xl/kit:grid-cols-2">
         {orderedNative.map((p) => (
           <NativeCard key={p.id} p={p} active={active} quota={quotaFor(p)} connecting={connecting}
-            switching={switching} busy={busy} account={account} onActivate={setActive}
-            onConnect={(id) => { setError(""); setConnecting(id); }} onLogout={logoutNative} />
+            switching={switching} busy={busy} account={account} accounts={accountsOf(p.id as Provider)} onActivate={setActive}
+            onConnect={(id) => signIn(id as Provider, id)} onLogout={logoutNative} />
         ))}
         {data && (
           <OpenRouterCard
             p={openRouter}
             access={access}
+            accounts={accountsOf(OPENROUTER_ID)}
             active={active}
             // Without a key no cost figure — "$ 0.00" could not be told from "never ran".
-            quota={access?.keySet && orCost !== null ? { kind: "cost", text: usd(orCost, loc) } : null}
+            quota={(access?.keySet || accountsOf(OPENROUTER_ID).connected) && orCost !== null ? { kind: "cost", text: usd(orCost, loc) } : null}
             switching={switching}
             busy={busy === OPENROUTER_ID}
             onActivate={setActive}
@@ -328,12 +344,18 @@ export function ProviderSettings() {
         <div className="mt-4 rounded-2xl border border-edge bg-bg p-4">
           <div className="mb-2 flex items-center gap-2 text-[12.5px] text-dim">
             <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />{t("Waiting for authorization in your browser…")}<span className="flex-1" />
-            <button onClick={() => setConnecting(null)} className={ghostSm}>{t("Cancel")}</button>
+            {connecting.provider === "codex" && furtherAccount(connecting.account) && !connecting.code && (
+              <button onClick={() => setConnecting({ ...connecting, code: true })} data-sign-in-code title={t("For a browser or phone without the desktop app")} className={ghostSm}>{t("Use a code instead")}</button>
+            )}
+            <button onClick={() => void endSignIn()} data-sign-in-cancel className={ghostSm}>{t("Cancel")}</button>
           </div>
           <AuthLoginConsole
+            key={`${connecting.account} ${connecting.code}`}
             onExit={load}
-            connectPath={connecting === "claude" ? "/api/account/connect" : "/api/account/codex/connect"}
-            title={connecting === "claude" ? "Claude sign-in" : "Codex sign-in"}
+            account={furtherAccount(connecting.account)}
+            code={connecting.code}
+            connectPath={connecting.provider === "claude" ? "/api/account/connect" : "/api/account/codex/connect"}
+            title={connecting.provider === "claude" ? "Claude sign-in" : "Codex sign-in"}
           />
         </div>
       )}
@@ -346,7 +368,23 @@ export function ProviderSettings() {
         </Group>
       )}
 
+      {sheet && (
+        <AccountSheetView
+          sheet={sheet}
+          onClose={() => setSheet(null)}
+          onDone={() => { if (sheet.deed === "key") setKeys((n) => n + 1); setSheet(null); void load(); void accountsRead.again(); }}
+          onSignOut={(a) => (a.provider === OPENROUTER_ID ? removeOpenRouterKey() : signOut(a.provider, furtherAccount(a.id)))}
+          onFirstKey={async (key) => {
+            // Both switches go with every PUT; without having read them there is nothing to send.
+            const now = await loadOpenRouterAccess();
+            if (now.onlyWithoutSaving === null || now.noDataUsage === null) throw new Error(t("state unknown"));
+            await setOpenRouterAccess({ onlyWithoutSaving: now.onlyWithoutSaving, noDataUsage: now.noDataUsage }, key);
+          }}
+        />
+      )}
+
       <Unread of={{ value: data, reason: error, again: () => { setError(""); void load(); } }} name="providers" className="px-0" />
+      <Unread of={accountsRead} name="accounts" className="px-0" />
       {data && error && !connecting && <p className="mt-3 text-[12.5px] text-danger">{error}</p>}
     </div>
   );
@@ -419,18 +457,22 @@ function DefaultModelRow({ p, catalog, savingModel, onModelChange, onEffortChang
   );
 }
 
+/** `list`: in place of the one state, when a provider has several accounts, and whether one of them is connected. `add`: the button for a second. */
+type Accounts = { connected: boolean; list: React.ReactNode; add: React.ReactNode };
+
 // ── Native card (Claude/Codex, PTY login) ──────────────────────────────────
 // Deliberately at MODULE level: a component defined in render would get a NEW identity on every parent render → React
 // remounts the card. On the 2.5 s connection poll that used to destroy the login terminal continuously (typing/pasting
 // impossible).
-function NativeCard({ p, active, quota, connecting, switching, busy, account, onActivate, onConnect, onLogout }: {
+function NativeCard({ p, active, quota, connecting, switching, busy, account, accounts, onActivate, onConnect, onLogout }: {
   p: ProviderInfo;
   active: string | undefined;
   quota: Quota;
-  connecting: string | null;
+  connecting: { account: string } | null;
   switching: string | null;
   busy: string | null;
   account: AccountStatus | null;
+  accounts: Accounts;
   onActivate: (id: string) => void;
   onConnect: (id: string) => void;
   onLogout: (id: string) => void;
@@ -440,7 +482,7 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
   const isClaude = p.id === "claude";
   const mark = isClaude ? <AnthropicMark /> : <OpenAIMark />;
   const statusSuffix = !isClaude && p.connected && p.authMethod === "chatgpt" ? t("ChatGPT subscription") : "";
-  const plan = isClaude && p.connected && account?.subscriptionType ? PLAN[account.subscriptionType] || account.subscriptionType : statusSuffix;
+  const plan = isClaude && p.connected && account?.subscriptionType ? planName(account.subscriptionType) : statusSuffix;
   const email = isClaude && p.connected ? account?.email : "";
   return (
     <article className={card(on)} data-set-provider={p.id}>
@@ -451,31 +493,35 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
             <h3 className="text-[14.5px] font-semibold">{p.label}</h3>
             {on && <ActiveMarker />}
           </div>
-          <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim">
-            <Dot ok={p.connected} />
-            <span className="min-w-0 truncate">{p.connected ? t("Connected") : t("Not connected")}{plan && ` · ${plan}`}</span>
-          </p>
-          {email && <p className="mt-0.5 truncate text-[12px] text-dim" title={account?.orgName || undefined}>{email}</p>}
+          {!accounts.list && (
+            <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim">
+              <Dot ok={p.connected} />
+              <span className="min-w-0 truncate">{p.connected ? t("Connected") : t("Not connected")}{plan && ` · ${plan}`}</span>
+            </p>
+          )}
+          {!accounts.list && email && <p className="mt-0.5 truncate text-[12px] text-dim" title={account?.orgName || undefined}>{email}</p>}
           <MissingCaps caps={p.caps} />
         </div>
-        <QuotaBlock k={quota} />
+        {!accounts.list && <QuotaBlock k={quota} />}
       </div>
+      {accounts.list}
 
       <span className="flex-1" />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {!on && p.connected && (
+        {!on && (p.connected || accounts.connected) && (
           <button onClick={() => onActivate(p.id)} disabled={!!switching} className={`${ghostSm} disabled:opacity-50`}>
             {switching === p.id ? t("Switching…") : t("Activate")}
           </button>
         )}
-        {!p.connected && connecting !== p.id && (
+        {!accounts.list && !p.connected && connecting?.account !== p.id && (
           <button onClick={() => onConnect(p.id)} className={primary}>{isClaude ? t("Connect with Claude") : t("Connect with ChatGPT")}</button>
         )}
-        {p.connected && (
+        {!accounts.list && p.connected && (
           <button onClick={() => onLogout(p.id)} disabled={busy === p.id} className={`${quietDangerSm} disabled:opacity-40`}>
             {busy === p.id ? t("Signing out…") : t("Disconnect")}
           </button>
         )}
+        {accounts.add}
       </div>
 
     </article>
@@ -488,9 +534,10 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
 // are gone. The key never leaves the server — the card only sees `keySet`; the field is for setting or replacing and is
 // cleared after saving. A toggle without a loaded state (`null`) is locked: a PUT always sends BOTH, and a guessed
 // second value would overwrite the stored one.
-function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate, onSave, onRemove }: {
+function OpenRouterCard({ p, access, accounts, active, quota, switching, busy, onActivate, onSave, onRemove }: {
   p: ProviderInfo | null;
   access: OpenRouterAccess | null;
+  accounts: Accounts;
   active: string | undefined;
   quota: Quota;
   switching: string | null;
@@ -503,7 +550,7 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
   const [key, setKey] = useState("");
   const on = active === OPENROUTER_ID;
   const set = access?.keySet === true;
-  const connected = p?.connected ?? set;
+  const connected = (p?.connected ?? set) || accounts.connected;
   const state = access && access.onlyWithoutSaving !== null && access.noDataUsage !== null
     ? { onlyWithoutSaving: access.onlyWithoutSaving, noDataUsage: access.noDataUsage }
     : null;
@@ -524,32 +571,34 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
             <h3 className="text-[14.5px] font-semibold">{p?.label || "OpenRouter"}</h3>
             {on && <ActiveMarker />}
           </div>
-          <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim" data-openrouter-key={access === null ? "unknown" : set ? "set" : "missing"}>
+          {!accounts.list && <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim" data-openrouter-key={access === null ? "unknown" : set ? "set" : "missing"}>
             <Dot ok={set} />
             <span className="min-w-0 truncate">
               {access === null ? t("state unknown") : set ? t("Key stored") : t("No key")}
               {set && modelCount > 0 && ` · ${t("{n} models", { n: modelCount })}`}
             </span>
-          </p>
+          </p>}
           {p && <MissingCaps caps={p.caps} />}
         </div>
         <QuotaBlock k={quota} />
       </div>
+      {accounts.list}
 
-      {(set || (!on && connected)) && <div className="mt-3 flex flex-wrap items-center gap-2">
+      {(set || accounts.add || (!on && connected)) && <div className="mt-3 flex flex-wrap items-center gap-2">
         {!on && connected && (
           <button onClick={() => onActivate(OPENROUTER_ID)} disabled={!!switching} className={`${ghostSm} disabled:opacity-50`}>
             {switching === OPENROUTER_ID ? t("Switching…") : t("Activate")}
           </button>
         )}
-        {set && (
+        {set && !accounts.list && (
           <button onClick={onRemove} disabled={busy} className={`${quietDangerSm} disabled:opacity-40`} data-openrouter-remove>
             {busy ? "…" : t("Remove key")}
           </button>
         )}
+        {accounts.add}
       </div>}
 
-      <form className="mt-3 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      {!accounts.list && <form className="mt-3 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <input
           type="password"
           value={key}
@@ -563,7 +612,7 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
         <button type="submit" disabled={busy || !state || !key.trim()} className={`${primary} shrink-0 disabled:opacity-40`}>
           {busy ? t("Saving…") : set ? t("Replace") : t("Save")}
         </button>
-      </form>
+      </form>}
 
       <div className="mt-3 flex flex-col gap-2.5 border-t border-edge pt-3">
         <div className="flex items-center gap-3" data-openrouter-toggle="onlyWithoutSaving">

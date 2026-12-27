@@ -379,7 +379,7 @@ export function Menu({
   shrinks?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const flat = useFlat();
+  const flat = useFlat(), around = useContext(RoomContext);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -444,10 +444,12 @@ export function Menu({
     left = Math.min(left, window.innerWidth - width - margin);
     left = Math.max(left, margin);
     const upward = r.bottom + 4 + b.height > window.innerHeight - margin;
+    // Opened in a sheet that lies higher than a menu does (the settings, a question over them): over that one.
+    const under = around?.root ? Number(getComputedStyle(around.root).zIndex) || 0 : 0, zIndex = under >= 50 ? under + 1 : undefined;
     setSituation(upward
-      ? { left, bottom: Math.max(margin, window.innerHeight - r.top + 4) }
-      : { left, top: r.bottom + 4 });
-  }, [open, alignment, width]);
+      ? { left, bottom: Math.max(margin, window.innerHeight - r.top + 4), zIndex }
+      : { left, top: r.bottom + 4, zIndex });
+  }, [open, alignment, width, around]);
 
   // Focus into the sheet as soon as it is in place — before that it is `visibility: hidden`, and an invisible element takes no
   // focus. Opened by KEYBOARD onto the first entry (a choice menu, `MenuEntry selected`, onto the chosen one, like the
@@ -574,6 +576,8 @@ export function MenuEntry({
   icon?: React.ReactNode;
 }) {
   const choice = selected !== undefined;
+  // The note of a locked row says why it is locked: only the label fades then.
+  const faded = disabled && right !== undefined;
   // The checkmark's place is reserved for an unchosen entry too — else `right` and the checkmark would sit differently per row.
   const checkMark = choice ? (
     <span aria-hidden data-menu-check-mark={selected ? "1" : "0"} className={`grid h-3.5 w-3.5 shrink-0 place-items-center text-accent ${selected ? "" : "invisible"}`}>
@@ -589,13 +593,13 @@ export function MenuEntry({
       disabled={disabled}
       onClick={onClick}
       {...(data ?? {})}
-      className={`${danger ? menuRowDanger : menuRow}${hint ? " items-start" : ""}`}
+      className={`${danger ? menuRowDanger : menuRow}${hint ? " items-start" : ""}${faded ? " opacity-100!" : ""}`}
     >
       {icon && <span aria-hidden className={`${menuSymbol}${hint ? " mt-px" : ""}`}>{icon}</span>}
       <span className="block min-w-0 flex-1">
         {right === undefined && !choice
           ? <span className="block">{label}</span>
-          : <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate">{label}</span>{right}{checkMark}</span>}
+          : <span className="flex items-center gap-2"><span className={`min-w-0 flex-1 truncate${faded ? " opacity-45" : ""}`}>{label}</span>{right}{checkMark}</span>}
         {hint && <span className="mt-0.5 block text-[11px] leading-snug text-dim">{hint}</span>}
       </span>
     </button>
