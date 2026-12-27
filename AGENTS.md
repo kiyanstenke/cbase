@@ -91,7 +91,7 @@ cannot be missing silently. The rest is this question.
 - `node --test` and `xcodebuild` count a skipped test as passed. The gate reads `# skipped N`.
 - Run the full gate in the background (`./check`, it takes a while); never a bare `node --test` over the suites. One full gate per
   machine at a time (`/tmp/cbase.gate.lock`). `./check --quick` (seconds, no suites) runs in the pre-push hook.
-- CI runs only `./check --short` on every push and PR (`.github/workflows/check.yml`, Linux); the backend suite and the macOS
+- CI runs only `./check --short` on every push and PR (`.github/workflows/check.yml`, Linux, in parts side by side); the backend suite and the macOS
   suites (Electron, code signature, iOS UI tests) run only in the full `./check` on a developer machine. A change to `client/` or `mobile/` has to be checked on a Mac.
 - `opacity < 1` creates a stacking context — measure with `elementFromPoint`, do not assume. `el.click()` is not a mouse sequence.
 - Synthesised `Decodable` (Swift) requires every key. A new Swift file simply goes into its folder (synchronised root group).

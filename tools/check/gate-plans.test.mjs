@@ -56,6 +56,29 @@ test("the public plan builds exactly the commands the public gate runs (golden, 
   assert.match(by.macOS, /^NT --test-concurrency=\d+ web\/test\/\S+\.mjs/);
 });
 
+// Parts of the short run (`--short --part i/n`, the CI). COUNTER-PROOFS: `i % part.of === part.index` in take() and a list without
+// `|| taken.has(…)` in skipsFor were both seen red here.
+test("the parts of the short run: together every file exactly once, and each expects the skips of its own files only", () => {
+  const filesOf = (command) => commandOf(command).split(" ").filter((w) => /\.test\.m?js$|^web\/test\/.*\.mjs$/.test(w)).flatMap((w) => (w.includes("*") ? fs.readdirSync(path.join(REPO, path.dirname(w))).filter((n) => n.endsWith(w.split("*")[1])).map((n) => `${path.dirname(w)}/${n}`) : [w]));
+  for (const onMac of [true, false]) {
+    const whole = ctxFor(PUBLIC_PLAN, REPO, { onMac }), all = buildSuites(PUBLIC_PLAN, whole).suites;
+    for (const of of [1, 2, 4]) {
+      const parts = Array.from({ length: of }, (_, i) => ctxFor(PUBLIC_PLAN, REPO, { onMac, part: { index: i + 1, of } })).map((ctx) => ({ ctx, built: buildSuites(PUBLIC_PLAN, ctx) }));
+      for (const p of parts) assert.deepEqual(p.built.errors, []);
+      for (const [name, command] of all.filter(([n]) => n !== "Backend")) {
+        assert.deepEqual(parts.flatMap((p) => filesOf(p.built.suites.find(([n]) => n === name)[1])).sort(), filesOf(command).sort(), `${name} in ${of} parts`);
+        assert.deepEqual(parts.flatMap((p) => p.ctx.skipsFor(name)).sort(), [...whole.skipsFor(name)].sort(), `the skips of ${name} in ${of} parts`);
+        for (const p of parts) for (const title of p.ctx.skipsFor(name)) {
+          const file = p.ctx.onlyMac.tests.find((t) => t.title === title).file;
+          assert.ok(filesOf(p.built.suites.find(([n]) => n === name)[1]).includes(file), `${title} is expected where ${file} does not run`);
+        }
+      }
+    }
+  }
+  const many = buildSuites(PUBLIC_PLAN, ctxFor(PUBLIC_PLAN, REPO, { part: { index: 99, of: 99 } })).errors;
+  assert.ok(many.some((e) => e.name === "Gateway" && /more parts than/.test(e.message)), "a part without files is an error, never a silent none");
+});
+
 // ── missing suite directory / files fail LOUDLY ─────────────────────────────────────────────────
 function emptyRepo(layout) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-plan-repo-"));
@@ -160,7 +183,7 @@ const without = (src) => src.replace(/^[ \t]*\/\/.*$/gm, "").replace(/[ \t]\/\/ 
 test("check.mjs takes the plan: no hard-coded register file, line-count file, manifest or marker scope", () => {
   const check = read("targets/check.mjs");
   const code = without(check);
-  assert.match(check, /export async function check\(\{ quick = false, quickReason = "--quick", plan = DEFAULT_PLAN, short = false \} = \{\}\)/);
+  assert.match(check, /export async function check\(\{ quick = false, quickReason = "--quick", plan = DEFAULT_PLAN, short = false, part = null \} = \{\}\)/);
   assert.match(code, /\[\]\.concat\(plan\.registerFile\)/);
   assert.match(code, /locGate\(REPO, path\.join\(REPO, plan\.locAllowFile\)\)/);
   assert.match(code, /const MANIFEST = plan\.manifest \? path\.join\(REPO, plan\.manifest\) : null;/);

@@ -45,8 +45,9 @@ export function globSuite(name, dir, ext, { matches = (n) => n.endsWith(ext), lo
   const s = { name, glob: { dir, ext, matches } };
   // `self` is the suite as the PLAN holds it (a merge widens the matcher on a copy), never the object this closure was born with.
   s.build = (ctx, self = s) => {
-    const f = suiteFiles(ctx, self);
-    const target = f.glob ? `${dir}/*${ext}` : f.mine.map((n) => `${dir}/${n}`).join(" ");
+    const f = suiteFiles(ctx, self), mine = long ? f.mine : ctx.take(f.mine.map((n) => `${dir}/${n}`));
+    if (!mine.length) throw new Error(`more parts than the ${name} suite has test files — this one would silently run nothing`);
+    const target = f.glob && mine.length === f.mine.length ? `${dir}/*${ext}` : long ? mine.map((n) => `${dir}/${n}`).join(" ") : mine.join(" ");
     if (long) return () => `${ctx.fastDeadlines} ${ctx.NODE_TEST} --test-concurrency=${ctx.backend().count} ${target}`;
     return `${ctx.NODE_TEST} ${ctx.width(ctx.count(name))} ${target}`;
   };
@@ -61,7 +62,8 @@ const WEB = {
   // or emptied), not "none".
   build(ctx) {
     if (!ctx.webFiles.length) throw new Error("no web test files from the register — the suite would silently run nothing");
-    return `${ctx.NODE_TEST} ${ctx.width(ctx.webFiles.length)} ${ctx.webFiles.join(" ")}`;
+    const mine = ctx.take(ctx.webFiles);
+    return `${ctx.NODE_TEST} ${ctx.width(mine.length)} ${mine.join(" ")}`;
   },
 };
 
@@ -69,7 +71,8 @@ const WEB = {
 const MACOS = {
   name: "macOS",
   build(ctx) {
-    return ctx.onMac && ctx.onlyMac.files.length ? `${ctx.NODE_TEST} ${ctx.width(ctx.onlyMac.files.length)} ${ctx.onlyMac.files.join(" ")}` : "echo 'none'";
+    const mine = ctx.onMac ? ctx.take(ctx.onlyMac.files) : [];
+    return mine.length ? `${ctx.NODE_TEST} ${ctx.width(mine.length)} ${mine.join(" ")}` : "echo 'none'";
   },
 };
 
@@ -131,7 +134,11 @@ export const planGlobs = (plan) => plan.suites.filter((s) => s.glob).map((s) => 
 //   registerRaw, registerFiles       what the register file holds (null while it could not be read)
 //   getBackend                       () → { count } — the backend width, known only when the long suite starts
 //   onMac                            process.platform === "darwin"
-export function suiteContext({ plan, repo, NODE_TEST, fastDeadlines, cores, registerRaw, registerFiles, getBackend, onMac }) {
+//   part                             { index, of } — `./check --short --part 2/3` runs every third file of each short suite, null all
+// `take(files)` is that choice. It remembers what it took, so the skips a run expects are those of its own files: a title that is
+// expected but absent makes a suite red (lib/test-output.mjs), and the test may be in another part.
+export function suiteContext({ plan, repo, NODE_TEST, fastDeadlines, cores, registerRaw, registerFiles, getBackend, onMac, part = null }) {
+  const taken = new Set();
   const globs = planGlobs(plan);
   const onlyMac = registerRaw?.onlyMacOS || { files: [], tests: [] };
   return {
@@ -144,8 +151,13 @@ export function suiteContext({ plan, repo, NODE_TEST, fastDeadlines, cores, regi
     backend: getBackend,
     width: (files) => `--test-concurrency=${shortParallelism({ cores, files })}`,
     count: (suite) => (registerFiles || []).filter((f) => suiteOf(f, globs) === suite).length,
+    take(files) {
+      const mine = part ? files.filter((_, i) => i % part.of === part.index - 1) : files;
+      for (const f of mine) taken.add(f);
+      return mine;
+    },
     webFiles: (registerFiles || []).filter((f) => f.startsWith("web/test/") && !onlyMac.files.includes(f)),
-    skipsFor: (name) => (onMac ? [] : onlyMac.tests.filter((t) => suiteOf(t.file, globs) === name).map((t) => t.title)),
+    skipsFor: (name) => (onMac ? [] : onlyMac.tests.filter((t) => suiteOf(t.file, globs) === name && (!part || taken.has(t.file))).map((t) => t.title)),
   };
 }
 

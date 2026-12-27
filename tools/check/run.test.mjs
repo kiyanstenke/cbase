@@ -11,7 +11,7 @@ import { parseArgs } from "./run.mjs";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 test("parseArgs: the four switches, none, and a refusal of anything else", () => {
-  assert.deepEqual(parseArgs([]), { quick: false, recheck: false, skipTests: false, short: false });
+  assert.deepEqual(parseArgs([]), { quick: false, recheck: false, skipTests: false, short: false, part: null });
   assert.equal(parseArgs(["--short"]).short, true);
   assert.throws(() => parseArgs(["--short", "--quick"]), /leave all suites out/);
   assert.throws(() => parseArgs(["--short", "--skip-tests"]), /leave all suites out/);
@@ -22,6 +22,22 @@ test("parseArgs: the four switches, none, and a refusal of anything else", () =>
   assert.throws(() => parseArgs(["--quik"]), /unknown argument --quik/, "a typo must not start the full gate");
   assert.throws(() => parseArgs(["--recheck", "--quick"]), /forces the suites/);
   assert.throws(() => parseArgs(["--recheck", "--skip-tests"]), /forces the suites/);
+  assert.deepEqual(parseArgs(["--short", "--part", "2/3"]).part, { index: 2, of: 3 });
+  for (const wrong of ["0/3", "4/3", "2", "2/0", "", "a/b"]) assert.throws(() => parseArgs(["--short", "--part", wrong]), /takes a part and their number/, wrong);
+  assert.throws(() => parseArgs(["--short", "--part"]), /takes a part and their number/);
+  assert.throws(() => parseArgs(["--part", "1/3"]), /needs --short/, "a full gate is never a part");
+});
+
+// COUNTER-TEST: take "4/4" out of the matrix => red: a quarter of the test files would run nowhere, and the check would be green.
+test("the CI runs every part of the short run", () => {
+  const yml = fs.readFileSync(path.join(REPO, ".github/workflows/check.yml"), "utf8");
+  const parts = JSON.parse(/^ +part: (\[.*\])$/m.exec(yml)?.[1] ?? "[]");
+  assert.ok(parts.length > 1, "no matrix of parts");
+  assert.deepEqual(parts, parts.map((_, i) => `${i + 1}/${parts.length}`));
+  assert.match(yml, /^ +run: \.\/check --short --part \$\{\{ matrix\.part \}\}$/m);
+  const src = fs.readFileSync(path.join(REPO, "tools/check/run.mjs"), "utf8");
+  assert.match(src, /part: o\.part \}\)/);
+  assert.match(fs.readFileSync(path.join(REPO, "tools/check/targets/check.mjs"), "utf8"), /onMac: process\.platform === "darwin", part,/);
 });
 
 test("the root script `check` is executable, starts run.mjs and passes its arguments on", () => {

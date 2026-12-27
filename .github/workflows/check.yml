@@ -1,6 +1,7 @@
 name: check
 
-# Every pull request and every push to `main` (and on demand): `./check --short` — all checks and the short suites, about ten minutes.
+# Every pull request and every push to `main` (and on demand): `./check --short` — all checks and the short suites, in parts that run
+# side by side. Each part does the quick checks and its share of the test files; the check is green when all of them are.
 # The long backend suite never runs here: it needs about an hour on the runner's two cores. It runs in the full `./check` on a
 # developer machine before every commit to `main`.
 on:
@@ -16,6 +17,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false # every part says what is red in it
+      matrix:
+        part: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       # Third-party actions are pinned to full commit SHAs (a tag can be moved); the comment names the release.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -44,4 +49,4 @@ jobs:
           (cd server/backend && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci)
           chmod +x server/backend/node_modules/node-pty/prebuilds/*/spawn-helper || true
       - name: Gate
-        run: ./check --short
+        run: ./check --short --part ${{ matrix.part }}

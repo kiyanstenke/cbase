@@ -6,6 +6,8 @@
 //                  of ten minutes — start it in the background.
 //   --quick        everything but the suites (a few seconds): what the pre-push hook runs
 //   --skip-tests   the same as --quick, named for the case "I know, no suites now"
+//   --part 2/3     with --short: every third file of each short suite, starting at the second. All parts together are the whole
+//                  short run; the CI runs them side by side.
 //   --short        all checks and the short suites, WITHOUT the long backend suite — the CI of every push and PR (a two-core runner
 //                  needs an hour for the backend; the full gate runs on a developer machine). Writes no gate marker: it is never a full gate.
 //   --recheck      run the suites even when a full gate was green on exactly this working tree within the last hour
@@ -22,25 +24,32 @@ import { PUBLIC_PLAN, planSuiteNames } from "./lib/gate-plans.mjs";
 import { gateKey, gateMarkerApplies, markerFile, readGateMarker } from "./lib/gate-marker.mjs";
 
 export function parseArgs(argv) {
-  const o = { quick: false, recheck: false, skipTests: false, short: false };
-  for (const a of argv) {
+  const o = { quick: false, recheck: false, skipTests: false, short: false, part: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     if (a === "--quick") o.quick = true;
     else if (a === "--recheck") o.recheck = true;
     else if (a === "--skip-tests") o.skipTests = true;
     else if (a === "--short") o.short = true;
-    else if (a === "-h" || a === "--help") o.help = true;
+    else if (a === "--part") {
+      const m = /^([1-9]\d?)\/([1-9]\d?)$/.exec(argv[++i] ?? "");
+      if (!m || Number(m[1]) > Number(m[2])) throw new Error("check: --part takes a part and their number, like 2/3");
+      o.part = { index: Number(m[1]), of: Number(m[2]) };
+    } else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`check: unknown argument ${a} — see ./check --help`);
   }
   if (o.recheck && (o.quick || o.skipTests)) throw new Error("check: --recheck forces the suites, --quick/--skip-tests leave them out");
   if (o.short && (o.quick || o.skipTests)) throw new Error("check: --short runs the short suites, --quick/--skip-tests leave all suites out");
+  if (o.part && !o.short) throw new Error("check: --part divides the short suites, it needs --short");
   return o;
 }
 
-const USAGE = `Usage: ./check [--quick] [--short] [--recheck] [--skip-tests]
+const USAGE = `Usage: ./check [--quick] [--short [--part i/n]] [--recheck] [--skip-tests]
   (none)        the full public gate (suites included; run it in the background)
   --quick       checks without the test suites
   --skip-tests  same as --quick
   --short       checks and short suites, without the long backend suite (CI on push/PR; no gate marker)
+  --part i/n    with --short: only every n-th test file, starting at the i-th (CI runs all parts side by side)
   --recheck     run the suites even if this exact tree was green within the hour`;
 
 export async function main(argv = process.argv.slice(2), plan = PUBLIC_PLAN) {
@@ -54,7 +63,7 @@ export async function main(argv = process.argv.slice(2), plan = PUBLIC_PLAN) {
     const m = gateMarkerApplies(readGateMarker(markerFile(plan.markerScope)), await gateKey(), { scope: plan.markerScope, suites: planSuiteNames(plan) });
     if (m.applies) { quick = true; quickReason = m.reason; }
   }
-  await check({ quick, quickReason, plan, short: o.short && !quick });
+  await check({ quick, quickReason, plan, short: o.short && !quick, part: o.part });
   console.log(`\n${log.dim(`Log: ${logPath}`)}`);
   return 0;
 }

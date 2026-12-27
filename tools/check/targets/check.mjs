@@ -139,7 +139,7 @@ async function cleanTestLeftovers() {
 
 // `plan` (lib/gate-plans.mjs) says WHAT is run: the suites, the register file, the line-count exceptions, the manifest-diff step
 // and the marker scope. The default is the merged plan = what the gate has always run.
-export async function check({ quick = false, quickReason = "--quick", plan = DEFAULT_PLAN, short = false } = {}) {
+export async function check({ quick = false, quickReason = "--quick", plan = DEFAULT_PLAN, short = false, part = null } = {}) {
   log.step("Checks");
   // The load before the gate itself does anything — the one measurement that contains only FOREIGN work
   // (reasoning at the backend width below, computation in lib/gate-plan.mjs).
@@ -420,12 +420,13 @@ export async function check({ quick = false, quickReason = "--quick", plan = DEF
   // therefore a function, built only at the moment it starts.
   const ctx = suiteContext({
     plan, repo: REPO, NODE_TEST, fastDeadlines, cores, registerRaw, registerFiles,
-    getBackend: () => backend, onMac: process.platform === "darwin",
+    getBackend: () => backend, onMac: process.platform === "darwin", part,
   });
   const built = buildSuites(plan, ctx);
   // `--short`: the long suite stays out, in ONE row that says so (never a silent gap), and no marker is written below.
   const selection = short ? shortSelection(built.suites) : { run: built.suites, leftOut: [] };
   const suites = selection.run;
+  if (part) log.table([["Part of the short suites", `${part.index} of ${part.of} — the other files run in the other parts`, "warn"]]);
   for (const name of selection.leftOut) log.table([[`${name} tests`, "left out (--short: only the full gate runs it)", "warn"]]);
   // A suite that cannot be built (directory gone, no files) is a red row with its reason — never a silent "none".
   for (const e of built.errors) {
