@@ -170,7 +170,7 @@ export async function launchBrowser({ profileDir, instance = null, window, agent
     await new Promise((resolve, reject) => {
       late = setTimeout(() => reject(new Error("Chromium start: timeout")), START_DEADLINE_MS);
       proc.once("error", reject);
-      proc.once("exit", (code) => { gate.end("the browser ended"); reject(new Error(`Chromium ended (code ${code}): ${said.slice(-400)}`)); });
+      proc.once("exit", (code, signal) => { gate.end("the browser ended"); reject(new Error(`Chromium ended (${signal || `code ${code}`}): ${said.slice(-400)}`)); });
       // The gate fails too when the process ends; its exit says why.
       gate.send("Browser.getVersion").then(resolve, () => {});
     });
