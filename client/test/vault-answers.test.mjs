@@ -6,7 +6,7 @@
 //  (1) an answer to an agent is for the request and the grant on the screen, and for nothing that came in between. Sabotages: `isShown(asked)`
 //      out of stillTheSame; the same out of decline; "agentId" out of its list ⇒ red.
 //  (2) every answer has the agreed form or is none. Sabotages: `username` in entryView or candidateView lets everything through; the check
-//      of `fields` out of openedView; `code && …` out of the rule for them ⇒ red.
+//      of `fields` out of openedView; `code && …` out of the rule for them, the line of `fresh`; `scopesForm` for what an entry has ⇒ red.
 //  (3) the user name on the screen is the one that is bound into the ciphertext. Sabotage: that line out of approve ⇒ red.
 //  (4) readable values for a standing permission go out only where it was switched on at this Mac, or after a question. Sabotages: the
 //      STANDING line out of write; `known` without `here || …` ⇒ red.
@@ -110,11 +110,14 @@ test("(2) an answer of another form is none: objects, foreign words, too long, t
   assert.equal((await m.do("scopes", { id, scopes: everywhere })).entries[0].username, "ada", "no answer: the state is asked instead");
   m.change = null;
   await m.do("state");
+  assert.deepEqual(vaultView({ ...seen, ...entry({ scopes: [] }) })?.entries[0].scopes, [], "one that is allowed nowhere, for its workspace was deleted, is no broken answer");
+  await m.no("BODY", "scopes", { id, scopes: [] });
   assert.equal(entryView({ ...seen.entries[0], extra: hostile }).extra, undefined, "a key nobody agreed on came through");
   assert.deepEqual(logView({ rows: [{ id: 1, at: 2, kind: "new-kind", device: null }] })?.[0].kind, "new-kind", "a kind of a later server");
   assert.deepEqual(placesView([{ id: "w1", name: hostile }, { id: hostile, name: "x" }, { id: "w2", name: "Two\u0007", projects: [{ id: "p", name: 1 }, null] }]), [{ id: "w2", name: "Two ", projects: [] }]);
   // The request: the rule of the contract for its fields, and no value for a form of another kind.
   for (const wrong of [{ fields: ["username", "password", "code"] }, { fields: ["code"] }, { fields: ["password", "password"] }, { fields: [] }, { fields: ["note"] }, { fields: "password" }, { purpose: "code", fields: ["password"] }, { purpose: "human", fields: ["code", "username"] },
+    { fields: ["new-password"] }, { purpose: "human", fields: ["new-password", "username"] }, { limits: { min: 8, max: 64 } }, { purpose: "human", fields: ["new-password"], limits: { min: 9, max: 8 } }, { purpose: "human", fields: ["new-password"], limits: hostile },
     { purpose: hostile }, { origin: hostile }, { topOrigin: "https://shop.example.com/x" }, { requestId: REQUEST(77) }, { reason: hostile }, { chatId: hostile }, { publicKey: "AAAA" }]) {
     m.change = (_m, t, json) => (/\/open$/.test(t) ? { ...json, request: { ...json.request, ...wrong } } : json);
     await m.no("SERVER", "request", { id: gate.wait(1) });

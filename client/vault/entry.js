@@ -31,6 +31,13 @@ export const mayStand = (origin) => standingForm.test(origin);
 /** The same as a warning: what is typed there can be read on the way. */
 export const isSiteReadable = (origin) => !mayStand(origin);
 
+/** `scopes` after the switch of a place: every other place stays. The same list where nothing changes, `[]` where it was the last one. */
+export function switched(scopes, { kind, id }, on) {
+  const others = scopes.filter((s) => s.kind !== kind || s.id !== id);
+  if (on) return others.length < scopes.length ? scopes : [...scopes, { kind, id }];
+  return others.length < scopes.length ? others : scopes;
+}
+
 /** What is sealed for a form: what it asks for, without what is empty. Only a user name can be: a name the page has filled in itself stays then.
  *  A code goes without any white space. */
 export const fillValue = (fields, login) => Object.fromEntries(fields.map((f) => [f, f === "code" ? login.code?.replace(/\s/g, "") : login[f]]).filter(([, v]) => v));

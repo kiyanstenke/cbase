@@ -22,7 +22,8 @@
 //      list without `.full`; the set of invisible characters or the ornamental quotation marks out of wordsOf ⇒ red.
 // (19) Cancel over a password that is on its way ends its question. Sabotages: `running` as `asking` in V.unlock; cancelTouch out of the
 //      Cancel of byPassword; its `left` line ⇒ red.
-// (21) a second login of the same name is said before it is saved. Sabotages: `!elsewhere` out of save; its sentence ⇒ red.
+// (21) a second login of the same name is said before it is saved. Sabotages: `!elsewhere` out of save; its sentence;
+//      the sentence for one that is allowed nowhere; "Nowhere" out of allowedText ⇒ red.
 // (6) also: a permission that ended elsewhere. Sabotage: the sentence for "elsewhere" ⇒ red.
 //      (16) covers the form that saves a deleted login as a new one: `stored` as `e?.hasNote`; `unhide` out of submit ⇒ red.
 // (33) a login typed for a website that wants a second step: asked whether to save it, and told about the second step. Sabotage: "second_step"
@@ -57,7 +58,7 @@ test("(1)(3) the vault is shut while a login is saved, and an agent asks: the sh
   assert.equal(p.document.activeElement, at, "the cursor moved");
   assert.match(p.notice(), /An agent waits for you/);
   p.press("Show");
-  await p.sees("Leave the form?");
+  await p.sees("Leave this page?");
   p.press("Stay");
   await p.until(() => !p.sheet());
   assert.deepEqual([p.field("User name").value, p.field("Password").value], ["eve", "placeholder-new"]);
@@ -211,7 +212,7 @@ test("(1)(3) a typed login is to be saved while the person already answers the n
   await p.until(() => p.notice().includes("A login can be saved"));
   assert.equal(p.field("User name").value, "somebody");
   p.press("Show");
-  await p.sees("Leave the form?");
+  await p.sees("Leave this page?");
   p.press("Leave");
   await p.sees("To save it you set up your vault first.");
   p.press("Set up the vault");
@@ -237,7 +238,7 @@ test("(3) the person asks for the next one over a typed answer: only after a yes
   await turn();
   assert.equal(p.field("Password for this website").value, "placeholder-typed");
   p.press("Show");
-  await p.sees("Leave the form?");
+  await p.sees("Leave this page?");
   p.press("Leave");
   await p.sees("shop.example.com");
   assert.equal([...p.document.querySelectorAll("input")].some((e) => e.value === "placeholder-typed"), false);
@@ -510,6 +511,22 @@ test("(21) a login of the same name is kept for other places: the person reads t
   p.press("Open");
   await p.until(() => p.closed === 1);
   assert.deepEqual([await count(m), (await m.do("reveal", { id: e.id, what: "password" })).password], [2, "placeholder-shop"]);
+}));
+
+test("(21) one of the same name that is allowed nowhere, for its workspace was deleted: said so, in the list as well", () => withPage(async ({ gate, mac: device, open }) => {
+  const e = shop({ scopes: [{ kind: "project", id: "p2" }] }), m = device("one");
+  m.change = (method, t, json) => (method === "GET" && t === "/gw/vault" ? { ...json, entries: json.entries?.map((x) => (x.id === e.id ? { ...x, scopes: [] } : x)) } : json);
+  const p = await open(m, [e]);
+  await p.until(() => p.document.querySelector("button.row"), "the list");
+  p.document.querySelector("button.row").click();
+  await p.sees("Nowhere");
+  p.event("open", { page: "confirm", requestId: gate.wait(1) });
+  await p.sees("The vault has no login for this website.");
+  p.type({ "User name": "ada", "Password for this website": "placeholder-new" });
+  p.document.querySelector("input[type=checkbox]").click();
+  p.press("Sign in");
+  await m.outcome(1);
+  await p.sees("that is allowed nowhere. It stays as it is, and this one is added.");
 }));
 
 test("(32) a second step, a field too short, a certificate warning: what it means and what to do, with the number or the host if there is one", () => withPage(async ({ gate, mac: device, open }) => {

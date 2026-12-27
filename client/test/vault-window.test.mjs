@@ -3,8 +3,9 @@
 // window", says how to look at it).
 //
 // The promises and what breaks them (each seen red):
-//  (1) the server's page may name one of six pages and a request, nothing else, and learns only that the window is closed. Sabotages:
-//      `.then(() => undefined)` out of preload.cjs; `vaultPageRequest` lets every page through ⇒ red.
+//  (1) the server's page may name one of eight pages and what it is about (a request; a login or a place; a place and with it a website; a browser and its offer to save), nothing else, and learns only that the
+//      window is closed. Sabotages: `.then(() => undefined)` out of preload.cjs; `vaultPageRequest` lets every page through, takes `entryId`
+//      beside `place`, passes the whole `place` on, takes any text for a `site`, or an offer with one of its two ids ⇒ red. `pages` of the bridge are the pages of the shell. Sabotage: one name out ⇒ red.
 //  (2) `cbase:vault:call` hears this window's main frame at exactly this file. Sabotages: `frame.url === pageUrl` or `ours === true` out of
 //      vaultSenderAllowed ⇒ red.
 //  (3) the page loads its own files and nothing else, goes nowhere, opens nothing, and stays out of pictures of the screen. Sabotages:
@@ -23,6 +24,17 @@
 //      window out; "before-quit" without leave; `go()` in leaveServerOrigin before the answer; `goOn = []` out ⇒ red.
 // (10) after the account was deleted the main window loads the server's page anew, which shows the sign-in. Sabotage: `accountGone` out of
 //      window.js ⇒ red.
+// (11) copies of another browser's data that a crash left behind are gone after the next start, and only those; the way to Full Disk Access is one fixed address no page
+//      has a say in. Sabotages: `sweep(work)` out; the folder of the app itself as `work`; an address out of the arguments ⇒ red.
+//
+// (11) the page of the server brings the window up or turns it at most every two seconds: at once the first time, then the latest wish at the end
+//      of them; once the window is closed, nothing that still waited opens it again. Sabotages: `asked.ask(wanted)` replaced by its `go`;
+//      `asked.drop()` out of "closed"; the first wish kept instead of the latest ⇒ red.
+// (12) a click on the chip at a form of the native browser brings up "fill" or "keep" at once and with the keyboard, and the page of the server has no word for it; what the browser knows of the vault
+//      is no more than a chip needs. Sabotages: "fill" into VAULT_PAGES; `asked.ask` for `turnTo`; `win?.focus()` out; `kept = null` for an unknown answer out; `logins.forget()` out of "closed";
+//      the whole entry in `known` ⇒ red.
+// (13) an imported website that was taken out on the server goes out of this app's browser: when its page says that something was taken out, and when the browser of that place opens; the window and that look
+//      share one memory. Sabotages: `imported()?.settle()` out of the handler; `senderMay` out of it; `logins?.opened?.(scope)` out of browser.js; a memory per window ⇒ red.
 //
 // Run:  node --test client/test/vault-window.test.mjs
 import assert from "node:assert/strict";
@@ -32,7 +44,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildWorld, foreignOrigin, foreignSender, loadMainProcess, loadPreload, untilWindow } from "./shell-harness.mjs";
-import { clipboardRefused, REFUSED_SWITCHES, VAULT_PAGES, vaultPageRequest, vaultSenderAllowed } from "../shell-rules.js";
+import { clipboardRefused, REFUSED_SWITCHES, VAULT_OPEN_EVERY_MS, VAULT_PAGES, vaultPageRequest, vaultSenderAllowed } from "../shell-rules.js";
+import { turns } from "../vault/turns.js";
 
 const CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GATEWAY = "http://gateway.test:7719";
@@ -40,35 +53,70 @@ const PAGE = pathToFileURL(path.join(CLIENT, "vault", "vault.html")).href;
 const REQUEST = "request-000000000001";
 const read = (...p) => fs.readFileSync(path.join(CLIENT, ...p), "utf8");
 
+/** The clock of `turns`: it goes on when the test says so. */
+const handClock = () => {
+  const c = { at: 0, due: null, now: () => c.at, later: (run, ms) => { c.due = { run, at: c.at + ms }; return c.due; }, stop: (d) => { if (c.due === d) c.due = null; },
+    pass(ms) { c.at += ms; if (c.due && c.due.at <= c.at) { const { run } = c.due; c.due = null; run(); } } };
+  return c;
+};
 async function startClient(more = {}) {
-  const world = buildWorld({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) } }, ...more });
+  const clock = handClock();
+  const world = buildWorld({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) }, "./turns.js": { turns: (o) => turns({ ...o, ...clock }) } }, ...more });
   const file = path.join(world.paths.appData, "cbase Client", "client-settings.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ serverUrl: GATEWAY, forwards: [] }));
   await loadMainProcess(path.join(CLIENT, "main.js"), world);
   const win = await untilWindow(world);
   /** Asks like the page of the server; the window, and the promise the page holds. */
-  const open = async (asked) => { const n = world.window.length, closed = world.calls("cbase:vault:open", win, asked); return { closed, vault: world.window.length > n ? world.window.at(-1) : null }; };
-  return { world, win, open };
+  const open = async (asked, storm = false) => { if (!storm) clock.pass(VAULT_OPEN_EVERY_MS); const n = world.window.length, closed = world.calls("cbase:vault:open", win, asked); return { closed, vault: world.window.length > n ? world.window.at(-1) : null }; };
+  return { world, win, open, clock };
 }
 const quiet = async (fn) => { const { warn } = console, lines = []; console.warn = (...a) => lines.push(a.join(" ")); try { await fn(lines); } finally { console.warn = warn; } };
 
-test("(1) the server's page: six pages, a request only for one of them, and nothing else is taken over", () => {
-  assert.deepEqual(VAULT_PAGES, ["sign-in", "setup", "logins", "confirm", "password", "delete-account"]);
+test("(1) the server's page: eight pages, a request only for one of them, and nothing else is taken over", () => {
+  assert.deepEqual(VAULT_PAGES, ["sign-in", "setup", "logins", "import", "confirm", "password", "delete-account", "keep"]);
   for (const page of ["password", "delete-account"]) assert.deepEqual([vaultPageRequest({ page }), vaultPageRequest({ page, requestId: REQUEST })], [{ page, requestId: null }, null]);
-  assert.deepEqual(vaultPageRequest({ page: "logins", site: "https://evil.example.net", text: "x" }), { page: "logins", requestId: null });
+  assert.deepEqual(vaultPageRequest({ page: "logins", text: "x" }), { page: "logins", requestId: null });
   assert.deepEqual(vaultPageRequest({ page: "confirm", requestId: REQUEST }), { page: "confirm", requestId: REQUEST });
+  // An offer to save: both ids, in their form, and not a word of what it is about.
+  const offer = { page: "keep", browserId: "br-1", offerId: REQUEST };
+  assert.deepEqual(vaultPageRequest({ ...offer, text: "https://evil.example.net", username: "x" }), { page: "keep", requestId: null, browserId: "br-1", offerId: REQUEST });
+  for (const wrong of [{ offerId: undefined }, { browserId: undefined }, { browserId: "../x" }, { offerId: "short" }, { requestId: REQUEST }, { site: "example.com" }, { offerId: [REQUEST] }]) assert.equal(vaultPageRequest({ ...offer, ...wrong }), null, JSON.stringify(wrong));
+  assert.equal(vaultPageRequest({ page: "confirm", requestId: REQUEST, offerId: REQUEST }), null);
+  const place = { kind: "project", id: "p1" }, entryId = "00000000-0000-4000-8000-000000000001";
+  assert.deepEqual(vaultPageRequest({ page: "logins", entryId }), { page: "logins", requestId: null, entryId });
+  assert.deepEqual(vaultPageRequest({ page: "logins", place: { ...place, name: "Pay here", workspaceId: "w1" }, entryId: null }), { page: "logins", requestId: null, place });
+  assert.deepEqual(vaultPageRequest({ page: "logins", place: { kind: "workspace", id: "w.1:a_b-c" } }).place, { kind: "workspace", id: "w.1:a_b-c" });
+  for (const wrong of [{ entryId, place }, { entryId: "x" }, { entryId: `${entryId}\n` }, { entryId: { toString: () => entryId } }, { place: "p1" }, { place: { kind: "all", id: "" } }, { place: { kind: "project" } }, { place: { kind: "project", id: "" } },
+    { place: { kind: "project", id: "a b" } }, { place: { kind: "project", id: "x".repeat(129) } }, { place: { kind: "project", id: ["p1"] } }, { place, requestId: REQUEST }]) assert.equal(vaultPageRequest({ page: "logins", ...wrong }), null, JSON.stringify(wrong));
+  for (const page of ["sign-in", "setup", "password", "delete-account"]) for (const more of [{ entryId }, { place }]) assert.equal(vaultPageRequest({ page, ...more }), null);
+  assert.equal(vaultPageRequest({ page: "confirm", requestId: REQUEST, entryId }), null);
+  assert.deepEqual(vaultPageRequest({ page: "import" }), { page: "import", requestId: null });
+  for (const site of ["example.com", "a-b.example.co.uk", "localhost", "127.0.0.1", "[::1]", "xn--mnchen-3ya.example"]) assert.deepEqual(vaultPageRequest({ page: "import", place, site }), { page: "import", requestId: null, place, site });
+  assert.deepEqual(vaultPageRequest({ page: "import", place: { ...place, name: "Pay here" } }), { page: "import", requestId: null, place });
+  for (const site of ["https://example.com", "Example.com", "example.com/x", "a b", "", "example.com\n", ".example.com", "example..com", "x".repeat(254), 7, { toString: () => "example.com" }]) assert.equal(vaultPageRequest({ page: "import", place, site }), null, String(site));
+  for (const more of [{ entryId }, { requestId: REQUEST }, { place: "p1" }]) assert.equal(vaultPageRequest({ page: "import", ...more }), null);
+  for (const page of ["logins", "sign-in", "setup", "password", "delete-account"]) assert.equal(vaultPageRequest({ page, site: "example.com" }), null, page);
   for (const wrong of [null, undefined, "logins", {}, { page: "admin" }, { page: "confirm" }, { page: "confirm", requestId: "short" }, { page: "confirm", requestId: `${REQUEST}/../x` }, { page: "confirm", requestId: { toString: () => REQUEST } },
-    { page: "logins", requestId: REQUEST }, { page: ["logins"] }]) assert.equal(vaultPageRequest(wrong), null, JSON.stringify(wrong));
+    { page: "logins", requestId: REQUEST }, { page: ["logins"] }, { page: "toString" }]) assert.equal(vaultPageRequest(wrong), null, JSON.stringify(wrong));
 });
 
-test("(1) the bridge: exactly `vault.open`, and its promise carries no value whatever the main process answers", async () => {
+test("(1) the bridge: `vault.open` and the pages it knows, and its promise carries no value whatever the main process answers", async () => {
   const { exposed, sent } = loadPreload(path.join(CLIENT, "preload.cjs"), { location: { protocol: "http:", origin: GATEWAY }, serverUrl: GATEWAY, answer: { password: "placeholder" } });
-  assert.deepEqual(Object.keys(exposed.cbaseShell.vault), ["open"]);
+  assert.deepEqual(Object.keys(exposed.cbaseShell.vault), ["open", "pages", "importsChanged"]);
+  assert.deepEqual([...exposed.cbaseShell.vault.pages], [...VAULT_PAGES], "the web asks here what this app can open");
   assert.equal(await exposed.cbaseShell.vault.open({ page: "logins" }), undefined);
   assert.deepEqual(sent.at(-1), ["invoke", "cbase:vault:open", { page: "logins" }]);
-  await exposed.cbaseShell.vault.open({ page: "confirm", requestId: REQUEST, site: "x" });
+  await exposed.cbaseShell.vault.open({ page: "confirm", requestId: REQUEST, text: "x" });
   assert.deepEqual(sent.at(-1), ["invoke", "cbase:vault:open", { page: "confirm", requestId: REQUEST }]);
+  await exposed.cbaseShell.vault.open({ page: "keep", browserId: "br-1", offerId: REQUEST, username: "x" });
+  assert.deepEqual(sent.at(-1), ["invoke", "cbase:vault:open", { page: "keep", browserId: "br-1", offerId: REQUEST }]);
+  await exposed.cbaseShell.vault.open({ page: "logins", place: { kind: "workspace", id: "w1" }, text: "x" });
+  assert.deepEqual(sent.at(-1), ["invoke", "cbase:vault:open", { page: "logins", place: { kind: "workspace", id: "w1" } }]);
+  await exposed.cbaseShell.vault.open({ page: "import", place: { kind: "workspace", id: "w1" }, site: "example.com", text: "x" });
+  assert.deepEqual(sent.at(-1), ["invoke", "cbase:vault:open", { page: "import", place: { kind: "workspace", id: "w1" }, site: "example.com" }]);
+  exposed.cbaseShell.vault.importsChanged("example.com");
+  assert.deepEqual(sent.at(-1), ["send", "cbase:vault:imports"], "it says which one");
   // The window's own bridge knows the server's page as little as that one knows it.
   const own = loadPreload(path.join(CLIENT, "vault", "preload.cjs"), { location: { protocol: "file:", origin: "null" } });
   assert.deepEqual([Object.keys(own.exposed), Object.keys(own.exposed.cbaseVault).sort()], [["cbaseVault"], ["call", "onEvent"]]);
@@ -92,6 +140,25 @@ test("(1) open and close: one window for everything, every promise ends with it 
     assert.deepEqual(await both, [undefined, undefined]);
     assert.ok((await open({ page: "logins" })).vault, "it does not open again");
     assert.ok(!win.webContents.sent.some(([c]) => /vault/.test(c)), "the server's page was sent something about the vault");
+  } finally { world.cleanUp(); }
+}));
+
+test("(11) a storm of wishes: one now, the latest after two seconds, none once the window is closed", () => quiet(async () => {
+  const { world, open, clock } = await startClient(), place = (id) => ({ page: "logins", place: { kind: "project", id } });
+  try {
+    const { vault, closed } = await open(place("p1")), shown = () => vault.webContents.sent.filter(([, event]) => event === "open").map(([, , x]) => x.place.id);
+    for (const id of ["p2", "p3", "p4"]) await open(place(id), true);
+    assert.deepEqual(shown(), []);
+    clock.pass(VAULT_OPEN_EVERY_MS - 1);
+    assert.deepEqual(shown(), []);
+    clock.pass(1);
+    assert.deepEqual(shown(), ["p4"], "the latest, once");
+    const last = await open(place("p5"), true), n = world.window.length;
+    await world.calls("cbase:vault:call", vault, "close");
+    assert.deepEqual(await Promise.all([closed, last.closed]), [undefined, undefined]);
+    clock.pass(VAULT_OPEN_EVERY_MS);
+    assert.deepEqual([shown(), world.window.length], [["p4"], n], "whoever closes the window has it closed");
+    assert.ok((await open(place("p6"))).vault, "it opens again when somebody asks later");
   } finally { world.cleanUp(); }
 }));
 
@@ -333,4 +400,135 @@ test("(10) the account is gone: the main window starts over, the window of the v
     given.accountGone();
     assert.equal(loads.length, 1);
   } finally { delete win.isDestroyed; world.cleanUp(); }
+});
+
+test("(11) what a crash left of an import goes at the next start; the system settings are opened by one fixed address", async () => {
+  const world = buildWorld({ fakes: { "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) } } });
+  try {
+    const own = path.join(world.paths.appData, "cbase Client"), left = path.join(own, "import", "read-abc123");
+    fs.mkdirSync(left, { recursive: true });
+    for (const [f, text] of [[path.join(left, "copy.db"), "placeholder"], [path.join(own, "client-settings.json"), JSON.stringify({ serverUrl: GATEWAY, forwards: [] })]]) fs.writeFileSync(f, text);
+    await loadMainProcess(path.join(CLIENT, "main.js"), world);
+    await untilWindow(world);
+    const files = () => fs.readdirSync(own);
+    for (let i = 0; i < 10_000 && files().includes("import"); i++) await new Promise((r) => setImmediate(r));
+    assert.ok(!files().includes("import"), "the copy lies there still");
+    assert.ok(files().includes("client-settings.json"), "more than the copies is gone");
+  } finally { world.cleanUp(); }
+  const source = read("vault", "window.js");
+  assert.match(source, /openSettings: \(\) => \{ execFile\("\/usr\/bin\/open", \[FULL_DISK\], /);
+  assert.match(source, /^const FULL_DISK = "x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_AllFiles";$/m);
+  assert.equal((source.match(/execFile\(/g) ?? []).length, 1);
+});
+
+test("(12) the native browser: a click on the chip brings up the page \"fill\" at once and with the keyboard, what the server asks for never does", async () => {
+  let given = null, job = null, vaultJob = null;
+  const vault = { call: async () => ({ ok: true }), lock() {}, wake() {}, restart() {}, close() {} };
+  const { world, open } = await startClient({ fakes: {
+    "./browser.js": { installBrowser: (a) => { given = a.logins; return { unregister() {}, destroyAll() {}, forgetMeasurements() {} }; } }, "./vault.js": { API_LEVEL: 3, createVault: (o) => { vaultJob = o.job; return vault; } },
+  } });
+  try {
+    await quiet(async () => { for (const page of ["fill", "keep"]) assert.equal((await open({ page })).vault, null, `the page of the server opened "${page}"`); });
+    job = { page: "fill", kind: "login", origin: "https://shop.example.com", put: async () => ({ code: null }) };
+    const before = world.window.length;
+    given.open(job);
+    const own = world.window.at(-1);
+    assert.equal(world.window.length, before + 1);
+    assert.deepEqual({ ...await world.calls("cbase:vault:call", own, "boot"), texts: null }.page, "fill");
+    const first = vaultJob();
+    assert.deepEqual([first.origin, first.put === job.put, typeof first.id], [job.origin, true, "string"]);
+    // It stands already: the next click takes it over, without the pause the server's page has to keep.
+    own.focused = false;
+    given.open({ ...job, origin: "https://other.example.com" });
+    assert.equal(world.window.length, before + 1);
+    assert.deepEqual([own.webContents.sent.at(-1), own.focused], [["cbase:vault:event", "open", { page: "fill", requestId: null }], true], "neither the ids nor the website go to the page by this way");
+    assert.notEqual(vaultJob().id, first.id);
+    given.open({ ...job, page: "keep" });
+    assert.deepEqual(own.webContents.sent.at(-1), ["cbase:vault:event", "open", { page: "keep", requestId: null }]);
+    own.close();
+    assert.equal(vaultJob(), null, "the form of a click outlives its window");
+  } finally { world.cleanUp(); }
+});
+
+test("(12) what the native browser knows of the vault: read once for a while, never kept while unknown, and read anew after the window was open", async () => {
+  let given = null;
+  const { world, open } = await startClient({ fakes: { "./browser.js": { installBrowser: (a) => { given = a.logins; return { unregister() {}, destroyAll() {}, forgetMeasurements() {} }; } } } });
+  const asked = [], id = "00000000-0000-4000-8000-000000000001";
+  let answer = [500, null];
+  world.electron.net.request = ({ url, method }) => {
+    const on = {}, r = { setHeader() {}, abort() {}, on: (e, fn) => { on[e] = fn; }, end(body) {
+      asked.push(`${method} ${url}${body ? ` ${body}` : ""}`);
+      const res = {}, [status, json] = url.endsWith("/api/workspaces") ? [200, [{ id: "w1", name: "Webshop", projects: [{ id: "p1", name: "Storefront" }] }]] : answer;
+      setImmediate(() => { on.response({ statusCode: status, on: (e, fn) => { res[e] = fn; } }); res.data(Buffer.from(JSON.stringify(json))); res.end(); });
+    } };
+    return r;
+  };
+  const entry = { id, rev: 1, accessRev: 1, keyGen: 1, sites: ["https://shop.example.com"], username: "ada", hasPassword: true, hasTotp: false, hasNote: false, scopes: [{ kind: "all", id: "" }], standing: false, standingTotp: false, domains: null, cipher: "v1.placeholder", createdAt: 1, updatedAt: 1, passwordAt: 1, lastUsedAt: null, rejectedAt: null, rejectedPurpose: null, deleted: false, deletedAt: null };
+  try {
+    assert.equal(await given.known(), null);
+    answer = [200, { exists: false, userId: "u1", needsNewPassword: false, standing: { key: "none" }, oldClients: [] }];
+    assert.deepEqual(await given.known(), { exists: false, never: null, keeps: false, entries: [] }, "unknown was kept");
+    given.forget();
+    answer = [200, { ...answer[1], exists: true, epoch: id, keyGen: 1, revision: 1, password: { state: "current" }, wraps: [], entries: [entry] }];
+    const v = await given.known();
+    assert.ok(v, "the answer has another form than the real one");
+    assert.deepEqual(v.entries, [{ id, sites: entry.sites, username: "ada", hasPassword: true, hasTotp: false, scopes: entry.scopes }], "more than a chip needs");
+    assert.deepEqual((await given.workspaces()).map((w) => [w.id, w.projects.map((p) => p.id)]), [["w1", ["p1"]]]);
+    const n = asked.length;
+    await Promise.all([given.known(), given.known(), given.workspaces()]);
+    assert.equal(asked.length, n, "every field asks the server");
+    const { vault, closed } = await open({ page: "logins" });
+    vault.close();
+    await closed;
+    await given.known();
+    assert.equal(asked.length, n + 1, "what was changed in the window does not count");
+    const m = asked.length;
+    await given.never("https://shop.example.com");
+    assert.deepEqual(asked.splice(m), [`PUT ${GATEWAY}/gw/vault/never {"origin":"https://shop.example.com","on":true}`]);
+    await given.known();
+    assert.equal(asked.length, m + 1, "the website is asked about until the list is old");
+    assert.ok(asked.every((x) => /^GET http:\/\/gateway\.test:7719\/(gw\/vault|api\/workspaces)$/.test(x)), asked.join("\n"));
+  } finally { world.cleanUp(); }
+});
+
+test("(13) an import that was taken out goes out of this app's browser: at the word of the page, and when the browser of the place opens", async () => {
+  let given = null, vaultOf = null;
+  const { world, win, open } = await startClient({ fakes: { "./browser.js": { installBrowser: (a) => { given = a.logins; return { unregister() {}, destroyAll() {}, forgetMeasurements() {} }; } },
+    "./vault.js": { API_LEVEL: 3, createVault: (o) => { vaultOf = o; return { call: async () => ({ ok: true }), lock() {}, wake() {}, restart() {}, close() {} }; } } } });
+  const asked = [], place = { kind: "project", id: "p1" };
+  let list = [];
+  world.electron.net.request = ({ url }) => {
+    const on = {};
+    return { setHeader() {}, abort() {}, on: (e, fn) => { on[e] = fn; }, end() {
+      asked.push(url.slice(GATEWAY.length));
+      const res = {}, json = url.endsWith("/gw/info") ? { gateway: true, authenticated: true, user: { username: "ada" } } : { imports: list.map((site) => ({ site })), over: 0 };
+      setImmediate(() => { on.response({ statusCode: 200, on: (e, fn) => { res[e] = fn; } }); res.data(Buffer.from(JSON.stringify(json))); res.end(); });
+    } };
+  };
+  const jar = () => world.partitions.get("persist:browser-proj-p1")?.jar ?? [], quietly = async () => { const n = asked.length; for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); return asked.length - n; };
+  const until = async (what) => { for (let i = 0; i < 2_000 && !what(); i++) await new Promise((r) => setImmediate(r)); assert.ok(what(), String(what)); };
+  try {
+    assert.equal(given.opened("proj:p1"), null, "its pages wait for nothing");
+    assert.equal(await quietly(), 0, "a browser nothing was imported into asks the server");
+    await open({ page: "import", place });
+    vaultOf.memory.belongs("gateway.test", "ada", "u1");
+    const cookie = { name: "sid", value: "placeholder", domain: ".example.com", path: "/", expires: 4e9, httpOnly: true, secure: true, sameSite: "Lax" };
+    for (const site of ["example.com", "example.net", "example.org"]) assert.equal(await vaultOf.kept.took("u1", { id: "r1", place, browser: "chrome", profile: "Default", label: "Ada" }, ["proj:p1"], site, [cookie]), 0);
+    assert.deepEqual(jar().slice(0, 2), [["clear", "https://example.com"], ["set", "sid"]]);
+    jar().length = 0;
+    list = ["example.net", "example.org"];
+    await world.send("cbase:vault:imports", win);
+    await until(() => jar().length);
+    assert.deepEqual(jar(), [["clear", "https://example.com"]]);
+    await quietly();
+    list = ["example.org"];
+    await given.opened("proj:p1"); // what the pages of the browser wait for: by then it is gone
+    assert.deepEqual(jar().at(-1), ["clear", "https://example.net"]);
+    await quietly();
+    list = [];
+    await quiet(() => { for (const [, sender] of foreignSender(world, win)) world.send("cbase:vault:imports", sender); });
+    given.opened("ws:w1");
+    assert.equal(await quietly(), 0, "a foreign frame, or the browser of a place without an import, asks the server");
+    assert.equal(jar().length, 2);
+  } finally { world.cleanUp(); }
 });

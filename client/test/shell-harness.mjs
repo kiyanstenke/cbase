@@ -48,7 +48,7 @@ const runOf = (url) => {
 // "does not provide an export named …" — loudly, not silently.
 const ELECTRON_NAMES = [
   "app", "BrowserWindow", "dialog", "ipcMain", "Menu", "nativeImage", "nativeTheme", "net",
-  "Notification", "powerMonitor", "screen", "session", "shell",
+  "Notification", "powerMonitor", "screen", "session", "shell", "webContents",
 ];
 
 registerHooks({
@@ -287,7 +287,7 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
       session: {
         fromPartition(name) {
           if (!partitions.has(name)) {
-            const s = { webRequest: { onBeforeRequest(fn) { s.beforeRequest = fn; } }, setPermissionRequestHandler(fn) { s.permission = fn; }, setPermissionCheckHandler(fn) { s.permissionCheck = fn; } };
+            const s = { jar: [], cookies: { async set(c) { s.jar.push(["set", c.name]); }, async get() { return []; }, async flushStore() {} }, async clearData(o) { s.jar.push(["clear", ...o.origins]); }, webRequest: { onBeforeRequest(fn) { s.beforeRequest = fn; }, onSendHeaders() {}, onHeadersReceived() {}, onCompleted() {}, onErrorOccurred() {} }, setPermissionRequestHandler(fn) { s.permission = fn; }, setPermissionCheckHandler(fn) { s.permissionCheck = fn; } };
             partitions.set(name, s);
           }
           return partitions.get(name);
@@ -300,6 +300,7 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
         },
       },
       shell: { openExternal: async (u) => { extern.push(u); } },
+      webContents: { getAllWebContents: () => window.map((w) => w.webContents) },
       net: {
         fetch: async () => { throw new Error("no network in the fake world"); },
         request() { throw new Error("no network in the fake world"); },

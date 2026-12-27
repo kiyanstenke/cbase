@@ -1048,6 +1048,8 @@ const CHANNELS = {
     "cbase:theme": ["server", ["dark"]],
     "cbase:textSize": ["server", ["large"]],
     "cbase:get-server-sync": ["window", []],
+    // What it does and for whom is in vault-window.test.mjs.
+    "cbase:vault:imports": ["server", []],
   },
 };
 

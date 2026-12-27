@@ -10,6 +10,9 @@
 // the port?). Every DECISION derived from that lives in `browser-rules.js` — pure functions,
 // tested (client/test/browser-rules.test.mjs).
 //
+// The page of a view gets no preload. What the logins of the vault need of it is asked in a world of its own, after something the
+// person did there (autofill/).
+//
 // No fallback: if a view fails, the reason is in the state as `error` and the pane shows it. A
 // client without this module has no `window.cbaseClient.browser` — the web then uses the stream.
 // A version switch, not an error path.
@@ -18,6 +21,9 @@ import nodeNet from "node:net";
 
 import { containerMeasurement, allowedPermission, forwardDecision, goBack, goForward, rememberedTabs, originIsLocal, clampRect, liveScopes, measurementCache, measurementForRequest, notMeasurableText, portFromUrl, scopeProfile, tabsToRemember, keyCommand, urlWithPort } from "./browser-rules.js";
 import { localPortsForScope, forwardingNeedsMeasurement } from "./forwarding-rules.js";
+import { createAutofill } from "./autofill/autofill.js";
+import { chipView } from "./autofill/chip.js";
+import { WORLD } from "./autofill/in-page.js";
 
 // Chrome match patterns know NO port — `http://localhost/*` matches every port on that host.
 // Hence four patterns each for three hosts; `[::1]` cannot be expressed in match patterns and so
@@ -42,6 +48,9 @@ const LOCAL_PROBE_MS = 300;
 // Tabs are saved in batches: one navigation fires `did-navigate`, `page-title-updated` and
 // `did-stop-loading` in quick succession, and every write is a file access.
 const SAVE_TICK_MS = 500;
+// So long the remembered tabs of a place wait until the sign-ins that were taken out of it are gone. Without an
+// answer of the server they load: what is gone there then leaves an open browser (import/native.js).
+const TIDY_MS = 5_000;
 const MAX_URL = 4096;
 
 const isText = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -55,7 +64,8 @@ const isText = (v, max) => typeof v === "string" && v.length > 0 && v.length <= 
 // project (forwarding-rules.js instanceForScope). When the choice changes, main.js clears the measurements.
 // `senderMay(ev)` and `openExternally(url, cause)` are the shell's ONE sender check and ONE way out (main.js, rules in
 // shell-rules.js). If one is missing, every channel is closed or nothing opens: a dead button beats an unchecked one.
-export function installBrowser({ win, startForward, forwards, serverUrl, sessionRequest, readSettings, writeSettings, senderMay, openExternally, activeInstance }) {
+// `logins`: what the browser needs of the vault (vault/window.js), without it there is no chip at a sign-in form.
+export function installBrowser({ win, startForward, forwards, serverUrl, sessionRequest, readSettings, writeSettings, senderMay, openExternally, logins, activeInstance }) {
   // A window without `contentView` is a too-old Electron. No throw: the module stays installed
   // and answers with a state that carries the reason — the pane shows it.
   const canViews = Boolean(win?.contentView && typeof WebContentsView === "function");
@@ -75,6 +85,21 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
   // `getContentSize()` throws on a destroyed window, and a throw in the main process takes the
   // whole app down.
   const windowAlive = () => { try { return Boolean(win) && !win.isDestroyed(); } catch { return false; } };
+
+  // ── Logins for the person (autofill/autofill.js) ───────────────────────────
+  // The places where the person has read that signing in here is not signing in the agents.
+  const toldPlaces = () => { const l = readSettings?.().loginsHereTold; return Array.isArray(l) ? l : []; };
+  const autofill = canViews && logins ? createAutofill({
+    chip: chipView(win, (what) => autofill.act(what)),
+    logins,
+    forwards: () => forwards.values(),
+    // Our tunnel listens on 127.0.0.1 alone, and "localhost" is ::1 as well.
+    stranger: (port) => attempt("::1", port),
+    told: {
+      has: (scope) => toldPlaces().includes(scope),
+      add(scope) { if (!toldPlaces().includes(scope)) try { writeSettings({ ...readSettings(), loginsHereTold: [...toldPlaces(), scope] }); } catch { /* disk full or similar — then it is said once more */ } },
+    },
+  }) : null;
 
   // ── State upward ───────────────────────────────────────────────────────────
   const send = (channel, payload) => {
@@ -248,7 +273,8 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
   }
 
   // ── Views ──────────────────────────────────────────────────────────────────
-  function newView(s, url) {
+  // `after`: a promise the first page waits for, but not for ever, and not once the person goes somewhere else.
+  function newView(s, url, after = null) {
     const view = new WebContentsView({
       webPreferences: {
         session: s.session,
@@ -262,6 +288,19 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     });
     const tab = { id: `t${++tabCounter}`, view, title: "", url: url || "about:blank", loading: false, canBack: false, canForward: false };
     const wc = view.webContents;
+    // Read only after something the person did, and only in the page's main frame (autofill/in-page.js).
+    tab.logins = autofill?.watch({
+      scope: s.scope,
+      run: (code) => wcOf(tab)?.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]),
+      url: () => wcOf(tab)?.getURL() ?? "",
+      origin: () => wcOf(tab)?.mainFrame?.origin ?? null,
+      loading: () => wcOf(tab)?.isLoadingMainFrame() ?? true,
+      area: () => (s.visible && s.activeId === tab.id ? s.bounds : null),
+      zoom: () => wcOf(tab)?.getZoomFactor() ?? 1,
+      focus: () => wcOf(tab)?.focus(),
+    });
+    wc.on("input-event", (_e, input) => tab.logins?.input(input));
+    wc.on("blur", () => tab.logins?.left());
 
     // `navigationHistory` exists since Electron 32; the two calls directly on webContents are the
     // older, now deprecated way. Both forms, no version guessing.
@@ -280,8 +319,8 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     wc.on("page-title-updated", (_e, title) => { tab.title = String(title || "").slice(0, 300); report(s); });
     wc.on("did-start-loading", () => { tab.loading = true; report(s); });
     wc.on("did-stop-loading", () => { tab.loading = false; refresh({ save: true }); });
-    wc.on("did-navigate", () => { s.error = null; refresh({ save: true }); });
-    wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => { if (isMainFrame) refresh({ save: true }); });
+    wc.on("did-navigate", (_e, _url, status) => { tab.logins?.loaded(status); s.error = null; refresh({ save: true }); });
+    wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => { if (isMainFrame) { tab.logins?.moved(); refresh({ save: true }); } });
     wc.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {
       // -3 is ERR_ABORTED: every click that replaces a running navigation produces it. -20 is
       // ERR_BLOCKED_BY_CLIENT, and in this view WE are the only blocker: it is always our own
@@ -303,6 +342,7 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     // Keyboard of a focused view. ⌘W is why this block exists: without preventDefault it would
     // close the cbase window, because the page does not consume the key.
     wc.on("before-input-event", (ev, input) => {
+      if (tab.logins?.key(input)) { ev.preventDefault(); return; }
       const command = keyCommand(input);
       if (!command) return;
       ev.preventDefault();
@@ -322,7 +362,18 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
 
     view.setVisible(false);
     try { win.contentView.addChildView(view); } catch { /* window being torn down */ }
-    if (url && url !== "about:blank") wc.loadURL(url).catch(() => {});
+    if (url && url !== "about:blank") {
+      if (!after) wc.loadURL(url).catch(() => {});
+      else {
+        tab.loading = true;
+        let clock;
+        Promise.race([after, new Promise((r) => { clock = setTimeout(r, TIDY_MS); })]).catch(() => {}).then(() => {
+          clearTimeout(clock);
+          const there = wcOf(tab);
+          if (!tab.gone && there && !there.getURL() && !there.isLoadingMainFrame()) there.loadURL(url).catch(() => {});
+        });
+      }
+    }
     return tab;
   }
 
@@ -338,6 +389,7 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
 
   function destroyTab(tab) {
     tab.gone = true;
+    tab.logins?.closed();
     try { if (windowAlive()) win.contentView.removeChildView(tab.view); } catch {}
     try { wcOf(tab)?.close(); } catch {}
   }
@@ -372,11 +424,16 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     for (const t of s.tabs) if (t !== tab) t.view.setVisible(false);
     if (rect) tab.view.setBounds(rect);
     tab.view.setVisible(show);
+    const stands = JSON.stringify([rect, show, s.activeId]), moved = s.stands !== stands;
+    s.stands = stands;
     s.bounds = rect;
     s.visible = show;
+    if (moved) for (const t of s.tabs) t.logins?.moved(); // a chip stands with its page or not at all
   }
 
   function allHide() {
+    autofill?.drop();
+    logins?.forget(); // the page of the server starts anew, maybe for somebody else
     for (const s of scopes.values()) {
       s.hosts.clear();
       s.hostRow = [];
@@ -429,8 +486,9 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     };
     scopes.set(scope, s);
     autoForward(s);
+    const tidy = logins?.opened?.(scope) ?? null;
     const remembered = rememberedTabs(readSettings?.().browserTabs?.[scope]);
-    for (const u of remembered.urls) s.tabs.push(newView(s, u));
+    for (const u of remembered.urls) s.tabs.push(newView(s, u, tidy));
     s.activeId = s.tabs[remembered.active]?.id || s.tabs[0]?.id || null;
     return s;
   }
@@ -714,6 +772,7 @@ export function installBrowser({ win, startForward, forwards, serverUrl, session
     unregister() {
       beforeTheQuit();
       destroyAll();
+      autofill?.close();
       for (const k of channels.handle) { try { ipcMain.removeHandler(k); } catch {} }
       for (const k of channels.on) { try { ipcMain.removeAllListeners(k); } catch {} }
       channels.handle = [];

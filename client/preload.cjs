@@ -41,10 +41,16 @@ if (location.protocol === "file:") {
       appVersion: () => ipcRenderer.invoke("cbase:app-version"),
       // The app's own window for everything that needs a password or opens the vault (client/vault/window.js). `page`: "sign-in" · "setup" ·
       // "logins" · "password" (a new one, also after an administrator set one) · "delete-account" · "confirm", the last one with the
-      // `requestId` of the sign-in an agent waits for. Resolves WITHOUT a value once the window
-      // is closed: what became of it, the page asks the server. Its PRESENCE is the version switch.
+      // `requestId` of the sign-in an agent waits for; "logins" can be about one login (`entryId`) or a workspace or project (`place`:
+      // `{ kind, id }`); "import" about a `place`, and with it about one website this Mac took over there before (`site`); "keep" is an offer to save of a
+      // streamed browser, by `browserId` and `offerId`. Resolves WITHOUT a value once the window is closed: what became of it, the page asks the server.
+      // Its PRESENCE is the version switch, `pages` that of the pages (shell-rules.js VAULT_PAGES).
       vault: {
-        open: ({ page, requestId } = {}) => ipcRenderer.invoke("cbase:vault:open", requestId === undefined ? { page } : { page, requestId }).then(() => undefined),
+        open: ({ page, requestId, entryId, place, site, browserId, offerId } = {}) => ipcRenderer.invoke("cbase:vault:open",
+          Object.fromEntries(Object.entries({ page, requestId, entryId, place, site, browserId, offerId }).filter(([, v]) => v !== undefined))).then(() => undefined),
+        pages: ["sign-in", "setup", "logins", "import", "confirm", "password", "delete-account", "keep"],
+        // An imported website was taken out: this app compares its own browser with the list of the server. No word of which one, and no answer.
+        importsChanged: () => ipcRenderer.send("cbase:vault:imports"),
       },
     });
     contextBridge.exposeInMainWorld("cbaseClient", {

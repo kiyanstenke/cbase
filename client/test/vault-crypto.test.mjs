@@ -6,6 +6,7 @@
 //  (2) every vector of server/gateway/vault-vectors.json comes out of the app's OWN functions, in both directions; nothing opens under other
 //      bound data. Sabotages: the sort of the websites out of boundData; the recipient's key out of the salt in sealFill;
 //      `.normalize("NFKC")` out of masterKey; the filter, or `replace`, out of fillValue ⇒ red.
+//      One kind of a sealed value for another, `kind` out of BOUND.aside, the check of the point out of saveReceiver (it throws then) ⇒ red.
 //  (2) also: the fingerprint of the vault key is the same on every device. Its input is fixed here, the values were computed a second time with
 //      another HKDF. Sabotage: another info string in knownKey ⇒ red.
 //  (3) what the vectors list as refused is refused. Sabotage: `raw[0] !== 4` out of validPublicKey AND the curve check ⇒ red;
@@ -18,7 +19,8 @@
 //  (7) every outcome, refusal, kind of the log and reason of the password rule has its text in the window, and the window names none that the
 //      server or the app itself no longer has. The outcomes that end in the browser, and why nothing was filled in, say what the web says, in both languages.
 //      Sabotages: `too_long` out of sheet.js, out of V.outcomeText, out of V.notFilled; `ambiguous` out of V.notFilled; DOWNGRADE out of errorText; a made-up code in it; one
-//      German word changed ⇒ red. The counter-test does the same to the text it reads.
+//      German word changed ⇒ red. The counter-test does the same to the text it reads. The person who began the sign-in at a field themselves has sentences of their own, held
+//      to the web's in the same way. Sabotages: `captcha` out of that table of V.outcome, `no_form` out of that one of V.notFilled, `r.human` out of errorText ⇒ red.
 //
 // Run:  node --test client/test/vault-crypto.test.mjs
 import assert from "node:assert/strict";
@@ -104,8 +106,29 @@ test("(2) a value for one sign-in: the same bytes; a second one never has the sa
     assert.equal(own.boundData("fill", f).toString("utf8"), f.bound);
     assert.equal(own.sealFill(f.value, V.fill.publicKey, f, { ephemeralKey: raw(V.fill.ephemeralScalar), nonce: raw(f.gcmNonce) }), f.sealed);
   }
+  for (const f of V.import.values) {
+    assert.equal(own.boundData("import", f).toString("utf8"), f.bound);
+    assert.equal(own.sealFill(f.value, V.fill.publicKey, f, { ephemeralKey: raw(V.fill.ephemeralScalar), nonce: raw(f.gcmNonce), kind: "import" }), f.sealed);
+  }
   const f = V.fill.values[0], heads = new Set(Array.from({ length: 3 }, () => own.sealFill(f.value, V.fill.publicKey, f).slice(0, 80)));
   assert.equal(heads.size, 3);
+});
+
+test("(2) a password set aside, and one that was typed in the streamed browser: opened here, and never under other bound data", () => {
+  const vaultKey = raw(V.vaultKey), end = own.saveReceiver(raw(V.fill.recipientScalar));
+  for (const a of V.asides) {
+    assert.equal(own.sealAside(vaultKey, a.password, a, raw(a.nonce)), a.cipher);
+    assert.equal(own.openAside(vaultKey, a.cipher, a), a.password);
+    for (const other of [{ userId: "x" }, { id: "x" }, { keyGen: 2 }, { kind: a.kind === "new" ? "former" : "new" }, { origin: "https://evil.example.net" }, { entryId: "x" }]) assert.equal(own.openAside(vaultKey, a.cipher, { ...a, ...other }), null, JSON.stringify(other));
+  }
+  assert.equal(own.openAside(vaultKey, V.entries[0].cipher, V.asides[0]), null, "an entry passed for a password set aside");
+  assert.equal(end.publicKey, V.fill.publicKey);
+  for (const f of V.save.values) {
+    assert.equal(end.open(f.sealed, f), f.value.password);
+    for (const other of [{ offerId: "x" }, { origin: "https://evil.example.net" }, { username: `${f.username}x` }]) assert.equal(end.open(f.sealed, { ...f, ...other }), null, JSON.stringify(other));
+    assert.equal(own.saveReceiver().open(f.sealed, f), null, "opened with another key");
+  }
+  for (const wrong of [V.fill.values[0].sealed, "", null, "v1.AAAA", ...V.refused.publicKeys.map((k) => `v1.${own.b64(Buffer.concat([raw(k), raw(V.save.values[0].sealed.slice(3)).subarray(65)]))}`)]) assert.equal(end.open(wrong, V.save.values[0]), null, String(wrong).slice(0, 20));
 });
 
 test("(2) the way of this Mac: the other half of the agreement ends with the call, both sides come to the same secret", () => {
@@ -248,8 +271,9 @@ const between = (mine, theirs) => ({ missing: theirs.filter((x) => !mine.include
 const SAME = { missing: [], gone: [] };
 const KIT = windowSource("page-kit.js"), LOGINS = windowSource("page-logins.js"), CONFIRM = windowSource("page-confirm.js");
 const outcomesOf = (source) => textsOf(source, "V.outcomeText = (outcome, purpose = null) => ({", "})[outcome]");
-const notFilled = (source) => textsOf(source, "V.notFilled = (status, detail = null) => ({", "})[status]");
-const ERRORS = ['V.notFilled(r.status, r.detail) : ({', "})[r.code]"];
+// Each table stands twice: for the person who began the sign-in at a field themselves, and for the one an agent waits for.
+const notFilled = (source) => textsOf(source, 'Type the login yourself.") : {', "}[status])"), notFilledHuman = (source) => textsOf(source, "V.notFilled = (status, detail = null, human = false) => (human ? {", "}[status] ??");
+const ERRORS = ["V.notFilled(r.status, r.detail, r.human) : ({", "})[r.code]"];
 
 test("(7) what the server can say, the window can say, and nothing that is gone", () => {
   assert.deepEqual(between([...sheet.OUTCOMES], [...WIRE.STATUSES]), SAME, "the outcomes of the backend");
@@ -259,38 +283,63 @@ test("(7) what the server can say, the window can say, and nothing that is gone"
   assert.deepEqual(between(textsOf(LOGINS, "const KIND = (r) => ({", "})[r.kind]"), [...C.LOG_KINDS]), SAME, "the kinds of the log");
   assert.deepEqual(between(textsOf(KIT, "const RULE = (r) => ({", "})[r.fault]"), [...C.PASSWORD_RULE.reasons, "minimum", "form"]), SAME, "the password rule, and the two reasons of vault.js");
   // The long sentences after a confirmation: each of an outcome that exists, and one of its own where the person can do something.
-  const long = [...textsOf(CONFIRM, "const text = {", "}[outcome]"), ...notFilled(CONFIRM)];
-  assert.deepEqual([long.filter((x) => !C.OUTCOMES.includes(x) && !C.GATEWAY_OUTCOMES.includes(x)), ["second_step", "too_long", "certificate_warning", "name_missing"].filter((x) => !long.includes(x))], [[], []]);
+  const long = [...textsOf(CONFIRM, "[outcome]) || {", "}[outcome])"), ...notFilled(CONFIRM)], begun = [...textsOf(CONFIRM, "const text = ((human && {", "}[outcome])"), ...notFilledHuman(CONFIRM)];
+  assert.deepEqual([long.filter((x) => !C.OUTCOMES.includes(x) && !C.GATEWAY_OUTCOMES.includes(x)), ["second_step", "too_long", "certificate_warning", "name_missing", "filled"].filter((x) => !long.includes(x))], [[], []]);
+  assert.deepEqual([begun.filter((x) => !C.OUTCOMES.includes(x) && !C.GATEWAY_OUTCOMES.includes(x)), ["rejected", "captcha", "unknown", "second_step", "filled", "too_long", "certificate_warning", "name_missing"].filter((x) => !begun.includes(x))], [[], []], "the same for the person's own sign-in");
   assert.deepEqual([...sheet.NO_FORM_STATUSES].filter((x) => !notFilled(CONFIRM).includes(x)), [], "a refused opening without a sentence");
+  assert.deepEqual(between([.../const NOT_FILLED = \[([^\]]*)\]/.exec(CONFIRM)[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]), notFilled(CONFIRM)), SAME, "the outcomes that are told with the sentence of a refused opening");
   // Refusals. VAULT_LOCKED never reaches the page: vault.js locks and says KEY_GEN. The app's own codes are those it really raises.
   const said = textsOf(KIT, ...ERRORS), vault = windowSource("vault.js");
   assert.match(vault, /code === "VAULT_LOCKED"\) \{ lock\("server"\); refuse\("KEY_GEN"\)/);
   assert.deepEqual(Object.keys(C.CODES).filter((x) => !said.includes(x)), ["VAULT_LOCKED", "NO_FORM"], "a refusal of the gateway without a sentence"); // NO_FORM has one per `status`, above
-  assert.match(KIT, /r\.code === "NO_FORM" \? V\.notFilled\(r\.status, r\.detail\)/);
-  const [from, to] = ERRORS, rest = ["vault.js", "memory.js", "page-account.js", "page-logins.js", "page-confirm.js", "page.js"].map(windowSource).join("\n") + KIT.slice(0, KIT.indexOf(from)) + KIT.slice(KIT.indexOf(to));
+  assert.match(KIT, /r\.code === "NO_FORM" \? V\.notFilled\(r\.status, r\.detail, r\.human\)/);
+  // What a form in the native browser answers has its codes in ../autofill.
+  const forms = ["forms.js", "aside.js", "../autofill/autofill.js"].map(windowSource).join("\n");
+  const [from, to] = ERRORS, rest = forms + ["vault.js", "imports.js", "signins.js", "memory.js", "page-account.js", "page-logins.js", "page-confirm.js", "page.js"].map(windowSource).join("\n") + KIT.slice(0, KIT.indexOf(from)) + KIT.slice(KIT.indexOf(to));
+  // What another browser answers has its codes in import/; imports.js puts BROWSER_ in front and gives NO_DATA a sentence of its own.
+  const imports = windowSource("imports.js"), folder = new URL("../import/", import.meta.url);
+  const faults = [...new Set(fs.readdirSync(folder).filter((f) => f.endsWith(".js")).flatMap((f) => [...fs.readFileSync(new URL(f, folder), "utf8").matchAll(/ImportFault\(([^)]*)\)/g)].flatMap(([, x]) => [...x.matchAll(/"([A-Z_]+)"/g)].map((y) => y[1]))))].filter((x) => x !== "ENOENT").sort(); // the one of the system that is compared with
+  assert.deepEqual(faults, ["BODY", "BUSY", "CANCELLED", "DENIED", "LARGE", "NOT_CONFIRMED", "NO_DATA", "NO_KEY", "UNREADABLE"]);
+  const outside = faults.filter((x) => !["BODY", "LARGE", "NO_DATA"].includes(x)).map((x) => `BROWSER_${x}`); // BODY is a mistake of the page, LARGE ends in storage.js
+  const signins = windowSource("signins.js");
+  assert.match(imports, /refuse\(e\.code === "NO_DATA" \? nothing : `BROWSER_\$\{e\.code\}`\)/);
+  assert.deepEqual([imports, signins].map((x) => /readingWith\(v, "([A-Z_]+)"\)/.exec(x)?.[1]), ["NO_LOGINS_THERE", "NO_SIGNINS_THERE"], "each kind says itself what a profile without any means");
+  assert.ok(["NO_LOGINS_THERE", "NO_SIGNINS_THERE"].every((x) => said.includes(x)));
+  // What the container refuses an import with: the import as a whole has a sentence here, a single website one in the result.
+  const container = textsOf(fs.readFileSync(new URL("../../server/backend/electron/server/logins/routes.js", import.meta.url), "utf8"), "const REFUSED = Object.freeze({", "\n});").sort();
+  const single = textsOf(windowSource("page-signins.js"), "const REFUSED = {", "};").sort();
+  assert.deepEqual(container.filter((x) => !single.includes(x)), ["BODY", "HOST", "OVER", "SCOPE", "STOCK"]);
+  assert.deepEqual([container.filter((x) => !single.includes(x) && !said.includes(x)), single], [[], ["EXCLUDED", "TOO_LARGE"]], "a refusal of the container without a sentence");
+  assert.deepEqual(between(said.filter((x) => x.startsWith("BROWSER_")), outside), SAME, "another browser");
   assert.deepEqual([...ACCOUNT_DELETE_CODES].filter((x) => !said.includes(x)), ["PASSWORD"], "deleting the account: PASSWORD is told as PROOF");
   assert.match(vault, /e\.code === "PASSWORD"\) refuse\("PROOF"\)/);
-  assert.deepEqual(said.filter((x) => !(x in C.CODES) && !FRONT_CODES.includes(x) && !ACCOUNT_DELETE_CODES.includes(x) && !rest.includes(`"${x}"`)), [], "a sentence for a refusal nobody gives");
-  // Answered by the page itself: RULE by its reason, STANDING by a question, NEEDS_NEW by the other form. FAILED is the sentence for the rest.
-  const raised = [...new Set([...vault.matchAll(/refuse\((?:[\w.]+ (?:\?\?|\|\|) )?"([A-Z_]+)"|code: "([A-Z_]+)"|new Refusal\("([A-Z_]+)"/g)].map((x) => x[1] ?? x[2] ?? x[3]))];
+  assert.deepEqual(said.filter((x) => !(x in C.CODES) && !FRONT_CODES.includes(x) && !ACCOUNT_DELETE_CODES.includes(x) && !outside.includes(x) && !container.includes(x) && !rest.includes(`"${x}"`)), [], "a sentence for a refusal nobody gives");
+  // Answered by the page itself: RULE by its reason, STANDING by a question, NEEDS_NEW by the other form; NO_BROWSER never, a page that knows of no browser asks for none. NO_FORM has one per `status`, above. FAILED is the sentence for the rest.
+  const raised = [...new Set([...(vault + imports + signins + forms).matchAll(/refuse\((?:[\w.]+ (?:\?\?|\|\|) )?"([A-Z_]+)"|code: "([A-Z_]+)"|new Refusal\("([A-Z_]+)"/g)].map((x) => x[1] ?? x[2] ?? x[3]))];
   assert.ok(raised.length > 25, "the anchor reads the wrong file");
-  assert.deepEqual(raised.filter((x) => !said.includes(x)).sort(), ["FAILED", "NEEDS_NEW", "RULE", "STANDING"], "a refusal of this app without a sentence");
+  assert.deepEqual(raised.filter((x) => !said.includes(x)).sort(), ["FAILED", "NEEDS_NEW", "NO_BROWSER", "NO_FORM", "RULE", "STANDING"], "a refusal of this app without a sentence");
 });
 
 test("(1) the level of the API this window names is one the server serves", () => assert.ok(API_LEVEL >= SERVED.oldest && API_LEVEL <= SERVED.level));
 
 test("(7) the outcomes that end in the browser, and why nothing was filled in: the words of the web, in both languages", () => {
-  const web = fs.readFileSync(new URL("../../web/src/lib/vault/texts.ts", import.meta.url), "utf8"), german = fs.readFileSync(new URL("../../web/src/lib/i18n-de.ts", import.meta.url), "utf8");
-  const sentences = [...web.matchAll(/case "(?:second_step|too_long|certificate_warning|name_missing)":([\s\S]*?)(?=\n    (?:case|default))/g)].flatMap(([, x]) => [...x.matchAll(/t\(("(?:[^"\\]|\\.)*")/g)].map((y) => JSON.parse(y[1])));
-  assert.equal(sentences.length, 10, "four short ones, six long ones");
+  const whole = fs.readFileSync(new URL("../../web/src/lib/vault/texts.ts", import.meta.url), "utf8"), own = whole.indexOf("export function humanResultText"), web = whole.slice(0, own), german = fs.readFileSync(new URL("../../web/src/lib/i18n-de.ts", import.meta.url), "utf8");
+  const sentences = [...web.matchAll(/case "(?:second_step|too_long|certificate_warning|name_missing|filled|never)":([\s\S]*?)(?=\n    (?:case|default))/g)].flatMap(([, x]) => [...x.matchAll(/t\(("(?:[^"\\]|\\.)*")/g)].map((y) => JSON.parse(y[1])));
+  assert.equal(sentences.length, 13, "one of the log, five short ones, seven long ones");
   const card = web.slice(web.indexOf("function loginResultText"));
   for (const status of ["page_changed", "foreign_frame", "ambiguous", "unsupported", "no_form", "timeout"]) sentences.push(JSON.parse(new RegExp(`case "${status}": return t\\(("(?:[^"\\\\]|\\\\.)*")`).exec(card)[1]));
+  // What a person hears who began the sign-in at a field themselves: nobody waits there, so no sentence speaks of an agent or of "Done".
+  assert.ok(own > 0);
+  const human = whole.slice(own), begun = ["captcha", "second_step", "page_changed", "no_form", "timeout", "unsupported", "too_long", "name_missing", "certificate_warning"].map((status) => JSON.parse(new RegExp(`case "${status}": return t\\(("(?:[^"\\\\]|\\\\.)*")`).exec(human)[1]));
+  begun.push(JSON.parse(/default: return t\(("(?:[^"\\]|\\.)*")/.exec(human)[1]));
+  for (const s of begun) assert.ok(!/agent|“Done”/i.test(s), s);
+  sentences.push(...begun);
   // The lines of this window's log begin small, the web's with a capital.
   const small = (s) => s[0].toLowerCase() + s.slice(1), germanOf = (s) => JSON.parse(german.split("\n").find((l) => l.startsWith(`  ${JSON.stringify(s)}: `)).slice(JSON.stringify(s).length + 4).replace(/,$/, ""));
   for (const s of sentences) {
-    const log = !/[.!?]$/.test(s), mine = log ? small(s) : s, theirs = germanOf(s);
+    const log = !/[.!?]$/.test(s), mine = log && s !== "Never offered to save for this website" ? small(s) : s, theirs = germanOf(s);
     assert.ok((log ? LOGINS : CONFIRM).includes(`t(${JSON.stringify(mine)}`), mine);
-    assert.equal(DE[mine], log ? small(theirs) : theirs, `in German: ${s}`);
+    assert.equal(DE[mine], mine !== s ? small(theirs) : theirs, `in German: ${s}`);
   }
   // What every client says of a standing permission, and of two people who answer at once.
   for (const s of ["The server can then read this password. Any of your agents that runs commands on this server could get at it, not only those in the chosen places.", "Only for websites over https.",
@@ -302,4 +351,5 @@ test("(7) counter-test: a missing text and one that is left over are noticed", (
   const less = textsOf(KIT.replace(/^ +BACKEND: .*\n/m, ""), ...ERRORS);
   assert.deepEqual(Object.keys(C.CODES).filter((x) => !less.includes(x)), ["VAULT_LOCKED", "NO_FORM", "BACKEND"]);
   assert.ok(!notFilled(CONFIRM.replace(/^ +ambiguous: .*\n/m, "")).includes("ambiguous"));
+  assert.ok(notFilledHuman(CONFIRM).includes("no_form") && !notFilledHuman(CONFIRM.replace(/^ +no_form: .*\n/m, "")).includes("no_form"));
 });

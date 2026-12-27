@@ -15,8 +15,10 @@ const { JSDOM } = createRequire(path.join(VAULT, "..", "..", "web", "package.jso
 const read = (f) => fs.readFileSync(path.join(VAULT, f), "utf8");
 export const turn = () => new Promise((r) => setImmediate(r));
 
-/** The window over `m.vault`. `opened`: what the page of the server asked for. */
-export async function pageOf(m, opened = { page: "logins", requestId: null }) {
+/** One of its files; `edits`: a sabotage in memory, [old, fresh], each `old` there exactly once. */
+const edited = (f, edits = []) => edits.reduce((text, [old, fresh]) => { assert.equal(text.split(old).length, 2, `anchor not exactly once in ${f}: ${old}`); return text.replace(old, () => fresh); }, read(f));
+/** The window over `m.vault`. `opened`: what the page of the server asked for; `edits`: file → sabotages. */
+export async function pageOf(m, opened = { page: "logins", requestId: null }, edits = {}) {
   const html = read("vault.html"), dom = new JSDOM(html.replace(/<script[^>]*><\/script>/g, ""), { runScripts: "outside-only", url: "https://window.example.com/", pretendToBeVisual: true });
   const { window } = dom, { document } = window, listeners = [];
   const calls = []; // under way
@@ -41,7 +43,7 @@ export async function pageOf(m, opened = { page: "logins", requestId: null }) {
   };
   p.event = (event, data) => { if (p.over) return; for (const fn of listeners) fn(event, data); };
   m.onEvent = p.event;
-  for (const [, f] of html.matchAll(/<script src="([^"]+)"/g)) new vm.Script(read(f), { filename: f }).runInContext(dom.getInternalVMContext());
+  for (const [, f] of html.matchAll(/<script src="([^"]+)"/g)) new vm.Script(edited(f, edits[f]), { filename: f }).runInContext(dom.getInternalVMContext());
   p.V = new vm.Script("V").runInContext(dom.getInternalVMContext());
   /** Whether the window asks before it closes. */
   p.leaving = () => { const e = new window.Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
@@ -75,10 +77,10 @@ export async function pageOf(m, opened = { page: "logins", requestId: null }) {
   return p;
 }
 /** The window of a Mac that is signed in, with a vault and what is given in it. */
-export async function windowOf(m, entries, opened) {
+export async function windowOf(m, entries, opened, edits) {
   await ready(m);
   for (const e of entries) await m.do("save", e);
-  return pageOf(m, opened);
+  return pageOf(m, opened, edits);
 }
 /** After a test that went through, what the page still does ends first; after a failed one nobody waits for an answer that is held back. */
 export const withPage = (fn, on = bench) => on(async (b) => { const pages = []; let fine = false; try { await fn({ ...b, open: async (...a) => { const p = await windowOf(...a); pages.push(p); return p; }, page: async (...a) => { const p = await pageOf(...a); pages.push(p); return p; } }); fine = true; } finally { for (const p of pages) { if (fine) await p.idle(); p.over = true; p.window.close(); } } });

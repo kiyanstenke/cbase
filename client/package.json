@@ -24,10 +24,15 @@
     "directories": { "output": "dist" },
     "files": [
       "main.js", "browser.js", "browser-rules.js", "forwarding-rules.js", "shell-rules.js", "preload.cjs", "connect.html", "package.json",
-      "vault/window.js", "vault/vault.js", "vault/answers.js", "vault/crypto.js", "vault/password.js", "vault/entry.js", "vault/memory.js",
-      "vault/helper.js", "vault/sheet.js", "vault/i18n-de.js", "vault/preload.cjs", "vault/vault.html", "vault/vault.css",
-      "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-confirm.js", "vault/page.js", "native/vault-key.swift",
-      { "from": "../server/gateway", "to": "vault", "filter": ["vault-words.txt", "vault-common-passwords.txt"] }
+      "vault/window.js", "vault/turns.js", "vault/vault.js", "vault/answers.js", "vault/crypto.js", "vault/password.js", "vault/entry.js", "vault/memory.js",
+      "vault/helper.js", "vault/csv.js", "vault/imports.js", "vault/signins.js", "vault/sheet.js", "vault/i18n-de.js", "vault/preload.cjs", "vault/vault.html", "vault/vault.css",
+      "vault/page-kit.js", "vault/page-account.js", "vault/page-logins.js", "vault/page-place.js", "vault/page-confirm.js", "vault/page-import.js", "vault/page-signins.js", "vault/page.js", "native/vault-key.swift",
+      "vault/forms.js", "vault/aside.js", "vault/suggest.js", "vault/page-fill.js", "vault/page-keep.js", "autofill/autofill.js", "autofill/offers.js", "autofill/chip.js", "autofill/rules.js", "autofill/in-page.js", "autofill/preload.cjs", "autofill/chip.html", "autofill/chip.css", "autofill/chip-page.js",
+      "import/access.js", "import/browsers.js", "import/database.js", "import/kept.js", "import/native.js", "import/profile.js", "import/reader.js", "import/storage.js", "import/website.js",
+      { "from": "../server/gateway", "to": "vault", "filter": ["vault-words.txt", "vault-common-passwords.txt"] },
+      { "from": "../server/backend/electron/server/vault", "to": "import", "filter": ["public-suffixes.txt"] },
+      { "from": "../server/backend/electron/server/providers", "to": "import", "filter": ["account-sites.json"] },
+      { "from": "../server/backend/electron/server/vault", "to": "autofill", "filter": ["field-detector.js"] }
     ],
     "mac": {
       "target": "dir",

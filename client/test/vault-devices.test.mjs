@@ -346,7 +346,10 @@ test("(28) what this Mac remembers of a permission ends with the first answer th
   await ready(m);
   await m.do("save", e);
   const b = await second(device), there = async (more) => { await b.do("state"); await b.do("standing", { id: e.id, ...more }); };
+  // Only an older server takes the change of the places on an older state: without `aside` in its answer the state is not sent along.
+  m.change = (_method, target, json) => { if (target !== "/gw/vault" || !json) return json; const { aside: _, ...rest } = json; return rest; };
   await m.do("standing", { id: e.id, on: true });
+  await m.do("state");
   await there({ on: false });
   await m.do("scopes", { id: e.id, scopes: [{ kind: "workspace", id: "w1" }] }); // its answer shows it, no list does
   m.change = claims(e.id, { standing: true });

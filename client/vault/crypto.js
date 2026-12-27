@@ -92,6 +92,22 @@ export function openEntry(vaultKey, cipher, bound) {
   } catch { return null; } finally { plain.fill(0); }
 }
 
+/** A password set aside, under the key of the entries. `bound`: `{ userId, id, keyGen, kind, origin, entryId }`, `entryId` null for none. */
+const asideBound = (bound) => boundData("aside", { ...bound, entryId: bound.entryId ?? "-" });
+export function sealAside(vaultKey, password, bound, nonce) {
+  const key = hkdf(vaultKey, INFO.entries), plain = padded({ password });
+  try { return written(encrypt(key, plain, asideBound(bound), nonce)); } finally { key.fill(0); plain.fill(0); }
+}
+export function openAside(vaultKey, cipher, bound) {
+  const raw = read(cipher), key = hkdf(vaultKey, INFO.entries), plain = raw && decrypt(key, raw, asideBound(bound));
+  key.fill(0);
+  return plain && passwordIn(plain);
+}
+/** The password of `{ password }`, `null` for anything else. */
+function passwordIn(plain) {
+  try { const { password } = JSON.parse(plain.toString("utf8")); return typeof password === "string" ? password : null; } catch { return null; } finally { plain.fill(0); }
+}
+
 // ── A value for one sign-in ──────────────────────────────────────────────────────────────────────────────────────────────────
 /** Whether a server's `publicKey` is a point of P-256 in the long form. */
 export function validPublicKey(text) {
@@ -99,14 +115,32 @@ export function validPublicKey(text) {
   if (!raw || raw[0] !== 4) return false;
   try { crypto.ECDH.convertKey(raw, "prime256v1", undefined, undefined, "uncompressed"); return true; } catch { return false; }
 }
-/** Seals `value` to the key of ONE opening. `ephemeralKey` and `nonce` are given by the vectors alone. */
-export function sealFill(value, publicKey, bound, { ephemeralKey = null, nonce } = {}) {
+/** Seals `value` to the key of ONE opening, or (`kind` "import") one website of an import to the key of that import. `ephemeralKey` and `nonce`
+ *  are given by the vectors alone. */
+export function sealFill(value, publicKey, bound, { ephemeralKey = null, nonce, kind = "fill" } = {}) {
   if (!validPublicKey(publicKey)) throw new Error("not a public key");
   const pair = crypto.createECDH("prime256v1"), theirs = Buffer.from(publicKey, "base64url");
   if (ephemeralKey) pair.setPrivateKey(ephemeralKey); else pair.generateKeys();
   const mine = pair.getPublicKey(), shared = pair.computeSecret(theirs), plain = padded(value);
-  const key = hkdf(shared, INFO.fill, Buffer.concat([mine, theirs]));
-  try { return written(Buffer.concat([mine, encrypt(key, plain, boundData("fill", bound), nonce)])); } finally { for (const x of [shared, key, plain]) x.fill(0); }
+  const key = hkdf(shared, INFO[kind], Buffer.concat([mine, theirs]));
+  try { return written(Buffer.concat([mine, encrypt(key, plain, boundData(kind, bound), nonce)])); } finally { for (const x of [shared, key, plain]) x.fill(0); }
+}
+/** The receiving end of ONE offer to save what a person typed in the streamed browser: `{ publicKey, open(sealed, { offerId, origin, username }) }`.
+ *  `open` gives the password, `null` for another offer, website or key. */
+export function saveReceiver(privateKey = null) {
+  const pair = crypto.createECDH("prime256v1");
+  if (privateKey) pair.setPrivateKey(privateKey); else pair.generateKeys();
+  const mine = pair.getPublicKey();
+  return {
+    publicKey: b64(mine),
+    open(sealed, bound) {
+      const raw = read(sealed), theirs = raw?.subarray(0, FORMAT.publicKeyBytes);
+      if (!raw || !validPublicKey(b64(theirs))) return null;
+      const shared = pair.computeSecret(theirs), key = hkdf(shared, INFO.save, Buffer.concat([theirs, mine])), plain = decrypt(key, raw.subarray(FORMAT.publicKeyBytes), boundData("save", bound));
+      shared.fill(0); key.fill(0);
+      return plain && passwordIn(plain);
+    },
+  };
 }
 
 // ── The key in the Secure Enclave ────────────────────────────────────────────────────────────────────────────────────────────

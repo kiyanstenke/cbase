@@ -3,7 +3,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 
-const COMMANDS = ["probe", "create", "agree", "copy", "clear"];
+const COMMANDS = ["probe", "create", "agree", "browser-key", "copy", "clear"];
+/** These wait for a person. */
+const PROMPTS = ["agree", "browser-key"];
 export function vaultHelper(file) {
   const prompts = new Set();
   function ask(command, given = {}) {
@@ -12,7 +14,7 @@ export function vaultHelper(file) {
       if (!file || !fs.existsSync(file)) { resolve({ error: "unavailable" }); return; }
       const child = spawn(file, [command], { stdio: ["pipe", "pipe", "ignore"] });
       const parts = [];
-      if (command === "agree") prompts.add(child);
+      if (PROMPTS.includes(command)) prompts.add(child);
       child.on("error", () => { prompts.delete(child); resolve({ error: "unavailable" }); });
       child.stdin.on("error", () => { /* it ended without reading; "close" says how */ });
       child.stdout.on("data", (d) => parts.push(d));
@@ -35,11 +37,13 @@ export function vaultHelper(file) {
     },
     create: () => ask("create"),
     agree: ({ blob, publicKey, reason }) => ask("agree", { blob, publicKey, reason }),
+    /** What `browser` locks its passwords and cookies with, `{ key }`. The helper itself asks the person, and after that macOS does. */
+    browserKey: ({ browser, lang }) => ask("browser-key", { browser, lang }),
     copy: (text) => ask("copy", { text }),
     clear: (change) => ask("clear", { change }),
     /** The app ends: there is no time left to wait for. */
     clearNow(change) { if (file && fs.existsSync(file)) spawnSync(file, ["clear"], { input: JSON.stringify({ change }), stdio: ["pipe", "ignore", "ignore"], timeout: 2_000 }); },
-    /** Takes an open Touch ID prompt off the screen. */
+    /** Takes an open question to the person off the screen. */
     stop() { for (const c of prompts) c.kill(); },
   };
 }

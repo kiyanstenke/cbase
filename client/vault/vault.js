@@ -19,10 +19,16 @@ import { detailOf, entryView, isId, line, logView, noFormOf, openedView, outcome
 import {
   agreeOnce, deviceWayKey, kdfAllowed, knownKey, newVaultKey, openEntry, openWrap, passwordKeys, sealEntry, sealFill, sealWrap, totpCode, unb64, validPublicKey, vaultAuthOf,
 } from "./crypto.js";
-import { csvOf, fillValue, isReadableOnTheWay, isSiteReadable, mayStand, parseTotp, siteOf } from "./entry.js";
+import { csvOf, fillValue, isOrigin, isReadableOnTheWay, isSiteReadable, mayStand, parseTotp, siteOf, switched } from "./entry.js";
 import { DE } from "./i18n-de.js";
+import { candidatesAt } from "../autofill/rules.js";
+import { createAside } from "./aside.js";
+import { createForms } from "./forms.js";
+import { createImports } from "./imports.js";
 import { setback, signInName, writePrivate } from "./memory.js";
 import { hostParts, passwordFault, suggestion } from "./password.js";
+import { createSignIns } from "./signins.js";
+import { suggestPassword, suggests } from "./suggest.js";
 
 export const OPEN_MS = 2 * 60_000;
 export const TYPED_MS = 10 * 60_000;
@@ -38,13 +44,15 @@ class Refusal extends Error { constructor(code, more = {}) { super(code); this.c
 const refuse = (code, more) => { throw new Refusal(code, more); };
 const requestForm = new RegExp(REQUEST_ID_FORM);
 const noteForm = (v) => typeof v === "string" && v.length <= LIMITS.note && v.isWellFormed() && !/[^\P{Cc}\t\r\n]/u.test(v);
+/** What this Mac calls itself. */
+const macName = () => [...os.hostname().replace(/\.local$/, "").replace(/\p{Cc}/gu, "")].slice(0, 40).join("") || "Mac";
 /** What the helper says when it did not work, as a code of this file. */
 const TOUCH = { cancelled: "CANCELLED", locked: "TOUCH_LOCKED", failed: "CANCELLED", gone: "FINGERS" };
 
 /** `server`: the address this window belongs to (URL). `request(method, path, body, headers)` answers `{ status, json }`, status 0 =
  *  unreachable. `emit(event, data)` tells the page. `later`/`stop` are timers, `saveFile()` asks where to (null = cancelled), `accountGone()` hears that the
- *  account was deleted here. */
-export function createVault({ server, request, memory, helper, clipboard, emit, saveFile, accountGone = () => {}, lang = () => "en", now = Date.now, later = setTimeout, stop = clearTimeout }) {
+ *  account was deleted here. `openFile`, `openSettings`, `reader`: imports.js. `kept`: signins.js. `job()`: forms.js. */
+export function createVault({ server, request, memory, helper, clipboard, emit, saveFile, openFile = async () => null, openSettings = () => {}, reader = null, kept = null, job = () => null, accountGone = () => {}, lang = () => "en", now = Date.now, later = setTimeout, stop = clearTimeout }) {
   const host = server.hostname;
   let closed = false;
   let user = null; // of /gw/info
@@ -70,6 +78,8 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
   function wake() {
     if (vaultKey && now() - openSince >= OPEN_MS) lock("time");
     for (const x of [...typed.values()]) if (now() - x.at >= TYPED_MS) overdue(x.requestId);
+    imports.wake();
+    signins.wake();
   }
   /** Somebody or something shut the vault from outside: an answer to a question that still stands opens nothing any more. */
   const shut = (why) => { locks++; lock(why); };
@@ -191,10 +201,14 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     if (!holds()) throw e;
     return null;
   });
-  /** Before anything opens or changes the vault: it is there, and nothing about it waits for a word of the person. */
-  function settled() {
+  /** Somebody is signed in, and nothing about the server's state waits for a word of the person. */
+  function sound() {
     if (!view) refuse("SIGNED_OUT");
     if (trouble) refuse("TROUBLE", { trouble });
+  }
+  /** Before anything opens or changes the vault: the same, and it is there. */
+  function settled() {
+    sound();
     if (!view.exists) refuse("NO_VAULT");
   }
   /** Before a key that was opened is used: under the same epoch and key generation it has to be the key this Mac knows. Another one is a vault the
@@ -481,7 +495,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
   const shownEntry = (e) => ({
     id: e.id, rev: e.rev, accessRev: e.accessRev, sites: e.sites, username: e.username, hasPassword: e.hasPassword, hasTotp: e.hasTotp, hasNote: e.hasNote,
     asking: e.sites.filter((s) => !mayStand(s)), // the websites that go on asking, whatever is permitted
-    scopes: e.scopes, standing: !!e.standing, standingTotp: !!e.standingTotp, ...refusedOf(e), updatedAt: e.updatedAt,
+    scopes: e.scopes, domains: e.domains ?? [], standing: !!e.standing, standingTotp: !!e.standingTotp, ...refusedOf(e), updatedAt: e.updatedAt,
     codeAgreed: e.hasTotp && permitted()[e.id] === true, // this Mac's memory, not the word of the server
   });
   async function shown() {
@@ -493,7 +507,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       touch: touch === "ready" && view.wraps?.some((w) => w.id === way()?.wrapId && w.keyGen === view.keyGen) ? "on" : touch,
       ...(view.exists ? {
         password: view.password.state, keepsPermissions: ["none", "ready"].includes(view.standing?.key), unprotected: isReadableOnTheWay(server.origin),
-        entries: view.entries.map(shownEntry),
+        entries: view.entries.map(shownEntry), never: view.never, aside: aside.shown(),
         ways: view.wraps.map((w) => ({ id: w.id, kind: w.kind, label: w.label, address: w.rpId ?? null, createdAt: w.createdAt, lastUsedAt: w.lastUsedAt, here: w.id === way()?.wrapId })),
       } : {}),
     };
@@ -503,7 +517,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     return { origin, host: u.host, readable: name && name !== u.hostname ? name : null, unprotected: isSiteReadable(origin) };
   };
   const shownRequest = () => ({
-    id: waiting.id, grantId: waiting.shown, purpose: waiting.purpose, site: shownHost(waiting.origin), top: waiting.topOrigin === waiting.origin ? null : shownHost(waiting.topOrigin), reason: wordsOf(waiting.reason), fields: waiting.fields,
+    id: waiting.id, grantId: waiting.shown, purpose: waiting.purpose, site: shownHost(waiting.origin), top: waiting.topOrigin === waiting.origin ? null : shownHost(waiting.topOrigin), reason: wordsOf(waiting.reason), fields: waiting.fields, short: !!waiting.limits && !suggests(waiting.limits),
     workspaceId: waiting.workspaceId, projectId: waiting.projectId,
     candidates: waiting.candidates.map((c) => ({ id: c.entryId, username: c.username, ...refusedOf(c) })),
   });
@@ -529,7 +543,8 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     if (!same) refuse("CHANGED", { request: shownRequest() });
     waiting.shown = former.shown; // the same words on the screen
   }
-  async function send(entryId, value) {
+  /** `refused`: runs, with the vault still open, when the value surely did not arrive. */
+  async function send(entryId, value, refused = null) {
     const q = waiting;
     const only = fillValue(q.fields, value);
     if (q.fields.some((f) => f !== "username" && !only[f])) refuse("BODY");
@@ -537,6 +552,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     let answer;
     try { answer = await mineOr(() => ask("POST", `/gw/vault/grants/${q.grant.id}/approve`, { entryId, sealed }, { open: entryId !== null })); } catch (e) {
       // No answer: the value may be on its way. Whoever offered it again could type it into the form twice.
+      if (e.code !== "OFFLINE") await refused?.();
       if (e.code === "NOT_FOUND") { q.until = 0; refuse("GRANT_GONE"); } // a grant ends with its session: signed in anew, the request is opened anew
       if (e.code !== "OFFLINE") { if (e.code === "GRANT_GONE" || e.code === "ENTRY" || e.code === "BACKEND") q.until = 0; throw e; }
       answer = { confirmed: false };
@@ -586,14 +602,29 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
   }
   /** The login these values belong to: the same website and user name, and allowed where the request came from. One that is kept for another
    *  project is another login, even at the same address (`http://localhost:3000`). */
-  const existing = (mine) => (view?.exists ? view.entries.find((e) => e.id === mine.id || (e.sites.includes(mine.origin) && e.username === mine.username
-    && e.scopes.some((s) => s.kind === "all" || (s.kind === "workspace" ? s.id === mine.workspaceId : s.id === mine.projectId)))) : undefined);
+  const existing = (mine) => {
+    if (!view?.exists) return undefined;
+    const named = view.entries.filter((e) => e.sites.includes(mine.origin) && e.username === mine.username);
+    return view.entries.find((e) => e.id === mine.id) ?? (mine.kind === "aside" ? (named.length === 1 ? named[0] : undefined) // out of the list of the suggested ones: it knows no place
+      : named.find((e) => e.scopes.some((s) => s.kind === "all" || (s.kind === "workspace" ? s.id === mine.workspaceId : s.id === mine.projectId))));
+  };
   /** What the person reads before a typed login is saved: the login whose password it replaces, or one of the same name that is kept for other
    *  places and stays. By id, so that the yes counts for the one that was shown. */
   const beside = (mine) => {
     const old = existing(mine), other = old || !view?.exists ? null : view.entries.find((e) => e.sites.includes(mine.origin) && e.username === mine.username);
     return { replaces: old && old.id !== mine.id ? old.id : null, elsewhere: other?.id ?? null };
   };
+  /** What is offered for saving though no agent asked for it: sent by the person in the native browser of this app (`kind` "login" or "new"), or suggested once and never confirmed ("aside"). */
+  const offerOf = ({ requestId, origin, username, password, kind, workspaceId, projectId }) => {
+    forgetTyped(requestId);
+    const timer = later(() => overdue(requestId), TYPED_MS);
+    timer?.unref?.();
+    // A form for another password often names nobody, nor does a website that remembers who was there. Then the person says whose it is, also with one login there: it may be that of a second account.
+    const theirs = username ? [] : kind === "aside" ? view.entries.filter((e) => e.hasPassword && e.sites.includes(origin)) : candidatesAt(view.entries, { origin, projectId, workspaceId });
+    typed.set(requestId, { id: crypto.randomUUID(), requestId, userId: view.userId, origin, topOrigin: origin, username, password, kind, chatId: null, agentId: null, workspaceId, projectId, at: now(), codeNeeded: false, timer });
+    return offered(typed.get(requestId), [...new Set(theirs.map((e) => e.username))]);
+  };
+  const offered = (mine, names = []) => ({ requestId: mine.requestId, kind: mine.kind, sure: mine.kind !== "aside", username: mine.username, site: shownHost(mine.origin), names, ...beside(mine) });
   function forgetTyped(requestId) { stop(typed.get(requestId)?.timer); typed.delete(requestId); }
 
   /** Dropped by the course of things, not by the person: the page hears of it. */
@@ -608,8 +639,20 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
   }
   const toClipboard = async (text) => { if (!(await clipboard.copy(text))) refuse("COPY"); return {}; };
 
+  /** Whether the page that gave the running order is still there. */
+  const stands = () => !closed && begun.cancels === cancels;
+  const imports = createImports({ refuse, Refusal, ask, key, load, settled, view: () => view, secretOf, write, took, emit, openFile, openSettings, reader, now, later, stop, keepMs: TYPED_MS, stands });
+  const signins = createSignIns({ refuse, Refusal, ask, load, sound, view: () => view, places: place, emit, reader, kept, device: macName(), now, later, stop, keepMs: TYPED_MS, stands });
+
+  const aside = createAside({ refuse, ask, key, load, settled, view: () => view, shown, toClipboard, changing, offerOf });
+  const forms = createForms({ refuse, ask, load, settled, view: () => view, lock, open, entryOf, secretOf, shownHost, refusedOf, say, now, job, aside, offerOf });
+
   // ── What the page may ask for ──
   const ACTIONS = {
+    ...imports.actions,
+    ...signins.actions,
+    ...forms.actions,
+    ...aside.actions,
     async state() { await load(); return shown(); },
     async places({ userId }) { if (view?.userId !== userId) refuse("OTHER_USER"); return { places: await place() }; },
     lock() { shut("person"); return {}; },
@@ -672,7 +715,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       const same = crypto.timingSafeEqual(secret, mine.secret), wayKey = deviceWayKey(secret);
       for (const x of [secret, mine.secret]) x.fill(0);
       if (!same) refuse("TOUCH_OFF");
-      const id = crypto.randomUUID(), label = [...os.hostname().replace(/\.local$/, "").replace(/\p{Cc}/gu, "")].slice(0, 40).join("") || "Mac";
+      const id = crypto.randomUUID(), label = macName();
       const cipher = sealWrap(wayKey, key(), { kind: "device", userId: view.userId, wrapId: id, keyGen: view.keyGen });
       wayKey.fill(0);
       await landed(() => ask("POST", "/gw/vault/wraps", { id, kind: "device", keyGen: view.keyGen, cipher, label, deviceId: memory.deviceId(), platform: "macos" }, { open: true }), () => view.wraps?.some((w) => w.id === id));
@@ -730,11 +773,13 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       const once = async () => {
         await load(); // what another device changed goes along
         settled();
+        const others = await aside.resealed(); // before the key: it may load anew
         const former = key(), next = newVaultKey(), keyGen = view.keyGen + 1, wrap = wrapFor(keys.kek, next, keyGen);
         try {
           // Without an `await` from here: all of it from one state and one key.
           const entries = view.entries.map((e) => ({ id: e.id, rev: e.rev, cipher: sealEntry(next, secretOf(e), { ...boundOf(e), keyGen }) }));
-          const r = await ask("POST", "/gw/vault/rotate", { proof: keys.proof, keyGen, vaultAuth: vaultAuthOf(next), wrap, entries }, { open: true });
+          const beside = others(next, keyGen);
+          const r = await ask("POST", "/gw/vault/rotate", { proof: keys.proof, keyGen, vaultAuth: vaultAuthOf(next), wrap, entries, ...(beside ? { aside: beside } : {}) }, { open: true });
           memory.note(host, view.userId, { keyGen, revision: r.revision, way: null, known: { keyGen, print: knownKey(next) } });
           if (vaultKey === former) keep(Buffer.from(next), keyGen); // locked meanwhile stays locked
         } catch (e) {
@@ -779,14 +824,36 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       }
       return shown();
     },
-    async scopes({ id, scopes }) {
+    /** `accessRev`: the state the screen showed. Places another device has taken away meanwhile do not come back with it. */
+    async scopes({ id, scopes, accessRev = null }) {
       settled();
       if (!scopesForm(scopes)) refuse("BODY");
-      const { rev } = entryOf(id), holds = (e) => alike(placesOf(e.scopes), placesOf(scopes));
+      const e = entryOf(id), { rev } = e, holds = (x) => alike(placesOf(x.scopes), placesOf(scopes)), since = view.placesByState ? { accessRev: accessRev ?? e.accessRev } : {}; // an older server refuses the key
       await landed(async () => {
-        const r = await ask("PUT", `/gw/vault/entries/${id}/scopes`, { scopes }, { open: true });
+        const r = await ask("PUT", `/gw/vault/entries/${id}/scopes`, { scopes, ...since }, { open: true });
         took(r.entry, r.revision, { id, rev, holds });
       }, () => holds(entryOf(id)));
+      return shown();
+    },
+    /** The switch of one place. The login is read anew first: every other place stays as it is by now, not as it stood on the screen. */
+    async allow({ id, place: at, on }) {
+      settled();
+      if (!plain(at) || !["workspace", "project"].includes(at.kind) || typeof on !== "boolean") refuse("BODY");
+      key();
+      await load();
+      settled();
+      const e = entryOf(id), scopes = switched(e.scopes, at, on);
+      if (scopes === e.scopes) return shown();
+      if (!scopes.length) refuse("LAST_PLACE", { state: await shown() });
+      if (scopes.length > LIMITS.scopes) refuse("MANY_PLACES", { limit: LIMITS.scopes });
+      return ACTIONS.scopes({ id, scopes });
+    },
+    /** Whether logins typed at a website are offered for saving. Needs no key. */
+    async never({ origin, on }) {
+      settled();
+      if (view.never === null || !line(origin, LIMITS.site) || !isOrigin(origin) || typeof on !== "boolean") refuse("BODY");
+      const holds = () => view.never?.includes(origin) === on;
+      await landed(async () => { await ask("PUT", "/gw/vault/never", { origin, on }); await load(); }, holds);
       return shown();
     },
     /** `answer`: the person's word on a permission the server claims and nobody gave at this Mac, as in `write`. Changing it, the code taken out
@@ -890,6 +957,19 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
         return send(entryId, { username: e.username, password: secret.password, code: secret.totp ? totpCode(secret.totp, now()) : undefined });
       } finally { lock("used"); } // one question is one confirmation, also where it came to nothing
     },
+    /** A new password for the form a person stands in at a streamed browser. It is set aside in the vault first, and nothing is left of one that surely did not arrive. They send the form themselves. */
+    async approveFresh({ requestId, grantId, password = null }) {
+      await stillTheSame(null, { requestId, grantId });
+      lock("person");
+      if (waiting.fields.join() !== "new-password") refuse("BODY");
+      const { host: whole } = new URL(waiting.origin), fresh = suggestPassword(waiting.limits ?? {}) ?? refuse("SHORT_PASSWORDS");
+      await open(password, say("keep a new password for {site}", { site: whole.length > 60 ? `…${whole.slice(-60)}` : whole }));
+      try {
+        if (!aside.supported()) refuse("OLD_SERVER");
+        const kept = await aside.put({ kind: "new", origin: waiting.origin, username: "", password: fresh });
+        return await send(null, { "new-password": fresh }, () => aside.drop(kept.id));
+      } finally { lock("used"); }
+    },
     /** Typed by the person, for a website without an entry. Goes out without opening the vault. */
     async approveTyped({ requestId, grantId, username = "", password = "", code = "", keep: wanted = false }) {
       await stillTheSame(null, { requestId, grantId });
@@ -906,7 +986,16 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       }
       try { return await send(null, value); } catch (e) { forgetTyped(requestId); throw e; } // the page still has them in its form
     },
-    /** `replaces`, `elsewhere`: what the person read, see `beside`. Where it is something else by now, they are asked first. */
+    /** Whose password it is, of the names `offerOf` gave. */
+    offerName({ requestId, username }) {
+      const mine = typed.get(requestId) ?? refuse("TYPED_GONE");
+      if (mine.userId !== view.userId) refuse("OTHER_USER");
+      if (!line(username, LIMITS.username)) refuse("BODY");
+      mine.username = username;
+      return { offer: offered(mine) };
+    },
+    /** `replaces`, `elsewhere`: what the person read, see `beside`. Where it is something else by now, they are asked first. The password that goes is set aside before, for a while. `nothing`: it was
+     *  this one already. */
     async keepTyped({ requestId, scopes, standing = null, replaces = null, elsewhere = null }) {
       const mine = typed.get(requestId) ?? refuse("TYPED_GONE");
       if (mine.userId !== view.userId) refuse("OTHER_USER");
@@ -916,11 +1005,22 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       settled();
       const old = existing(mine), now = beside(mine);
       if (now.replaces !== replaces || now.elsewhere !== elsewhere) refuse("REPLACES", now);
+      const had = old ? secretOf(old).password : "", state = async () => { await load().catch(() => { /* the one from before the write */ }); return view ? shown() : null; };
+      const settle = async () => { // written is written, also when the vault was shut right after
+        forgetTyped(requestId);
+        try { await aside.drop(...aside.used(mine.origin, mine.password)); } catch (e) { if (!(e instanceof Refusal)) throw e; }
+      };
+      if (had === mine.password) { await settle(); return { id: old.id, nothing: true, permissionLost: false, state: await state() }; }
       mine.saving = true; // the time that runs out now must not say "dropped" about a login that is on its way
       try {
-        const r = await write({ id: old?.id ?? mine.id, rev: old?.rev ?? 0, accessRev: old?.accessRev ?? null, standing, sites: old ? null : [mine.origin], username: mine.username, password: mine.password, scopes: old ? null : scopes });
-        forgetTyped(requestId);
-        return { ...r, state: await shown() };
+        if (had && aside.supported()) mine.former = await aside.put({ kind: "former", entryId: old.id, origin: mine.origin, username: old.username, password: had }, mine.former);
+        const r = await write({ id: old?.id ?? mine.id, rev: old?.rev ?? 0, accessRev: old?.accessRev ?? null, standing, sites: old ? null : [mine.origin], username: mine.username, password: mine.password, scopes: old ? null : scopes })
+          .catch(async (e) => { // nothing was replaced, unless nobody knows
+            if (mine.former && !["OFFLINE", "UNKNOWN"].includes(e.code)) { await aside.drop(mine.former.id); mine.former = null; }
+            throw e;
+          });
+        await settle();
+        return { ...r, state: await state() };
       } finally {
         mine.saving = false;
         if (mine.late && typed.get(requestId) === mine) dropTyped(requestId);
@@ -971,8 +1071,8 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     lock,
     wake,
     /** The page starts anew: what it knew of is gone with it, a question that stands as well. */
-    restart() { shut("closed"); cancels++; helper.stop(); for (const id of [...typed.keys()]) forgetTyped(id); waiting = null; },
+    restart() { shut("closed"); cancels++; helper.stop(); for (const id of [...typed.keys()]) forgetTyped(id); imports.drop(); signins.drop(); waiting = null; },
     /** The window is gone: no key, no typed value, no prompt. */
-    close() { closed = true; helper.stop(); lock("closed"); for (const id of [...typed.keys()]) forgetTyped(id); waiting = null; },
+    close() { signins.drop(); closed = true; helper.stop(); lock("closed"); for (const id of [...typed.keys()]) forgetTyped(id); imports.drop(); waiting = null; }, // the first tells the container, and after `closed` nothing goes out
   };
 }

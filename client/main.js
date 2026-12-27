@@ -332,6 +332,8 @@ function createWindow() {
     // The same sender check as every channel here and the same way out.
     senderMay: (ev) => pageMay(ev, "server"),
     openExternally,
+    // Logins of the vault for the person who signs in there (autofill/autofill.js).
+    logins: vaultWindow?.logins,
     // The choice: if the active instance holds a port, the browser takes it (forwarding-rules.js instanceForScope).
     activeInstance,
   });

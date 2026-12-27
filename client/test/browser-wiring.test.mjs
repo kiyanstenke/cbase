@@ -145,6 +145,12 @@ test("selection: the native browser measures with the active instance, and a new
   assert.ok(/mainWindow\?\.webContents\.send\("cbase:ports-active", fresh\)/.test(set), "a new choice is not reported to the UI");
 });
 
+// What was imported for a place and taken out since, on whatever device, leaves its browser (vault/window.js `opened`): the browser says that it opens, and its remembered tabs wait for the end of that.
+// That they do is seen in the real Electron (import-electron.test.mjs). Sabotage: the line out of browser.js ⇒ red.
+test("sign-ins: the browser of a place says that it opens, once per session of its own", () => {
+  assert.ok(/scopes\.set\(scope, s\);\n\s*autoForward\(s\);\n\s*const tidy = logins\?\.opened\?\.\(scope\) \?\? null;/.test(browser), "nobody hears that the browser of a place opens");
+});
+
 test("several projects on the port: a card with the candidates, the answer only from among them", () => {
   assert.ok(/if \(choice === "choice"\) \{/.test(browser), "\"choice\" is not handled — the page would silently run into \"connection refused\"");
   assert.ok(/send\("cbase:browser-hint", \{ id, scope: s\.scope, kind: "ambiguous", port, url: details\.url, candidates: m\.candidates \}\);/.test(browser),
@@ -259,7 +265,7 @@ test("a key goes one page back or forward, with the old and the new methods of E
     const contents = { goBack: say("contents back"), goForward: say("contents forward") };
     const press = (wc) => {
       calls.length = 0;
-      new Function("wc", "keyCommand", "goBack", "goForward", `return ${body};`)(wc, keyCommand, goBack, goForward)({ preventDefault() {} }, { type: "keyDown", key, meta: true });
+      new Function("wc", "tab", "keyCommand", "goBack", "goForward", `return ${body};`)(wc, { logins: { key: () => false } }, keyCommand, goBack, goForward)({ preventDefault() {} }, { type: "keyDown", key, meta: true });
       return [...calls];
     };
     assert.deepEqual(press({ ...contents, navigationHistory: { goBack: say("history back"), goForward: say("history forward") } }), [both]);

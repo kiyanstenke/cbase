@@ -4,6 +4,7 @@
 (() => {
   const { t, h, put, call, button, hint, field, tick, show, ask, form, when, day, hostOf } = V;
   const byName = (a, b) => hostOf(a.sites[0]).localeCompare(hostOf(b.sites[0])) || a.username.localeCompare(b.username);
+  V.byName = (entries) => [...entries].sort(byName);
   const entry = (id) => V.state.entries.find((e) => e.id === id);
   /** Runs an action that answers with the state, opening the vault in between. true = done. Where something else stands on the server by now,
    *  the refusal brings the state along: `again(why)` draws the screen from it and says what happened. */
@@ -15,6 +16,7 @@
     return false;
   };
   const header = (title, back) => h("div.tight", back && h("div", button("link", `‹ ${t("Back")}`, back)), h("h1", title));
+  V.header = header;
 
   // ── Where a login is allowed ──
   // The names come from the user's environment, which can take long or be asleep: nothing waits for them. What shows some draws itself again.
@@ -28,6 +30,7 @@
       if (mine !== whose || mine !== V.state?.user.id) return; // asked for the former account
       places = r.ok ? r.places : null;
       asking = null;
+      withNames?.();
       for (const s of showing) if (s.node.isConnected) s.draw(); else showing.delete(s);
     })();
   };
@@ -48,17 +51,33 @@
     }
     return null;
   };
+  /** For the page of one place (page-place.js). `name` null: there is none, if the names are `known`. `short`: without its workspace. */
+  V.placeNames = ({ kind, id }) => {
+    ours();
+    if (places === null) return { known: false, name: null, short: null, workspaceId: null };
+    const w = places.find((x) => (kind === "workspace" ? x.id === id : x.projects.some((p) => p.id === id)));
+    return { known: true, name: nameOf({ kind, id }), short: (kind === "workspace" ? w : w?.projects.find((p) => p.id === id))?.name ?? null, workspaceId: w?.id ?? null };
+  };
+  V.unnamed = () => unnamed();
+  /** `draw` runs when the names come, as long as that screen stands. */
+  let withNames = null;
+  /** The workspaces as `[{ id, name, projects }]`, null while they are not known. What stands on `node` is drawn again once they are. */
+  V.placeList = () => { ours(); return places; };
+  V.whenNamed = (node, draw) => { showing.add({ node, draw }); V.places(); };
+  V.drawnWithNames = (draw) => { withNames = draw; };
   const allowedText = (scopes) => {
     if (scopes.some((s) => s.kind === "all")) return t("Everywhere");
+    if (!scopes.length) return t("Nowhere"); // its workspaces and projects were deleted
     const names = scopes.map(nameOf);
     if (!places) return unnamed();
     return [...names.filter(Boolean), names.includes(null) && t("something that no longer exists")].filter(Boolean).join(", ");
   };
-  /** The choice of places. `read()` gives the scopes; what no longer exists stays until it is unticked. */
-  V.scopePicker = (given) => {
+  /** The choice of places. `read()` gives the scopes; what no longer exists stays until it is unticked. `login()`: the login the choice is for, as it will stand; then
+   *  what the choice costs its agents stands below (page-place.js; `named` as there), and `price()` says it anew when something else about the login has changed. */
+  V.scopePicker = (given, login = null, named = undefined) => {
     ours();
     const chosen = new Map(given.map((s) => [`${s.kind} ${s.id}`, s]));
-    const list = h("div.card"), everywhere = given.some((s) => s.kind === "all");
+    const list = h("div.card"), cost = h("div"), price = () => { put(cost, ...(login ? V.costHint(login(), read(), named) : [read().some((s) => s.kind === "project") && V.ownRule()])); }, everywhere = given.some((s) => s.kind === "all");
     const set = (s, on) => { if (on) chosen.set(`${s.kind} ${s.id}`, s); else chosen.delete(`${s.kind} ${s.id}`); };
     const row = (s, label, inset = false, covered = false) => h(`label.row${inset ? ".inset" : ""}`,
       h("input", { type: "checkbox", checked: covered || chosen.has(`${s.kind} ${s.id}`), disabled: covered, onchange: (e) => { set(s, e.target.checked); draw(); } }), h("span.grow", h("span", label)));
@@ -71,26 +90,41 @@
         return [row(whole, w.name), ...w.projects.map((p) => row({ kind: "project", id: p.id }, p.name, true, covered))];
       }), ...[...chosen.values()].filter((s) => s.kind !== "all" && !known.includes(`${s.kind} ${s.id}`)).map((s) => row(s, places ? t("No longer exists") : t("Name not available"))));
       if (!list.childElementCount) put(list, h("p.row.dim", places ? t("There is no workspace yet.") : unnamed()));
+      price();
     };
+    const read = () => (all ? [{ kind: "all", id: "" }] : [...chosen.values()].filter((s) => s.kind !== "all" && !(s.kind === "project"
+      && (places ?? []).some((w) => chosen.has(`workspace ${w.id}`) && w.projects.some((p) => p.id === s.id)))));
     const pick = (label, value, below) => h("label.tick", h("input", { type: "radio", name: "where", checked: all === value, onchange: () => { all = value; draw(); } }), h("span.tight", h("span", label), h("span.dim.small", below)));
     draw();
     showing.add({ node: list, draw });
     if (places === null) loadPlaces();
     return {
-      box: h("div.stack", pick(t("Everywhere"), true, t("In all workspaces, also in new ones.")), pick(t("Only in"), false, t("A workspace includes its projects.")), list),
-      read: () => (all ? [{ kind: "all", id: "" }] : [...chosen.values()].filter((s) => s.kind !== "all" && !(s.kind === "project"
-        && (places ?? []).some((w) => chosen.has(`workspace ${w.id}`) && w.projects.some((p) => p.id === s.id))))),
+      box: h("div.stack", pick(t("Everywhere"), true, t("In all workspaces, also in new ones.")), pick(t("Only in"), false, t("A workspace includes its projects.")), list, cost),
+      read, price,
     };
   };
   const nowhere = () => hint("bad", t("Choose at least one place."));
 
   // ── The list ──
   const TABS = () => [["logins", t("Logins")], ["devices", t("Devices")], ["log", t("Log")], ["more", t("More")]];
+  /** The place a login was opened from: "Back" and what comes after a deletion lead there. null = the list. */
+  let from = null;
+  /** → whether it is the one already: the screen before was that place, or a login opened from it. */
+  V.cameFrom = (place) => { const same = from?.kind === place.kind && from.id === place.id; from = place; return same; };
+  const up = (note = null) => { if (from) V.place(from, note); else draw(note); };
+  /** One login, asked for by its id; one that is not there leads to where it was asked from, and says so. */
+  V.login = (id) => detail(id, null, t("This is no longer there."));
+  /** The same from outside the window: whoever asks there was not on the place this window showed last. */
+  V.askedLogin = (id) => { from = null; V.login(id); };
+  V.newLogin = (scopes) => edit(null, null, scopes);
   V.logins = () => {
+    from = null;
     ours();
     if (places === null && V.state.exists) loadPlaces();
     draw();
   };
+  /** The list itself, whatever stood there before. */
+  V.list = () => { tab = "logins"; V.logins(); };
   const empty = (note = null) => show([h("h1", t("Vault")), note && hint("warn", note), h("div.stack.center", h("h2", t("No vault yet")),
     h("p.dim", t("In the vault you keep logins that your agents may use without seeing them.")),
     h("div.line", button("", t("Change password"), () => V.changePassword(V.logins)), button("main", t("Set up"), () => V.setUp(V.logins))))]);
@@ -110,7 +144,7 @@
   }
   function listOfLogins() {
     const s = V.state, box = h("div");
-    if (!s.entries.length) return h("div.stack.center", h("h2", t("No logins yet")), h("p.dim", t("Add one, or let cbase offer it the next time you type one in for an agent.")));
+    if (!s.entries.length) return h("div.stack.center", h("h2", t("No logins yet")), h("p.dim", t("Add one, or let cbase offer it the next time you type one in for an agent.")), button("plain", t("Import…"), () => V.importLogins()));
     const fill = () => {
       const words = search.toLowerCase().split(/\s+/).filter(Boolean);
       const found = s.entries.filter((e) => words.every((w) => `${e.sites.join(" ")} ${e.username}`.toLowerCase().includes(w))).sort(byName);
@@ -123,10 +157,12 @@
   }
 
   // ── One login ──
-  function detail(id, note = null) {
+  function detail(id, note = null, missing = note) {
     const e = entry(id);
-    if (!e) { draw(note); return; }
-    const problem = h("div"), names = h("div.dim.small", allowedText(e.scopes)), back = () => draw();
+    if (!e) { up(missing); return; }
+    ours();
+    if (places === null) loadPlaces();
+    const problem = h("div"), names = h("div.dim.small", allowedText(e.scopes)), back = () => up();
     let clock = null;
     const fail = (r) => { if (!r.quiet) V.tell(problem, hint("bad", V.errorText(r))); };
     const copy = (what) => button("", t("Copy"), async (ev) => {
@@ -157,6 +193,15 @@
       return line(name, at, b, more);
     };
     const hides = [];
+    // What a login had before an offer replaced it, the latest first.
+    const former = (V.state.aside ?? []).filter((a) => a.kind === "former" && a.entryId === id).sort((a, b) => b.createdAt - a.createdAt).map((a) => {
+      const at = h("span", "••••••••••"), hide = () => { at.className = ""; at.textContent = "••••••••••"; b.textContent = t("Show"); delete b.dataset.shown; };
+      const act = (action, then) => async () => { const r = await V.opened(() => call(action, { id: a.id })); if (r.ok) then(r); else fail(r); };
+      const reveal = act("asideReveal", (r) => { at.className = "secret"; at.textContent = r.password; b.textContent = t("Hide"); b.dataset.shown = "yes"; });
+      const b = button("", t("Show"), () => (b.dataset.shown ? hide() : reveal()));
+      hides.push(hide);
+      return h("div.row", h("span.grow.full", h("div.dim.small", t("Former password, kept until {date}", { date: day(a.until) })), h("div", at)), b, button("", t("Copy"), act("asideCopy", () => put(problem, h("p.dim.small", t("Copied. It leaves the clipboard after a minute."))))));
+    });
     show([header(V.site(e.sites[0]), back), note && hint("warn", note),
       e.refused && hint("warn", e.refused === "code" ? t("The website refused the code last time. Agents get a code only after you confirm, until you change the login.")
         : t("The website refused this password last time. Agents get it only after you confirm, until you change it.")),
@@ -165,6 +210,7 @@
         e.hasPassword && value("password", t("Password"), "••••••••••", [copy("password")]),
         e.hasTotp && value("code", t("One-time code"), "••• •••", [copy("code")]),
         e.hasNote && value("note", t("Note"), "•••")),
+      former.length > 0 && h("div.card", former),
       problem,
       h("div.card",
         h("button.row", { type: "button", onclick: () => allowed(id) }, h("span.grow.full", h("div", t("Allowed in")), names), h("span.mark", t("Change"))),
@@ -173,18 +219,18 @@
       h("div.line.end", button("plain", t("Edit"), () => edit(id)), button("danger", t("Delete…"), async () => {
         const sure = await ask((done) => h("div.stack", h("h2", t("Delete this login?")), h("p", t("It is gone on all your devices. The account on the website stays.")),
           h("div.line.right", button("", t("Cancel"), () => done()), button("danger", t("Delete"), () => done(true)))));
-        if (sure && await change(() => call("remove", { id, rev: e.rev }), problem, (why) => detail(id, why))) draw();
+        if (sure && await change(() => call("remove", { id, rev: e.rev }), problem, (why) => detail(id, why))) up();
       }), h("span.grow"), h("span.dim.small", t("Changed {day}", { day: day(e.updatedAt) })))], () => clearTimeout(clock));
     showing.add({ node: names, draw: () => put(names, allowedText(e.scopes)) });
     V.onlock = () => { for (const f of hides) f(); };
   }
   function allowed(id) {
-    const e = entry(id), picker = V.scopePicker(e.scopes), problem = h("div"), back = () => detail(id);
+    const e = entry(id), picker = V.scopePicker(e.scopes, () => e), problem = h("div"), back = () => detail(id);
     show([header(t("Allowed in"), back), h("p.dim", t("Which agents may ask for this login.")),
       form([picker.box, problem], t("Save"), async () => {
         const scopes = picker.read();
         if (!scopes.length) { V.tell(problem, nowhere()); return; }
-        if (await change(() => call("scopes", { id, scopes }), problem, (why) => detail(id, why))) back();
+        if (await change(() => call("scopes", { id, scopes, accessRev: e.accessRev }), problem, (why) => detail(id, why))) back();
       }, { cancel: back })]);
   }
   function standing(id) {
@@ -203,10 +249,15 @@
   }
 
   // ── Adding and changing ──
+  /** The websites in what somebody is typing, as far as they are some already. Whether they can be stored is decided when they are saved (entry.js `siteOf`). */
+  const typedSites = (text) => text.split(/[\s,]+/).flatMap((x) => {
+    const u = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(x) ? x : `https://${x}`);
+    return u && /^https?:$/.test(u.protocol) && /[.:]|^localhost$/.test(u.hostname) ? [u.origin] : [];
+  });
   /** `mine`: what the person already typed, when the form comes back after a change on another device. */
-  async function edit(id, mine = null) {
+  async function edit(id, mine = null, scopes = [{ kind: "all", id: "" }]) {
     let e = id ? entry(id) : null;
-    const back = () => (id && entry(id) ? detail(id) : draw());
+    const back = () => (id && entry(id) ? detail(id) : up());
     // A new login has its id from here on: saved twice because an answer was lost, it is still one login.
     const own = e?.id ?? mine?.id ?? crypto.randomUUID();
     let note = "";
@@ -216,7 +267,7 @@
       if (!r.ok) { if (!r.quiet) detail(id, V.errorText(r)); return; }
       note = r.note;
       e = entry(id); // opened in between: the form stands on what is there now
-      if (!e) { draw(); return; }
+      if (!e) { up(); return; }
     }
     const v = mine ?? { sites: (e?.sites ?? []).join("\n"), username: e?.username ?? "", password: "", note, totp: "", noTotp: false };
     const input = (more) => h("input", { autocomplete: "off", spellcheck: false, ...more });
@@ -224,7 +275,8 @@
     const username = input({ value: v.username }), password = V.passwordField({ value: v.password, placeholder: e?.hasPassword ? t("unchanged") : "" }), text = h("textarea", { value: v.note });
     const totp = input({ value: v.totp, disabled: v.noTotp, placeholder: e?.hasTotp ? t("unchanged") : t("Setup key or otpauth address") }), problem = h("div");
     let noTotp = v.noTotp;
-    const picker = e ? null : V.scopePicker(mine?.scopes ?? [{ kind: "all", id: "" }]);
+    const picker = e ? null : V.scopePicker(mine?.scopes ?? scopes, () => ({ sites: typedSites(sites.value) }));
+    sites.addEventListener("input", () => picker?.price());
     // What came out of the vault leaves the form when it locks. What the person changed is theirs and stays.
     // `stored`: the login the note came from, also when that one was deleted elsewhere and this form saves it as a new one.
     let hidden = false, comparing = false;
@@ -266,7 +318,7 @@
         const keep = await collision(r, typed());
         comparing = false;
         if (!keep) return null;
-        if (!r.other) { if (keep === "mine") edit(null, { ...typed(), scopes: e?.scopes, id: crypto.randomUUID() }); else draw(); return null; }
+        if (!r.other) { if (keep === "mine") edit(null, { ...typed(), scopes: e?.scopes, id: crypto.randomUUID() }); else up(); return null; }
         if (keep === "mine") agreed = { over: r.clash, seen: { rev: r.other.rev, accessRev: r.other.accessRev } }; else r.clash.forEach((f) => others.add(f));
       }
       if (r.ok) { V.state = r.state; detail(r.id, r.permissionLost && V.permissionText(r.permissionLost)); return null; }
@@ -337,13 +389,13 @@
   const KIND = (r) => ({
     fill: r.purpose === "code" ? t("One-time code") : t("Sign-in"), declined: t("Declined"), created: t("Vault set up"), rotated: t("New key for the vault"), rewrapped: t("Way in by password stored anew"),
     "entry-added": t("Login added"), "entry-changed": t("Login changed"), "entry-deleted": t("Login deleted"), imported: t("Logins imported"), scopes: t("“Allowed in” changed"), domains: t("Websites after the sign-in changed"),
-    "standing-on": t("Standing permission switched on"), "standing-off": t("Standing permission switched off"), "wrap-added": t("Device added"), "wrap-removed": t("Device taken out"), exported: t("Logins exported"), "password-reset": t("Password set by an administrator"),
+    "standing-on": t("Standing permission switched on"), "standing-off": t("Standing permission switched off"), "wrap-added": t("Device added"), "wrap-removed": t("Device taken out"), exported: t("Logins exported"), "password-reset": t("Password set by an administrator"), never: t("Never offered to save for this website"),
   })[r.kind] ?? r.kind;
   /** `purpose`: what was sent, so that a refused code is not called a refused password. */
   V.outcomeText = (outcome, purpose = null) => ({
     signed_in: t("signed in"), rejected: purpose === "code" ? t("the website refused the code") : t("the website refused the password"), code_needed: t("asked for a one-time code"), captcha: t("asked whether a person is there"), unknown: t("result unknown"), page_changed: t("the page changed"),
     foreign_frame: t("form of another website"), ambiguous: t("several forms"), unsupported: t("not possible on this page"), no_form: t("no form found"), timeout: t("took too long"), other_site: t("led to another website"),
-    second_step: t("the website asks for a second step"), too_long: t("longer than the field takes"), certificate_warning: t("a certificate warning was clicked away in the browser"), name_missing: t("this login has no user name"),
+    second_step: t("the website asks for a second step"), too_long: t("longer than the field takes"), certificate_warning: t("a certificate warning was clicked away in the browser"), name_missing: t("this login has no user name"), filled: t("filled in, not sent"),
     sent: t("on its way"), failed: t("not delivered"), declined: t("declined"),
   })[outcome] ?? "";
   function log() {
@@ -364,10 +416,20 @@
   }
 
   // ── The rare things ──
+  /** The websites whose logins are never offered for saving. The list only keeps a question away, so nothing has to be opened for it. */
+  function neverAsked(note = null) {
+    const problem = h("div"), back = () => draw();
+    show([header(t("Never ask to save"), back), h("p.dim", t("Logins you type at these websites are not offered for saving.")), note && hint("warn", note), problem,
+      V.state.never?.length ? h("div.card", [...V.state.never].sort((a, b) => hostOf(a).localeCompare(hostOf(b))).map((site) => h("div.row", h("span.grow.full", h("div", V.site(site))),
+        button("", t("Remove"), async () => { if (await change(() => call("never", { origin: site, on: false }), problem, neverAsked)) neverAsked(); }, { ariaLabel: `${t("Remove")} ${hostOf(site)}` })))) : h("p.dim", t("None yet."))]);
+  }
   function more() {
     const row = (title, text, onclick, kind = "") => h("button.row", { type: "button", onclick }, h("span.grow.full", h(`div${kind}`, title), h("div.dim.small", text)));
     return [h("div.card", row(t("Change password…"), t("For signing in and for the vault."), () => V.changePassword(V.logins)), row(t("New key for the vault…"), t("When a device is lost or somebody may know your password."), () => V.rotate(V.logins)),
-      row(t("Export…"), t("All logins in a file that other password managers read."), exportAll)),
+      row(t("Import…"), t("Passwords from a file or a browser on this Mac, and sign-ins for the agents."), () => V.importLogins(() => draw())),
+      row(t("Export…"), t("All logins in a file that other password managers read."), exportAll),
+      !!V.state.aside?.some((a) => a.kind === "new") && row(t("Suggested, not confirmed"), t("Passwords cbase suggested for a website that may not have taken them."), () => V.suggested(() => draw())),
+      !!V.state.never?.length && row(t("Never ask to save"), t("Logins you type at these websites are not offered for saving."), () => neverAsked())),
     h("div.card", row(t("Delete the vault…"), t("All logins, permissions and the log. Your account stays."), deleteAll, ".danger"))];
   }
   /** One question with the account's password. `run(password)` answers with the state. */
@@ -415,5 +477,5 @@
       }, { cancel: back, kind: "danger" })]);
     V.onlock = locked;
   }
-  V.places = loadPlaces;
+  V.places = () => { ours(); if (places === null) loadPlaces(); };
 })();

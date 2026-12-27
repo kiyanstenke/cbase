@@ -65,7 +65,7 @@ const V = { holding: null };
     dropWaiting(); // they belong to the screen that goes
     leave?.();
     leave = onleave;
-    V.onlock = V.dirty = null; // the new screen says itself what it does on a lock, and whether something is typed
+    V.onlock = V.dirty = V.reading = null; // the new screen says itself what it does on a lock, whether something would be lost with it, and whether somebody has to read it
     put(page, content);
     drawn = performance.now();
     window.scrollTo(0, 0);
@@ -118,8 +118,9 @@ const V = { holding: null };
 
   // ── What waits beside the screen ──
   const written = () => [...document.querySelectorAll("textarea, input:not([type=checkbox]):not([type=radio]):not([type=search])")].some((e) => e.value !== "");
-  /** Whether a person is in the middle of something: a field holds something, a sheet is open, or a call runs. Then nothing takes the screen. */
-  const occupied = () => running > 0 || sheet.open || !!V.dirty?.() || !!V.holding || written();
+  /** Whether a person is in the middle of something: a field holds something, a sheet is open, a call runs, or there is something to read (`V.reading`: closing does not ask about it). Then nothing
+   *  takes the screen. */
+  const occupied = () => running > 0 || sheet.open || V.reading || !!V.dirty?.() || !!V.holding || written();
   const notices = new Map(); // key → { text, go }
   function drawNotices() {
     put(bar, [...notices].map(([key, { text, go }]) => h("div.line", h("span.grow", text), button("plain", t("Show"), async () => {
@@ -132,7 +133,7 @@ const V = { holding: null };
     }, { disabled: running > 0 }))));
     (sheet.open ? sheet : document.body).append(bar); // beside an open sheet nothing can be clicked
   }
-  const leaves = () => ask((done) => h("div.stack", h("h2", t("An agent waits for you")), h("p", t("Leave the form? What you typed there is lost.")),
+  const leaves = () => ask((done) => h("div.stack", h("h2", t("An agent waits for you")), h("p", t("Leave this page? What you have not saved or read yet is lost.")),
     h("div.line.right", button("", t("Stay"), () => done()), button("main", t("Leave"), () => done(true)))));
   const notify = (key, text, go) => { notices.set(key, { text, go }); drawNotices(); };
   const forgetNotice = (key) => { if (notices.delete(key)) drawNotices(); };
@@ -167,7 +168,7 @@ const V = { holding: null };
     form: t("The password contains characters that cannot be typed, or it is too long."),
   })[r.fault] ?? t("This password is not possible.");
   /** What went wrong, in a sentence a person can act on. */
-  const errorText = (r) => (r.code === "RULE" ? RULE(r) : r.code === "NO_FORM" ? V.notFilled(r.status, r.detail) : ({
+  const errorText = (r) => (r.code === "RULE" ? RULE(r) : r.code === "NO_FORM" ? V.notFilled(r.status, r.detail, r.human) : ({
     OFFLINE: t("The server does not answer. Check your connection and try again."),
     UNKNOWN: t("The server did not answer. Nobody knows whether the change arrived: look at it before you try again."),
     TOO_WEAK: t("This password is too easy to guess for the vault. Change your password first."),
@@ -199,6 +200,8 @@ const V = { holding: null };
     KEY_GEN: t("The vault got a new key on another device. Open it again."),
     VAULT_KEY: t("The server cannot keep this at the moment: a key file is missing there. Tell the person who runs it."),
     FULL: t("The vault is full."),
+    ASIDE_FULL: t("There are too many suggested passwords nobody confirmed. Discard some under Logins, More."),
+    SHORT_PASSWORDS: t("This website takes only short passwords. cbase suggests none that is shorter than 12 characters."),
     TOO_LARGE: t("This login is too large. Shorten the note."),
     NOT_FOUND: t("This is no longer there."),
     SITE: r.site ? t("“{site}” is not a website address.", { site: r.site }) : t("Enter the website."),
@@ -216,6 +219,8 @@ const V = { holding: null };
     FILE: t("The file could not be written."),
     NAME: t("This is not your user name."),
     OTHER_SITE: t("This login belongs to another website. Nothing was sent."),
+    LAST_PLACE: t("This login is allowed nowhere else. Open it to choose another place, or delete it."),
+    MANY_PLACES: t("A login can be allowed in at most {n} places.", { n: r.limit }),
     REV: t("This was changed on another device in the meantime. Look at it again."),
     NO_VAULT: t("There is no vault any more. It was deleted on another device."),
     VAULT_EXISTS: t("Your vault is already set up."),
@@ -228,10 +233,32 @@ const V = { holding: null };
     ORIGIN: t("The server does not know this address as its own. Tell the person who runs it."),
     HTTPS: t("This server only works over https."),
     ENTRY: t("This login no longer fits the request. Look at it again."),
+    MOVED: t("The page has changed in the meantime, so nothing was filled in. Click the field in the browser again."),
+    REFUSED_THERE: t("The page did not take what was filled in. Type it in yourself, or copy it from the vault."),
+    FORM_GONE: t("This form no longer waits. Click the field in the browser again."),
     GRANT_GONE: t("That took too long. Please confirm once more."),
     REQUEST_GONE: t("This sign-in is no longer waiting."),
     BACKEND: t("Your environment does not answer. Try again in a moment."),
     TYPED_GONE: t("What you typed is no longer there. It is kept for ten minutes at most, and only for the account that typed it."),
+    DRAFT_GONE: t("What was read is no longer there. It is kept for ten minutes at most. Start the import once more."),
+    FILE_LARGE: t("This file is too large for a list of logins."),
+    FILE_READ: t("The file cannot be read."),
+    FILE_FORM: t("This is not a text file. Export the logins as CSV."),
+    FILE_BROKEN: t("The quotation marks in this file do not fit together, from line {n} on: logins behind it would be lost. Nothing was imported. Export the file again.", { n: r.line }),
+    FILE_EMPTY: t("There is nothing in this file."),
+    NO_LOGINS_THERE: t("There are no passwords in this profile."),
+    NO_SIGNINS_THERE: t("You are signed in nowhere in this profile, or not in a way that can be taken over."),
+    NO_IMPORTS: t("This server cannot take over sign-ins yet. Ask the person who runs it to update it."),
+    SCOPE: t("This place no longer exists."),
+    HOST: t("The server does not know its own address, so it cannot leave out its own sign-in. Tell the person who runs it."),
+    STOCK: t("The sign-ins kept in your container cannot be opened right now. Try again in a moment."),
+    OVER: t("The import took too long. Start it once more."),
+    BROWSER_DENIED: t("macOS did not let cbase read the data of the browser."),
+    BROWSER_BUSY: t("The browser is writing its data right now. Close it, then try once more."),
+    BROWSER_UNREADABLE: t("The data of this browser cannot be read: it is damaged, or in a form this app does not know yet."),
+    BROWSER_NO_KEY: t("The key of the browser could not be read, so its data stays closed. Open the browser once, then try again."),
+    BROWSER_NOT_CONFIRMED: t("Touch ID or the password of this Mac did not confirm it, so the data of the browser stays closed. Try again. A Mac without a password needs one first."),
+    BROWSER_CANCELLED: t("Cancelled. Nothing was imported."),
     REPLACES: t("The vault already has a login with this user name. It gets the new password."),
   })[r.code] ?? t("That did not work. Try again."));
 

@@ -9,7 +9,8 @@
 //   servers[host].accounts   per user id: `epoch`, `keyGen`, `revision` (the highest seen), `standing` (entry id → whether with the one-time
 //                            code: the permissions switched on or confirmed on this Mac) `known`: `{ keyGen, print }`, the fingerprint of the vault
 //                            key (crypto.js knownKey), and `way`, this Mac's way into the vault:
-//                            `{ wrapId, blob, publicKey }` — worth nothing without the Secure Enclave of this Mac and a finger
+//                            `{ wrapId, blob, publicKey }` — worth nothing without the Secure Enclave of this Mac and a finger. `imports`: which
+//                            websites were imported here, for which place (../import/kept.js). They belong to no vault and outlive it
 //
 // A server is known by its host NAME, without scheme and port: a redirect may move the app to https and to another port of the same name
 // (shell-rules.js securedServerUrl), and what is remembered has to hold there as well. Two servers on one name share the names of the
@@ -56,14 +57,16 @@ export function deviceMemory(file) {
     takesProofs: (host) => (serverOf(host)?.names.length ?? 0) > 0 || serverOf(host)?.proofs === true,
     learn(host, name) { const s = own(host), n = signInName(name); if (!s.names.includes(n)) { s.names.push(n); save(); } },
     account(host, userId) { const a = serverOf(host)?.accounts; return a && Object.hasOwn(a, userId) ? a[userId] : null; },
+    /** What is known of everybody who signed in to this server here. */
+    accounts: (host) => Object.values(serverOf(host)?.accounts ?? {}),
     last: (host) => serverOf(host)?.last ?? null,
     signedIn(host, name) { const s = own(host), n = signInName(name); if (s.last !== n) { s.last = n; save(); } },
     owner(host, name) { const o = serverOf(host)?.owners, n = signInName(name); return o && Object.hasOwn(o, n) ? o[n] : null; },
     belongs(host, name, userId) { const s = own(host); s.owners = { ...s.owners, [signInName(name)]: userId }; save(); },
-    /** `null` as the change drops the account, e.g. after its vault was deleted. */
+    /** `null` as the change drops what was known of the vault, e.g. after it was deleted. */
     note(host, userId, change) {
-      const s = own(host);
-      if (change) s.accounts[userId] = { ...(Object.hasOwn(s.accounts, userId) ? s.accounts[userId] : {}), ...change }; else delete s.accounts[userId];
+      const s = own(host), had = Object.hasOwn(s.accounts, userId) ? s.accounts[userId] : {};
+      if (change) s.accounts[userId] = { ...had, ...change }; else if (had.imports?.length) s.accounts[userId] = { imports: had.imports }; else delete s.accounts[userId];
       save();
     },
     /** The account was deleted: its name, its id and its way in by Touch ID go. What stays names nobody. */

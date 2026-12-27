@@ -143,17 +143,39 @@ const DEVICES = Object.freeze(["media", "geolocation", "notifications", "display
 export const deviceRefused = (permission, own) => !own && DEVICES.includes(permission);
 
 // ── The vault window ─────────────────────────────────────────────────────────
-// What the server's page may ask for: one of these pages, and for "confirm" which request of the gateway it is about. Nothing else is
-// taken over from it, above all no website and no text to show: the page could be somebody else's by now.
-export const VAULT_PAGES = Object.freeze(["sign-in", "setup", "logins", "confirm", "password", "delete-account"]);
-const VAULT_REQUEST = /^[A-Za-z0-9_-]{16,64}$/; // REQUEST_ID_FORM of server/gateway/vault-contract.js
-/** `{ page, requestId }` in the agreed form (`requestId` null where the page has none), `null` for anything else. */
+// What the server's page may ask for: one of these pages, and what it is about: ids in a fixed form. Nothing else is taken over from it, above
+// all no name, no website and no text to show: the page could be somebody else's by now, and the window reads them from the gateway.
+const VAULT_REQUEST = /^[A-Za-z0-9_-]{16,64}$/, VAULT_ENTRY = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/; // REQUEST_ID_FORM, ID_FORM of server/gateway/vault-contract.js
+const PLACE_ID = /^[\w.:-]{1,128}$/;
+const matching = (form) => (v) => (typeof v === "string" && form.test(v) ? v : null);
+/** The name of a website as an import knows it: a registered name or a host of this machine. Whether this Mac ever took it from there is not decided here (vault/signins.js). */
+const SITE_NAME = /^(?=.{1,253}$)([a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*|\[::1\])$/;
+const placeForm = (v) => (v && typeof v === "object" && ["workspace", "project"].includes(v.kind) && matching(PLACE_ID)(v.id) ? { kind: v.kind, id: v.id } : null);
+/** page → the fields it knows, each with its check (the value in the agreed form, or null). At most one of them is given, unless the page takes them `together`; `one`: it has to be; `all`: every one of them. */
+const VAULT_ASKS = Object.freeze({
+  "sign-in": {}, setup: {},
+  // One login, or the logins of a workspace or a project; without either the whole list.
+  logins: { entryId: matching(VAULT_ENTRY), place: placeForm },
+  // Sign-ins of another browser for a place; with a website it is about taking that one over once more.
+  import: { together: true, place: placeForm, site: matching(SITE_NAME) },
+  confirm: { one: true, requestId: matching(VAULT_REQUEST) },
+  password: {}, "delete-account": {},
+  // An offer to save of a streamed browser, by both its ids; what it is about the app asks the server.
+  keep: { all: true, browserId: matching(PLACE_ID), offerId: matching(VAULT_REQUEST) },
+});
+const VAULT_FIELDS = ["requestId", "entryId", "place", "site", "browserId", "offerId"];
+export const VAULT_PAGES = Object.freeze(Object.keys(VAULT_ASKS));
+/** `{ page, requestId }` and what it is about, in the agreed form (`requestId` null where the page has none); `null` for anything else. */
 export function vaultPageRequest(raw) {
-  if (!raw || typeof raw !== "object" || !VAULT_PAGES.includes(raw.page)) return null;
-  const { page, requestId = null } = raw;
-  if (page === "confirm" ? typeof requestId !== "string" || !VAULT_REQUEST.test(requestId) : requestId !== null) return null;
-  return { page, requestId };
+  if (!raw || typeof raw !== "object" || typeof raw.page !== "string" || !Object.hasOwn(VAULT_ASKS, raw.page)) return null;
+  const { one = false, all = false, together = false, ...forms } = VAULT_ASKS[raw.page], given = VAULT_FIELDS.filter((k) => raw[k] !== undefined && raw[k] !== null);
+  if (all ? given.length !== Object.keys(forms).length : (given.length > 1 && !together) || (one && !given.length)) return null;
+  const values = given.map((k) => [k, Object.hasOwn(forms, k) ? forms[k](raw[k]) : null]);
+  if (values.some(([, v]) => v === null)) return null;
+  return { page: raw.page, requestId: null, ...Object.fromEntries(values) };
 }
+/** The page of the server brings the window up, or turns it to another page, at most this often. */
+export const VAULT_OPEN_EVERY_MS = 2_000;
 /** Who may speak for the vault window: `ours` = its own webContents, its main frame, and exactly its file — not another local page. */
 export function vaultSenderAllowed({ ours, frame } = {}, pageUrl) {
   return ours === true && !!frame && typeof frame === "object" && frame.parent == null && !!pageUrl && frame.url === pageUrl;

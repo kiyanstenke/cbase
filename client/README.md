@@ -59,7 +59,8 @@ the Electron session; in gateway mode the UI shows the login gate, user chip and
   origin of the surface "server" · "connect" (connect.html) · "window" (only
   `cbase:get-server-sync`)). `main.js guardWindow` puts the way outward on every window with the UI, also on
   those it opens; `deviceRefused`: camera, microphone, location and the like only for the own origin. Also the two doors of the vault window: `vaultPageRequest`, `vaultSenderAllowed`.
-- `vault/`, `native/vault-key.swift`, `tools/build-helper.mjs` — the vault window, below.
+- `vault/`, `native/vault-key.swift`, `tools/build-helper.mjs` — the vault window, below. `import/` — what it reads of another browser, "Logins from outside".
+  `autofill/` — the logins of the vault in the native browser, "At a form in the native browser".
 
 ## The vault window
 
@@ -70,9 +71,18 @@ everything that needs the password of the account, or opens the vault, happens i
 The page of the server has one call, and its presence is the version switch:
 
 ```js
-await cbaseShell.vault.open({ page, requestId });
-// page: "sign-in" · "setup" · "logins" · "password" · "delete-account" · "confirm" (with requestId)
+await cbaseShell.vault.open({ page, requestId, entryId, place, site, browserId, offerId });
+// page: "sign-in" · "setup" · "logins" · "import" · "password" · "delete-account" · "confirm" (with requestId) · "keep"
+// "logins": at most one of entryId (one login) and place ({ kind: "workspace" | "project", id }); without either the whole list
+// "import": place, and with it site ("example.com"), a website this Mac took over for that place before
+// "keep": what a person typed in a streamed browser and the website took, by browserId and offerId; nothing of what it is about
 ```
+
+`cbaseShell.vault.pages` lists the pages this app has; where it is missing, in an older app, `entryId` and `place` are dropped on the way.
+`cbaseShell.vault.importsChanged()` says that an imported website was taken out, and not which one ("Sign-ins from outside").
+Everything the page hands over is an id or the name of a website, in a fixed form (`vaultPageRequest` in `shell-rules.js`; anything else is refused as a whole): names, websites
+and texts come from the gateway. It brings the window up, or turns it to another page, at most every two seconds, the latest wish at their
+end (`vault/turns.js`); a window the person closed is not brought back by a wish that still waited.
 
 "password" is for a new password, also after an administrator set one: then the vault still opens with the former password, which is asked for as
 well, and who no longer knows it changes the present one alone. "delete-account" asks for the password once. When the server took it, this Mac
@@ -85,6 +95,10 @@ A second call while the window is open changes what it shows, unless a person is
 sheet or a running call keeps the screen, and a request shows as "An agent waits for you" until somebody clicks it. A screen that comes up by
 such a call puts the cursor nowhere, ignores Enter for a second, and an open window is raised without taking the keyboard. The website of a
 request comes from the gateway, not from the caller.
+
+At a streamed browser the person begins a sign-in themselves (`purpose` "human"): nobody waits for it, so with one login that fits the finger is asked for at once and the window goes again, and what came
+of it stands beside the browser. A frame, another alphabet, a connection without encryption or a login that was refused keeps the button. A new password is set aside in the vault before it goes out
+(`approveFresh`). For "keep" the main process fetches the offer itself, once, sealed for this process (`streamedAsk` in `vault/forms.js`). Guard: `test/vault-streamed.test.mjs`.
 
 There is one way out (`leave` in `vault/window.js`): the window's own buttons, the red one, closing the main window, quitting and "Switch
 server…" all close it like the red button, before anything else happens. Where something typed waits (a form, or a login that is saved after
@@ -117,7 +131,8 @@ account alone, and names of workspaces are not carried over to the next one.
   Node's crypto; `memory.js` is this Mac's memory (`vault-device.json`, 0600), by the host name of the server without scheme and port: which
   accounts sign in without the readable password, the name of the last sign-in (an answer about another name is none: the page that signs in says so), which user id belongs to each name (another one is told like a vault that was set up anew), the newest state, the fingerprint of the vault key (`knownKey` in `crypto.js`; the same numbers around another key are another vault) of the vault it has seen, and which standing permissions were
   switched on here, until the server shows them off. For any other one the person is asked before a sign-in sends the password in readable form. Who is signed in from before 0.16 and sets the vault up or changes the password is signed in once more with the password just typed, which moves the account to the proof; not where this Mac knows that the server takes proofs, nor where a vault exists. The two word lists are packed from `server/gateway/`.
-- `vault/page*.js`, `vault.css` — the page. `i18n-de.js` — its German; `node tools/check/translations.mjs` finds a missing pair.
+- `vault/page*.js`, `vault.css` — the page; `page-place.js` is "logins" for one place: what counts there and where it comes from, its switches and
+  "Allow a login here", and what a place costs the agents there (`V.costHint`, also under "Allowed in" of a form and of an import). A switch reads the login anew before it changes its places (`allow` in `vault.js`), so what another device allowed stays. `i18n-de.js` — its German; `node tools/check/translations.mjs` finds a missing pair.
 - `vault/helper.js` calls `native/vault-key.swift`, packed as `Contents/Helpers/cbase Vault`: a key in the Secure Enclave that only a finger
   enrolled right now can use, and the clipboard of this Mac alone, cleared after a minute. Without the chip or without a finger the
   vault asks for the password each time; there is nothing in between. `npm start` finds the helper after one `npm run helper`.
@@ -127,6 +142,75 @@ anything else in between sends nothing. Typed values stay until the person drops
 over the form, Escape on a conflict goes back to it, a refusal leaves the fields as they are, and closing the window asks. A write whose
 answer was lost is looked up before it is repeated; a new login keeps its id over all attempts. An empty user name is left out of what is sealed
 (`fillValue` in `vault/entry.js`); typed by hand, the window asks for it.
+
+### At a form in the native browser
+
+The person signs in there themselves. A click into a field of a sign-in form brings a chip below it, the click on the chip opens the vault window, and one login goes into the page, or a new password into a
+form for one. Nothing is ever sent off; the person presses the button of the website. What they typed themselves is offered for saving. It has nothing to do with the browser of an agent, and the chip says so once per place.
+
+- `autofill/in-page.js` — what runs in the page, in a world of its own that the page cannot see, and only after the person did something there. What a sign-in form is comes from the backend's
+  `field-detector.js`, packed beside it. The main frame alone: Electron reaches no other one this way.
+- `autofill/autofill.js` — the decisions, without Electron: when to look, whose page it is, which logins count, and that a value goes into the very document that was looked at or nowhere. The origin is read by the
+  main process and has to be what the page and the address say as well. A page from this Mac counts only while the tunnel it came through stands: when the port changes hands, the page that is still open belongs to
+  the program before.
+- `autofill/offers.js` — "Save this login?". Name and password are read once, at the press of the button or of Enter, and stay in the main process until the form is gone, a quarter of a minute at most, and as an
+  offer for two minutes. Whatever is unclear is no offer: the form stands, is switched off or only out of sight, the website answered with an error, cbase filled the password in itself. A form that comes
+  back takes a standing offer away. So a website that keeps its form hidden in the page after a sign-in without a new page gets none.
+- `autofill/rules.js` — the pure rules. A login counts over https. On this Mac it counts only behind a tunnel of cbase into a project of this place, at the same number as there and with nobody listening beside it:
+  `localhost:3000` may be any program. The nearest place wins (project, workspace, everywhere), as the gateway does it for an agent.
+- `autofill/chip.js`, `chip.html`, `chip-page.js`, `chip.css`, `preload.cjs` — the chip, a small view above the page. It gets a user name and never a value, and loads nothing but its own files.
+- `vault/forms.js`, `vault/page-fill.js` — the vault's part. One click is one confirmation, by finger or password, also when the vault is open. The value goes from the main process into the page and never to the
+  vault window. An agent that waits in that window goes onto its bar when a click on the chip takes the screen, and the window stays open for it. The page of the server cannot open this window page (`VAULT_PAGES` does not name it); what the chip is told of the vault (`logins` in `vault/window.js`) is what the server's list says without a key.
+- `vault/page-keep.js`, `vault/aside.js`, `vault/suggest.js` — what is saved from there, and what stands beside the logins (`aside` in the contract of the gateway). A suggested password is in the vault before it is
+  in the page and stays under Logins, More, "Suggested, not confirmed" until it is a login, for ninety days at most; it is taken away again only when the page certainly got nothing of it. With a form that names nobody
+  the person says which login of this website at this place it is about, or that it is a new one, also where there is only one; without any the login is saved without a name. A password that is replaced through an offer, an agent's included, stands at its login for thirty days. A new key for
+  the vault takes both along. An older server knows none of it: then nothing is suggested.
+
+### Logins from outside
+
+"Import…" takes logins from the file of another password manager, or the passwords of Chrome, Edge or Brave on this Mac. Everything is read in the main process: the page sees websites, user names and what
+will become of each row, never the file and never a password. Nothing is ticked for the person, nothing that is in the vault is overwritten, and what does not get in is named before anybody is told to
+delete the file.
+
+- `vault/csv.js` — the reader of the file: the same rules as `web/src/lib/vault/csv.ts`, held to the same cases (`server/gateway/vault-csv-cases.json`).
+- `vault/imports.js` — one import at a time, in the main process: compares with the vault, adds what a login lacks, sends the rest in batches of 100 and goes on where it stopped. What was read is
+  dropped with the page, the window, another account and after ten minutes by the clock, also when the Mac slept or a run was on its way. `vault/page-import.js` — its screens. As long as something is chosen,
+  left to do or left to read there, the request of an agent waits beside the screen, and closing the window asks.
+- `import/reader.js` — another browser, in the order a person goes: is there one, may it be read, which profile, which names, and only then the key and the values. `cookies` and Local Storage are read by
+  it as well, for "Sign-ins from outside".
+- `import/access.js` — macOS 27 protects the data of other makers' apps, and which way opens it is known only by trying: read it; refused, the person chooses the folder in the dialog of the system; refused
+  again, Full Disk Access is explained, with what it means. As long as the app has it, the page says so, after the import too. Refused is never shown as "nothing found". The reading happens in the app and not in the helper:
+  macOS gives such access to an app, not to a program that comes with it.
+- `import/database.js` — a database is read from a copy in a folder only this user can enter, with its journal, so that a change that was broken off is taken back. The browser may be running, and nothing of it
+  is written. The copy goes in any case; what a crash leaves behind goes at the next start.
+- `import/profile.js`, `import/storage.js` — cookies, passwords and Local Storage as Chromium keeps them. A value that does not come out exactly is "cannot be read", never guessed; a database of a later kind is not
+  read at all. Local Storage is kept in one of two ways, and which one is looked at first: asked the wrong way Chromium answers "empty".
+- `import/website.js` — what is never offered and never read: the accounts of every provider (`server/backend/electron/server/providers/account-sites.json`, one list for this app and the backend), whatever goes to
+  the person's own cbase server, and anything over http except on this machine. A server that runs on this Mac is itself under every name of this Mac, and the session cookie of cbase stays here whatever
+  host it belongs to. Passwords that are not offered are named with the reason. The file of a password manager is the person's own choice, row by row: there these websites are taken like any other.
+
+The key of the other browser comes from the helper (`browser-key`). It knows three browsers and no other entry of the keychain, and asks for a finger or the password of this Mac itself, each time, in words of its own:
+"Always Allow" in the question of macOS allows the helper, which any program could start. It gives back the derived key, not the password in the keychain.
+
+What only a person can try, in the built client: whether macOS lets the app into the folder right away, after the dialog, or only with Full Disk Access; whether the app stands in that list by itself; and the two
+questions for the key (the helper's own, then the one of macOS; cancel, "Allow", "Always Allow").
+
+### Sign-ins from outside
+
+The same screen has a second kind: "Sign-ins", the cookies and the Local Storage of chosen websites, for the agents of one workspace or project. They go into the container on the server and never into the vault, which
+nobody needs for it. The page of the server opens it with a place (`"import"`), and below the logins of a place it lists what was imported (`web/src/components/vault/ImportedSites.tsx`).
+
+- `vault/page-signins.js` — the screens: browser and profile, websites by name alone and none of them ticked, for whom, everything once more in one sight, and only then the question for the key; at the end every website with
+  what became of it. A website the page of the server names ("Refresh") counts only when this Mac's own notes say that it took exactly that one for exactly that place; otherwise it begins at the start, and the name does not show.
+- `vault/signins.js` — the main process's part. The server is asked first whether it takes an import for this place. Each website goes by itself, sealed to a key only the container has, under a number: an answer that was
+  lost is asked for again under the same one. Stopped in the middle, the same order goes on, and any other one begins anew; what was read ends like that of `imports.js`, and a run that is under way ends with it.
+- `import/native.js` — the same cookies in this app's own browser, in the profile of the place, and for a workspace in those of its projects, but for the ones the website belongs to. Electron knows no
+  partitioned cookies, and Local Storage is not written there; the last screen names the websites this concerns. An answer to a request from before may set no cookie any more when a website is replaced or
+  taken out: it would bring the former sign-in back. Tabs and frames that show a website that was taken out load anew.
+- `import/kept.js` — what this Mac remembers of its imports (in `vault-device.json`: websites, places, profiles, no cookie), and the way back: when the web says that something was taken out, and when the
+  browser of a place opens, the app compares its notes with the list of the server and takes what is gone there out of its own browser. The remembered tabs of the place wait for that, five seconds at most.
+  A list that cannot be read is no answer, and a website that writes its cookies anew all the time stays noted for the next look. An import once more for the same place that reaches fewer projects keeps
+  the others in the notes. What somebody signed in to at that website by hand in the same profile goes with it: it is one sign-in per website.
 
 A standing permission is for websites over https or on this machine (`mayStand`). Any other website of the login goes on asking and is named; with
 none left the switch is off, and an edit that leads there ends the permission before anything readable goes out.
@@ -151,7 +235,7 @@ window open, a screenshot (the window is missing in it), and a copied password o
 
 ## Tests
 
-All run without Electron: `cd client && node --test test/*.test.mjs`.
+All but one run without Electron: `cd client && node --test test/*.test.mjs`.
 
 - `test/browser-rules.test.mjs`, `test/forwarding-rules.test.mjs` — the pure rules. The latter also
   holds "every relative file of the shell is in `build.files` AND `SHELL_FILES`".
@@ -167,10 +251,18 @@ All run without Electron: `cd client && node --test test/*.test.mjs`.
 - `test/vault-crypto.test.mjs` — the vault's cryptography against the vectors and the sheet of the gateway, the password rule, the forms.
 - `test/vault-answers.test.mjs`, `test/vault-devices.test.mjs`, `test/vault-account.test.mjs` — the same against answers of another form or of
   another request; against changes from other devices and answers that never arrive; against another account and another vault.
-- `test/vault-page.test.mjs`, `test/vault-page-agent.test.mjs` — the page's own scripts in a DOM (jsdom, from `web/`) over the real `vault.js`
-  and gateway: what must not get lost or be answered by mistake; the second one while an agent waits. All use `test/vault-bench.mjs`.
+- `test/vault-page.test.mjs`, `test/vault-page-agent.test.mjs`, `test/vault-place.test.mjs` — the page's own scripts in a DOM (jsdom, from `web/`) over the real `vault.js`
+  and gateway: what must not get lost or be answered by mistake; the second one while an agent waits, the third one for the logins of a place. All use `test/vault-bench.mjs`.
 - `test/vault-desk.test.mjs` — `vault/vault.js` against the real gateway (a process of its own on localhost), with a software key for Touch ID.
+- `test/vault-csv.test.mjs`, `test/vault-import.test.mjs` — the reader of files against the shared cases; logins from outside into the vault, with the page and the real gateway.
+- `test/import-read.test.mjs` — what is read of another browser, over profiles `test/import-bench.mjs` makes, with a key of its own. No profile, keychain or browser of the Mac is touched.
+- `test/import-signins.test.mjs`, `test/import-page.test.mjs` — sign-ins from outside: the main process's part and the screens, over `test/signins-bench.mjs` (the real gateway, the container by the contract). The app's code against
+  the real container is `server/backend/test/logins-import-desktop.test.js`. `test/import-electron.test.mjs` — the cookies in the real Electron, and the tabs that show their websites (`test/import-app/`), macOS only.
 - `test/vault-window.test.mjs` — the window, its channels and its bridge in the fake Electron.
+- `test/autofill.test.mjs`, `test/autofill-vault.test.mjs` — the native browser's logins: the decisions over tabs of the test, and the vault's part with its page and the real gateway.
+- `test/autofill-electron.test.mjs` — the same in the **real** Electron (macOS): `test/autofill-app/` starts `browser.js` with a window nobody sees, a data folder of its own and pages from this machine, and
+  presses with input of the browser itself.
+- `test/autofill-offers.test.mjs`, `test/vault-aside.test.mjs` — a new password and "Save this login?": when they are offered, and what the vault makes of them, with the page and the real gateway.
 - `test/vault-helper.test.mjs` — the call of the helper, and the real one as far as it answers without a finger (macOS).
 - `test/services-instances-ios.test.mjs` — text and executed-Swift guards for the iOS services pill.
 
