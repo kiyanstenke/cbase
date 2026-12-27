@@ -135,10 +135,11 @@ function mac(gw, name, more = {}) {
    *  knows after a few dozen questions, or it never does. */
   m.outcome = async (n) => {
     const known = () => events.find(([e, d]) => e === "outcome" && d.requestId === REQUEST(n));
-    for (let turns = 0; !known(); turns++) {
+    // Counted are the questions, not the turns: those pass while the vault still derives a key or the gateway has not answered yet.
+    for (let asked = 0; !known();) {
       assert.ok(gw.alive(), gw.log());
-      assert.ok(turns < 50_000, `no outcome of request ${n}`);
-      for (const ask of again.splice(0)) ask();
+      assert.ok(asked < 50_000, `no outcome of request ${n}`);
+      for (const ask of again.splice(0)) { asked += 1; ask(); }
       await new Promise((r) => setImmediate(r));
     }
     return known()[1];
