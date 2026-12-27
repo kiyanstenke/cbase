@@ -1264,6 +1264,21 @@
         "reason": "starts the real Electron: the app is one for macOS; what goes into the browser and out of it is decided in import-signins.test.mjs, which runs everywhere"
       },
       {
+        "file": "client/test/import-electron.test.mjs",
+        "title": "an answer that comes late brings nothing back: neither the former session over an import nor a website that was taken out",
+        "reason": "starts the real Electron: the app is one for macOS; what goes into the browser and out of it is decided in import-signins.test.mjs, which runs everywhere"
+      },
+      {
+        "file": "client/test/import-electron.test.mjs",
+        "title": "what shows a website that was taken out loads anew, and nothing else does",
+        "reason": "starts the real Electron: the app is one for macOS; what goes into the browser and out of it is decided in import-signins.test.mjs, which runs everywhere"
+      },
+      {
+        "file": "client/test/import-electron.test.mjs",
+        "title": "the remembered tabs of a place wait for the comparison, give way to the person, and load in the end without one",
+        "reason": "starts the real Electron: the app is one for macOS; what goes into the browser and out of it is decided in import-signins.test.mjs, which runs everywhere"
+      },
+      {
         "file": "client/test/autofill-electron.test.mjs",
         "title": "the bench went through to its end",
         "reason": "starts the real Electron with the native browser: the app is one for macOS; the decisions are tested everywhere in autofill.test.mjs and autofill-offers.test.mjs"
@@ -1302,6 +1317,16 @@
         "file": "client/test/autofill-electron.test.mjs",
         "title": "a login typed by hand is offered for saving once its form is gone: by button and by Enter, over a page and in the same one, emptied or shown in clear; not while the form comes back",
         "reason": "as above"
+      },
+      {
+        "file": "client/test/autofill-electron.test.mjs",
+        "title": "a second field that wants to be typed into by hand: the first one has the password, and that is told",
+        "reason": "starts the real Electron with the native browser: the app is one for macOS; the decisions are tested everywhere in autofill.test.mjs and autofill-offers.test.mjs"
+      },
+      {
+        "file": "client/test/autofill-electron.test.mjs",
+        "title": "no offer while the website still checks the password, and none that stays after it was refused",
+        "reason": "starts the real Electron with the native browser: the app is one for macOS; the decisions are tested everywhere in autofill.test.mjs and autofill-offers.test.mjs"
       },
       {
         "file": "web/test/slash.test.mjs",

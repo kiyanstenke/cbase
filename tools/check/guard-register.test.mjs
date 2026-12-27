@@ -177,3 +177,22 @@ test("a missing register is a failure, not \"then without\"", () => {
   assert.ok(ctx.webFiles.length > 100);
   for (const f of ctx.onlyMac.files) assert.ok(!ctx.webFiles.includes(f), `${f} runs in the web suite although it is macOS-only`);
 });
+
+// The gate on a Mac runs what Linux skips, so a title missing from `onlyMacOS.tests` was seen only by the CI (five were). COUNTER-TEST: take
+// one title of autofill-electron.test.mjs off the register => red here.
+test("a test that skips itself away from macOS stands in the register by its title", () => {
+  const { raw, files } = readRegister(REGISTER, planGlobs(PUBLIC_PLAN));
+  const known = new Set(raw.onlyMacOS.tests.map((t) => `${t.file} ${t.title}`)), missing = [];
+  let read = 0;
+  for (const rel of files.filter((f) => !f.startsWith("server/backend/") && !raw.onlyMacOS.files.includes(f))) {
+    const text = fs.readFileSync(path.join(REPO, rel), "utf8");
+    const byName = /^const skip = [^\n]*process\.platform/m.test(text);
+    for (const [, title, own] of text.matchAll(/^test\("((?:[^"\\]|\\.)*)", \{ skip(: [^}\n]*process\.platform[^}\n]*)? \}/gm)) {
+      if (!own && !byName) continue;
+      read++;
+      if (!known.has(`${rel} ${JSON.parse(`"${title}"`)}`)) missing.push(`${rel}: ${title}`);
+    }
+  }
+  assert.ok(read > 10, `only ${read} such tests found — the search no longer fits their form`);
+  assert.deepEqual(missing, [], "skipped on Linux without being expected: add them to latch.json (onlyMacOS)");
+});
