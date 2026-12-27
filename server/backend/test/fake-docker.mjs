@@ -140,6 +140,7 @@ import { hostPort } from "../electron/server/projectbox/address.js";
 import { bindInodes, cidr, dfImages, inNetworkOfTheContainer, ipFrom, withSize, networkFree, statInContainer, intersect, rename, volumeFree } from "./fake-docker-stat.mjs";
 import { COPY_VIEW, copyViewPart } from "./fake-docker-copy-view.mjs";
 import { readJsonl } from "./jsonl.mjs";
+import { isAnother, processes } from "./process-group.mjs";
 import { RIPCORD_MS } from "./ripcord.mjs";
 
 export { hostPort };
@@ -227,7 +228,7 @@ export async function fakeDocker({ occupiedNetworks = [], stopGate = null, execG
       for (const s of streamsOf(dir)) { try { process.kill(s.pid, "SIGKILL"); } catch {} } // event stream
       for (const d of fs.existsSync(path.join(dir, "daemon")) ? fs.readdirSync(path.join(dir, "daemon")) : []) {
         const z = readState(path.join(dir, "daemon", d));
-        for (const c of Object.values(z.container)) for (const g of c.processes || []) killGroup(g);
+        for (const c of Object.values(z.container)) killGroups(c);
       }
       // Like every harness (agent-harness, server-harness): a test must not fail at cleanup; a docker call of the server that was
       // just running writes its state into this folder (ENOTEMPTY).
@@ -265,8 +266,13 @@ function writeState(folder, z) {
   fs.writeFileSync(tmp, JSON.stringify(z));
   fs.renameSync(tmp, path.join(folder, "state.json"));
 }
-function killGroup(pgid) {
-  try { process.kill(-pgid, "SIGKILL"); } catch {}
+// The groups an `exec` started in the container `c`; not a number that belongs to somebody else by now (process-group.mjs `isAnother`).
+function killGroups(c) {
+  const groups = (c.processes || []).filter((g) => { try { process.kill(-g, 0); return true; } catch (e) { return e.code === "EPERM"; } });
+  const list = groups.length ? processes() : null;
+  for (const g of groups) if (!isAnother(list, g, c.since?.[g] ?? Infinity)) { try { process.kill(-g, "SIGKILL"); } catch {} }
+  c.processes = [];
+  c.since = {};
 }
 const normRef = (ref) => {
   const r = String(ref);
@@ -635,8 +641,7 @@ function waitAtGate(ctx, name) {
 }
 
 function endContainer(c, code) {
-  for (const g of c.processes || []) killGroup(g);
-  c.processes = [];
+  killGroups(c);
   c.status = "exited";
   c.exitCode = code;
   delete c.paused;
@@ -1017,7 +1022,7 @@ async function exec(args, ctx) {
   // In a HELPER the programs see the volumes as local folders (block "volume content").
   if (c.labels?.["cbase.helper"]) ({ argv, env: addition } = inHelper(c, ctx, cmd, argv, addition));
   argv = inNetworkOfTheContainer(c, cmd, argv, ctx);
-  const remember = (pid) => withState(ctx.folder, (s) => { const x = s.container[c.id]; if (x) x.processes = [...(x.processes || []), pid]; });
+  const remember = (pid) => withState(ctx.folder, (s) => { const x = s.container[c.id]; if (x) { x.processes = [...(x.processes || []), pid]; x.since = { ...x.since, [pid]: Date.now() }; } });
   const forget = (pid) => withState(ctx.folder, (s) => { const x = s.container[c.id]; if (x) x.processes = (x.processes || []).filter((p) => p !== pid); });
 
   if (o.has("-d", "--detach")) {
@@ -1763,7 +1768,7 @@ function crashIn(root, w, { code = 137, oom = false, silent = false, restart = f
 
 // ── The copy view lives in fake-docker-copy-view.mjs (line guard) ─────────
 const { copyView, copyViewAfterRun, copyViewTransition, copyViewPath, mapCopyView, copyViewReconcile, copyViewWaiting, viewExists,
-  viewFolder } = copyViewPart({ readState, writeState, withState, daemonFolder, killGroup, startsAtResumption, rememberStart, map });
+  viewFolder } = copyViewPart({ readState, writeState, withState, daemonFolder, killGroups, startsAtResumption, rememberStart, map });
 export { COPY_VIEW, copyView };
 
 async function program(argv) {

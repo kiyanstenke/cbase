@@ -118,6 +118,7 @@ import { fileURLToPath } from "node:url";
 
 import { startServer } from "../electron/server/server.js";
 import * as store from "../electron/server/store.js";
+import { isAnother, processes } from "./process-group.mjs";
 import { RIPCORD } from "./ripcord.mjs";
 import { tidyUp, streamBarrier, waitRow, waitForQuiet } from "./quiet.mjs";
 
@@ -640,18 +641,22 @@ function descendants() {
   return all;
 }
 
-// The members of the registered process groups: `ps -o pid=,pgid=` — a member that does not descend from the test process (the
-// long runner of a CLI, detached) would not be found by descendants().
-function groupsMembers(groups) {
-  if (!groups.size) return [];
-  let raw = "";
-  try { raw = execFileSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8" }); } catch { return []; }
-  const out = [];
-  for (const z of raw.split("\n")) {
-    const [pid, pgid] = z.trim().split(/\s+/).map(Number);
-    if (pid && groups.has(pgid)) out.push(pid);
+// The registered numbers that still belong to who registered them (`isAnother`): `pids`, `groups`, and the list they were looked up in.
+function registered(root) {
+  const list = processes(), pids = new Set(), groups = new Set();
+  let entries = [];
+  try { entries = fs.readdirSync(path.join(root, "pids")); } catch {}
+  for (const e of entries) {
+    const group = e.startsWith("g");
+    const pid = Number(group ? e.slice(1) : e);
+    if (!pid) continue;
+    let since;
+    try { since = fs.statSync(path.join(root, "pids", e)).mtimeMs; } catch { continue; }
+    if (isAnother(list, pid, since)) continue;
+    if (group) groups.add(pid);
+    pids.add(pid);
   }
-  return out;
+  return { list, pids, groups };
 }
 
 // A process counts as gone if it no longer exists or only waits as a zombie to be reaped (it is then no longer running).
@@ -666,18 +671,10 @@ export const alive = (pid) => {
 // throws — a cleanup must not hide the error of the body.
 export function endChildrenImmediately(root) {
   const kill = (target) => { try { process.kill(target, "SIGKILL"); } catch { /* already gone */ } };
-  let entries = [];
-  try { entries = fs.readdirSync(path.join(root, "pids")); } catch {}
-  const pids = new Set();
-  const groups = new Set();
-  for (const e of entries) {
-    const group = e.startsWith("g");
-    const pid = Number(group ? e.slice(1) : e);
-    if (!pid) continue;
-    if (group) groups.add(pid);
-    pids.add(pid);
-  }
-  for (const pid of groupsMembers(groups)) pids.add(pid);
+  const { list, pids, groups } = registered(root);
+  // The members of the registered groups: one that does not descend from the test process (the long runner of a CLI, detached) would
+  // not be found by descendants().
+  for (const [pid, p] of list) if (groups.has(p.pgid)) pids.add(pid);
   for (const pid of descendants()) pids.add(pid);
   for (const g of groups) kill(-g);
   for (const pid of pids) kill(pid);
@@ -706,17 +703,12 @@ const CHILD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "ag
 
 // End the fakes of a crashed server hard and deregister them — their pids belong to the old server run.
 function killEntered(root) {
-  let entries = [];
-  try { entries = fs.readdirSync(path.join(root, "pids")); } catch {}
-  for (const e of entries) {
-    const group = e.startsWith("g");
-    const pid = Number(group ? e.slice(1) : e);
-    if (pid) {
-      try { process.kill(group ? -pid : pid, "SIGKILL"); } catch { /* already gone */ }
-      if (group) { try { process.kill(pid, "SIGKILL"); } catch {} }
-    }
-    try { fs.rmSync(path.join(root, "pids", e), { force: true }); } catch {}
-  }
+  const kill = (target) => { try { process.kill(target, "SIGKILL"); } catch { /* already gone */ } };
+  const { pids, groups } = registered(root);
+  for (const g of groups) kill(-g);
+  for (const pid of pids) kill(pid);
+  fs.rmSync(path.join(root, "pids"), { recursive: true, force: true });
+  fs.mkdirSync(path.join(root, "pids"), { recursive: true });
 }
 
 /**

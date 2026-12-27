@@ -1,6 +1,6 @@
 // The copy view of the fake docker: overlays, preparation and transition of a copy container. A part of fake-docker.mjs, split out
 // because that file sits at the line guard (2,000). Not a test, hence .mjs. Like fake-docker-stat.mjs without a back-import:
-// `copyViewPart(h)` receives the helpers of the fake docker (readState, writeState, withState, daemonFolder, killGroup,
+// `copyViewPart(h)` receives the helpers of the fake docker (readState, writeState, withState, daemonFolder, killGroups,
 // startsAtResumption, rememberStart, map) and returns the functions that run, exec and program call there.
 //
 // A container that mounts its copy root under /cbase-copy and carries an overlays.tsv there (stacks/creation.js createCopy)
@@ -34,7 +34,7 @@ export const COPY_VIEW = Object.freeze({
 });
 
 export function copyViewPart(h) {
-  const { readState, writeState, withState, daemonFolder, killGroup, startsAtResumption, rememberStart, map } = h;
+  const { readState, writeState, withState, daemonFolder, killGroups, startsAtResumption, rememberStart, map } = h;
   const WH = ".wh.";
   const OPAQUE = ".wh..wh..opq";
   const viewFolder = (root, name) => path.join(root, "copy-view", encodeURIComponent(name));
@@ -162,8 +162,7 @@ export function copyViewPart(h) {
       withState(daemonFolder(ctx.root, name), (zi) => {
         for (const x of Object.values(zi.container || {})) {
           const ran = x.status === "running";
-          for (const g of x.processes || []) killGroup(g);
-          x.processes = [];
+          killGroups(x);
           delete x.paused;
           if (ran) { x.status = "exited"; x.exitCode = 255; }
           // The rules of the real restart (startsAtResumption): `always` and a previously running `unless-stopped` only; a

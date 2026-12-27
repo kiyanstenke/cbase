@@ -1,4 +1,5 @@
-// The end of a process group (runtime/process-group.js): KILL is sent until the group is empty.
+// The end of a process group (runtime/process-group.js): KILL is sent until the group is empty. And the clean-up of the tests
+// (agent-harness.mjs, process-group.mjs `isAnother`): a number handed out again is left alone. Counter-test: without `isAnother` ⇒ red.
 //
 // On macOS a KILL to a group can miss a child that is forked in that very moment (152 of 467 tries with a shell that forks all the time).
 // Sent once, that child stayed for good and `endGroup` never came back. Here the first KILL reaches nobody.
@@ -6,9 +7,14 @@
 //
 // Run:  node --test --test-reporter=tap server/backend/test/process-group.test.js
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { endChildrenAndWait } from "./agent-harness.mjs";
 import { endGroup, trackGroup } from "../electron/server/runtime/process-group.js";
+import { processAlive } from "./process-group.mjs";
 
 test("a KILL that missed somebody is sent again until the group is empty", async (t) => {
   const proc = trackGroup(spawn("/bin/sh", ["-c", "trap '' TERM; echo up; sleep 3600 & wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] }));
@@ -29,4 +35,22 @@ test("a KILL that missed somebody is sent again until the group is empty", async
   await Promise.race([endGroup(proc, { graceMs: 0 }), once]);
   assert.ok(kills > 1, String(kills));
   assert.throws(() => real.call(process, -pgid, 0), { code: "ESRCH" });
+});
+
+test("the clean-up of a test ends who it wrote down, not who has the number now", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-numbers-")), started = [];
+  // Not a child of this process: the clean-up ends its own children anyway.
+  const stranger = () => {
+    const pid = Number(execFileSync("/bin/sh", ["-c", "set -m; sleep 3600 >/dev/null 2>&1 </dev/null & echo $!"], { encoding: "utf8" }));
+    started.push(pid);
+    return pid;
+  };
+  t.after(() => { for (const pid of started) { try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } } fs.rmSync(root, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(root, "pids"));
+  const old = new Date(Date.now() - 60_000), enter = (name, at) => { const f = path.join(root, "pids", name); fs.writeFileSync(f, ""); if (at) fs.utimesSync(f, at, at); };
+  const [mine, mineGroup, another, anotherGroup] = [stranger(), stranger(), stranger(), stranger()];
+  enter(String(mine)); enter(`g${mineGroup}`);
+  enter(String(another), old); enter(`g${anotherGroup}`, old); // written down a minute ago; who has the number now is younger
+  await endChildrenAndWait(root);
+  assert.deepEqual([mine, mineGroup, another, anotherGroup].map(processAlive), [false, false, true, true]);
 });

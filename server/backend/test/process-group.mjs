@@ -9,7 +9,12 @@
 //
 //   processAlive(pid)   `kill -0` succeeds (or EPERM) AND `ps -o stat= -p <pid>` does not start with Z.
 //   groupAlive(pgid)    `ps -A -o pgid=,stat=` shows at least one member of the group that is not a zombie.
-// Guard: projectbox-services.test.js "RP9-8" (a group made only of a zombie => groupAlive false, `kill(-G, 0)` true).
+//   processes()         every process: pid -> { ppid, pgid, start (ms, to the second) }.
+//   isAnother(list, pid, since)  the number `pid`, written down at `since`, belongs to a process that began after that. Numbers are handed out
+//                       again: with the suites running all 100,000 of macOS are through within minutes, and a clean-up that sent KILL to
+//                       every number it had ever written down can hit a process of another test. A group keeps its number from being handed out for as long
+//                       as it has a member, so for a group the leader answers.
+// Guard: process-group.test.js, projectbox-services.test.js "RP9-8" (a group made only of a zombie => groupAlive false, `kill(-G, 0)` true).
 import { execFileSync } from "node:child_process";
 
 export function processAlive(pid) {
@@ -29,3 +34,17 @@ export function groupAlive(pgid) {
   }
   return false;
 }
+
+export function processes() {
+  const list = new Map();
+  let raw = "";
+  try { raw = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } }); } catch { return list; }
+  for (const row of raw.split("\n")) {
+    const m = row.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/);
+    if (m) list.set(Number(m[1]), { ppid: Number(m[2]), pgid: Number(m[3]), start: Date.parse(m[4]) });
+  }
+  return list;
+}
+
+// `ps` names the second a process began in, and on Linux counts it from the boot: 2 s are left for that.
+export const isAnother = (list, pid, since) => (list.get(pid)?.start ?? 0) > since + 2_000;
