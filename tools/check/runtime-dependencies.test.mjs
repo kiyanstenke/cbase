@@ -175,13 +175,13 @@ test("CI: every npm ci of server/backend sets ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 
 // The CI runs ONLY the short gate (25.11.2026: no heavy tests on GitHub). The backend suite runs in the full `./check` on a
 // developer machine before every commit to main; on the runner's two cores it needs about an hour. So: no schedule, every trigger
-// runs `./check --short`, and nothing in the workflow starts the full gate.
+// runs `./check --short` (in parts, whose completeness run.test.mjs holds), and nothing in the workflow starts the full gate.
 function ciGateModeFindings(text) {
   const f = [];
   if (/^\s+schedule:/m.test(text)) f.push("a scheduled run");
   const gate = text.split(/\n(?=\s+- (?:name|uses):)/).find((s) => /- name: Gate\b/.test(s));
   if (!gate) throw new Error("no Gate step found in the workflow — update this guard");
-  if (!/run: \.\/check --short\s*$/.test(gate)) f.push("the gate step does not run exactly ./check --short");
+  if (!/run: \.\/check --short(?: --part \$\{\{ matrix\.part \}\})?\s*$/.test(gate)) f.push("the gate step does not run exactly ./check --short");
   if (/\.\/check(?! --short)(?! --quick)\b/.test(text.replace(/^\s*#.*$/gm, ""))) f.push("the workflow starts the full gate");
   return f;
 }
