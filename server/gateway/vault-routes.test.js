@@ -58,7 +58,7 @@ async function setup(names, options) {
   return { gw, ids, keys, signIn, async withVault(name) { const d = await signIn(name); assert.equal((await d.createVault(d.keys)).status, 200); return d; } };
 }
 function dump(gw) {
-  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { readOnly: true });
+  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { readOnly: true, timeout: 5_000 });
   try { return Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all().map((r) => ({ ...r }))])); } finally { db.close(); }
 }
 const secretFile = (gw) => Buffer.concat(fs.readdirSync(gw.data).filter((f) => f.startsWith("gateway.db")).map((f) => fs.readFileSync(path.join(gw.data, f))));
@@ -315,7 +315,7 @@ test("(3) accessRev in a batch of the store: one outdated entry takes all of the
   const entry = (id, more) => ({ id, rev: 0, keyGen: 1, sites: ["https://a.example.com"], username: "", hasPassword: true, hasTotp: false, hasNote: false, cipher: "v1.old", scopes: [{ kind: "all", id: "" }], ...more });
   store.putEntries(uid, [entry("e1"), entry("e2")], "entry");
   store.setScopes(uid, "e2", [{ kind: "project", id: "p1" }]);
-  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 });
   t.after(() => db.close());
   const all = () => TABLES.map((name) => db.prepare(`SELECT * FROM ${name}`).all().map((r) => ({ ...r }))), before = all();
   const r = store.putEntries(uid, [entry("e1", { rev: 1, accessRev: 1, cipher: "v1.new" }), entry("e2", { rev: 1, accessRev: 1, cipher: "v1.new" })], "entry");
@@ -666,7 +666,7 @@ test("(11) a rotation, a reset and a password change are one step: an error in t
   store.putEntries(uid, [{ id: "e1", rev: 0, keyGen: 1, sites: ["https://a.example.com"], username: "", hasPassword: true, hasTotp: false, hasNote: false, cipher: "v1.old", scopes: [{ kind: "all", id: "" }], standing: { keyId: "k", sealed: "s1.", withTotp: false } }], "entry");
   users.createSession(uid);
   users.upsertPushDevice(uid, { installationId: "phone", token: "aa", environment: "production" });
-  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 });
   t.after(() => db.close());
   const all = () => [...TABLES, "users", "sessions", "push_devices"].map((name) => db.prepare(`SELECT * FROM ${name}`).all().map((r) => ({ ...r })));
   const before = all();
@@ -693,7 +693,7 @@ test("(12) what is over goes at the start of the gateway already; a vault withou
     // A gateway from before 0.16 deleted this user: it knows none of the tables.
     const gone = gw.users.createUser({ username: "bob", password: "correct-123" }).id;
     store.createVault(gone, { authHash: "x", wrap: { id: "w", keyGen: 1, wrap: "s1.", keyId: "k" }, proof: { hash: "h", salt: "s", kdfSalt: "", kdfIterations: 1 } });
-    const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
     try { db.prepare("DELETE FROM users WHERE id = ?").run(gone); } finally { db.close(); }
     await gw.start();
     assert.equal(store.readLog(uid).length, 1, "the log keeps what is over");

@@ -35,7 +35,7 @@ const PW = "correct-123", GOOD = "anchor velvet cactus orbit tulip", NEXT = "lad
 const ALL = [{ kind: "all", id: "" }];
 /** As a gateway before 0.16 left an account: scheme 1, nothing else known. */
 function asBefore(data, name) {
-  const db = new DatabaseSync(path.join(data, "gateway.db")), salt = crypto.randomBytes(16).toString("hex");
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 }), salt = crypto.randomBytes(16).toString("hex");
   try {
     db.prepare("UPDATE users SET pass_hash = ?, salt = ?, kdf_scheme = 1, kdf_salt = NULL, kdf_iterations = NULL, kdf_hash = NULL, raw_seen_at = NULL, provisional = 0 WHERE username = ?")
       .run(crypto.scryptSync(PW, salt, 64).toString("hex"), salt, name);

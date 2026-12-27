@@ -118,7 +118,7 @@ function bench(t) {
   store.createVault(uid, { authHash: "x", wrap: { id: "w", keyGen: 1, wrap: "s", keyId: "k" }, proof: { hash: "h", salt: "s", kdfSalt: "", kdfIterations: 1 } });
   store.putEntries(uid, [{ id: "e", rev: 0, keyGen: 1, sites: [SHOP], username: "ada", hasPassword: true, hasTotp: false, hasNote: false, cipher: "v1.", scopes: [{ kind: "all", id: "" }], standing: null }], "entry", now);
   const put = (id, kind = "new", at = now) => store.putAside(uid, { id, kind, entryId: kind === "former" ? "e" : null, origin: SHOP, username: "ada", keyGen: 1, cipher: `v1.${id}` }, at);
-  const count = (table) => { const db = new DatabaseSync(path.join(root, "data", "gateway.db"), { readOnly: true }); try { return db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n; } finally { db.close(); } };
+  const count = (table) => { const db = new DatabaseSync(path.join(root, "data", "gateway.db"), { readOnly: true, timeout: 5_000 }); try { return db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n; } finally { db.close(); } };
   return { uid, now, put, count, ids: (at = now) => store.asideOf(uid, at).map((a) => a.id) };
 }
 

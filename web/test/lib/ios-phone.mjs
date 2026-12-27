@@ -371,7 +371,7 @@ export const until = async (check) => { while (!check()) await new Promise((r) =
 /** The account as a gateway before 0.16 left it: scheme 1, the hash of the readable password. */
 async function toLegacy(gw, id, password) {
   const { hash, salt } = await gw.users.newPassword(password);
-  const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
   db.prepare("UPDATE users SET kdf_scheme = 1, kdf_salt = NULL, kdf_iterations = NULL, kdf_hash = NULL, raw_seen_at = NULL, provisional = 0, pass_hash = ?, salt = ? WHERE id = ?").run(hash, salt, id);
   db.close();
 }

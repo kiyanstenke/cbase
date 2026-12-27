@@ -456,7 +456,7 @@ export async function keptMine({ phone, device }) {
 export const updated = ({ phone, proxy }) => phone.ok("updated", { a: proxy.base, b: RELEASED.token, c: "cd".repeat(32) });
 /** ada's sessions and phones as the gateway holds them: how many sessions, each with its device, and whether each phone belongs to one of them. */
 export function heldFor(gw, id) {
-  const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
   db.exec("PRAGMA busy_timeout = 5000");
   const all = (sql) => db.prepare(sql).all(id), sessions = all("SELECT token_hash, device_id FROM sessions WHERE user_id = ?");
   const phones = all("SELECT token, session FROM push_devices WHERE user_id = ?").map((d) => [d.token.slice(0, 2), sessions.some((s) => s.token_hash === d.session)]);

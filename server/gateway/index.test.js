@@ -224,7 +224,7 @@ test("a password on a public link: an old database opens, the unlock is checked 
     const u = gw.users.createUser({ username: "maintainer", password: "correct-123", role: "admin" });
     const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
     const token = "T".repeat(32);
-    const old = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    const old = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
     // As a gateway without passwords left it.
     old.exec("ALTER TABLE public_links DROP COLUMN pass_hash; ALTER TABLE public_links DROP COLUMN pass_salt");
     old.prepare("INSERT INTO public_links (id, token, user_id, source, name, created_at, expires_at) VALUES ('l1', ?, ?, ?, 'a.png', 1, NULL)")
@@ -321,7 +321,7 @@ test("in the middle of deleting a user their session no longer applies, and no n
 // hand because the function no longer exists — this is how it lies in every gateway.db that ran before the managing teardown.
 function createOldDeliveryTokenOn(dataDir, userId) {
   const token = crypto.randomBytes(32).toString("hex");
-  const db = new DatabaseSync(path.join(dataDir, "gateway.db"));
+  const db = new DatabaseSync(path.join(dataDir, "gateway.db"), { timeout: 5_000 });
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS ingest_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
                created_at INTEGER NOT NULL, last_used_at INTEGER);
@@ -332,7 +332,7 @@ function createOldDeliveryTokenOn(dataDir, userId) {
   return token;
 }
 const ingestTables = (dataDir) => {
-  const db = new DatabaseSync(path.join(dataDir, "gateway.db"), { readOnly: true });
+  const db = new DatabaseSync(path.join(dataDir, "gateway.db"), { readOnly: true, timeout: 5_000 });
   // The gateway still runs and writes (the session of the last request): without a wait at the lock that is "database is
   // locked" (red under load). The same wait as users.js initUsers.
   db.exec("PRAGMA busy_timeout = 5000");

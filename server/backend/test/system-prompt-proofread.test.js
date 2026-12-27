@@ -517,7 +517,7 @@ test("`caps.subagents` is gone — contract, providers, web and iOS; a stored va
   // write it) — the start does not mind, and no capability the registry reports carries the field.
   await withAgentsServer(async ({ dataRoot }) => {
     const { DatabaseSync } = await import("node:sqlite");
-    const db = new DatabaseSync(path.join(dataRoot, "data", "automater.db"));
+    const db = new DatabaseSync(path.join(dataRoot, "data", "automater.db"), { timeout: 5_000 });
     try {
       const n = db.prepare("UPDATE providers SET caps = ? WHERE id = 'openrouter'").run(JSON.stringify({ subagents: true, vision: false })).changes;
       assert.equal(n, 1, "the row providers.openrouter exists (PUT /api/openrouter of the harness)");

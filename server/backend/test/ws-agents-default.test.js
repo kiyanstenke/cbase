@@ -137,7 +137,7 @@ test("3. an existing project stays opt-in: the ALTER retrofits the column with â
     // This is how old storage looked on disk: no column, no exceptions table, the project's choice
     // in project_agent_enabled. Written over a second connection while the server rests.
     await ctx.waitForIdle();
-    const raw = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"));
+    const raw = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { timeout: 5_000 });
     try {
       raw.exec(`ALTER TABLE projects DROP COLUMN ws_agents_default;
         DROP TABLE project_agent_excluded;`);

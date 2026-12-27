@@ -166,7 +166,7 @@ const turnPast = (ctx) => waitForTruthy(async () => (await json(`${ctx.base}/api
 // writer. (It used to read a FILE COPY — under WAL that misses every commit still in `-wal`.)
 const dbReader = (ctx) => (sql, ...args) => waitForTruthy(() => {
   let db = null;
-  try { db = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { readOnly: true }); return { rows: db.prepare(sql).all(...args) }; }
+  try { db = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { readOnly: true, timeout: 5_000 }); return { rows: db.prepare(sql).all(...args) }; }
   catch (e) { if (/locked|busy/i.test(e?.message)) return null; throw e; }
   finally { db?.close(); }
 }, "database readable").then((x) => x.rows);

@@ -76,7 +76,7 @@ async function behindGateway(fn) {
   beginLogins();
   try { await fn(); } finally { if (before === undefined) delete process.env.CBASE_CONTAINER; else process.env.CBASE_CONTAINER = before; }
 }
-const db = (sql) => { const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db")); try { other.exec(sql); } finally { other.close(); } };
+const db = (sql) => { const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { timeout: 5_000 }); try { other.exec(sql); } finally { other.close(); } };
 /** What was logged during `fn`. */
 async function logged(fn) {
   const lines = [], names = ["log", "warn", "error"], prior = names.map((k) => console[k]);

@@ -190,7 +190,7 @@ test("(4) somebody who uses cbase every day stays signed in: the cookie is renew
   try {
     const DAY = 24 * 3600_000, now = Date.now();
     const old = signedIn(gw, "ada"), other = signedIn(gw, "bob"), fresh = signedIn(gw, "cem"), over = signedIn(gw, "dan");
-    const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
     const age = (s, created, seen) => db.prepare("UPDATE sessions SET created_at = ?, last_seen = ? WHERE user_id = ?").run(now - created, now - seen, s.u.id);
     age(old, 29 * DAY, DAY);
     age(other, 2 * DAY, 0);

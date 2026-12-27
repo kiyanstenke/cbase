@@ -33,7 +33,7 @@ const file = (p, text = "placeholder") => { fs.mkdirSync(path.dirname(p), { recu
 
 // ── What is kept, asked of the schema and of the disk ──
 const tables = (of, like) => of.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '${like}' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all().map((t) => ({ name: t.name, cols: of.prepare(`PRAGMA table_info(${t.name})`).all() }));
-const withStock = (fn) => { const of = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db")); try { return fn(of); } finally { of.close(); } };
+const withStock = (fn) => { const of = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { timeout: 5_000 }); try { return fn(of); } finally { of.close(); } };
 /** Every row that names one of `ids`, of every table: `table: row`. */
 const rowsOf = (...ids) => withStock((of) => [[of, "%"], [db, "login\\_%' ESCAPE '\\"]].flatMap(([from, like]) => tables(from, like).flatMap(({ name }) => from.prepare(`SELECT * FROM ${name}`).all().map((r) => `${name}: ${JSON.stringify(r)}`).filter((r) => ids.some((id) => r.includes(id))))).sort());
 /** Every path below the data folder that names one of `ids`, with what is in it. */

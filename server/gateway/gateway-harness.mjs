@@ -195,7 +195,7 @@ esac
 export const RELEASED = { password: "placeholder-from-admin", token: "session-placeholder" };
 /** The day of the update, as `before` of prepareSetup: the database of a gateway of v0.15.1, with ada's session and her phone in use. */
 export function asReleased(data) {
-  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 });
   db.exec(fs.readFileSync(new URL("./gateway-0.15.1.sql", import.meta.url), "utf8"));
   db.prepare("UPDATE sessions SET last_seen = ?").run(Date.now()); // a session ends thirty days after its last use
   db.close();

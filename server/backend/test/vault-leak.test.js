@@ -220,7 +220,7 @@ test("(6) the cookie of a sign-in: only in the stock and in Chromium's own files
   await s.cdp.send("Storage.setCookies", { cookies: cookies.map((c) => ({ ...c, name: "more" })) });
   for (const broken of [async () => { throw new Error(`the browser says ${secret}`); }, async () => ({ said: secret })]) { s.cdp.send = (m, ...rest) => (m === "Storage.getCookies" ? broken() : send(m, ...rest)); await readAllLogins(); }
   s.cdp.send = send;
-  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"));
+  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { timeout: 5_000 });
   other.exec("CREATE TRIGGER full BEFORE INSERT ON cookies BEGIN SELECT RAISE(ABORT, 'no room'); END");
   await readAllLogins();
   other.exec("DROP TRIGGER full");
@@ -253,7 +253,7 @@ test("(7) an import: only in the stock and in Chromium's own files", { skip }, (
   assert.equal((await send(1, { source, cookies, storage }, "claude.ai")).status, 403);
   assert.equal((await ask("POST", `import/${importId}`, { n: 1, site: "example.com", sealed: secret })).status, 400);
   assert.equal((await send(1, { source, cookies: [{ ...cookies[0], domain: "example.net" }], storage: [] })).body.cookies.refused, 1);
-  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"));
+  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { timeout: 5_000 });
   other.exec("CREATE TRIGGER full BEFORE INSERT ON cookies BEGIN SELECT RAISE(ABORT, 'no room'); END");
   assert.equal((await send(2, { source, cookies, storage })).status, 500);
   other.exec("DROP TRIGGER full");

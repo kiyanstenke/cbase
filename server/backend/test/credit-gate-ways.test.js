@@ -665,7 +665,7 @@ test("Archive: an agent message to an archived chat is refused — it stays arch
 // (doRun and stopRun in the same tick: running stands, there is no child yet) left the abort mark standing, and it
 // killed the next run at spawn.
 function withoutTable(root, table, fn) {
-  const raw = new DatabaseSync(path.join(root, "data-root", "data", "automater.db"));
+  const raw = new DatabaseSync(path.join(root, "data-root", "data", "automater.db"), { timeout: 5_000 });
   try {
     raw.exec(`ALTER TABLE ${table} RENAME TO ${table}_way_n9`);
     try { return fn(); } finally { raw.exec(`ALTER TABLE ${table}_way_n9 RENAME TO ${table}`); }

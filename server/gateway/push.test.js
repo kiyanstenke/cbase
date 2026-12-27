@@ -390,7 +390,7 @@ function catchUpBackend({ stream, notes }) {
   };
 }
 function counter(dir) {
-  const db = new DatabaseSync(path.join(dir, "gateway.db"));
+  const db = new DatabaseSync(path.join(dir, "gateway.db"), { timeout: 5_000 });
   db.exec(`
     CREATE TABLE IF NOT EXISTS t_counter (kind TEXT PRIMARY KEY, n INTEGER NOT NULL);
     INSERT OR IGNORE INTO t_counter (kind, n) VALUES ('cursor', 0), ('delivery', 0);

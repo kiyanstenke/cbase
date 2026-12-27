@@ -43,7 +43,7 @@ const source = (rel) => fs.readFileSync(path.join(SERVER_DIR, rel), "utf8");
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function invariant(root) {
-  const raw = new DatabaseSync(path.join(root, "data-root", "data", "automater.db"));
+  const raw = new DatabaseSync(path.join(root, "data-root", "data", "automater.db"), { timeout: 5_000 });
   try {
     const n = raw.prepare(`SELECT COUNT(*) AS n FROM chats c JOIN chat_folders f ON f.id = c.folder_id
       WHERE c.archived_at IS NULL AND f.archived_at IS NOT NULL`).get().n;

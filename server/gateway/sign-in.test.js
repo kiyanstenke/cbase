@@ -44,14 +44,14 @@ const PW = "correct-123", NEW = "anchor velvet cactus orbit tulip";
 const OLD_APP = { "x-cbase-client": "ios/0.15.0 (711); api=2" };
 /** Sets a password the way a gateway before 0.16 does: it knows two columns and writes no other. */
 function setAsBefore(data, name, password) {
-  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 });
   const salt = crypto.randomBytes(16).toString("hex");
   try { db.prepare("UPDATE users SET pass_hash = ?, salt = ? WHERE username = ?").run(crypto.scryptSync(password, salt, 64).toString("hex"), salt, name); } finally { db.close(); }
 }
 /** Makes an account one from before 0.16: scheme 1, nothing else known. */
 function asBefore(data, name, password = PW) {
   setAsBefore(data, name, password);
-  const db = new DatabaseSync(path.join(data, "gateway.db"));
+  const db = new DatabaseSync(path.join(data, "gateway.db"), { timeout: 5_000 });
   try { db.prepare("UPDATE users SET kdf_scheme = 1, kdf_salt = NULL, kdf_iterations = NULL, kdf_hash = NULL, raw_seen_at = NULL, provisional = 0 WHERE username = ?").run(name); } finally { db.close(); }
 }
 const setup = async (names = ["ada"], options = {}) => {
@@ -62,7 +62,7 @@ const setup = async (names = ["ada"], options = {}) => {
   return { gw, ids, dev: (headers) => newDevice(gw.base, headers) };
 };
 const row = (gw, name) => {
-  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { readOnly: true });
+  const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { readOnly: true, timeout: 5_000 });
   try { return { ...db.prepare("SELECT * FROM users WHERE username = ?").get(name) }; } finally { db.close(); }
 };
 /** Waits for an event; the emergency brake (no deadline, it only acts when the event never comes) turns a hang into a red line. */
@@ -255,7 +255,7 @@ test("(11) the phones of the sessions that end or run out get no notifications a
     // Signed out; run out and used once more; run out and never used again: the sweep, at the start as well.
     assert.equal((await other.ask("POST", "/gw/logout", {})).status, 200);
     assert.deepEqual(phones(), [id(1)], "signed out, and still notified");
-    const runOut = (d) => { const db = new DatabaseSync(path.join(gw.data, "gateway.db")); try { return db.prepare("UPDATE sessions SET last_seen = last_seen - ? WHERE token_hash = ?").run(31 * 24 * 3600_000, crypto.createHash("sha256").update(d.cookie.split("=")[1]).digest("hex")).changes; } finally { db.close(); } };
+    const runOut = (d) => { const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 }); try { return db.prepare("UPDATE sessions SET last_seen = last_seen - ? WHERE token_hash = ?").run(31 * 24 * 3600_000, crypto.createHash("sha256").update(d.cookie.split("=")[1]).digest("hex")).changes; } finally { db.close(); } };
     const late = dev(), never = dev();
     for (const [who, n] of [[late, 6], [never, 7]]) { await who.signIn("ada", `${NEW} again`); await register(who, n); assert.equal(runOut(who), 1); }
     assert.equal((await late.ask("GET", "/gw/me")).status, 401);
@@ -276,7 +276,7 @@ test("(11) the phones of the sessions that end or run out get no notifications a
     assert.deepEqual(phones(), [], "the lock ended the session and left its phone");
     // A lock of an earlier version left the phone behind; one from before phones belonged to a session stays.
     await gw.drain();
-    const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 });
     try {
       const row = db.prepare("INSERT INTO push_devices (installation_id, user_id, token, environment, locale, created_at, last_seen, session) VALUES (?, ?, ?, 'production', 'en', 1, 1, ?)");
       row.run(id(8), ids.ada, "8".repeat(64), "f".repeat(64));

@@ -8,7 +8,7 @@ import * as stock from "../electron/server/logins/stock.js";
 
 /** Of the workspace `ws` and every project but `p`: the rows, and the files of Local Storage in the folders of the projects and in the two profiles of the workspace. */
 export function others(p, ws) {
-  const db = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { readOnly: true }), out = {}, theirs = `proj:${p}`, mine = (r) => [r.place, r.line].includes(theirs);
+  const db = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { readOnly: true, timeout: 5_000 }), out = {}, theirs = `proj:${p}`, mine = (r) => [r.place, r.line].includes(theirs);
   try {
     // Not which chat's profile has whose state: those of the project may be on the line of the workspace until it has a sign-in of its own. What the stocks have is looked at.
     for (const table of ["cookies", "gone", "cuts", "copies", "changed", "chores", "places", "swept", "imported"]) out[table] = db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().filter((r) => !mine(r)).map((r) => JSON.stringify(r));

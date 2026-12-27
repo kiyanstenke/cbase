@@ -315,7 +315,7 @@ test("attempt cap: a continuation that throws at every start becomes an error ro
     // restart continues it from active_runs, and `busy` is afterwards true for a foreign reason.
     await waitForTruthy(async () => ((await json(`${base}/api/runs/active`)).runs | 0) === 0, "turn ended");
     // The continuation throws: a run from before the stored script text (it reads the file), and the file is gone.
-    const writer = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"));
+    const writer = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { timeout: 5_000 });
     try { writer.exec("PRAGMA busy_timeout = 60000"); writer.prepare("UPDATE dyn_workflow_runs SET script = NULL WHERE id = ?").run(r.runId); } finally { writer.close(); }
     fs.rmSync(r.scriptPath);
     // The reading connection only for ONE look: kept open across the crashes it would stand next to every new server

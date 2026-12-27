@@ -217,7 +217,7 @@ async function noField(options) {
   const w = await world({ ...options, shell: { vault: { open: (what) => { asked.push(what.page); return new Promise((r) => { shut = r; }); } } } }, []);
   const { b, v, gw } = w, none = (where) => assert.equal(b.doc.querySelectorAll('input[type="password"], [data-vault-field], form input:not([hidden])').length, 0, where);
   gw.users.createUser({ username: "ada", password: PW, provisional: true });
-  const own = () => { const db = new DatabaseSync(path.join(gw.data, "gateway.db")); try { db.prepare("UPDATE users SET provisional = 0").run(); } finally { db.close(); } };
+  const own = () => { const db = new DatabaseSync(path.join(gw.data, "gateway.db"), { timeout: 5_000 }); try { db.prepare("UPDATE users SET provisional = 0").run(); } finally { db.close(); } };
   try {
     assert.equal((await v.pass("POST", "/gw/login", { username: "ada", password: PW })).status, 200);
     b.M.memory.signedInAs("ada");

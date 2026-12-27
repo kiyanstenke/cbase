@@ -137,7 +137,7 @@ test("(7) Legacy data before the tool-list column: a removed name does not fetch
     for (const name of Object.keys(old)) {
       store.createAgent({ id: `a-${name}`, workspaceId: "ws-old", name, toolList: null, createdAt: T0, updatedAt: T0 });
     }
-    const raw = new DatabaseSync(path.join(root, "data", "automater.db"));
+    const raw = new DatabaseSync(path.join(root, "data", "automater.db"), { timeout: 5_000 });
     try {
       for (const [name, d] of Object.entries(old)) raw.prepare("UPDATE agents SET tools = ?, tool_list = NULL WHERE id = ?").run(d.tools, `a-${name}`);
     } finally { raw.close(); }

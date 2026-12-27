@@ -33,7 +33,7 @@ import { LS, source, world } from "./login-import-world.mjs";
 
 const OWN = ["cbase.example.net"];
 const stockFile = () => path.join(DIRS.data, "logins", "stock.db");
-const db = (sql) => { const other = new DatabaseSync(stockFile()); try { other.exec(`PRAGMA secure_delete = ON; ${sql}`); } finally { other.close(); } };
+const db = (sql) => { const other = new DatabaseSync(stockFile(), { timeout: 5_000 }); try { other.exec(`PRAGMA secure_delete = ON; ${sql}`); } finally { other.close(); } };
 /** What was logged during `fn`. */
 async function logged(fn) {
   const lines = [], names = ["log", "warn", "error"], prior = names.map((k) => console[k]);

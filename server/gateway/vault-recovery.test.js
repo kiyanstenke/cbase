@@ -145,7 +145,7 @@ test("(2) nothing is given up that is not lost", async (t) => {
 
 test("(3) an older database is put back: what was taken from someone since does not come back with it", async () => {
   const s = await setup(["ada"]), { gw } = s;
-  const sql = (fn) => { const db = new DatabaseSync(s.db); try { return fn(db); } finally { db.close(); } };
+  const sql = (fn) => { const db = new DatabaseSync(s.db, { timeout: 5_000 }); try { return fn(db); } finally { db.close(); } };
   try {
     await gw.start();
     const ada = await s.vault("ada");
@@ -193,7 +193,7 @@ test("(4) a database from before the vault; no database; another word", (t) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const none = run(root, ["after-restore", "--yes"]);
   assert.deepEqual([none.status, /No database at/.test(none.stderr), fs.readdirSync(root)], [1, true, []]);
-  const db = new DatabaseSync(path.join(root, "gateway.db"));
+  const db = new DatabaseSync(path.join(root, "gateway.db"), { timeout: 5_000 });
   db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, pass_hash TEXT NOT NULL, salt TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL);
     CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL);
     INSERT INTO users VALUES ('u1', 'ada', 'x', 'y', 'admin', 1); INSERT INTO sessions VALUES ('t', 'u1', 1, 1)`);
@@ -204,6 +204,6 @@ test("(4) a database from before the vault; no database; another word", (t) => {
   for (const args of [[], ["toString"], ["after-restore", "--force"], ["after-restore", "--yes", "x"]]) assert.match(run(root, args).stderr, /^usage:/m);
   const done = run(root, ["after-restore", "--yes"]);
   assert.deepEqual([done.status, /1 account, 0 vaults/.test(done.stdout)], [0, true], done.stderr);
-  const after = new DatabaseSync(path.join(root, "gateway.db"), { readOnly: true });
+  const after = new DatabaseSync(path.join(root, "gateway.db"), { readOnly: true, timeout: 5_000 });
   try { assert.deepEqual([after.prepare("SELECT username FROM users").all().length, after.prepare("SELECT * FROM sessions").all().length], [1, 0]); } finally { after.close(); }
 });

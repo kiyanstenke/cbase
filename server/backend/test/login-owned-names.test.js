@@ -68,7 +68,7 @@ test("(2) with such folders in the stock", () => world(async ({ base, ws, w, wor
 }, filed));
 
 test("(3) what is due cannot be written down", () => world(async ({ base, project }) => {
-  const p = await project("one"), other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db")), cleared = () => stock.choresAfter(`proj:${p}`, 0).map((c) => c.origin);
+  const p = await project("one"), other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"), { timeout: 5_000 }), cleared = () => stock.choresAfter(`proj:${p}`, 0).map((c) => c.origin);
   try {
     other.exec("CREATE TRIGGER full BEFORE INSERT ON chores BEGIN SELECT RAISE(ABORT, 'no room for secretly'); END");
     const lines = await errors(async () => { assert.equal((await say(base, [p, "login.example.com"])).status, 200); await readAllLogins(); });
