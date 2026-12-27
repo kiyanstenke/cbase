@@ -82,6 +82,7 @@
     "browser-switches.test.js",
     "browser-lifecycle.test.js",
     "browser-seam.test.js",
+    "process-group.test.js",
     "workspace-mcp-renewal.test.js",
     "browser-launch.test.js",
     "agent-browser.test.js",

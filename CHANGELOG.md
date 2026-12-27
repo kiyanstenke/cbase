@@ -96,6 +96,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   in the chat.
 - When you move a chat to another project while its agent waits for a sign-in, you are offered the logins of the project whose sign-ins its browser has.
 - Changing where a login is allowed no longer overwrites what another device changed in the meantime.
+- On a Mac, a helper program that was started in the very moment its program was being ended could stay behind. It is ended as well now.
 
 ### Security
 

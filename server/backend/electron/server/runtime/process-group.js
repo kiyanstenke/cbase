@@ -13,7 +13,7 @@
 // In a project container (instance) none of this applies: there the docker child's `kill` ends the wrapper's group in the
 // container (inProject.js), and `endGroup` asks only the child.
 //
-// Guards: server/backend/test/browser-orphans.test.js, office-preview.test.js, mcp-client.test.js.
+// Guards: server/backend/test/process-group.test.js, browser-orphans.test.js, office-preview.test.js, mcp-client.test.js.
 import process from "node:process";
 
 const liveGroups = new Map(); // pgid -> proc (own group in B, not yet provably empty)
@@ -62,10 +62,10 @@ function groupGone(proc, graceMs) {
   const pgid = proc.cbaseGroup;
   const start = Date.now();
   return new Promise((resolve) => {
-    let killed = false;
     const look = () => {
       if (!groupAlive(pgid)) { liveGroups.delete(pgid); return resolve(); }
-      if (!killed && Date.now() - start >= graceMs) { killed = true; try { process.kill(-pgid, "SIGKILL"); } catch {} }
+      // At every look, not once: on macOS a child forked in the very moment of the KILL is missed, and would keep the group for good.
+      if (Date.now() - start >= graceMs) { try { process.kill(-pgid, "SIGKILL"); } catch {} }
       const t = setTimeout(look, 50);
       t.unref?.();
     };
