@@ -74,7 +74,9 @@ test("a suite that goes silent dies after the silence — with a message, no sur
   const marker = `cbase-stall-probe-${process.pid}`;
   // Like `node --test`: the shell starts a grandchild that inherits stdout, and the stream goes silent in the middle of a group.
   const script = `printf 'TAP version 13\\n# Subtest: erster\\nok 1 - erster\\n# Subtest: gruppe\\n    # Subtest: kind eins\\n    ok 1 - kind eins\\n'; `
-    + `node -e 'setTimeout(()=>{}, 120000)' ${marker} & sleep 120`;
+    + `node -e 'setTimeout(()=>{}, 120000)' ${marker} & `
+    // Two with very long command lines, as a busy machine has them: the list of all processes is then longer than the 1 MiB Node reads by default.
+    + `long=$(printf '%0600000d' 0); for i in 1 2; do node -e 'setTimeout(()=>{}, 120000)' ${marker} "$long" & done; sleep 120`;
   try {
     const r = await shProbe(script, { timeout: 110_000, stall: { ms: 1000, progress: isTapResult } });
     t.diagnostic(`measured: exit ${r.code}, stall=${r.stall}`);

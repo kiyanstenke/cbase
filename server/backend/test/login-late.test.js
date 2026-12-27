@@ -119,7 +119,7 @@ forEachProvider("(1) whoever is gone when the page is measured leaves no request
 forEachProvider("(1b) a turn ends at once although its call is still open", async (b) => {
   const seen = b.half.seen;
   // The loop engine starts the tool servers itself: they are children of this process.
-  const toolServers = () => execFileSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8" }).split("\n").filter((l) => Number.parseInt(l, 10) === process.pid && l.includes("cbase-mcp"));
+  const toolServers = () => execFileSync("ps", ["-A", "-o", "ppid=,command="], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\n").filter((l) => Number.parseInt(l, 10) === process.pid && l.includes("cbase-mcp"));
   const ways = {
     stop: (id) => json(`${b.base}/api/chats/${id}/stop`, { method: "POST", body: "{}" }),
     "send now": async (id) => { await b.say("Something else", id); await json(`${b.base}/api/chats/${id}/control`, { method: "POST", body: "{}" }); },

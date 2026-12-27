@@ -122,7 +122,7 @@ export function exec(cmd, args, opts = {}) {
     // back the results of every file after it, and "last reported" names the file BEFORE the culprit.
     const groupProcesses = () => {
       try {
-        return execFileSync("ps", ["-A", "-o", "pgid=,pid=,etime=,command="], { encoding: "utf8", timeout: 5000 })
+        return execFileSync("ps", ["-A", "-o", "pgid=,pid=,etime=,command="], { encoding: "utf8", timeout: 30_000, maxBuffer: 64 << 20 }) // command lines may be very long
           .split("\n").map((l) => l.trim()).filter((l) => l && Number(l.split(/\s+/)[0]) === child.pid)
           .map((l) => l.split(/\s+/).slice(1).join(" "));
       } catch { return []; }
