@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
 ### Added
 
 - Several accounts per provider: connect more Claude and Codex subscriptions and more OpenRouter keys under Settings → Providers. In the settings of a
@@ -1350,7 +1352,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/kiyanstenke/cbase/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/kiyanstenke/cbase/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/kiyanstenke/cbase/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/kiyanstenke/cbase/compare/v0.15.0...v0.15.1
