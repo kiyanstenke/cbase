@@ -869,7 +869,7 @@ test("(7) the block indented: two spaces per level, [status n/m] on parent items
     { op: "fresh", text: "Finished", note: "old" }, // s5
     { op: "fresh", text: "one", under: "s5", status: "done" }, // s6
   ] }, T0, { projects: PROJECTS });
-  const z = agendaFence({ ...a, changedAt: T0 }, new Map(PROJECTS.map((p) => [p.id, p.name])));
+  const z = agendaFence({ ...a, changedAt: T0 }, new Map(PROJECTS.map((p) => [p.id, p.name])), { now: T0 });
   assert.ok(z.includes([
     "- s1 [in_work 1/2] Issue X {Project: Alpha}",
     "  Note: Goal of X",

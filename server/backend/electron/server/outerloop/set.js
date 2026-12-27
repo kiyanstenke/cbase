@@ -33,6 +33,9 @@
 // in the backend. The order is that of the catalog: the agenda group comes AFTER the outer loop group there
 // (cbase_chat_analysis, cbase_agenda, cbase_agenda_maintain).
 //
+// Its run for OLD items (`oldCheck`) has cbase_agenda_maintain ALONE: with the reading tools a small model looked things up at length,
+// took longer, cost more and judged no better (replayed on real chats).
+//
 // The timeline agent likewise: ALWAYS cbase_timeline and cbase_timeline_write (mcp/visibility.js ONLY_TIMELINE_AGENT —
 // locked for every run without the outer loop marker), no other agent, selectable for nobody. They run via the API;
 // `needsProject` stays unchanged.
@@ -86,12 +89,14 @@ export function selectedCodingServer(agent, chat) {
 /**
  * @param {object} agent  store.outerLoopAgent shape
  * @param {object} chat   the observed chat (for workspace, project and the marks)
- * @param {{ withToken?: boolean }} [opts]  `withToken`: the run goes through the API fence (with tools AND an instance)
+ * @param {{ withToken?: boolean, oldCheck?: boolean }} [opts]  `withToken`: the run goes through the API fence (with tools AND an
+ *          instance); `oldCheck`: the keeper looks at old items (agenda/old-check.js) — its input carries all it judges by
  * @returns {{ cbase: string[], builtin: string[], extern: object[], dropped: { fence: string[], approval: string[], locked: string[], genus: string[] } }}
  *          `extern`: `{ server: { id, key, name }, tools: [{ name, description, writing }], source }` — `source` is the
  *          coding server (store shape) for writeMcpConfig, never written to the row
  */
-export function outerLoopSet(agent, chat, { withToken = false } = {}) {
+export function outerLoopSet(agent, chat, { withToken = false, oldCheck = false } = {}) {
+  if (oldCheck) return { cbase: [...ONLY_AGENDA_KEEPER], builtin: [], extern: [], dropped: { fence: [], approval: [], locked: [], genus: [] } };
   const wid = agent?.workspaceId || chat?.workspaceId || "";
   const marked = new Set(approvalMarks(wid, SELECTABLE));
   const selected = new Set((agent?.tools || []).filter((t) => SELECTABLE.has(t)));

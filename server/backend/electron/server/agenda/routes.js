@@ -3,7 +3,8 @@
 // Functions: agendaChatRoutes (sub-slice of chats/routes.js chatRoutes — the archive and read-only locks sit there too,
 // BEFORE the body: a PUT to an archived chat never arrives here).
 //
-//   GET /api/chats/:id/agenda                 this chat's agenda (empty = the same shape with an empty list, never 404)
+//   GET /api/chats/:id/agenda                 this chat's agenda (empty = the same shape with an empty list, never 404), with
+//                                             `keeper` when the agenda keeper does not get through here (keeper-trouble.js)
 //   GET /api/chats/:id/agenda?chatId=<target> the agenda of ANOTHER chat — only if :id may read it
 //                                             (communication/visibility.js readableReason, the same rule as cbase_agents_list)
 //   GET /api/chats/:id/agenda?list=1          the overview: every chat readable for :id with a non-empty agenda (capped;
@@ -14,6 +15,8 @@
 //                                             whole agenda has
 //   GET …/agenda?open=1                       only the unfinished points (operations.js openOnly) — the agent's default view;
 //                                             the response names under `hidden` how many finished leaves it left out
+//   GET …/agenda?short=1                      the agent's view: the notes of old items cut, plus `untouched` — the items untouched
+//                                             longest (store/agenda-age.js); not with `point`, there every note is whole
 //   GET …/agenda?point=<id>                   only the subtree of this point, every status — active or from the archive
 //                                             (`point: { id, archived }`)
 //   GET /api/chats/:id/agenda/archive         the archive: one entry per archived subtree, newest first (`before`, `limit`
@@ -37,6 +40,7 @@ import * as store from "../store.js";
 import { AgendaError, nextStep, agendaCounter, onlyProject, findProject, openOnly, subtreeOf, searchAgenda } from "./operations.js";
 import { changeAgenda, agendaView } from "./change.js";
 import { maintainAgenda } from "./upkeep.js";
+import { keeperTrouble } from "./keeper-trouble.js";
 import { senderOf } from "../communication/sender.js";
 import { readableReason } from "../communication/visibility.js";
 import { NOTE } from "../communication/foreign-text.js";
@@ -73,7 +77,7 @@ function projectsOf(workspaceId) {
 // The response of an agenda read — `{ agenda, filter?, hidden?, point? }` or `{ error }`. In this order: `point` (the subtree of
 // one point, active or archived — then the other two do not apply), the read filter `project` (id or name), `open` (only the
 // unfinished points). The counter is that of the agenda read (after `project`, before `open` — the hidden ones still count).
-function read(agenda, workspaceId, { project: projectValue = null, open = false, point = "" } = {}) {
+function read(agenda, workspaceId, { project: projectValue = null, open = false, short = false, point = "" } = {}) {
   const projects = projectsOf(workspaceId);
   const counter = agendaCounter(agenda);
   const id = String(point ?? "").trim();
@@ -96,13 +100,25 @@ function read(agenda, workspaceId, { project: projectValue = null, open = false,
   }
   // `open` filters the RESPONSE: the computed status and done/total of a kept parent stay those of its whole subtree.
   const view = agendaView(part, projects);
-  if (!open) return { agenda: view, ...(filter ? { filter } : {}) };
-  const r = openOnly(view);
-  return { agenda: r.agenda, ...(filter ? { filter } : {}), hidden: r.hidden };
+  const r = open ? openOnly(view) : { agenda: view };
+  return { ...(short ? shortView(r.agenda) : { agenda: r.agenda }), ...(filter ? { filter } : {}), ...(open ? { hidden: r.hidden } : {}) };
+}
+
+// A long agenda with every note in full does not fit into one tool result: the CLIs then hand the model a file name instead (measured at
+// about 25,000 tokens), the loop engine cuts at 60,000 characters.
+const NOTES = Object.freeze({ whole: 20_000, cut: 160 });
+function shortView(agenda, now = Date.now()) {
+  const { notes, cut } = store.shortNotes(agenda.steps, now, NOTES);
+  const old = store.oldPoints(agenda.steps, now);
+  return {
+    agenda: { ...agenda, steps: agenda.steps.map((s) => (s.note ? { ...s, note: notes.get(s.id) } : s)) },
+    ...(cut ? { notesCut: cut } : {}),
+    ...(old.length ? { untouched: { count: old.length, oldest: old.slice(0, store.OLD_LISTED).map((s) => ({ id: s.id, days: store.untouchedDays(s, now), text: s.text })) } } : {}),
+  };
 }
 
 const flag = (v) => ["1", "true", "yes"].includes(String(v ?? "").toLowerCase());
-const readOptions = (url) => ({ project: url.searchParams.get("project"), open: flag(url.searchParams.get("open")), point: url.searchParams.get("point") });
+const readOptions = (url) => ({ project: url.searchParams.get("project"), open: flag(url.searchParams.get("open")), short: flag(url.searchParams.get("short")), point: url.searchParams.get("point") });
 
 export const AGENDA_ARCHIVE_PAGE = Object.freeze({ standard: 30, max: 100 });
 
@@ -163,7 +179,8 @@ export async function agendaChatRoutes(ctx) {
     }
     const { agenda, ...g } = read(store.readAgenda(id), chat.workspaceId, readOptions(url));
     if (g.error) return send(res, 400, { error: g.error });
-    return send(res, 200, { agenda, ...g, keepsAgenda: store.chatKeepsAgenda(chat) });
+    const keeper = keeperTrouble(chat);
+    return send(res, 200, { agenda, ...g, keepsAgenda: store.chatKeepsAgenda(chat), ...(keeper ? { keeper } : {}) });
   }
   if (sub === "/agenda/archive" && m === "GET") {
     const targetId = String(url.searchParams.get("chatId") || "").trim();

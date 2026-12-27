@@ -59,6 +59,9 @@ const COLUMN_ABORTING_TURN = "aborting_turn INTEGER NOT NULL DEFAULT 0 CHECK (ab
 const COLUMN_STAGE = "stage INTEGER NOT NULL DEFAULT 0 CHECK (stage >= 0)";
 const COLUMN_CALLS = "calls TEXT NOT NULL DEFAULT '[]'";
 const COLUMN_OUTSIDE_CAUSE = "outside_cause TEXT NOT NULL DEFAULT ''";
+// A run of the agenda keeper that looks at OLD items instead of new history (agenda/old-check.js): `{ untilId, points }` as JSON, empty
+// for every other run. It says nothing about the watermark, the last note and the last start — those queries leave it out.
+const COLUMN_OLD_CHECK = "old_check TEXT NOT NULL DEFAULT ''";
 
 function initOuterLoopSchema() {
   db.exec(`
@@ -169,6 +172,7 @@ function initOuterLoopSchema() {
   if (!runColumns.has("stage")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_STAGE}`);
   if (!runColumns.has("calls")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_CALLS}`);
   if (!runColumns.has("outside_cause")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_OUTSIDE_CAUSE}`);
+  if (!runColumns.has("old_check")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_OLD_CHECK}`);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS outer_loop_agenda_keeper_je_ws ON outer_loop_agents(workspace_id) WHERE agenda_keeper = 1");
   // The FTS in ONE transaction with its triggers: no index, no triggers — a trigger on a missing table would
   // otherwise fail every note insert ("no such table"), even without search.
@@ -228,6 +232,7 @@ function runFrom(r) {
     input: Number(r.input) || 0, output: Number(r.output) || 0, cached: Number(r.cached) || 0,
     cost: r.cost === null || r.cost === undefined ? null : Number(r.cost), sessionId: r.session_id, stage: Number(r.stage) || 0, outsideCause: r.outside_cause || "",
     calls: (() => { const v = json(r.calls, []); return Array.isArray(v) ? v : []; })(),
+    oldCheck: r.old_check ? json(r.old_check, null) : null,
   };
 }
 
@@ -403,13 +408,17 @@ const outerLoopActiveRowsOfTheChat = (chatId) =>
 // ── Runs ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Create a run (`running`, `attempts` 1). `provider`/`model` may already be set at start (otherwise only at the end). */
-function createOuterLoopRun({ id, agentId, chatId, trigger, fromMessageId = 0, set = {}, provider = "", model = "", stage = 0, startedAt = Date.now() }) {
-  db.prepare(`INSERT INTO outer_loop_runs (id, agent_id, chat_id, trigger, state, started_at, attempts, from_message_id, item_set, provider, model, stage)
-    VALUES (?, ?, ?, ?, 'running', ?, 1, ?, ?, ?, ?, ?)`).run(
+function createOuterLoopRun({ id, agentId, chatId, trigger, fromMessageId = 0, set = {}, provider = "", model = "", stage = 0, oldCheck = null, startedAt = Date.now() }) {
+  db.prepare(`INSERT INTO outer_loop_runs (id, agent_id, chat_id, trigger, state, started_at, attempts, from_message_id, item_set, provider, model, stage, old_check)
+    VALUES (?, ?, ?, ?, 'running', ?, 1, ?, ?, ?, ?, ?, ?)`).run(
     String(id), String(agentId), String(chatId), String(trigger), Number(startedAt), Number(fromMessageId) || 0,
-    JSON.stringify(set && typeof set === "object" ? set : {}), String(provider ?? ""), String(model ?? ""), Math.max(0, Math.floor(Number(stage) || 0)));
+    JSON.stringify(set && typeof set === "object" ? set : {}), String(provider ?? ""), String(model ?? ""), Math.max(0, Math.floor(Number(stage) || 0)), oldCheck ? JSON.stringify(oldCheck) : "");
   return outerLoopRun(id);
 }
+
+/** What an OPEN check run looks at and has found (agenda/old-check.js). → bool. */
+const outerLoopRunOldCheck = (id, oldCheck) => db.prepare(`UPDATE outer_loop_runs SET old_check = ? WHERE id = ? AND state IN (${list(STATES_OPEN)})`)
+  .run(JSON.stringify(oldCheck), String(id ?? ""), ...STATES_OPEN).changes > 0;
 
 const outerLoopRun = (id) => runFrom(db.prepare("SELECT * FROM outer_loop_runs WHERE id = ?").get(String(id ?? "")));
 
@@ -525,7 +534,7 @@ function outerLoopLastStarts(agentId, chatIds) {
   if (!ids.length) return out;
   const rows = db.prepare(`SELECT chat_id AS c, MAX(started_at) AS "all",
       MAX(CASE WHEN trigger = 'clockTime' THEN started_at END) AS clock
-    FROM outer_loop_runs WHERE agent_id = ? AND chat_id IN (SELECT value FROM json_each(?)) GROUP BY chat_id`)
+    FROM outer_loop_runs WHERE agent_id = ? AND old_check = '' AND chat_id IN (SELECT value FROM json_each(?)) GROUP BY chat_id`)
     .all(String(agentId ?? ""), JSON.stringify(ids));
   for (const r of rows) out.set(r.c, { all: countOrNull(r.all), clock: countOrNull(r.clock) });
   return out;
@@ -558,7 +567,7 @@ function outerLoopRunSum(agentId) {
 }
 
 const outerLoopLastFinishedRun = (agentId, chatId) =>
-  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND state = 'finished'
+  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND state = 'finished' AND old_check = ''
     ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 // The last run of this pair that says something about its track (outerloop/track.js): `finished`, or `error` after
@@ -595,7 +604,8 @@ function outerLoopNotes(chatId, { agentId = null, limit = 20, before = null } = 
 }
 
 const outerLoopLastNote = (agentId, chatId) =>
-  noteFrom(db.prepare("SELECT * FROM outer_loop_notes WHERE agent_id = ? AND chat_id = ? ORDER BY id DESC LIMIT 1").get(String(agentId ?? ""), String(chatId ?? "")));
+  noteFrom(db.prepare(`SELECT n.* FROM outer_loop_notes n LEFT JOIN outer_loop_runs l ON l.id = n.run_id
+    WHERE n.agent_id = ? AND n.chat_id = ? AND COALESCE(l.old_check, '') = '' ORDER BY n.id DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 /** Per chat the newest note of the summarizer of ITS workspace (cbase_agents_list). → Map chatId → note. */
 function summarizerNotesNewest(chatIds) {
@@ -642,6 +652,45 @@ function outerLoopNewRows(chatId, { fromId = 0, since = 0, roles } = {}) {
   const z = db.prepare(`SELECT COUNT(*) AS n, MAX(id) AS until FROM messages WHERE chat_id = ? AND id > ? AND created_at >= ? AND role IN (${list(r)})`)
     .get(String(chatId ?? ""), Number(fromId) || 0, Number(since) || 0, ...r);
   return { count: Number(z?.n) || 0, untilId: z?.until === null || z?.until === undefined ? Number(fromId) || 0 : Number(z.until) };
+}
+
+/** The rows of these roles written after `since`, oldest first — `[{ id, role, text, at }]`; beyond `max` characters the oldest fall. */
+function outerLoopRowsAfter(chatId, { since = 0, roles, max } = {}) {
+  const r = rolesList(roles);
+  const out = [];
+  if (!r.length) return out;
+  let left = max;
+  for (const z of db.prepare(`SELECT id, role, text, created_at AS at FROM messages WHERE chat_id = ? AND created_at > ? AND role IN (${list(r)})
+      ORDER BY id DESC`).iterate(String(chatId ?? ""), Number(since) || 0, ...r)) {
+    left -= String(z.text).length;
+    if (left < 0) break;
+    out.push({ id: Number(z.id), role: z.role, text: String(z.text), at: Number(z.at) });
+  }
+  return out.reverse();
+}
+
+/** One row of a chat — `{ id, role, text, at }` or null (a row of another chat is none). */
+function outerLoopRow(chatId, id) {
+  const z = db.prepare("SELECT id, role, text, created_at AS at FROM messages WHERE chat_id = ? AND id = ?").get(String(chatId ?? ""), Number(id) || 0);
+  return z ? { id: Number(z.id), role: z.role, text: String(z.text), at: Number(z.at) } : null;
+}
+
+/**
+ * Has the agent failed on this chat, and since when? The newest runs up to the last one that finished; an aborted or running one says nothing.
+ * `count` = failed ones in a row, `at` = the end of the newest, `since` = the start of the first, `state`/`reason` of the newest (also
+ * `parked`: it waits for a limit). → null when the last run that says something finished, or there is none.
+ */
+function outerLoopTrouble(agentId, chatId) {
+  let out = null;
+  for (const l of db.prepare(`SELECT state, error, started_at, ended_at FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ?
+      ORDER BY started_at DESC, rowid DESC LIMIT 100`).iterate(String(agentId ?? ""), String(chatId ?? ""))) {
+    if (l.state === "aborted" || l.state === "running") continue;
+    if (l.state !== "error" && !(l.state === "parked" && !out)) break;
+    out ??= { state: l.state, reason: l.error, at: Number(l.ended_at) || Number(l.started_at), count: 0, since: 0 };
+    if (l.state === "error") out.count += 1;
+    out.since = Number(l.started_at);
+  }
+  return out;
 }
 
 /**
@@ -738,7 +787,7 @@ export {
   outerLoopAgendaKeeper, deleteOuterLoopAgent, setOuterLoopActive, outerLoopActiveRow, outerLoopActiveRowsOfTheChat, outerLoopCall, deleteOuterLoopChat,
   outerLoopChatsWithNew, outerLoopChatSearch, abortOuterLoopRuns, outerLoopRunsAbortIds, outerLoopRunsAbortOf,
   outerLoopRunsParked, outerLoopRunsOpen, outerLoopRunsOfAgent, outerLoopRunningOn, outerLoopRunningCount, outerLoopRun,
-  createOuterLoopRun, outerLoopRunEnd, outerLoopRunConsumption, outerLoopRunApplies, outerLoopRunSession, outerLoopRunSum, outerLoopRunState,
+  createOuterLoopRun, outerLoopRunOldCheck, outerLoopRow, outerLoopRowsAfter, outerLoopTrouble, outerLoopRunEnd, outerLoopRunConsumption, outerLoopRunApplies, outerLoopRunSession, outerLoopRunSum, outerLoopRunState,
   outerLoopLastNote, outerLoopLastStarts, outerLoopLastFinishedRun, outerLoopLastRunOn, outerLoopLastTrackRun, dropOuterLoopMcpChoice,
   outerLoopNewRows, outerLoopNotTakenOver, createOuterLoopNote, outerLoopNotes, outerLoopNoteSearch, outerLoopNoteSearchAvailable,
   outerLoopSessionsOf, outerLoopTimelineAgent, outerLoopTimelineAgentId, setOuterLoopTakeover, outerLoopTakenOver, outerLoopSummarizer, summarizerNotesNewest,

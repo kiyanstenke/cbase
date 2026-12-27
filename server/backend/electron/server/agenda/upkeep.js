@@ -8,6 +8,7 @@
 //   2. body: object, `base` integer ≥ 0, only known fields (400 BODY)
 //   3. the marker `outerLoop` = `<agentId>:<runId>`: the run IS RUNNING, belongs to this agent, sits on this chat, the agent is
 //      the agenda keeper (403 NO_RUN) — the same shape as communication/target-outer-loop.js checkSendMarker
+//   3a. a run that looks at old items: its findings are noted, nothing is written to the agenda (old-check.js noteFindings) — end
 //   4. quiet: no turn, no queued input, no background work, no open question (409 CHAT_WORKING + reason)
 //   5. the transaction (agenda/change.js, originator "keeper"): version (409 STALE), operations (400 NOT_ALLOWED, BACKWARD,
 //      NO_SHEET, NOT_EMPTY, INVALID), lock (409 REVERTED), then the computation as for every writer
@@ -25,6 +26,7 @@ import { turnWaitsForPerson } from "../runs/logins.js";
 import { depositHint } from "../runs/hints.js";
 import { changeAgenda } from "./change.js";
 import { AGENDA_UPKEEP_CODES, AgendaError, nextStep } from "./operations.js";
+import { noteFindings } from "./old-check.js";
 
 /** The body's fields: the tool's arguments and the markers the MCP server sets AFTER them. */
 export const UPKEEP_BODY_FIELDS = Object.freeze(["base", "title", "description", "steps", "outerLoop", "ofProfile", "workflowAgent"]);
@@ -116,6 +118,8 @@ export function maintainAgenda(chat, body, { now = Date.now() } = {}) {
   if (marker(body.workflowAgent)) return checkUpkeepMarker(chat, "").error;
   const m = checkUpkeepMarker(chat, body.outerLoop);
   if (m.error) return m.error;
+  // A run that looks at old items (old-check.js) only hints: nothing of the agenda changes, so neither quiet nor the version matters.
+  if (m.run.oldCheck) return noteFindings(chat, m.run, body);
   // ── From here synchronous until after the transaction (no await): quiet holds for exactly this transaction. ──
   const reason = upkeepQuietReason(chat.id);
   if (reason) {

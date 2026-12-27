@@ -25,6 +25,9 @@ level). The cap (500) counts the active tree only; the archive is unbounded.
 | `routes.js` | `agendaChatRoutes` (sub-slice of `chats/routes.js chatRoutes`): `GET /api/chats/:id/agenda` (the chat's own; `?chatId=` another one by `communication/visibility.js:readableReason`, 403 with the reason; `?project=` only the subtrees of one project, response with `filter`, unknown 400; `?list=1` the overview, capped at `AGENDA_OVERVIEW_CAP` = 30 with `additional`/`hint`; `?open=1` only the unfinished points with `hidden`; `?point=<id>` one subtree, also from the archive), `GET /agenda/archive` (entries newest first, `before`/`limit`, `q` = search hits over active tree and archive with path), `PUT` (only `senderOf(…) === "coding"`, otherwise 403 with `role`; a chat without agenda 409; an error of the computation 400; archived 409; writes through `change.js:changeAgenda` — event and projects come from there), `POST /agenda/upkeep` (the agenda keeper, through `upkeep.js`) | dispatcher through `chats/routes.js` |
 | `auto-archive.js` | the sweep: `dueForArchive` (pure) and `sweepAgendaArchive({ now })` through `changeAgenda` (originator `server`, `by: "auto"`); timers on the server run in `../server.js` | `../server.js` |
 | `upkeep.js` | the agenda keeper's write path (below): `maintainAgenda(chat, body)` — body (400 `BODY`), run marker `checkUpkeepMarker` (403 `NO_RUN`), quiet `upkeepQuietReason` (409 `CHAT_WORKING` + `reason`), then WITHOUT await the transaction with originator "keeper" (codes from `operations.js AGENDA_UPKEEP_CODES`), then the silent hint `upkeepHintText` (source "agenda-keeper") | `routes.js` |
+| `old-points.js` | pure: `duePoints` (which old open items to look at now), `historyIndex`/`passagesFor` (what the chat has said about an item since it was touched last), `provenBy` (do these words really stand there) | `old-check.js` |
+| `old-check.js` | the keeper's second job (below): `checkDue`, `prepareCheck`, `checkInput`, `checkRule`, `noteFindings`, `checkFinished` | `../outerloop/{trigger,run,input}.js`, `upkeep.js` |
+| `keeper-trouble.js` | `keeperTrouble(chat)` — the keeper fails or waits here: `keeper: { state, since, reason }` in the chat's own agenda response, one line in web and iOS | `routes.js` |
 
 ### The agenda keeper
 
@@ -58,6 +61,14 @@ empty — never erase, move, arrange, or change text or note. Three writers shar
   written INSIDE the transaction; tally per agent and per run, the corrected rows for the keeper's frame. Goes with chat,
   workspace and agent; a fork copies no row — `store.copyAgenda` therefore drops the marks from the copy and keeps the locks
   (without rows in the fork, `afterwards` would stay unknown there forever).
+- **Old items** (untouched for 3 days, `../store/agenda-age.js` — the same "old" for the turn block, `cbase_agenda` and the keeper):
+  the tick looks about hourly for chats that have some to check, also in a chat that is quiet for good. A run of its own
+  (`outer_loop_runs.old_check`; it counts for neither watermark, last note nor last start) gets at most 4 of them, each with the
+  passages that speak about it, and no tool but `cbase_agenda_maintain`. With the operation `verdict` it gives its word on each item:
+  settled or moot only with a row of this chat and words that stand there (`NO_PROOF`). It writes nothing to the agenda and never
+  closes (`ONLY_HINTS`): replayed on real chats, a small model still named items that were open. The main agent reads ONE hint with
+  its next input (source "agenda-old-items"). What was looked at and told
+  stands in `../store/agenda-checks.js`; an item without a passage is ticked off without a run, a locked one is left alone.
 - **The main agent learns of it** as a silent hint in the next turn (`../runs/hints.js`), never as a turn of its own.
 
 Outside this folder:

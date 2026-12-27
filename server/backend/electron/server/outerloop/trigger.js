@@ -18,6 +18,11 @@
 //               chat carried nothing new is consumed ("only on chats with something new"). The tick also continues parked
 //               runs whose time has come (safety net).
 //   follow-up   run.js.
+//   look        only the agenda keeper, whatever its triggers: about hourly (LOOK_MS, the first pass after a start included) the tick asks
+//               the database which chats have old open items to check (agenda/old-check.js) and where its last run FAILED with history
+//               still unread. No other trigger comes to a chat that is quiet for good: what a provider without credit stopped there
+//               would never be made up for. A failed pair is tried again after 1 h, 2 h, 4 h … at most a day. A chat that works is
+//               asked again in the next pass; at most LOOK_STARTS runs start per pass. Where nothing is old and nothing failed, no run starts.
 //
 // The agenda keeper ("start only in a quiet chat"): NO trigger starts a run while agenda/upkeep.js upkeepQuietReason names
 // a reason (turn, compaction, queued input, background work, open question). Quiet ⇒ re-arm the timer as for a running
@@ -36,6 +41,7 @@ import { running } from "../runs/state.js";
 import { readMessage } from "../runs/message-marker.js";
 import { nextCronAtZone } from "../cron.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
+import { checkDue } from "../agenda/old-check.js";
 import { activeAgentsFor, activation, effective } from "./activation.js";
 import {
   OUTER_LOOP_ROLES, outerLoopParkedDue, wakeParkedOuterLoop, outerLoopCoresSilence, outerLoopRunsAtStart,
@@ -178,6 +184,49 @@ const nextClockTime = (hhmm, from, tz) => {
   return nextCronAtZone(`${m} ${h} * * *`, from, tz);
 };
 
+// ── The look at old items and failed runs (agenda keeper) ────────────────────────────────────────────────────────────────────
+const LOOK_MS = 60 * 60_000;
+const RETRY_MAX_MS = 24 * LOOK_MS;
+const LOOK_STARTS = 3;
+let lookAt = null;
+const looked = new Map(); // pair → { agentId, chatId, again } — found by the last look, not started yet
+
+/** May the agent run here again after its failures? */
+export const retryDue = (trouble, now) => !trouble?.count || now - trouble.at >= Math.min(RETRY_MAX_MS, LOOK_MS * 2 ** (trouble.count - 1));
+
+function look(now) {
+  looked.clear();
+  for (const ws of store.listWorkspaces()) {
+    const agent = store.outerLoopAgendaKeeper(ws.id);
+    if (!agent || !effective(agent)) continue;
+    const unread = new Set(store.outerLoopChatsWithNew(ws.id, agent.id, OUTER_LOOP_ROLES));
+    for (const chatId of new Set([...store.agendasInWorkspace(ws.id).map((a) => a.chatId), ...unread])) {
+      const chat = store.getChat(chatId);
+      if (!chat || !activation(agent, chat).active) continue;
+      const trouble = store.outerLoopTrouble(agent.id, chatId);
+      if (!retryDue(trouble, now)) continue;
+      const again = Boolean(trouble?.count) && unread.has(chatId);
+      if (again || checkDue(chat, now)) looked.set(key(agent.id, chatId), { agentId: agent.id, chatId, again });
+    }
+  }
+}
+
+function keeperLook(now) {
+  if (lookAt === null || now - lookAt >= LOOK_MS) { lookAt = now; look(now); }
+  let n = 0;
+  for (const [k, w] of looked) {
+    if (n >= LOOK_STARTS) break;
+    const agent = store.outerLoopAgent(w.agentId);
+    const chat = store.getChat(w.chatId);
+    if (!agent || !chat || !activation(agent, chat).active) { looked.delete(k); continue; }
+    if (pairOpen(agent.id, chat.id) || keeperWaiting(agent, chat.id)) continue;
+    looked.delete(k);
+    startOuterLoopRun({ agent, chat, trigger: "quiet", oldCheck: !w.again, now }).catch((e) => console.error("[outer-loop] look:", e?.message || e));
+    n += 1;
+  }
+  return n;
+}
+
 /** One pass of the tick at the time `now`. → number of runs triggered. */
 export function outerLoopTick(now = Date.now()) {
   if (closed) return 0;
@@ -221,6 +270,7 @@ export function outerLoopTick(now = Date.now()) {
     }
   }
   tickPrior = tickPrior === null ? now : Math.max(tickPrior, now);
+  try { n += keeperLook(now); } catch (e) { console.error("[outer-loop] look:", e?.message || e); }
   return n;
 }
 
@@ -230,6 +280,8 @@ export function outerLoopTick(now = Date.now()) {
 export function outerLoopAtStart() {
   closed = false;
   tickPrior = null;
+  lookAt = null;
+  looked.clear();
   deferred.clear();
   for (const k of [...clocks.keys()]) clockFrom(k);
   return outerLoopRunsAtStart();

@@ -84,6 +84,9 @@ computation `../account/prices.js` (`costFor`, in US DOLLARS: the reported amoun
   run that only failed with a 409 when writing would end finished and move the watermark), writes only in a quiet chat, only on
   the state it read (base version, else 409), and a turn aborts it (`abort.js:outerLoopTurnStart`). What the main agent reverts
   it does not repeat: a lock on the item, and the block `<reverted>` in its input against new creations.
+- **It comes round by itself.** `trigger.js` looks about hourly (`look`), independent of its triggers: chats with old open items
+  (`../agenda/old-check.js`), and chats where its last run failed with history still unread — tried again after 1 h, 2 h, 4 h … at
+  most a day. Nothing old and nothing failed: no run.
 - **Ended on purpose is not an error.** An abort at the turn and a postponement in a busy chat write a CODE from
   `intended-end.js`, not a sentence; both clients show it grey with their own text. A new intended reason goes into that list.
 - **Tools only via the set.** The MCP server offers `cbase_agenda_maintain` to NOBODY without an outer-loop marker

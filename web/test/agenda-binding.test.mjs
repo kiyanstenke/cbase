@@ -34,6 +34,9 @@
 // "afterwards" red; web normUpkeep `afterwards: null` turns "shape" red; one word in UPKEEP_AFTERWARDS_WORD changed
 // turns "afterwards" red.
 //
+// The keeper that does not get through (`keeper` of the response): Agenda.swift `keeper = nil` in Response turns "shape" red, web normKeeper
+// without the check of `state` too.
+//
 // Run:  node --test web/test/agenda-binding.test.mjs
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -78,8 +81,8 @@ const RESPONSES = [
       step({ id: "s8", text: "Eight", status: "in_work" }),
     ],
   }), keepsAgenda: true },
-  { agenda: { title: "without chatId", steps: [step()], version: 2, changedAt: 50 } },
-  { agenda: agenda({ chatId: "c2" }), keepsAgenda: true },
+  { agenda: { title: "without chatId", steps: [step()], version: 2, changedAt: 50 }, keeper: { state: "parked", since: -4 } },
+  { agenda: agenda({ chatId: "c2" }), keepsAgenda: true, keeper: { state: "asleep", since: 5, reason: "x" } },
   { agenda: { chatId: CHAT, version: 0 }, keepsAgenda: false },
   { agenda: agenda({ title: "  ", description: "\n\t ", steps: [], changedAt: 0 }) },
   { agenda: agenda({ steps: "broken", changedAt: "yesterday" }), keepsAgenda: "no" },
@@ -91,7 +94,7 @@ const RESPONSES = [
     step({ id: "s4", parent: "", depth: -2, subitems: "3", done: 2.9, total: true, project: { name: "without id" } }),
     step({ id: "s5", parent: 7, depth: 4.6, project: { id: "p2" } }),
     step({ id: "s6", project: "p3", depth: null }),
-  ] }), keepsAgenda: true },
+  ] }), keepsAgenda: true, keeper: { state: "error", since: 1000, reason: "402 no credit" } },
   // The agenda keeper's marking: both kinds, `prior` only with `status` and only a known status, an unknown kind and
   // nonsense read as no marking, a time <= 0 as unknown.
   { agenda: agenda({ steps: [
@@ -188,7 +191,7 @@ function runWeb(cases) {
   const driver = path.join(out, "driver.mjs");
   fs.writeFileSync(driver, `import fs from "node:fs";
 import { agendaEmpty, effectiveAgenda, agendaFromEvent, sinceText, visibleRows, toggleFold, readDeviations, agendaProgress, agendaInWork, foldKey } from "./agenda.js";
-import { normAgenda, AGENDA_STATUS, AGENDA_UPKEEP_AFTERWARDS } from "./api/agenda.js";
+import { normAgenda, normKeeper, AGENDA_STATUS, AGENDA_UPKEEP_AFTERWARDS } from "./api/agenda.js";
 import { UPKEEP_AFTERWARDS_WORD } from "./agenda.js";
 const f = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const rowsOf = (a, deviation) => visibleRows(a?.steps ?? [], deviation).map((z) => [z.point.id, z.stage, z.open]);
@@ -198,7 +201,7 @@ const click = ([raw, deviation, id]) => { const a = read(raw); const z = visible
 console.log(JSON.stringify({
   status: AGENDA_STATUS,
   afterwards: AGENDA_UPKEEP_AFTERWARDS.map((d) => [d, UPKEEP_AFTERWARDS_WORD[d]]),
-  responses: f.responses.map((r) => ({ ...view(effectiveAgenda(null, normAgenda(r.agenda, f.chatId), f.chatId)), keepsAgenda: r.keepsAgenda !== false })),
+  responses: f.responses.map((r) => ({ ...view(effectiveAgenda(null, normAgenda(r.agenda, f.chatId), f.chatId)), keepsAgenda: r.keepsAgenda !== false, keeper: normKeeper(r.keeper) })),
   pairs: f.pairs.map(([old, fresh]) => view(effectiveAgenda(read(old), read(fresh), f.chatId))),
   events: f.events.map((e) => view(effectiveAgenda(read(f.state), agendaFromEvent(e, f.chatId), f.chatId))),
   times: f.times.map((ms) => { const s = sinceText(ms, f.now); return s ? [s.key, s.n] : null; }),
@@ -262,6 +265,7 @@ for r in root["responses"] as! [[String: Any]] {
     let snapshot = Agenda.loaded(Agenda.Snapshot(), response: response, chatId: chatId)
     var b = view(snapshot.agenda)
     b["keepsAgenda"] = snapshot.keepsAgenda
+    b["keeper"] = snapshot.keeper.map { ["state": $0.state, "since": $0.since, "reason": $0.reason] as Any } ?? NSNull()
     responses.append(b)
 }
 let pairs: [Any] = (root["pairs"] as! [[Any]]).map { p in view(Agenda.effective(old: read(p[0]), fresh: read(p[1]), chatId: chatId)) }
@@ -320,6 +324,8 @@ test("shape: per load response the same agenda including tree fields, the same r
   const { web, ios } = both();
   assert.equal(web.responses.length, RESPONSES.length);
   for (let i = 0; i < RESPONSES.length; i++) assert.deepEqual(ios.responses[i], web.responses[i], `response ${i}: iOS deviates`);
+  // The keeper that does not get through: both states, nonsense in `since`, an unknown state and none.
+  assert.deepEqual(web.responses.map((a) => a.keeper).filter(Boolean), [{ state: "parked", since: 0, reason: "" }, { state: "error", since: 1000, reason: "402 no credit" }]);
   // The cases did not run empty: the mixed response carries all points with an id in the order of the plan.
   assert.deepEqual(web.responses[0].rows.map((z) => z[0]), ["s1", "s3", "s4", "s5", "s6", "s7", "s8"]);
   assert.deepEqual(web.responses[0].progress, { done: 2, total: 7 });

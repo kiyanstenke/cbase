@@ -7,6 +7,7 @@
 //        sentence) — the watermark stays, the next trigger catches up.
 //     2. Watermark: `fromId` = `untilMessageId` of the last FINISHED run (else 0), `since` = 0 or on the first run `sinceFor`;
 //        nothing new above the line ⇒ end — no run, no row.
+//        A run of the agenda keeper for OLD items (`oldCheck`, agenda/old-check.js) has no watermark: no due item ⇒ end.
 //     3. Set (set.js), row `running` (or a parked one continued: `runId`, attempts + 1) — SYNCHRONOUSLY in the call, so
 //        that /api/runs/active counts it from the first moment.
 //     4. Start gate like a workflow agent (`startGateVerdict`, purpose "agent"): at the limit `parked` with a wakeup at the
@@ -47,8 +48,8 @@ import * as store from "../store.js";
 import { DE } from "../i18n-de.js";
 import { T } from "../i18n.js";
 import { DIRS } from "../app-state.js";
-import { accountFor } from "../providers/accounts.js";
 import { startGateVerdict } from "../providers/index.js";
+import { accountAt } from "../runs/place-account.js";
 import { MAX_CONTINUES, probeDelayMs } from "../limits.js";
 import { openAgents, setParkWakeup } from "../runs/agents.js";
 import { autoContinueEnabled, gateFreeForAllByMeasurement, limitWindowsFor } from "../runs/limit-gate.js";
@@ -65,6 +66,7 @@ import { KEEPER_CALL_CAP, KEEPER_FAIL_STREAK, TIMELINE_SAME_FAIL, createCallWatc
 import { CODEX_WRITES, buildInput, withoutFenceLeftovers, outerLoopFrame } from "./input.js";
 import { publicRun } from "./publiclyVisible.js";
 import { upkeepQuietReason } from "../agenda/upkeep.js";
+import { checkFinished, checkInput, checkRow, prepareCheck } from "../agenda/old-check.js";
 import { INTENDED_END } from "./intended-end.js";
 import { STAGE_MAX, nextStage, skipCause, skippedAsTooLong } from "./track.js";
 
@@ -112,9 +114,9 @@ const permissionModeFor = (agent, set) =>
 
 async function gateVerdict({ agent, chat, instance, attempts }) {
   const projectId = instance?.projectId ? String(instance.projectId) : null;
-  const identifier = projectId ? instanceIdentifierOf(instance) : null;
+  const identifier = instanceIdentifierOf(instance);
   let u;
-  try { u = await startGateVerdict({ provider: agent.provider, model: agent.model, chatId: chat.id, purpose: "agent", ...(projectId ? { projectId } : {}), ...(identifier ? { identifier } : {}) }); }
+  try { u = await startGateVerdict({ provider: agent.provider, model: agent.model, chatId: chat.id, purpose: "agent", ...(projectId ? { projectId } : {}), ...(identifier ? { identifier } : { here: true }) }); }
   catch { return null; }
   if (!u || u.ok === true) return null;
   if (u.project) {
@@ -144,8 +146,13 @@ function setWakeup(runId, until, { atCreditGate = false } = {}) {
   wakeup.set(runId, { cancel, fn });
 }
 
-// Whose limits a run waits for: the account the workspace of its chat uses at the provider of its agent.
-const ownerOf = (l) => (l ? { chatId: l.chatId, provider: store.outerLoopAgent(l.agentId)?.provider || l.provider } : null);
+// Whose limits a run waits for: the account the workspace of its chat uses at the provider of its agent, or that of the machine it works on with
+// its chat. One that only reads runs in the backend (`identifier: null`), wherever the chat is.
+const ownerOf = (l) => {
+  if (!l) return null;
+  const agent = store.outerLoopAgent(l.agentId), chat = store.getChat(l.chatId);
+  return { chatId: l.chatId, provider: agent?.provider || l.provider, ...(agent && chat && !needsProject(agent, chat) ? { identifier: null } : {}) };
+};
 
 /** Continue a parked run (gate) — from the wakeup, the tick (safety net), the restart grace or the gate wakeup (account switch). */
 export function wakeParked(runId) {
@@ -178,16 +185,17 @@ function end(runId, fields) {
 
 /**
  * Start a run (or continue a parked one). → `{ started, reason?, runId? }` (promise; triggers do not wait).
- * @param {{ agent: object, chat: object, trigger: string, runId?: string|null }} o
+ * `oldCheck` (only the agenda keeper): not the new history but old open items (agenda/old-check.js); a parked run keeps its kind.
+ * @param {{ agent: object, chat: object, trigger: string, runId?: string|null, oldCheck?: boolean, now?: number }} o
  */
-export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigger, runId = null }) {
+export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigger, runId = null, oldCheck = false, now = Date.now() }) {
   if (closed) return { started: false, reason: "serverEnd" };
   const agent = store.outerLoopAgent(agentRaw?.id ?? agentRaw);
   const chat = store.getChat(chatRaw?.id ?? chatRaw);
   if (!agent || !chat) return { started: false, reason: "gone" };
   const p = paar(agent.id, chat.id);
   // 1. At most one open run per pair — a trigger in the meantime remembers a follow-up run.
-  if (!runId && pairOpen(agent.id, chat.id)) { afterRun.add(p); return { started: false, reason: "running" }; }
+  if (!runId && pairOpen(agent.id, chat.id)) { if (!oldCheck) afterRun.add(p); return { started: false, reason: "running" }; }
   const current = activation(agent, chat);
   if (!current.active) {
     if (runId && store.outerLoopRunState(runId, "aborted", { error: T`no longer active (${current.source})` })) report(runId);
@@ -207,12 +215,19 @@ export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigge
       return { started: false, reason: "chat-working", quiet };
     }
   }
+  // 2'. A run for old items has no watermark: what it looks at is computed now, also when it was parked — an item touched meanwhile is out.
+  const checks = Boolean(agent.agendaKeeper) && (runId ? Boolean(store.outerLoopRun(runId)?.oldCheck) : oldCheck);
+  const check = checks ? prepareCheck({ chat, now }) : null;
+  if (checks && !check) {
+    if (runId && store.outerLoopRunState(runId, "aborted", { error: T("nothing new anymore") })) report(runId);
+    return { started: false, reason: "nothing-old" };
+  }
   // 2. The watermark.
   const last = store.outerLoopLastFinishedRun(agent.id, chat.id);
   const fromId = last ? Number(last.untilMessageId) || 0 : 0;
   const since = last ? 0 : Number(sinceFor(agent, chat)) || 0;
   const fresh = store.outerLoopNewRows(chat.id, { fromId, since, roles: OUTER_LOOP_ROLES });
-  if (!fresh.count) {
+  if (!check && !fresh.count) {
     if (runId && store.outerLoopRunState(runId, "aborted", { error: T("nothing new anymore") })) report(runId);
     return { started: false, reason: "nothing-new" };
   }
@@ -232,10 +247,11 @@ export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigge
   starting.add(p);
   try {
     if (atProject) instance = instanceOfChat(chat, locationForChat(chat));
-    const set = outerLoopSet(agent, chat, { withToken: Boolean(atProject && instance) });
+    const set = outerLoopSet(agent, chat, { withToken: Boolean(atProject && instance), oldCheck: Boolean(check) });
     run = runId
       ? store.outerLoopRunState(runId, "running", { increaseAttempts: true, set: setRow(set) })
-      : store.createOuterLoopRun({ id: crypto.randomUUID(), agentId: agent.id, chatId: chat.id, trigger, fromMessageId: fromId, set: setRow(set), provider: agent.provider, model: agent.model, stage });
+      : store.createOuterLoopRun({ id: crypto.randomUUID(), agentId: agent.id, chatId: chat.id, trigger, fromMessageId: fromId, set: setRow(set), provider: agent.provider, model: agent.model, stage, oldCheck: check && checkRow(check) });
+    if (runId && check) store.outerLoopRunOldCheck(runId, checkRow(check));
     if (!run) return { started: false, reason: "gone" };
     run.setFull = set;
   } catch (e) {
@@ -266,7 +282,7 @@ export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigge
     return { started: false, reason: "parked", runId: id };
   }
   // 5. The core.
-  return startCore({ agent, chat, run, instance, atProject, fromId, since, last });
+  return startCore({ agent, chat, run, instance, atProject, fromId, since, last, check, now });
 }
 
 // Skip the smallest track (track.js): the core failed on it even on stage STAGE_MAX. A row `finished` on stage STAGE_MAX
@@ -286,7 +302,7 @@ function skipTrack({ agent, chat, trigger, fromId, since, last, cause }) {
   return { started: false, reason: "skipped", runId: l.id };
 }
 
-async function startCore({ agent, chat, run, instance, atProject, fromId, since, last }) {
+async function startCore({ agent, chat, run, instance, atProject, fromId, since, last, check, now }) {
   const id = run.id;
   const set = run.setFull;
   const trigger = run.trigger;
@@ -294,7 +310,7 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
   let entry = null;
   try {
     const projectName = chat.projectId ? store.getProject(chat.projectId)?.name || "" : "";
-    const input = buildInput({ agent, chat, fromId, since, sinceDisplay: last?.endedAt || since, lastNote: store.outerLoopLastNote(agent.id, chat.id), trigger, stage: run.stage });
+    const input = check ? checkInput({ agent, chat, check, now }) : buildInput({ agent, chat, fromId, since, sinceDisplay: last?.endedAt || since, lastNote: store.outerLoopLastNote(agent.id, chat.id), trigger, stage: run.stage });
     const context = {
       chat,
       cwd: atProject ? resolveCwd(chat, { instance }) : DIRS.empty,
@@ -321,7 +337,7 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
     // Every run logs its tool calls (outerloop/calls.js); the agenda keeper's and the timeline agent's are braked as well.
     const watch = createCallWatch(agent.agendaKeeper ? { cap: KEEPER_CALL_CAP, failStreak: KEEPER_FAIL_STREAK }
       : agent.timeline ? { sameFail: TIMELINE_SAME_FAIL } : {});
-    entry = { ctl: null, agentId: agent.id, chatId: chat.id, untilId: input.untilId, rest: Boolean(input.rest), sessionId: "", parked: false, watch, stop: "" };
+    entry = { ctl: null, agentId: agent.id, chatId: chat.id, untilId: input.untilId, oldCheck: Boolean(check), rest: Boolean(input.rest), sessionId: "", parked: false, watch, stop: "" };
     cores.set(id, entry);
     ctl = openAgents(context, {
       event: () => {},
@@ -330,7 +346,7 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
     }, {
       own: true,
       outerLoop: { agentId: agent.id, runId: id },
-      frame: outerLoopFrame(agent, chat, set, { projectName }),
+      frame: outerLoopFrame(agent, chat, set, { projectName, oldCheck: Boolean(check) }),
       // The history of a run does not belong in the observed chat (it appears in no agent rail) — only the call log reads it.
       sink: (evt) => brake(id, watch.observe(evt)),
       deposit: { remember: (image) => parkState(id, image), row: () => {} },
@@ -435,6 +451,9 @@ function runEnd(runId, info) {
     const reason = (stops ? `${T("Stopped: after a skipped stretch the next smallest one does not fit into the model's window either. Nothing more is skipped — the agent tries again once it is changed: a model with a larger window or a shorter job.")}\n` : "")
       + String(r.error || r.status || T("failed")).slice(0, 2000);
     state = end(runId, { state: "error", error: reason, outsideCause: info?.outsideCause || "", ...consumption }) ? "error" : "";
+  }
+  if (k.oldCheck && state === "finished") {
+    try { checkFinished(runId); } catch (e) { console.error("[outer-loop] old items:", e?.message || e); }
   }
   // Only `gapless`: the input was truncated — unread rows lie above the new watermark. A finished run fetches them at once
   // in the follow-up run until the track is empty (startOuterLoopRun: "nothing new" ends the chain).
@@ -541,7 +560,7 @@ export function wakeOuterLoopAtGate() {
     if (cores.has(runId)) continue;
     const l = store.outerLoopRun(runId);
     if (l?.state !== "parked") { atGate.delete(runId); continue; }
-    if (!gateFreeForAllByMeasurement({ account: accountFor(ownerOf(l)), since })) continue;
+    if (!gateFreeForAllByMeasurement({ account: accountAt(ownerOf(l)), since })) continue;
     wakeupOff(runId);
     wakeParked(runId);
     n += 1;

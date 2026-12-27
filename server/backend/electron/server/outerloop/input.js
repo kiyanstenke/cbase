@@ -38,6 +38,7 @@ import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { disarm } from "../runs/message-marker.js";
 import { ONLY_OUTER_LOOP } from "../../mcp/visibility.js";
 import * as store from "../store.js";
+import { checkRule } from "../agenda/old-check.js";
 import { AGENDA_KEEPER_TOOLS, TIMELINE_TOOLS } from "./set.js";
 import { TOOL_INDEX_MAX, timelineBlocks } from "./timeline.js";
 import { capOnStage } from "./track.js";
@@ -59,6 +60,8 @@ const ROW_AGENDA_MAINTAIN = "- cbase_agenda_maintain — CATCH UP the agenda of 
 // frame is built.
 const ruleAgenda = () => T("First read the agenda with cbase_agenda and send its `version` as `base`. If cbase_agenda_maintain answers 409, the chat is not idle or the agenda is newer — then change nothing and say so in your note. Title and items must be understandable without the history: name identifiers (issue #123, MR !45, branch) together with what it is about — never just numbers or internal shorthand (good: \"#47 rebuild reference list: check on name clash\", bad: \"o#47 T2 P3\"); the description says in plain words what is to be achieved and why.");
 const CORRECTION_SET = "The main agent took these changes back — do not repeat them and do not create an equivalent item again.";
+// A run that looks at old items (agenda/old-check.js) gets this row instead of the one above, and its own rule instead of rule and task.
+const ROW_AGENDA_HINT = "- cbase_agenda_maintain — give your VERDICT on each old item of your input: operation verdict, settled and moot only with the row and the exact words of a passage. In this run it changes nothing in the agenda.";
 const reverted = () => T("A <reverted> block in the input lists changes of yours that the main agent took back: do not repeat them and do not create an equivalent item again. A line \"locked <id> … from <stage>\" means: do not set this item to that stage or a later one again (otherwise 409 REVERTED).");
 /** At most this many reverted changes appear in the keeper's input. */
 export const CORRECTIONS_MAX = 10;
@@ -112,20 +115,20 @@ function builtinRow(agent, set) {
 }
 
 /** The system addition of a run. `set` from outerloop/set.js (the same names as the MCP list of the run). */
-export function outerLoopFrame(agent, chat, set, { projectName = "" } = {}) {
+export function outerLoopFrame(agent, chat, set, { projectName = "", oldCheck = false } = {}) {
   const where = [kind(chat), projectName ? T`project "${projectName}"` : ""].filter(Boolean).join(", ");
   const cbase = set.cbase.filter((t) => !FIXED.has(t));
   const lore = toolPrimer(cbase.filter((t) => !COMMUNICATION.has(t)), HEADER).split("\n");
   // The agenda rows only if the set carries them — description side = execution side (always for the keeper, set.js).
   const agenda = [
     ...(set.cbase.includes("cbase_agenda") ? [ROW_AGENDA_READ] : []),
-    ...(set.cbase.includes("cbase_agenda_maintain") ? [ROW_AGENDA_MAINTAIN] : []),
+    ...(set.cbase.includes("cbase_agenda_maintain") ? [oldCheck ? ROW_AGENDA_HINT : ROW_AGENDA_MAINTAIN] : []),
   ];
   const timeline = [
     ...(set.cbase.includes("cbase_timeline") ? [ROW_TIMELINE_READ] : []),
     ...(set.cbase.includes("cbase_timeline_write") ? [ROW_TIMELINE_WRITE] : []),
   ];
-  const rows = [lore[0], ROW_ANALYSIS, ...agenda, ...timeline, ...lore.slice(1)];
+  const rows = [lore[0], ...(oldCheck ? [] : [ROW_ANALYSIS]), ...agenda, ...timeline, ...lore.slice(1)];
   if (cbase.includes("cbase_agents_list")) rows.push(ROW_LIST);
   if (cbase.includes("cbase_agent_send")) rows.push(ROW_SEND);
   rows.push(builtinRow(agent, set));
@@ -148,18 +151,18 @@ export function outerLoopFrame(agent, chat, set, { projectName = "" } = {}) {
     T`Your LAST answer is your note for this run — plain text, no preamble.${summarizer}`,
     "",
     ...rows,
-    ...(set.cbase.includes("cbase_agenda_maintain") ? ["", ruleAgenda(), reverted()] : []),
+    ...(set.cbase.includes("cbase_agenda_maintain") && !oldCheck ? ["", ruleAgenda(), reverted()] : []),
     ...(set.cbase.includes("cbase_timeline_write") ? ["", ruleTimeline(),
       blocksTimeline()] : []),
     ...(extern ? ["", extern] : []),
     ...(dropped.length ? ["", ...dropped] : []),
     "",
     T("Your task:"),
-    String(agent.job || "").trim() || T("(no task set — write a short note on the state of the chat)"),
+    (oldCheck ? checkRule() : String(agent.job || "").trim()) || T("(no task set — write a short note on the state of the chat)"),
   ].join("\n");
 }
 
-const FENCE_TAGS = /<\/?(outer-loop-input|last-note|new-history|reverted|timeline-most-recent|tool-index)\b[^>]*>/gi;
+const FENCE_TAGS = /<\/?(outer-loop-input|last-note|new-history|reverted|old-items|item|timeline-most-recent|tool-index)\b[^>]*>/gi;
 /** A note without fence leftovers: the tags of the input a model may hand back are dropped — the rest stays as it is. */
 export const withoutFenceLeftovers = (text) => String(text ?? "").replace(FENCE_TAGS, "").trim();
 
