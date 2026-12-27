@@ -7,6 +7,7 @@
 //
 // This route must not drift from what a RUN materialises: both ask `store.effectiveSkills`. Exactly that is what the third
 // claim checks — a second calculation in the picker would be a list promising something other than the agent can do afterwards.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

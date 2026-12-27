@@ -593,10 +593,11 @@ test("no run in the archive: an agent message stops at the archived chat (409 at
     // is in `running`. In between the catcher of kind "manager" (runs/manager-lock.js) — a manager chat begins no run. Exactly
     // these three lines.
     assert.equal(rows[0], "if (onlyReadable(chat)) { clearAwayOnlyReadable(chat.id); return; }", "before running.add first the catcher \"read-only\"");
-    assert.match(rows[1], /^if \(managerLocked\(chat\)\) return;/, "then the catcher of kind \"manager\"");
-    assert.match(rows[2], /^if \(staysInArchive\(chat\.id, cause\)\) return;/, "then the catcher \"stays in the archive\"");
+    assert.match(rows[1], /^if \(managerLocked\(chat\)\) \{ noTurnComes\(chat\.id\); return; \}/, "then the catcher of kind \"manager\"");
+    assert.match(rows[2], /^if \(staysInArchive\(chat\.id, cause\)\) \{ noTurnComes\(chat\.id\); return; \}/, "then the catcher \"stays in the archive\"");
     assert.equal(rows[3], "running.add(chat.id);");
-    assert.match(rows[4], /^fetchBack\(chat\.id, \{ cause \}\);/, "fetchBack stands directly after running.add");
+    assert.match(rows[rows.indexOf("try {") + 1], /^fetchBack\(chat\.id, \{ cause \}\);/, "fetchBack is the first thing after running.add that does anything");
+    assert.ok(rows.slice(4, rows.indexOf("try {")).every((z) => /^(let|const) /.test(z)), "only declarations between them");
     assert.ok(header.indexOf("fetchBack(") < header.indexOf("await "), "before the first await (and thus before the credit gate)");
     // Every run ends in doRun: runChat( only appears there, in the subagent core, in its definition and in the wiring of the
     // core by the agent owner runs/agents.js.

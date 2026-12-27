@@ -129,7 +129,7 @@ test("(5) (6) behind a foreign row the input carries it itself; a scheduled turn
     assert.deepEqual([count(mine.prompt, LIMITED_TURN), mine.prompt.endsWith("MINE\nmore"), mine.display], [1, true, "MINE"]);
     assert.equal(other.prompt, "NOT-BEGUN");
     pendingRunInputs.delete(chat.id);
-    store.clearRunInputs(chat.id);
+    store.replaceRunInputs(chat.id, []);
     store.clearPendingResume(chat.id);
     earmarkLimited(chat.id);
     earmarkLimited(chat.id);

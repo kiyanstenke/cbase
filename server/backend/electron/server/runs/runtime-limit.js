@@ -18,6 +18,8 @@
 //                         of a COPY (a dynamic workflow's script): there through the file access
 //                         (runtime/fileAccess.js), otherwise like readInRuntimeFolder. What the copy does not have
 //                         is "not found" — never a file from the main.
+// ON A CONNECTED MACHINE  every path a run or a person names is one of the machine (fileWay), `project` is its folder there. In B only what
+//                         this server itself laid down for the chat may be read (its runtime folder); the project folder here is locked.
 // areaInB(inst, roots)    THE area in B for the roots of a reader/writer of an instance (file tools of the loop
 // areaOfTheInstance(inst) engine, code view, the readers below) — ONE computation. Without a copy
 // locksOfTheCopy(inst)    `realRoots(roots, anchors)`. For a COPY strict (a root without an anchor does not count —
@@ -40,9 +42,10 @@ import path from "node:path";
 import { DIRS } from "../app-state.js";
 import * as store from "../store.js";
 import { PROJECTS, locationFor } from "./runtime-location.js";
-import { instanceFromIdentifier, instanceForProject, instanceIsCopy, instanceOfChat, turnIdentifier } from "./instance.js";
+import { instanceFromIdentifier, instanceForProject, placeOf, instanceOfChat, turnIdentifier } from "./instance.js";
 import { realPath, realRoots, readInArea, withLocks, openInArea } from "../runtime/real-path.js";
 import * as access from "../runtime/fileAccess.js";
+import { pathOf } from "../runtime/machine-paths.js";
 
 export function anchorOfTheInstance(inst) {
   const w = rootsOfTheInstance(inst);
@@ -51,13 +54,18 @@ export function anchorOfTheInstance(inst) {
   // it in the area and reports "not readable" — the way there is the file access (readInTheInstance). This only
   // holds via areaInB: with the anchors alone the project folder would still enter the area by realpath as a ROOT
   // without an anchor.
-  return (instanceIsCopy(inst) ? [w.runtime] : [w.project, w.runtime]).filter(Boolean);
+  return (placeOf(inst) !== "main" ? [w.runtime] : [w.project, w.runtime]).filter(Boolean);
 }
 
 /** The same two anchors, named — `{ project, runtime }` (each `null` if it cannot be determined). A copy's file
  *  access (runtime/fileAccess.js fileWay) needs them separately: the project folder lives in the copy, the runtime
  *  folder stays in B. Not resolved (no realpath) — that is what both are called in the container's namespace. */
 export function rootsOfTheInstance(inst) {
+  if (placeOf(inst) === "machine") return { project: inst.root, runtime: rootsHere(inst).runtime };
+  return rootsHere(inst);
+}
+// The same as folders of THIS server — for a copy and a machine with a project the main instance's project folder.
+function rootsHere(inst) {
   if (!inst?.projectId) return { project: null, runtime: null };
   let project = null;
   if (store.instancesReadable()) {
@@ -88,17 +96,28 @@ export function instanceOfTheChat(chat) {
     if (!inst) throw Object.assign(new Error(`The instance ${k} of the running turn no longer exists.`), { code: "EOUTSIDE" });
     return inst;
   }
-  return chat.projectId ? instanceOfChat(chat) : null; // the chat's copy if it carries one (copy missing ⇒ throws)
+  return instanceOfChat(chat); // the chat's copy or machine if it carries one (missing ⇒ throws), null without a project
 }
 
-const instanceFor = (filePath, instance) => (instance !== undefined ? instance || null : instanceOfTheRuntimeFolder(filePath));
+function instanceFor(filePath, instance) {
+  if (placeOf(instance) !== "machine") return instance === undefined ? instanceOfTheRuntimeFolder(filePath) : instance || null;
+  if (keptHere(filePath)) return instanceOfTheRuntimeFolder(filePath);
+  throw Object.assign(new Error(`Not a file this server keeps for the chat: ${filePath}`), { code: "EOUTSIDE" });
+}
+// For a chat on a machine: what this server keeps for it (an attachment, the script of a workflow) lies here all the same, in the folder of
+// its project or in the flat ones. Anything else of this server is out of its reach.
+function keptHere(filePath) {
+  const p = path.resolve(String(filePath));
+  const flat = DIRS?.data ? locationFor({ projectId: null, converted: false }) : {};
+  return Boolean(instanceOfTheRuntimeFolder(p)) || [flat.scratch, flat.attachments, flat.outputs].some((d) => d && p.startsWith(d + path.sep));
+}
 
 /** The LOCKS of a copy in B — the real location of its project folder (and its wording): in B the main lives there.
  *  If it cannot be determined, this THROWS (EOUTSIDE) — no silent "then without a lock". For anything but a copy
  *  `[]`. */
 export function locksOfTheCopy(inst) {
-  if (!instanceIsCopy(inst)) return [];
-  const { project } = rootsOfTheInstance(inst);
+  if (placeOf(inst) === "main" || !inst.projectId) return [];
+  const { project } = rootsHere(inst);
   let real = null;
   if (project) { try { real = realPath(project); } catch { real = null; } }
   if (!real) throw Object.assign(new Error(`The project folder of the copy ${inst.identifier || inst.projectId} cannot be determined — nothing read or written, not in the main either.`), { code: "EOUTSIDE" });
@@ -117,7 +136,7 @@ export function locksOfTheCopy(inst) {
  */
 export function areaInB(inst, roots) {
   const anchor = anchorOfTheInstance(inst);
-  if (!instanceIsCopy(inst)) return realRoots(roots, anchor);
+  if (placeOf(inst) === "main") return realRoots(roots, anchor);
   const lock = locksOfTheCopy(inst);
   return withLocks(realRoots(roots, anchor, { strict: true }), lock);
 }
@@ -143,12 +162,12 @@ export function readInRuntimeFolder(filePath, { instance, encoding, maxBytes = R
  * cap) throws; the file is missing in the copy ⇒ ENOENT.
  */
 export async function readInTheInstance(filePath, { instance, encoding } = {}) {
-  const inst = instanceFor(filePath, instance);
-  if (inst && instanceIsCopy(inst)) {
+  const inst = placeOf(instance) === "machine" && !keptHere(filePath) ? instance : instanceFor(filePath, instance);
+  if (inst && placeOf(inst) !== "main") {
     const w = rootsOfTheInstance(inst);
     if (!w.project) throw Object.assign(new Error(`The project folder of the copy ${inst.identifier || inst.projectId} cannot be determined.`), { code: "EOUTSIDE" });
     if (access.fileWay(inst, filePath, w) === "copy") {
-      const r = await access.read(inst, path.resolve(filePath));
+      const r = await access.read(inst, pathOf(inst).resolve(filePath));
       if (r.kind !== "file") throw Object.assign(new Error(`Not a regular file: ${filePath}`), { code: "ENOFILE" });
       if (r.tooBig) throw Object.assign(new Error(`File too large (${r.size} bytes): ${filePath}`), { code: "TOO_LARGE" });
       return encoding ? r.data.toString(encoding) : r.data;

@@ -43,6 +43,7 @@ const { DIRS, setDirs } = await import("../electron/server/app-state.js");
 const store = await import("../electron/server/store.js");
 const { fetchUsageLimits, forgetUsage, usageInMemory } = await import("../electron/server/account/usage.js");
 const { accountsRoutes } = await import("../electron/server/account/accounts-routes.js");
+const { signInOpen } = await import("../electron/server/account/account-status.js");
 const { accountRoutes } = await import("../electron/server/account/routes.js");
 const { configFolder } = await import("../electron/server/providers/account-folders.js");
 const { accountLabel, otherAccounts } = await import("../electron/server/providers/accounts.js");
@@ -83,6 +84,7 @@ async function signIn(person, account) {
   const { body } = await ask("POST", "/api/account/connect", account ? { account } : {});
   while (!fs.existsSync(path.join(root, "in"))) await new Promise((r) => { setImmediate(r); });
   killTerminal(body.id);
+  while (signInOpen(account || "claude")) await new Promise((r) => { setImmediate(r); }); // until it is known who that was
 }
 const signOut = async (account) => assert.equal((await ask("POST", "/api/account/logout", account ? { account } : {})).body.ok, true);
 const names = async () => (await ask("GET", "/api/accounts")).body.accounts.filter((a) => a.provider === "claude").map((a) => `${a.label} ${a.connected}`);
@@ -107,7 +109,7 @@ async function two() {
 test("(1) a further account signs out: the first one keeps its name and its usage", async () => {
   const id = await two();
   await signOut(id); // no list was read since its sign-in
-  assert.deepEqual([await names(), await first()], [["first@example.com true", "Claude 2 false"], FIRST]);
+  assert.deepEqual([await names(), await first()], [["first@example.com true", "work@example.com false"], FIRST]);
 });
 
 test("(2) a further account signs in as somebody else: the first one keeps its name", async () => {

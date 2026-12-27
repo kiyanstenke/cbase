@@ -6,24 +6,25 @@
 // workflow takes the queued message) and "verdict" (a parked workflow verdict re-enters); subscribers and responders
 // are registered in server.js. CAUSES lives in runs/state.js.
 
-import { accountFor, accountLabel, otherAccounts } from "../providers/accounts.js";
+import { accountLabel, otherAccounts } from "../providers/accounts.js";
 import { providerForChat } from "../providers/index.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { recordNotice } from "../services.js";
-import { accountOfChat, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, creditGateOn, limitGroupText, limitWindowsFor, inputSent, parkOrQueue, lockingWindow, waitTimeFor, rowMayWrite } from "./limit-gate.js";
+import { runOverruled, accountOfChat, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, creditGateOn, limitGroupText, limitWindowsFor, inputSent, parkOrQueue, lockingWindow, waitTimeFor, rowMayWrite } from "./limit-gate.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { compactChatContext, goalGateAfterRun, targetResumptionDropped } from "./post-run.js";
-import { CAUSES, abortedRuns, compacting, followUpStarts, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
+import { CAUSES, abortedRuns, compacting, followUpStarts, changeRunInputs, pendingRunInputs, running, runWaiting, runWaitPhaseYield, tryAgain } from "./state.js";
 import { startRun } from "./do-run.js";
+import { nextTurnHas, noTurnComes } from "./next-turn.js";
 import { fireHooks, turnout } from "./hooks.js";
 import { LIMITED_TURN_SOURCE, STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, withdrawHints } from "./hints.js";
 import { inputLost } from "./input-lost.js";
-import { emitPendingInputs, controlActive, takeNextRunInput } from "./queue.js";
+import { emitPendingInputs, controlActive, injectNextRunInput, takeNextRunInput } from "./queue.js";
 import { onlyReadable, onlyReadableText } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
-import { isLockReason, rememberHalted, takeHalted, withoutTransition, projectCheckBackMs, startLock } from "./project-lock.js";
+import { forTyped, isLockReason, lockDueAt, lockReason, rememberHalted, takeHalted, startLock, waitingInTheQueue } from "./project-lock.js";
 
 
 // Notification about the usage limit: once when parking, once when continuing. Both are needed — when parking, the
@@ -46,11 +47,14 @@ function limitNotification(chat, { parking, text }) {
 }
 
 // The other accounts somebody could choose for the chat's workspace at the provider of the row: the button on the wait
-// (account-switch.js). Only where a choice changes something — a row of the project lock waits for its container. [] with one account.
+// (account-switch.js). Only where a choice changes something — a row of the project lock waits for its container, a turn on a connected machine for
+// the limit of that machine's sign-in. [] with one account.
 function othersFor(row) {
   if (isLockReason(row.reason)) return [];
-  try { return otherAccounts(accountFor({ chatId: row.chatId, provider: row.provider || providerForChat(store.getChat(row.chatId)) })); }
-  catch { return []; }
+  try {
+    const chat = store.getChat(row.chatId);
+    return otherAccounts(accountOfChat(chat, row.provider || providerForChat(chat), row.kind));
+  } catch { return []; }
 }
 
 function autoContinueView(row) {
@@ -67,6 +71,8 @@ function autoContinueView(row) {
   // the server is ending. The transition to ready wakes the row, not the clock: no time of day.
   const waiting = row.reason === "project"
     ? T`${gateLabel} — the project container is not ready yet. Continues as soon as it is.`
+    : row.reason === "machine"
+    ? T`${gateLabel} — the connected machine takes no turn right now. Continues as soon as it does.`
     : row.reason === "serverEnd"
     ? T`${gateLabel} — the server is restarting. Continues afterwards.`
     : row.reason === "credit"
@@ -150,13 +156,26 @@ function scheduleAutoContinue(row, { now = Date.now() } = {}) {
 function startFollowUpRun(chatId, next) {
   if (!next) return false;
   followUpStarts.add(chatId);
+  // Nobody waits for this tick: a throw in it would end the server.
+  const inIt = (fn) => { try { return fn(); } catch (e) { console.error(`[queue] ${chatId}: the next turn:`, e?.message || e); return undefined; } };
   queueMicrotask(() => {
-    try {
+    const taken = inIt(() => {
       const current = store.getChat(chatId);
-      if (!current) return;
-      if (turnout("followUpRun", { chat: current, next }) !== undefined) return;
-      startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [], inputFrom: next.inputFrom || 0 });
-    } finally { followUpStarts.delete(chatId); }
+      const by = current && turnout("followUpRun", { chat: current, next });
+      if (!current || by === undefined) {
+        if (current) startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [], inputFrom: next.inputFrom || 0 });
+        else noTurnComes(chatId);
+        next.isRead?.();
+        return false;
+      }
+      // The answer to a waiting workflow stays set aside until it is read, which may take a model.
+      if (typeof by?.then === "function") by.then(next.isRead, next.isRead); else next.isRead?.();
+      return true;
+    });
+    followUpStarts.delete(chatId);
+    if (taken === undefined) next.waitsAgain?.();
+    // An answer that ended the workflow in this very tick: the drain at that end found this start and left the rest of the queue to it.
+    inIt(() => taken && !store.workflowOpenFor(chatId) && drainQueue(chatId));
   });
   return true;
 }
@@ -164,13 +183,25 @@ function startFollowUpRun(chatId, next) {
 // Start the queue of a chat that NOTHING occupies right now as a follow-up run — for the places where a window
 // WITHOUT a turn ends and a queued entry would otherwise stay: the end of a decision of the graph workflow
 // (workflows/gates.js, workflows/driver.js) and the early return of the compaction (post-run.js compactChatContext).
-// A chat is occupied by a turn, a compaction, an open workflow decision (state.js workflowDecides) and a run wait row
-// ("parked is like running" — its continuation drains the queue). What may start while the workflow waits for the human
+// Whoever occupies the chat (next-turn.js) drains it at its own end. What may start while the workflow waits for the human
 // is decided by takeNextRunInput, for every drain alike.
 function drainQueue(chatId) {
-  if (running.has(chatId) || compacting.has(chatId) || workflowDecides.has(chatId)) return false;
-  if (store.getPendingResume(chatId)?.kind === "run") return false;
+  if (nextTurnHas(chatId)) return false;
   return startFollowUpRun(chatId, takeNextRunInput(chatId));
+}
+
+// Does the chat belong to the driver of its workflow? One that waits for a person takes the message as its answer.
+const driverGoesOn = (chatId) => store.getWorkflowRun(chatId)?.status === "running";
+
+// Somebody was to begin the next turn of this chat, and the database did not take it: once more, until it does. The messages stand in the queue
+// meanwhile, which every client shows. Whoever occupies the chat by then drains it at its end, like always.
+function drainAgain(chatId) {
+  tryAgain(`queue:${chatId}`, () => {
+    try {
+      if (runWaiting.has(chatId)) { if (!runOverruled.has(chatId) && !runWaitPhaseYield.get(chatId)?.()) injectNextRunInput(chatId); } // as when it arrived (queue.js deliverUserPrompt)
+      else if (!controlActive.has(chatId) && !driverGoesOn(chatId) && !waitingInTheQueue(startLock(chatId, "turn"))) drainQueue(chatId);
+    } catch (e) { console.error(`[queue] ${chatId}: tried again:`, e?.message || e); drainAgain(chatId); }
+  });
 }
 
 // At the run end: clear the run row — ONLY it. A compact or judge row waits for something other than this turn and
@@ -233,15 +264,12 @@ function clearAwayJudgeRow(chatId) {
 // end: neither exists in this kind.
 function clearAwayOnlyReadable(chatId) {
   clearAutoContinueTimer(chatId);
-  try { store.clearActiveRun(chatId); } catch {}
+  noTurnComes(chatId);
   try {
     if (store.getPendingResume(chatId)) { store.clearPendingResume(chatId); emitAutoContinue(chatId, null); }
   } catch (e) { console.error(`[run] ${chatId}: wait row not cleared:`, e?.message || e); }
-  if (pendingRunInputs.has(chatId)) {
-    pendingRunInputs.delete(chatId);
-    persistRunInputs(chatId);
-    emitPendingInputs(chatId);
-  }
+  try { if (pendingRunInputs.has(chatId)) { changeRunInputs(chatId, { queue: [] }); emitPendingInputs(chatId); } }
+  catch (e) { console.error(`[run] ${chatId}: queue not cleared:`, e?.message || e); }
   console.log(`[run] ${chatId}: ${onlyReadableText()} No turn.`);
 }
 
@@ -270,6 +298,8 @@ function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "", b
   emitAutoContinue(chatId, null);
   const chat = store.getChat(chatId);
   if (!chat || running.has(chatId)) return true;
+  // The server ended in the middle of the continuation, and nobody has taken it up yet: it is this turn that is discarded.
+  if ((row.kind || "run") === "run") noTurnComes(chatId);
   // The gate held the turn, or the limit struck before the session had its input: the next message says so, or brings it along. Not the
   // goal gate's continuation (`goalDepth`): that is no message of a person.
   if ((row.kind || "run") === "run" && !inputSent(row) && !(Number(row.goalDepth) > 0)) {
@@ -328,11 +358,11 @@ async function maybeAutoContinue(chat, {
   // latest reset of ALL time locks from 98 % — a week at 98.5 % would hold the row until the weekly reset although
   // the gate was free again after the session.
   const gateModel = gate && typeof gate.model === "string" ? gate.model : undefined;
-  const windows = await limitWindowsFor(providerId, asRan(chat, providerId, gateModel || model), { account });
+  const windows = await limitWindowsFor(providerId, asRan(chat, providerId, gateModel || model), { account: account || accountOfChat(chat, providerId, kind) });
   // Stopped during the read above (state.js stopRun sets the marker, the run is still in `running`): a stopped turn does not
   // park — no row, no history line, no notification. Its run end takes the marker and ends as aborted (do-run.js).
   if (kind === "run" && abortedRuns.has(chat.id)) return false;
-  const chosen = accountOfChat(chat, providerId);
+  const chosen = accountOfChat(chat, providerId, kind);
   const moved = Boolean(account) && account !== chosen;
   let wait = gate
     ? waitTimeFor({ gateRow: true, chat, providerId, windows, now, model: gateModel, hintResetAt: hit.resetAt })
@@ -612,20 +642,18 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   // the resume row, the limit notification and toggle A would drop out, and the credit row would lose the marker
   // "credit" by which the clients show "start anyway"). Only `dueAt` moves; project-lock.js remembers the chat
   // (`rememberHalted`) so the transition to ready still starts it.
-  const lock = startLock(chatId, waitsForChat ? "between" : "turn");
+  const typed = row.payload?.typed === true;
+  const lock = forTyped(startLock(chatId, waitsForChat ? "between" : "turn"), typed);
   if (lock && lock.kind !== "error") {
     const nowMs = Date.now();
     const serverEnd = lock.reason === "serverEnd";
     const ownReason = !isLockReason(row.reason);
     if (ownReason) rememberHalted(chatId);
-    store.reschedulePendingResume(chatId, {
-      dueAt: serverEnd ? nowMs : nowMs + (withoutTransition(lock) ? autoContinueSweepMs() : projectCheckBackMs()),
-      reason: ownReason ? null : serverEnd ? "serverEnd" : "project", now: nowMs,
-    });
+    store.reschedulePendingResume(chatId, { dueAt: lockDueAt(lock, nowMs, autoContinueSweepMs()), reason: ownReason ? null : lockReason(lock), now: nowMs });
     const next = store.getPendingResume(chatId);
     if (!serverEnd) scheduleAutoContinue(next, { now: nowMs });
     emitAutoContinue(chatId, next);
-    return { ok: false, reason: serverEnd ? "serverEnd" : "project", dueAt: next?.dueAt || 0 };
+    return { ok: false, reason: lockReason(lock), dueAt: next?.dueAt || 0 };
   }
   takeHalted(chatId);
   // A gate row (`reason: "credit"`) belongs to toggle B, not toggle A: the gate parked the turn, and whoever switches
@@ -646,7 +674,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   const gateRow = row.reason === "credit";
   if (!manual) {
     // Does the limit still stand? A start too early burns the attempt, so rather reschedule.
-    const windows = await limitWindowsFor(providerId, ran);
+    const windows = await limitWindowsFor(providerId, ran, { account: accountOfChat(chat, providerId, row.kind) });
     // Read the row ANEW: `row` is a snapshot from BEFORE the network call, which takes hundreds of milliseconds to
     // seconds. In that time the row may have been discarded (DELETE on the strip, toggle, run end) or another path
     // rewrote it (then it carries another timestamp and a timer of its own). In both cases this timer is moot — it
@@ -689,7 +717,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
         console.log(`[limit] ${chatId}: still in place (${stands}) → rescheduled ${new Date(again.resumeAt).toISOString()}`);
         return { ok: false, reason: "still-limited", dueAt: again.resumeAt };
       }
-      const forChoice = ONLY_BY_CHOICE.has(again.reason) && otherAccounts(accountOfChat(chat, providerId)).length > 0;
+      const forChoice = ONLY_BY_CHOICE.has(again.reason) && otherAccounts(accountOfChat(chat, providerId, row.kind)).length > 0;
       const most = forChoice ? limits.MAX_CONTINUES : limits.MAX_PROBES;
       if ((row.probes || 0) < most) {
         // Step = number of probes already made (limits.nextProbing — the same rule at all three places). The row's
@@ -739,7 +767,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   //               itself, with the percentage of now; for verdict and compaction it is here, because their start
   //               gate writes none.
   const resumeText = switched === "account" || movedNow
-    ? T`Continuing with ${accountLabel(accountOfChat(chat, providerId))}.`
+    ? T`Continuing with ${accountLabel(accountOfChat(chat, providerId, row.kind))}.`
     : switched
     ? T("The provider was switched — continuing the parked run.")
     : manual
@@ -820,7 +848,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
     overruled, resumption: true,
     // The announcements of the parked turn, under a cause of their own as after a restart (resume.js): no new human input.
     inputs: (row.payload?.announcements || []).map((announcement) => ({ cause: "resumption", text: "", announcement })),
-    inputFrom: row.payload?.inputFrom || 0,
+    inputFrom: row.payload?.inputFrom || 0, typed,
   });
   // Only now — the chat is in `running`, the view is empty: the strip goes out. The row read FRESH, not `fresh`: if
   // the project lock holds the turn, doRun returns synchronously — then the chat is NOT in `running` anymore, and
@@ -844,7 +872,7 @@ function gateRowFree(row, chat, now) {
   const since = row.updatedAt || 0;
   return (row.kind || "run") === "run"
     ? gateFreeByMeasurement({ chat, providerId: row.provider || providerForChat(chat), since })
-    : gateFreeForAllByMeasurement({ account: accountOfChat(chat, row.provider || providerForChat(chat)), since }) > 0;
+    : gateFreeForAllByMeasurement({ account: accountOfChat(chat, row.provider || providerForChat(chat), row.kind), since }) > 0;
 }
 function sweepAutoContinues() {
   let rows = [];
@@ -874,33 +902,30 @@ function sweepAutoContinues() {
 // the restart itself started it — otherwise the entry would stand there forever, visible as "1 queued" in a chat
 // that does nothing. So it is started exactly where nobody takes over anymore, and the conditions are the same as at
 // the handover places in operation:
-//   · `running`: resumeInterruptedWork restarted the run (active_runs) or a message started one — the run end takes
-//     over, as in operation.
-//   · run wait row: "parked is like running" — the continuation drains the queue once it is through; an entry
-//     started now would only run into the same limit.
+//   · Somebody has the chat's next turn (next-turn.js): resumeInterruptedWork restarted the run (active_runs), a turn it closed has handed the
+//     queue on in this very tick, or the chat is parked and its continuation drains the queue once it is through; an entry started now
+//     would only run into the same limit.
 //   · workflow run `running`: the chat belongs to its driver (resumeInterruptedWork drives it, or a parked verdict
 //     does after the reset). A turn of its own next to it would be a second run in the same chat — doRun has no
 //     re-entry lock, and driveWorkflow steps back on `running` instead of waiting. The end of the next node turn
 //     takes the entries over, as in operation; a WAITING run gets the human's entry as its answer instead
 //     (startFollowUpRun), just as via /message, and every other entry waits for that answer (takeNextRunInput).
-//   · `compacting`/`controlActive` cannot stand at startup; the check is there anyway so the condition here is
+//   · `controlActive` cannot stand at startup; the check is there anyway so the condition here is
 //     literally that of the handover places.
 // An entry for a deleted chat falls together with its rows.
 function runInputsRestartGrace() {
   let started = 0;
   for (const chatId of [...pendingRunInputs.keys()]) {
-    if (!store.getChat(chatId)) {
-      pendingRunInputs.delete(chatId);
-      try { store.clearRunInputs(chatId); } catch {}
-      continue;
-    }
-    if (running.has(chatId) || compacting.has(chatId) || controlActive.has(chatId)) continue;
-    if (store.getPendingResume(chatId)?.kind === "run") continue;
-    if (store.getWorkflowRun(chatId)?.status === "running") continue;
-    if (startFollowUpRun(chatId, takeNextRunInput(chatId))) started += 1;
+    try { if (startsAfterRestart(chatId)) started += 1; } // what goes wrong in one chat holds up no other
+    catch (e) { console.error(`[queue] ${chatId}: not started after the restart, it is tried again:`, e?.message || e); drainAgain(chatId); }
   }
   if (started) console.log(`[queue] ${started} chat(s) started from the queue (restart)`);
   return started;
 }
+function startsAfterRestart(chatId) {
+  if (!store.getChat(chatId)) { changeRunInputs(chatId, { queue: [], aside: [] }); return false; }
+  if (nextTurnHas(chatId) || controlActive.has(chatId) || driverGoesOn(chatId)) return false;
+  return startFollowUpRun(chatId, takeNextRunInput(chatId));
+}
 
-export { autoContinueView, cancelAutoContinue, emitAutoContinue, emitWaitsAnew, fireAutoContinue, startFollowUpRun, failedAt, isLimitError, clearAwayCompactRow, parkedAfterSwitch, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };
+export { drainAgain, autoContinueView, cancelAutoContinue, emitAutoContinue, emitWaitsAnew, fireAutoContinue, startFollowUpRun, failedAt, isLimitError, clearAwayCompactRow, parkedAfterSwitch, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };

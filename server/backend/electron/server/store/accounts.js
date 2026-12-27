@@ -130,12 +130,12 @@ function workspacesOfAccount(account) {
 // ── Under which account a session last answered ─────────────────────────────────────────────────
 /** "" = nothing noted: the first account. */
 const sessionAccount = (session) => String(db.prepare("SELECT account FROM session_accounts WHERE session = ?").get(String(session))?.account || "");
-/** Noted only for a further account, or where something is noted already: with one account the table stays empty. */
+/** Noted only for a further account and that of a machine (providers/accounts.js machineAccount), or where something is noted already: with one account the table stays empty. */
 function noteSessionAccount(session, account) {
   const parts = accountParts(account);
-  if (!session || !parts) return;
-  if (parts.first && !sessionAccount(session)) return;
-  db.prepare("INSERT INTO session_accounts (session, account) VALUES (?, ?) ON CONFLICT(session) DO UPDATE SET account = excluded.account").run(String(session), account);
+  if (!session || !(parts || String(account).includes("@"))) return;
+  if (parts?.first && !sessionAccount(session)) return;
+  db.prepare("INSERT INTO session_accounts (session, account) VALUES (?, ?) ON CONFLICT(session) DO UPDATE SET account = excluded.account").run(String(session), String(account));
 }
 /** The session is gone (chats/sessions.js). */
 const forgetSessionAccount = (session) => { db.prepare("DELETE FROM session_accounts WHERE session = ?").run(String(session)); };

@@ -115,7 +115,7 @@ const EXCEPTIONS = [
   },
   {
     file: "runs/auto-continue.js", a: 1, b: 0,
-    reason: "`runInputsRestartGrace` asks: DOES THE CHAT BELONG TO ITS DRIVER? Only then would a turn of its own be a second run. A WAITING run explicitly gets the queued entry as its answer (startFollowUpRun); the justification stands above the loop.",
+    reason: "`driverGoesOn` asks, for the queue after a restart and for one that is tried again: DOES THE CHAT BELONG TO ITS DRIVER? Only then would a turn of its own be a second run. A WAITING run explicitly gets the queued entry as its answer (startFollowUpRun); the justification stands above the loop.",
     followUpJob: "none (stays: another question, not the same)",
   },
   {

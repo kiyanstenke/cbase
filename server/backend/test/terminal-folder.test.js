@@ -145,7 +145,7 @@ const SABOTAGES = [
 test("Counter-tests: every sabotage of terminal-folder.js is caught", async () => {
   const source = fs.readFileSync(SOURCE, "utf8");
   const real = (rel) => pathToFileURL(path.join(path.dirname(SOURCE), rel)).href;
-  const base = source.replace(`from "../i18n.js"`, `from "${real("../i18n.js")}"`).replace(`from "../runtime/fileAccess.js"`, `from "${real("../runtime/fileAccess.js")}"`);
+  const base = source.replace(/from "(\.\.[^"]+)"/g, (_, rel) => `from "${real(rel)}"`);
   assert.notEqual(base, source, "the imports of the copy are outdated");
   for (const [name, old, fresh, check] of SABOTAGES) {
     assert.equal(base.split(old).length - 1, 1, `counter-test "${name}" is outdated: the place does not appear exactly once in the source`);

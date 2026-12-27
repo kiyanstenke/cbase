@@ -143,8 +143,10 @@ function chatWorktree(chatId) {
     return v && typeof v === "object" && typeof v.dir === "string" && v.dir ? v : null;
   } catch { return null; }
 }
+/** The chats that work in this folder, the first one first. */
+const chatsInWorktree = (dir) => db.prepare("SELECT chat_id AS id FROM chat_worktrees WHERE json_valid(info) AND json_extract(info, '$.dir') = ? ORDER BY created_at, rowid").all(String(dir)).map((r) => r.id);
 function deleteChatWorktree(chatId) {
   db.prepare("DELETE FROM chat_worktrees WHERE chat_id = ?").run(String(chatId ?? ""));
 }
 
-export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, deleteChatWorktree };
+export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, chatsInWorktree, deleteChatWorktree };

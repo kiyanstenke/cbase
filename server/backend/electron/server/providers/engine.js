@@ -18,7 +18,7 @@ import { refusalIn } from "./input-refused.js";
 import { isRequestTooLong } from "./too-long.js";
 import { visionBlocks } from "./vision-blocks.js";
 // The run's hooks (process, deadline, stdin, instance, LFS environment) — ONE path with the core's "SubagentStop".
-import { fireAgentHook, executeHook, matchingHooks } from "./hook-run.js";
+import { afterTool, contextFromHooks, executeHook, fireAgentHook, matchingHooks, saidBy, withNote } from "./hook-run.js";
 import { withAccounts } from "./account-environment.js";
 // The reported costs of a round (OpenRouter `usage.cost`, see connectors/consumption.js) — all or nothing per run.
 import { generationsPlus, combinedCost, withCostMissing } from "./connectors/consumption.js";
@@ -179,12 +179,13 @@ const TOOL_DISCIPLINE = [
 // no prefix breaks, not even across midnight.
 export function environmentBlock({ cwd = "", addDirs = [], instance = null } = {}) {
   const extra = (Array.isArray(addDirs) ? addDirs : []).filter(Boolean);
+  const there = instance?.kind === "machine" ? instance.run : null;
   return [
     "",
     "# Environment",
     `- Working directory: ${cwd || "(none)"} — relative paths in Read, Write, Edit, Glob, Grep and Bash apply from here.`,
     `- Additional directories: ${extra.length ? extra.join(", ") : "none"}`,
-    `- Platform: ${instance ? "linux (project container)" : process.platform}`,
+    `- Platform: ${there ? `${there.system || "unknown"} (the human's own machine "${there.name}")` : instance ? "linux (project container)" : process.platform}`,
     "- Today's date stands as a line “[Today is YYYY-MM-DD.]” before a message as soon as it changes.",
   ].join("\n");
 }
@@ -391,16 +392,22 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   let turnOpen = false; // killed while a turn was running — not while it stood idle behind its result (contract.js RunResult)
   let wakeInput = null;
   const pendingInputs = [];
+  // On a connected machine: its side of this run (machines/engine-run.js), else null. The loop works here and its tools there, so without a connection the
+  // command that runs there ends, and nothing begins before it is back (`atMachine`): no request to the provider, no tool, no hook.
+  const there = spec.instance?.kind === "machine" ? spec.instance.run : null;
+  const atMachine = () => there?.there(controller.signal);
   // Readjusting MID-turn (cbase_agent_send to a running subagent): the message arrives in the next tool round — behind
   // the tool results, before the next model request, as with the Claude CLI via stdin; if the model calls no more
   // tool, it still goes into THIS turn (one more model request, one result).
   const controlInputs = [];
+  // The history names the files of the chat by their place on this server: the chat may work elsewhere tomorrow.
+  const stored = (text) => onEvent({ type: "cbase_input", text: there ? there.asHere(text) : text });
   const takeControl = (messages) => {
     if (!controlInputs.length) return false;
     const text = controlInputs.splice(0).join("\n\n");
     messages.push({ role: "user", content: text });
     // Like every user message of the chat run: stored, so that the next run replays it (see runConversation).
-    if (depthOfTheRun === 0) onEvent({ type: "cbase_input", text });
+    if (depthOfTheRun === 0) stored(text);
     return true;
   };
   const wake = () => { const fn = wakeInput; wakeInput = null; fn?.(); };
@@ -423,10 +430,11 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       try { controller.abort(); } catch {}
       wake();
     },
-    cbaseInject: (text) => {
+    cbaseInject: (text, { first = null } = {}) => {
       if (!inputOpen || aborted || !idle) return false;
       const value = String(text || "").trim();
       if (!value) return false;
+      first?.({}); // written down before the loop takes it (runs/active-turn.js handOver)
       idle = false; // the engine takes over exactly one injection; further ones stay queued on the server side
       pendingInputs.push(value);
       wake();
@@ -524,7 +532,8 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // is created. If it never is (the ONLY round of this part broke off), it goes out at the end as a part without
   // tokens (see `partsWithWaiting`).
   const waitingGenerations = new Map(); // key → { provider, model, kind, generations }
-  function tallyUsage(providerId, modelId, u, kind, provider = "") {
+  function tallyUsage(...round) { countRound(...round); soFar(); }
+  function countRound(providerId, modelId, u, kind, provider = "") {
     const inTok = Number(u?.input) || 0, outTok = Number(u?.output) || 0, cachedTok = Number(u?.cached) || 0, writeTok = Number(u?.cacheWrite) || 0;
     const key = `${providerId}|${modelId}|${kind}`;
     const genList = [...(Array.isArray(u?.generationsPrior) ? u.generationsPrior : []), ...(typeof u?.generationId === "string" && u.generationId ? [u.generationId] : [])];
@@ -558,6 +567,8 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     part.input += inTok; part.output += outTok; part.cached += cachedTok; part.cacheWrite += writeTok; part.calls += 1;
     if (provider) part.upstream = String(provider);
   }
+  // … and whoever books hears it with every round: a server that ends in the middle of the run has paid for these (runs/booking.js).
+  const soFar = () => { try { spec.onUsage?.({ ...runUsage, parts: partsWithWaiting() }); } catch (e) { console.error("[engine] consumption not noted:", e?.message || e); } };
   // The parts for the booking: the counted ones and, per part whose ONLY round broke off after the response head (user
   // stop, network drop), one without tokens with its generation ids and `costMissing` — otherwise the booking would
   // get no part and the amount OpenRouter charged could never be asked for. An overflowed part (ids `null`) has no
@@ -607,7 +618,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // roots/list names the allowed working roots to it.
   const pool = await connectMcpServers(spec.mcpServers || {}, {
     cwd, env,
-    instance: spec.instance || null,
+    instance: spec.instance || null, // none of them runs on a machine: there each entry says where on this server (`place`)
     signal: controller.signal, // a stop ends the call that is open, not only the next one
     onServerRequest: async (method, params) => {
       if (method === "roots/list") {
@@ -760,10 +771,22 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // all messages. Names this run does not know (another set, server gone) silently drop out — `deferredIndex` is the
   // truth.
   const toolSearchRequests = new Map(); // tool_use id → query
+  // History, result, approval and the command on a machine go by the id of a call, but some providers number their calls anew in every answer. One this run
+  // or its history has already is replaced, before anybody hears of it (`first`: of a call whose beginning is told while the answer still streams).
+  const usedIds = new Set();
+  const idsOfRound = () => {
+    const begun = new Map();
+    const own = (id) => { const mine = id && !usedIds.has(id) ? id : `call_${crypto.randomUUID().replaceAll("-", "")}`; usedIds.add(mine); return mine; };
+    return {
+      first: (id) => { begun.set(id, own(id)); return begun.get(id); },
+      of: (id) => { const mine = begun.get(id); begun.delete(id); return mine || own(id); },
+    };
+  };
   const activateFromHistory = (content) => {
     if (!Array.isArray(content)) return;
     for (const b of content) {
       if (b?.type === "tool_use") {
+        usedIds.add(b.id);
         if (b.name === "ToolSearch" && b.id) toolSearchRequests.set(b.id, b.input?.query);
       } else if (b?.type === "tool_result" && !b.is_error && toolSearchRequests.has(b.tool_use_id)) {
         activateSelect(toolSearchRequests.get(b.tool_use_id));
@@ -793,33 +816,25 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // (stdout {"additionalContext":"…"} or raw text). Executing and matching live in hook-run.js — ONE path for the
   // hooks of this run and the "SubagentStop" of the subagent core (runs/agents.js). It reads the deadline per hook.
   const matchHooks = (event, toolName) => matchingHooks(hooks, event, toolName);
-  const runHook = (command, payload) => executeHook(command, payload, { instance: spec.instance || null, cwd, env });
-  const parseHookOut = (s) => { try { return JSON.parse(String(s).trim()); } catch { return null; } };
+  const asRun = { hooks, instance: spec.instance || null, cwd, env, signal: controller.signal };
   // Events without an effect back (SessionEnd, Notification, PreCompact, Stop): only report. The core fires "SubagentStop".
   async function fireNotifyHook(event, payload = {}) {
     if (!hooks.length) return;
-    await fireAgentHook(event, payload, { hooks, instance: spec.instance || null, cwd, env, sessionId });
+    await fireAgentHook(event, payload, { ...asRun, sessionId });
   }
   async function firePreTool(toolName, toolInput) {
+    let late = false; // it holds nothing up, but nobody should believe that it was asked
     for (const h of matchHooks("PreToolUse", toolName)) {
-      const r = await runHook(h.command, { hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput, cwd });
-      const p = parseHookOut(r.out);
+      const r = await executeHook(h.command, { hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput, cwd }, asRun);
+      if (r.failed) return { block: true, reason: `Not done: the PreToolUse hook for ${toolName} did not run to its end on the connected machine, so nobody knows whether it allows this. ${r.err.trim()}`.trim() };
+      if (r.late) { late = true; continue; }
+      const p = saidBy(r.out);
       const decision = p?.decision || p?.hookSpecificOutput?.permissionDecision;
       if (r.code === 2 || decision === "block" || decision === "deny") {
         return { block: true, reason: p?.reason || p?.hookSpecificOutput?.permissionDecisionReason || r.err.trim() || `The PreToolUse hook blocked ${toolName}.` };
       }
     }
-    return { block: false };
-  }
-  async function fireContextHook(event, payload) {
-    let extra = "";
-    for (const h of matchHooks(event, payload.tool_name)) {
-      const r = await runHook(h.command, { hook_event_name: event, ...payload, cwd });
-      const p = parseHookOut(r.out);
-      const ctx = p?.hookSpecificOutput?.additionalContext ?? p?.additionalContext ?? (p ? "" : r.out.trim());
-      if (ctx) extra += (extra ? "\n" : "") + String(ctx);
-    }
-    return extra;
+    return { block: false, late };
   }
 
   // ToolSearch: load schemas of deferred tools later. "select:a,b" picks specifically, otherwise the search goes over
@@ -897,7 +912,10 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       const r = await pool.call(name, args, name.startsWith("mcp__cbase__") ? { "cbase/toolUseId": id } : undefined);
       // Blocks instead of text: a screenshot stays an image until resultContentFor decides whether the provider of
       // this conversation can see it at all.
-      return { content: mcpResultBlocks(r), isError: !!r.isError };
+      const blocks = mcpResultBlocks(r);
+      // What cbase answers names files of this server.
+      if (there && name.startsWith("mcp__cbase__")) for (const b of blocks) if (b.type === "text") b.text = await there.carried(b.text, controller.signal).catch(() => "Aborted.");
+      return { content: blocks, isError: !!r.isError };
     }
     return { content: `Unknown tool: ${name}`, isError: true };
   }
@@ -925,8 +943,10 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       return { content: (dec && dec.message) || "The user wants to keep planning. Stay in plan mode and refine the plan.", isError: false };
     }
     // PreToolUse hook: can block the tool BEFORE gate/execution.
+    let unheard = false; // a hook that had to be asked did not answer in time
     if (hooks.length) {
       const pre = await firePreTool(name, input);
+      unheard = pre.late;
       if (pre.block) return { content: pre.reason, isError: true };
     }
     // Permission gate (including the permanent "do not ask again" rules). The Notification hook fires exactly when
@@ -940,22 +960,14 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     });
     if (!gate.allow) return { content: gate.message || "Rejected", isError: true };
     const args = gate.input || input;
+    try { await atMachine(); } catch (e) { return { content: e.message, isError: true }; } // the yes of a person may come while it is away
 
-    const res = await dispatch(name, args, id, depth, conv);
-
-    // PostToolUse hook: may append additional context to the result.
-    if (hooks.length) {
-      const flat = typeof res.content === "string" ? res.content : JSON.stringify(res.content);
-      const extra = await fireContextHook("PostToolUse", { tool_name: name, tool_input: args, tool_response: flat.slice(0, 8000) });
-      // If the result carries blocks (image!), the context is added as a text block of its own — otherwise the image
-      // would be lost when gluing everything into a string.
-      if (extra) {
-        res.content = Array.isArray(res.content)
-          ? [...res.content, { type: "text", text: `[Hook context]\n${extra}` }]
-          : `${flat}\n\n[Hook context]\n${extra}`;
-      }
-    }
-    return res;
+    there?.at(id, "begun");
+    let res = await dispatch(name, args, id, depth, conv);
+    if (unheard) res = { ...res, content: withNote(res.content, `[The PreToolUse hook for ${name} did not answer in time and was ended. The tool ran without its word.]`) };
+    if (!matchHooks("PostToolUse", name).length) return res;
+    there?.at(id, "hooks");
+    return afterTool(res, { name, args }, asRun); // may append additional context to the result
   }
 
   // ── Robust completion (retry/backoff) ──────────────────────────────────────────
@@ -1051,7 +1063,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // UserPromptSubmit hook (top level only): may put additional context in front of the prompt.
     let userInput = input;
     if (depth === 0 && hooks.length) {
-      const extra = await fireContextHook("UserPromptSubmit", { prompt: input });
+      const extra = await contextFromHooks("UserPromptSubmit", { prompt: input }, asRun);
       if (extra) userInput = `${input}\n\n[Hook context]\n${extra}`;
     }
     // The date, if the history does not carry it yet (see `environmentBlock`).
@@ -1069,7 +1081,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // prefix cache would break at the first user message, and the model would no longer know the agenda (only
     // prefixed in the first turn of a session) from turn 2 on. A subagent's core (agent-runtime.js) replays it to a
     // follow-up in the same way. Not a stream event to the clients (neither passes it on).
-    if (depth === 0) emit({ type: "cbase_input", text: userInput });
+    if (depth === 0) { stored(userInput); there?.turnBegan(); }
 
     let finalText = "";
     let errored = false; // did the loop break off because of a complete() error?
@@ -1106,8 +1118,13 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // `step` lives beyond the loop: if it stands at MAX_STEPS afterwards, the turn ended at the step cap (every other
     // exit is a `break` and leaves it below — a follow-up or readjustment in the last step counts too).
     let step = 0;
+    /** Is the run still going on, with its machine there? One that will not come back ends it with the reason. */
+    const reached = async () => {
+      if (there && !aborted) { try { await atMachine(); } catch (e) { if (!aborted) throw e; } }
+      return !aborted;
+    };
     for (; step < MAX_STEPS; step++) {
-      if (aborted) break;
+      if (!(await reached())) break;
       // Auto-compaction: if the history approaches the context window, summarise the history and continue with the
       // summary (instead of failing at the window) — as in the Claude Code harness.
       if (lastInput > compactAt * convCtxWindow && messages.length >= 4) {
@@ -1140,6 +1157,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       // tool row is still created at the `toolUse` below, with the same id). ONCE per id and round. After a start
       // `completeWithRetry` no longer repeats the round — the same rule as for text (see there).
       const started = new Set();
+      const ids = idsOfRound();
       try {
         turn = await completeWithRetry(conn, {
           messages: requestMessages, tools: offered, model: convModel, effort: spec.effort || "",
@@ -1151,7 +1169,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
             const w = d.toolStart;
             if (w && typeof w.id === "string" && w.id && typeof w.name === "string" && w.name && !started.has(w.id)) {
               started.add(w.id);
-              emit(ev.toolUseStart(w.id, w.name));
+              emit(ev.toolUseStart(ids.first(w.id), w.name));
             }
           },
         }, emit);
@@ -1188,7 +1206,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       // thus carry the same name — and runs/do-run.js recognises a cbase_agent call by its full name.
       const calls = (Array.isArray(turn.toolCalls) ? turn.toolCalls : []).map((c) => {
         const v = fullName(c?.name);
-        return v.name !== c?.name && !v.ambiguous ? { ...c, name: v.name } : c;
+        return { ...c, id: ids.of(c?.id), ...(v.name !== c?.name && !v.ambiguous ? { name: v.name } : {}) };
       });
       // Thought, not acted (see thinkingAsResponse): follow up ONCE if tools are offered, the cap allows it and the
       // thinking NAMES a tool of this run (`namesTool`) — the thinking stays thinking (thinking row in the history),
@@ -1300,8 +1318,17 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       // stay sequential).
       const fmt = async (c) => {
         const res = await execTool(c, emit, depth, conv);
-        return { c, res, content: resultContentFor(res.content, conn) };
+        const s = { c, res, content: resultContentFor(res.content, conn) };
+        if (there) told(s); // a server that ends beside a long command finds the answers of the others
+        return s;
       };
+      const told = (s) => {
+        // A displayable version goes into the EVENT STREAM: clients and DB show "[Image]" anyway, and pushing a base64
+        // screenshot through SSE and SQLite costs megabytes. The model gets the real blocks — they are in resultBlocks.
+        emit(ev.toolResult(s.c.id, displayContent(s.content), s.res.isError));
+        there?.settled(s.c.id);
+      };
+      const announced = (c) => { emit(ev.toolUse(c.id, c.name, c.input || {})); there?.at(c.id, "waits"); };
       // ONE budget for the model's regular expressions in this round (tool-runtime.js newRegexDeadline): one per call
       // would hold the backend for N × deadline in a row with N Grep calls. On the run's context, which every built-in
       // call gets as a copy (dispatch) — the rounds of a run follow one another, never two at once.
@@ -1309,22 +1336,21 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       const canParallel = calls.length > 1 && mode === "bypassPermissions"
         && !calls.some((c) => c.name === "ExitPlanMode");
       const resultBlocks = [];
-      let settled;
+      let settled = [];
       if (canParallel) {
-        for (const c of calls) emit(ev.toolUse(c.id, c.name, c.input || {})); // announce calls in order
-        settled = await Promise.all(calls.map(fmt));
+        if (!there || await reached()) {
+          for (const c of calls) announced(c); // in order
+          settled = await Promise.all(calls.map(fmt));
+        }
       } else {
-        settled = [];
         for (const c of calls) {
-          if (aborted) break;
-          emit(ev.toolUse(c.id, c.name, c.input || {}));
+          if (!(await reached())) break;
+          announced(c);
           settled.push(await fmt(c));
         }
       }
       for (const s of settled) { // results in original order (deterministic transcript)
-        // A displayable version goes into the EVENT STREAM: clients and DB show "[Image]" anyway, and pushing a base64
-        // screenshot through SSE and SQLite costs megabytes. The model gets the real blocks — they are in resultBlocks.
-        emit(ev.toolResult(s.c.id, displayContent(s.content), s.res.isError));
+        if (!there) told(s);
         resultBlocks.push({ type: "tool_result", tool_use_id: s.c.id, content: s.content, is_error: !!s.res.isError });
       }
       messages.push({ role: "user", content: resultBlocks });
@@ -1369,7 +1395,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   try {
     // SessionStart: may put context in front of the run once (ticket, environment, warnings).
     if (hooks.length) {
-      const extra = await fireContextHook("SessionStart", { source: spec.sessionId ? "resume" : "startup" });
+      const extra = await contextFromHooks("SessionStart", { source: spec.sessionId ? "resume" : "startup" }, asRun);
       if (extra) sessionContext = `\n\n[Hook context (SessionStart)]\n${extra}`;
     }
     while (!aborted) {
@@ -1426,7 +1452,9 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   } finally {
     idle = false;
     runFinished = true;
-    try { await fireNotifyHook("SessionEnd", { aborted, error: hadFatalError }); } catch { /* never block the teardown */ }
+    // Stopped, nobody waits for the machine: the hook runs there if it can.
+    if (aborted && there) void fireAgentHook("SessionEnd", { aborted, error: hadFatalError }, { hooks, instance: spec.instance, cwd, env, sessionId });
+    else try { await fireNotifyHook("SessionEnd", { aborted, error: hadFatalError }); } catch { /* never block the teardown */ }
     pool.closeAll();
     try { killBackgroundShells(sessionId); } catch {} // end orphaned background shells of this run
   }

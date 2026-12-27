@@ -4,6 +4,7 @@
 // The semantic part needs the local embedding model. If it cannot be loaded (e.g. in an environment without a model folder),
 // the search degrades to BM25 + boosts — the test then checks exactly that instead of failing. What does NOT depend on the
 // model is always checked.
+import "./no-real-cli.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

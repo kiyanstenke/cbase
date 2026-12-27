@@ -3,7 +3,7 @@
 //
 //   GET  /api/chats/:chat/mcp-airlock/:server/start   stdio: {transport, command, args, env} of the real server; http: {transport}
 //   POST /api/chats/:chat/mcp-airlock/:server/list    {tools} (raw tools/list response of the child) ⇒ update the cache, {tools} filtered
-//   POST /api/chats/:chat/mcp-airlock/:server/call    {name, arguments} ⇒ stream, last line {free, arguments} | {free: false, text}
+//   POST /api/chats/:chat/mcp-airlock/:server/call    {id, name, arguments} ⇒ stream, last line {free, arguments} | {free: false, text}
 //   POST /api/chats/:chat/mcp-airlock/:server/rpc     http/sse: {message, session, initialize} ⇒ stream, last line {messages, session}
 //
 // Every request carries the run token (`x-cbase-airlock`, toolchain/airlock-token.js); it must match the chat in the path
@@ -28,7 +28,8 @@ import { connectionReason, requestInProject } from "../runtime/target.js";
 import { sseMessages, untilAnswer } from "../providers/mcp-client.js";
 import { requestPermission } from "../runs/permissions.js";
 import { agentAsOwner } from "../runs/agents.js";
-import { instanceFromIdentifier } from "../runs/instance.js";
+import { asksThere } from "../runs/machine-run.js";
+import { instanceForProject, instanceFromIdentifier, instanceNameFromIdentifier, machineCopyOf, projectFromIdentifier } from "../runs/instance.js";
 import { mcpServerToConfigEntry } from "./mcp-config.js";
 import { realEntry, carryForwardTools } from "./mcp-load.js";
 import { filtered, verdict } from "./mcp-tools.js";
@@ -41,6 +42,10 @@ export const CARDS_DEADLINE_MS = () => Number(process.env.CBASE_AIRLOCK_DEADLINE
 // How long a call to an http server may take, from the arrival of the call (an open card counts, the provider's clock runs too):
 // just below those 660 s, so the model gets a sentence with the reason instead of the provider's timeout.
 export const CALL_DEADLINE_MS = () => Number(process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS) || 650_000;
+// On a connected machine a question waits as long as the person does: the CLI there is told the same (machines/mcp-host.js RELAY_CALL_MS), and a
+// machine that was closed over night asks in the morning.
+const MACHINE_DEADLINE_MS = 86_400_000;
+const onMachine = (entry) => machineCopyOf(instanceNameFromIdentifier(entry.instance)) !== null;
 const HEARTBEAT_MS = () => Number(process.env.CBASE_AIRLOCK_HEARTBEAT_MS) || 20_000;
 const BODY_MAX = 64 * 1024 * 1024;
 const PAGES_MAX = 50;
@@ -88,9 +93,10 @@ export function offering(situation, server, tools) {
 
 /**
  * The verdict on ONE call — `{free: true, arguments}` or `{free: false, text}`. With a mark it holds a card open (owner live);
- * a workflow agent gets none. `signal` aborts the card (requestPermission declines it).
+ * a workflow agent gets none. `signal` aborts the card (requestPermission declines it). `callId`: the id the CLI gave the call. In a turn on a
+ * connected machine it is noted while the card is open, so a new server can ask once more (runs/machine-run.js asksThere).
  */
-export async function verdictsCall(situation, name, args, signal) {
+export async function verdictsCall(situation, name, args, signal, callId = null) {
   const { entry, server } = situation;
   if (situation.not) return { free: false, text: situation.not };
   // A tool outside the server's choice — locked for every role, with its own sentence.
@@ -107,8 +113,10 @@ export async function verdictsCall(situation, name, args, signal) {
   const further = () => card.abort(signal.reason);
   if (signal?.aborted) further();
   else signal?.addEventListener("abort", further, { once: true });
-  const clock = setTimeout(() => card.abort(Object.assign(new Error(texts.cardsDeadline(Math.round(CARDS_DEADLINE_MS() / 60_000))), { deadline: true })), CARDS_DEADLINE_MS());
+  const deadline = onMachine(entry) ? MACHINE_DEADLINE_MS : CARDS_DEADLINE_MS();
+  const clock = setTimeout(() => card.abort(Object.assign(new Error(texts.cardsDeadline(Math.round(deadline / 60_000))), { deadline: true })), deadline);
   let decision;
+  const settled = callId !== null && entry.role === "main" && onMachine(entry) ? asksThere(entry.chatId, server.name, callId) : () => {};
   try {
     decision = await requestPermission(entry.chatId, {
       toolName: `mcp__${server.name}__${name}`, input: args,
@@ -117,6 +125,7 @@ export async function verdictsCall(situation, name, args, signal) {
       signal: card.signal,
     });
   } finally {
+    settled(); // before it goes on: from here on nobody may repeat it
     clearTimeout(clock);
     signal?.removeEventListener("abort", further);
   }
@@ -127,7 +136,7 @@ export async function verdictsCall(situation, name, args, signal) {
 
 // The stream of a holding response: headers at once, heartbeat, one final line. `signal` aborts when the wrapper leaves
 // (res "close" before the end).
-function holdingStream(res) {
+export function holdingStream(res) {
   const ac = new AbortController();
   res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
   const heart = setInterval(() => { try { res.write("\n"); } catch { /* closed */ } }, HEARTBEAT_MS());
@@ -161,7 +170,9 @@ async function post(server, entry, message, session, signal) {
   const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(def.headers || {}) };
   if (session) headers["mcp-session-id"] = session;
   let inst = null;
-  if (entry.instance) {
+  // The server is one of this project here, not one of the machine: `localhost` in its address is the project's container, if it has one.
+  if (onMachine(entry)) inst = instanceForProject(projectFromIdentifier(entry.instance));
+  else if (entry.instance) {
     inst = instanceFromIdentifier(entry.instance);
     if (!inst) throw new Error(texts.instanceGone(server.name));
   }
@@ -275,7 +286,7 @@ async function airlockRequest(req, res, m, id, serverId, kind) {
     if (!name) return send(res, 400, { error: "name is missing" });
     const args = b.arguments && typeof b.arguments === "object" && !Array.isArray(b.arguments) ? b.arguments : {};
     const stream = holdingStream(res);
-    const r = await verdictsCall(situation, name, args, stream.signal);
+    const r = await verdictsCall(situation, name, args, stream.signal, b.id ?? null);
     stream.end(r.free ? { free: true, arguments: r.arguments } : { free: false, text: r.text });
     return;
   }
@@ -287,7 +298,8 @@ async function airlockRequest(req, res, m, id, serverId, kind) {
   const link = { session: typeof b.session === "string" ? b.session : "", initialize: b.initialize?.method === "initialize" ? b.initialize : null };
   const stream = holdingStream(res);
   const late = new AbortController();
-  const clock = setTimeout(() => late.abort(new Error(texts.callDeadline(server.name, Math.round(CALL_DEADLINE_MS() / 1000)))), CALL_DEADLINE_MS());
+  const deadline = onMachine(situation.entry) ? MACHINE_DEADLINE_MS : CALL_DEADLINE_MS();
+  const clock = setTimeout(() => late.abort(new Error(texts.callDeadline(server.name, Math.round(deadline / 1000)))), deadline);
   const signal = AbortSignal.any([stream.signal, late.signal]);
   try {
     if (isRequest(message) && message.method === "tools/list") {
@@ -297,7 +309,7 @@ async function airlockRequest(req, res, m, id, serverId, kind) {
     if (isRequest(message) && message.method === "tools/call") {
       const name = String(message.params?.name || "");
       const args = message.params?.arguments && typeof message.params.arguments === "object" ? message.params.arguments : {};
-      const r = await verdictsCall(situation, name, args, stream.signal);
+      const r = await verdictsCall(situation, name, args, stream.signal, message.id);
       // Aborted ⇒ forward nothing, not even after a late yes.
       if (stream.signal.aborted) return stream.end({ messages: [], session: link.session });
       if (!r.free) return stream.end({ messages: [denialTo(message.id, r.text)], session: link.session });

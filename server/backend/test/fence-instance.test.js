@@ -71,7 +71,7 @@ import { FENCE_TABLE, parameterOf, rowFor } from "../electron/server/projectbox/
 import { tokenFor } from "../electron/server/projectbox/token.js";
 import { setCreationOptions } from "../electron/server/projectbox/recreate.js";
 import { codeProjectRoutes, targetInstance } from "../electron/server/devtools/routes.js";
-import { instanceIsCopy, instanceNameFromIdentifier, setInstanceSource, setCopySource } from "../electron/server/runs/instance.js";
+import { placeOf, instanceNameFromIdentifier, setInstanceSource, setCopySource } from "../electron/server/runs/instance.js";
 import { coreWithAgent, idleNow } from "../electron/server/runs/agents.js";
 import { fakeClaude, json, waitForTruthy } from "./agent-harness.mjs";
 import { buildCopy, inCopy, situationDefault, withCopy, writeInCopy } from "./stacks-copy-harness.mjs";
@@ -203,7 +203,7 @@ test("(2) targetInstance: with a token the token's instance, a ?chat must lie in
   } finally { setInstanceSource(null); setCopySource(null); }
 });
 
-test("(2b) fenceContext carries identifier and instance of the token; instanceIsCopy and instanceNameFromIdentifier", () => {
+test("(2b) fenceContext carries identifier and instance of the token; placeOf and instanceNameFromIdentifier", () => {
   const z = fenceContext(COPY_ROW, view());
   assert.equal(z.identifier, KK);
   assert.equal(z.instance, COPY_ROW);
@@ -212,10 +212,10 @@ test("(2b) fenceContext carries identifier and instance of the token; instanceIs
   assert.equal(z.chatReason("cK"), null);
   assert.ok(z.chatReason("cH"));
   assert.throws(() => { z.identifier = "x"; }, TypeError, "the value is frozen");
-  assert.equal(instanceIsCopy(COPY_ROW), true);
-  assert.equal(instanceIsCopy(MAIN_ROW), false);
-  assert.equal(instanceIsCopy({ projectId: "pA" }), false, "without a name main");
-  assert.equal(instanceIsCopy(null), false);
+  assert.equal(placeOf(COPY_ROW), "copy");
+  assert.equal(placeOf(MAIN_ROW), "main");
+  assert.equal(placeOf({ projectId: "pA" }), "main", "without a name main");
+  assert.equal(placeOf(null), "main");
   assert.equal(instanceNameFromIdentifier(KK), "copy-k1");
   assert.equal(instanceNameFromIdentifier(KH), "main");
   assert.equal(instanceNameFromIdentifier(null), "main");

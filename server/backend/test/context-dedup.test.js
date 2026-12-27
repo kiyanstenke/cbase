@@ -6,6 +6,7 @@
 // entry instead", a false alarm would have merged new knowledge into an unrelated entry. These tests hold the new, measured rule.
 //
 // The knowledge entries below are German ON PURPOSE: the measure (word stems, stop words) works on German user texts.
+import "./no-real-cli.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

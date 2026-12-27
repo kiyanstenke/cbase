@@ -44,7 +44,7 @@ import * as store from "../electron/server/store.js";
 import { codeProjectRoutes } from "../electron/server/devtools/routes.js";
 import { countDebugByTag, debugStop } from "../electron/server/debug.js";
 import { instanceIdle, projectIdle, projectLocks } from "../electron/server/projectbox/idle.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import { clearAwayCopy, setClearAwayObserverForTest } from "../electron/server/stacks/clearAway.js";
 import { countTerminalsByTag, killTerminal, subscribeTerminal, terminalExists } from "../electron/server/terminal.js";
 import { json, waitForTruthy } from "./agent-harness.mjs";
@@ -76,7 +76,7 @@ async function copyWithChat(ctx, b) {
   const pid = b.s.projectId;
   await json(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: pid }) });
   await buildCopy(b, { chatId: ctx.chat.id });
-  assert.ok(instanceIsCopy(instanceForProject(pid, "copy-k1")), "the copy's instance must resolve");
+  assert.ok(placeOf(instanceForProject(pid, "copy-k1")) === "copy", "the copy's instance must resolve");
 }
 // The `docker exec -t` calls (terminals) of the log -- the fake docker writes its line when the process starts, i.e. AFTER the route's
 // answer: wait for the next line in ANY container, then check which one it ran in.

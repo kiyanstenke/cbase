@@ -9,9 +9,14 @@
 //                                            exactly spawn), in an agent's shell (withLfsEnvironment), own process group;
 //                                            the deadline (`CBASE_HOOK_DEADLINE_MS`, default 30 s, read at runtime) ends
 //                                            the GROUP and resolves immediately. → `{ code, out, err }`, never throws.
+//                                            On a connected machine it runs there (tools-there.js); `failed: true`: not to its end. `signal`: the stop
+//                                            of the run, asked only there, where a hook may wait for the machine. `late: true`, here as there:
+//                                            its deadline ended it. That holds nothing up, as in Claude Code; whoever asked it says so.
 //                                            `env`: the environment of the agent whose hook it is (default: the server's) —
 //                                            a hook may call a CLI, which then uses the accounts of its workspace
 //                                            (account-environment.js).
+// contextFromHooks(event, payload, o)        what the hooks of an event add for the model, as one text (`o` as for fireAgentHook)
+// afterTool(result, { name, args }, o)       the PostToolUse hooks of a call that is through → the result with what they add
 // fireAgentHook(event, payload, { hooks, instance, cwd, env, name, sessionId })   (runningHooks(): all running ones as one promise)
 //                                            events without feedback: every matching hook with
 //                                            `{ hook_event_name, …payload, cwd, session_id }`; an error never fails the run.
@@ -19,6 +24,7 @@ import { inProject } from "../runtime/inProject.js";
 import { withLfsEnvironment } from "../runs/lfs-environment.js";
 import { endGroup } from "./tool-runtime.js";
 import { writeStdin } from "./kind-stdin.js";
+import { hookThere } from "./tools-there.js";
 
 export function matchingHooks(hooks, event, name) {
   return (hooks || []).filter((h) => {
@@ -28,8 +34,9 @@ export function matchingHooks(hooks, event, name) {
   });
 }
 
-export function executeHook(command, payload, { instance = null, cwd, env = process.env } = {}) {
+export function executeHook(command, payload, { instance = null, cwd, env = process.env, signal = null } = {}) {
   const deadline = Number(process.env.CBASE_HOOK_DEADLINE_MS) || 30_000;
+  if (instance?.kind === "machine") return hookThere(command, payload, { instance, cwd, env, deadline, signal });
   const shellBin = process.env.SHELL && process.env.SHELL.length ? process.env.SHELL : "/bin/bash";
   return new Promise((resolve) => {
     let out = "", err = "";
@@ -42,7 +49,7 @@ export function executeHook(command, payload, { instance = null, cwd, env = proc
     catch (e) { return resolve({ code: 1, out: "", err: String(e?.message || e) }); }
     const timer = setTimeout(() => {
       endGroup(child);
-      resolve({ code: null, out, err: `${err}\n[Hook deadline of ${deadline} ms expired — hook and its process group ended]` });
+      resolve({ code: null, late: true, out, err: `${err}\n[Hook deadline of ${deadline} ms expired — hook and its process group ended]` });
     }, deadline);
     // No try/catch here: a stream error arrives asynchronously, a catch would never see it (writeStdin handles it).
     writeStdin(child, JSON.stringify(payload), { close: true });
@@ -53,11 +60,31 @@ export function executeHook(command, payload, { instance = null, cwd, env = proc
   });
 }
 
+/** What a hook said as JSON, or null. */
+export const saidBy = (out) => { try { return JSON.parse(String(out).trim()); } catch { return null; } };
+export async function contextFromHooks(event, payload, { hooks, name = payload?.tool_name, cwd, instance = null, env = process.env, signal = null }) {
+  let extra = "";
+  for (const h of matchingHooks(hooks, event, name)) {
+    const r = await executeHook(h.command, { hook_event_name: event, ...payload, cwd }, { instance, cwd, env, signal });
+    const p = saidBy(r.out);
+    const context = p?.hookSpecificOutput?.additionalContext ?? p?.additionalContext ?? (p ? "" : r.out.trim());
+    if (context) extra += (extra ? "\n" : "") + String(context);
+  }
+  return extra;
+}
+/** A word behind the result of a tool. As a block of its own if there are blocks: glued into one text an image would be lost. */
+export const withNote = (content, note) => (Array.isArray(content) ? [...content, { type: "text", text: note }] : `${content}\n\n${note}`);
+export async function afterTool(result, { name, args }, o) {
+  const flat = typeof result.content === "string" ? result.content : JSON.stringify(result.content);
+  const extra = await contextFromHooks("PostToolUse", { tool_name: name, tool_input: args, tool_response: flat.slice(0, 8000) }, o);
+  return extra ? { ...result, content: withNote(Array.isArray(result.content) ? result.content : flat, `[Hook context]\n${extra}`) } : result;
+}
+
 const running = new Set(); // the promises of the firing events, until they end
-export function fireAgentHook(event, payload = {}, { hooks, instance = null, cwd, env = process.env, name = payload?.tool_name, sessionId = "" } = {}) {
+export function fireAgentHook(event, payload = {}, { hooks, instance = null, cwd, env = process.env, name = payload?.tool_name, sessionId = "", signal = null } = {}) {
   const run = (async () => {
     for (const h of matchingHooks(hooks, event, name)) {
-      try { await executeHook(h.command, { hook_event_name: event, ...payload, cwd, session_id: sessionId }, { instance, cwd, env }); } catch { /* hooks must never fail a run */ }
+      try { await executeHook(h.command, { hook_event_name: event, ...payload, cwd, session_id: sessionId }, { instance, cwd, env, signal }); } catch { /* hooks must never fail a run */ }
     }
   })();
   running.add(run);

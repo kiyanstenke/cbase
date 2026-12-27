@@ -67,6 +67,14 @@
 // abort. An empty value is no secret; the access values stay EXCLUSIVELY in the environment (`EMPTY_IN_ARGV` matches only
 // `GIT_CONFIG_VALUE_<n>` with the value "").
 //
+// ON A CONNECTED MACHINE (`inst.kind === "machine"`) the promise REJECTS when the machine says no or its connection breaks (runtime/onMachine.js
+// `refusedThere`): the caller answers with that, never with an empty result. What had begun goes on there to its end; what may not have arrived
+// whole is taken back (machines/process.js `withdraw`), so a "no" is never carried out later. The deadline is the
+// machine's clock (`deadlineMs`), so no lost connection counts as a slow command; the markers of rejected accesses lie in its folder for
+// temporary files. Guard: server/backend/test/machine-files.test.js.
+// An instance that `holds` (a tool of the loop engine, machines/engine-run.js) is not answered when the connection breaks: what has begun is waited
+// for, and its result comes once, when the machine is back. `lost: true`: cbase there ended beneath it. A stop is answered at once all the same.
+//
 // Guard: server/backend/test/projectbox-git.test.js; the start place is listed in
 // server/backend/test/in-project-start-places.test.js.
 import crypto from "node:crypto";
@@ -304,13 +312,14 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
   const { env, envEmpty } = emptyIntoTheArgv(envRaw); // see the header, "EMPTY VALUES IN ARGV"
   // `withoutDeadline: true` means NO timer; a missing or 0 `timeout` stays the default.
   const deadline = withoutDeadline === true ? null : Number(timeout) > 0 ? Number(timeout) : GIT_RUN_CAP_MS;
+  const there = inst.kind === "machine"; // see the header, "ON A CONNECTED MACHINE"
   // An already aborted signal starts nothing ("cancel" before the start).
   if (signal?.aborted) {
     if (typeof stdin?.pipe === "function") stdin.destroy();
     return Promise.resolve({ code: null, signal: null, stdout: "", stderr: `${cmd} in project container ${inst.identifier || inst.projectId || "?"}: aborted before it began (runtime/git-run.js)`, cap: null, aborted: true });
   }
   const limit = Number(maxBuffer) > 0 ? Number(maxBuffer) : OUTPUT_CAP;
-  const who = inst.identifier || inst.projectId || "?";
+  const where = there ? "on the connected machine" : `in project container ${inst.identifier || inst.projectId || "?"}`;
   return new Promise((resolve, reject) => {
     let kind;
     try {
@@ -321,6 +330,7 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
         ...(envEmpty.length ? { envEmpty } : {}),
         ...(asUser === "root" ? { asUser: "root" } : {}),
         stdio: [stdin != null ? "pipe" : "ignore", "pipe", "pipe"],
+        ...(there ? { purpose: cmd === "git" || cmd === "sh" ? "git" : "file", deadlineMs: deadline } : {}),
       });
     } catch (e) { if (typeof stdin?.pipe === "function") stdin.destroy(); reject(e); return; } // without seam, container or ops marker: fail visibly (inProject throws)
     const out = []; const err = [];
@@ -338,6 +348,9 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
       if (finished || cap || aborted) return;
       aborted = true;
       try { kind.kill("SIGTERM"); } catch { /* already gone */ }
+      if (!there || !inst.holds) return;
+      // Nobody waits for the machine: it ends there now, or at the next contact.
+      if (kind.unreachable) kind.giveUp(); else { kind.on("away", () => kind.giveUp()); end2(null, null, null); }
     };
     signal?.addEventListener?.("abort", abort, { once: true });
     const take = (target) => (d) => {
@@ -356,7 +369,7 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
     let inContainer = false; // counts in runningCommandsIn, see there
     const deadlineStart = () => {
       if (finished || tick || inContainer) return;
-      if (deadline !== null) { // without a deadline no timer — the command still counts as running
+      if (deadline !== null && !there) { // without a deadline no timer — the command still counts as running
         tick = setTimeout(() => end("deadline"), deadline);
         tick.unref?.();
         runningDeadlines += 1;
@@ -366,9 +379,18 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
     };
     if (kind.barrier && !kind.barrier.started && kind.barrier.go) kind.barrier.go.then((allowed) => { if (allowed) deadlineStart(); });
     else deadlineStart();
+    if (there) {
+      const no = (e) => { if (finished) return; finished = true; signal?.removeEventListener?.("abort", abort); if (typeof stdin?.pipe === "function") stdin.destroy(); reject(e); };
+      kind.on("away", (errorOf) => {
+        if (finished) return;
+        if (!inst.holds) no(errorOf(kind.withdraw({ input: stdin != null })));
+      });
+      kind.once("error", no);
+    }
     const end2 = (code, sig, error) => {
       if (finished) return;
       finished = true;
+      if (kind.end?.ended === "deadline") cap ||= "deadline";
       signal?.removeEventListener?.("abort", abort);
       if (tick) { clearTimeout(tick); runningDeadlines -= 1; }
       if (inContainer) {
@@ -385,10 +407,10 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
       }
       let stderr = Buffer.concat(err).toString("utf8");
       if (error) stderr += `${stderr && !stderr.endsWith("\n") ? "\n" : ""}${error}`;
-      if (cap === "deadline") stderr += `\n${cmd} in project container ${who}: cap of ${deadline / 1000} s reached — ended (runtime/git-run.js)`;
-      if (cap === "output") stderr += `\n${cmd} in project container ${who}: output cap (${limit} bytes) reached — ended (runtime/git-run.js)`;
-      if (aborted) stderr += `\n${cmd} in project container ${who}: aborted (runtime/git-run.js)`;
-      resolve({ code: cap || aborted ? null : code, signal: sig || null, stdout: Buffer.concat(out).toString("utf8"), stderr, cap, ...(aborted ? { aborted: true } : {}) });
+      if (cap === "deadline") stderr += `\n${cmd} ${where}: cap of ${deadline / 1000} s reached — ended (runtime/git-run.js)`;
+      if (cap === "output") stderr += `\n${cmd} ${where}: output cap (${limit} bytes) reached — ended (runtime/git-run.js)`;
+      if (aborted) stderr += `\n${cmd} ${where}: aborted (runtime/git-run.js)`;
+      resolve({ code: cap || aborted ? null : code, signal: sig || null, stdout: Buffer.concat(out).toString("utf8"), stderr, cap, ...(aborted ? { aborted: true } : {}), ...(kind.end?.ended === "lost" ? { lost: true } : {}) });
     };
     kind.once("error", (e) => end2(null, null, `docker: ${e?.message || e}`));
     kind.once("close", (code, sig) => end2(code, sig, null));
@@ -416,7 +438,7 @@ export function gitRun(inst, cwd, args, { timeout, stdin, env, maxBuffer, fallba
   const markers = accessMarkers(env);
   if (!markers.length) return run;
   return run.then(async (r) => {
-    if (r.code !== 0) await commandRun(inst, "/", "rm", ["-f", "--", ...markers]).catch(() => null);
+    if (r.code !== 0) await (inst.kind === "machine" ? commandRun(inst, "/", "sh", ["-c", 'rm -f -- "$@"', "sh", ...markers]) : commandRun(inst, "/", "rm", ["-f", "--", ...markers])).catch(() => null);
     return r;
   });
 }

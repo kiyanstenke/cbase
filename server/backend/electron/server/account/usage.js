@@ -93,6 +93,35 @@ function keychainCredential(account) {
     attempt(0);
   });
 }
+/**
+ * What of a Claude login is not the login file of a further account (removal.js deletes that): the file of the first one, the name, and on a Mac the
+ * keychain entry. Without the CLI and without reading an entry. The service of a further account carries the hash of its own folder, so there it is this
+ * login and no other. The first account's entry stays: it is the one the person's own Claude Code uses, and several can lie under its service.
+ */
+async function dropClaudeLogin(account) {
+  if (isFirstAccount(account)) {
+    const file = path.join(process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), ".credentials.json");
+    if (process.platform === "darwin" && !fs.existsSync(file)) console.warn(`[accounts] the refused login of ${account} lies in the keychain of this Mac and stays there: sign out there, or sign in as somebody else`);
+    fs.rmSync(file, { force: true });
+    return; // the name in the file all runs share is that of the account it was refused for, and is known as such (namesAnother)
+  }
+  // Whom its own file names counts as somebody else than the first account (marksOf), and it may have been refused for being that one.
+  const file = accountFile(account);
+  let state = null;
+  try { state = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e?.code !== "ENOENT") fs.rmSync(file, { force: true }); }
+  if (state?.oauthAccount) {
+    delete state.oauthAccount;
+    const tmp = `${file}.cbase-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+  if (process.platform !== "darwin") return;
+  await new Promise((resolve, reject) => {
+    execFile("security", ["delete-generic-password", "-s", keychainService(account)], { timeout: 5_000 }, (err) => {
+      if (!err || err.code === 44) resolve(); else reject(new Error(`its keychain entry could not be deleted (${err.code ?? err.message})`)); // 44: there is none
+    });
+  });
+}
 // Access token for the Anthropic usage endpoint. Sources in this order:
 //  1. macOS keychain — where the Claude Code login of a backend on the Mac lives (local runs only;
 //     the suites replace `security`, check.mjs).
@@ -196,6 +225,19 @@ function cliAccount(s) {
     }
   } catch (e) { if (e?.code === "ENOENT") return ""; /* being written: what it said last */ }
   return s.file.mark ?? "";
+}
+/** Who a Claude account of this server is signed in as: `{ address, org }`, both "" when nobody is or it cannot be said (machines/gate.js). For the
+ *  first one while the shared file names another: what was last read of it. */
+export function claudeIdentity(id = FIRST) {
+  const nobody = { address: "", org: "" };
+  try {
+    if (!isFirstAccount(id) || namesAnother()) {
+      const seen = seenOf(id);
+      return seen.connected === false ? nobody : { address: String(seen.address || ""), org: String(seen.org || "") };
+    }
+    const a = JSON.parse(fs.readFileSync(accountFile(FIRST), "utf8"))?.oauthAccount;
+    return { address: String(a?.emailAddress || ""), org: String(a?.organizationUuid || "") };
+  } catch { return nobody; }
 }
 // The account a credential belongs to, "" without one (signed out). Neither the token nor the CLI's name for the account tells
 // alone: the token is renewed every few hours for the same account, and a sign-in in a project container changes the token (the
@@ -392,4 +434,4 @@ async function fetchUsageLimits({ account: whose = FIRST, force = false } = {}) 
   }
 }
 
-export { claudeAuth, fetchUsageLimits, forgetUsage, usageInMemory };
+export { claudeAuth, dropClaudeLogin, fetchUsageLimits, forgetUsage, usageInMemory };

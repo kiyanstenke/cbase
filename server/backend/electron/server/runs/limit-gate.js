@@ -17,8 +17,10 @@ import { enqueueRunInput } from "./queue.js";
 import { fetchUsageLimits, usageInMemory } from "../account/usage.js";
 import { emitAutoContinue, limitLine, limitNotification, clearAwayRunRow, scheduleAutoContinue, drainQueue } from "./auto-continue.js";
 import { CAUSES, abortedRuns, running } from "./state.js";
-import { withoutTransition, projectCheckBackMs, startLock } from "./project-lock.js";
+import { forTyped, lockDueAt, lockReason, startLock } from "./project-lock.js";
+import { accountAt, measuredAs } from "./place-account.js";
 import { fireHooks } from "./hooks.js";
+import { noTurnComes } from "./next-turn.js";
 import { LIMITED_TURN, LIMITED_TURN_SOURCE, hintFence, withHints } from "./hints.js";
 import { announcementsFrom } from "./human-input.js";
 import { broadcast, sse } from "../runtime/sse.js";
@@ -97,9 +99,13 @@ function limitGroupText(group, label = "") {
 // clockText, fallback described there. In the process's zone the user container would say UTC.
 const clockText = (ts) => clockTextValue(ts);
 
-// Whose limits count for the work of a chat at this provider: the account its workspace has chosen NOW. Everything below asks the
-// windows of one account; a measurement of another one says nothing, neither "full" nor "free".
-const accountOfChat = (chat, providerId) => accountFor({ workspaceId: chat?.workspaceId, provider: providerId });
+// Whose limits count for the work of a chat at this provider: the account its workspace has chosen NOW — for its turns (`kind` "run") that of the
+// place where it works, which on a connected machine is the machine's own; a verdict and a compaction run here. Everything below asks the
+// windows of one account; a measurement of another one says nothing, neither "full" nor "free". Which measurement holds for a machine's
+// account, if any: place-account.js measuredAs.
+const accountOfChat = (chat, providerId, kind = "run") => ((kind || "run") === "run" && chat?.id
+  ? accountAt({ chatId: chat.id, workspaceId: chat.workspaceId, provider: providerId })
+  : accountFor({ workspaceId: chat?.workspaceId, provider: providerId }));
 
 // Fetch the provider's limit windows. Claude: the usage endpoint (fresh, not from the 60 s cache). Codex: the
 // rate_limits snapshot from the thread's rollout file — purely local. Third-party providers (loop engine) have no
@@ -130,7 +136,8 @@ function lockingWindow({ gateRow = false, chat = null, providerId = "", windows 
 // (`gate.model`) that the row does not carry — for those the caller asks gateFreeForAllByMeasurement.
 function gateFreeByMeasurement({ chat = null, providerId = "", since = 0 } = {}) {
   if (providerId !== "claude") return false;
-  const usage = usageInMemory(accountOfChat(chat, providerId));
+  const by = measuredAs(accountOfChat(chat, providerId));
+  const usage = by && usageInMemory(by);
   const measuredAt = Number(usage?.at) || 0;
   if (!measuredAt || measuredAt <= since) return false;
   const windows = limits.windowForModel(limits.claudeWindows(usage), chat?.model || defaultModelFor(providerId));
@@ -143,7 +150,8 @@ function gateFreeByMeasurement({ chat = null, providerId = "", since = 0 } = {})
 // judges Claude accounts only, for every other one there is no statement.
 function gateFreeForAllByMeasurement({ account, since = 0 }) {
   if (accountProvider(account) !== "claude") return 0;
-  const usage = usageInMemory(account);
+  const by = measuredAs(account);
+  const usage = by && usageInMemory(by);
   const measuredAt = Number(usage?.at) || 0;
   if (!measuredAt || measuredAt <= since) return 0;
   return limits.timeLocks(limits.claudeWindows(usage), { now: measuredAt, threshold: limits.START_GATE_PERCENT }).length ? 0 : measuredAt;
@@ -158,9 +166,10 @@ function waitTimeFor({ gateRow = false, chat = null, providerId = "", windows = 
   return limits.gateWaitTime({ windows, model: gateModel, now, hintResetAt });
 }
 
-// `account`: whose windows; left out: the one the chat's workspace has chosen.
+// `account`: whose windows; left out: the one of the chat's turns now. Nobody here can say those of a machine's account, unless it is one of ours:
+// then only the turn itself did.
 async function limitWindowsFor(providerId, chat, { force = true, account = "" } = {}) {
-  const whose = account || accountOfChat(chat, providerId);
+  const whose = account || accountOfChat(chat, providerId), by = measuredAs(whose);
   const model = chat?.model || defaultModelFor(providerId);
   try {
     if (providerId === "codex") {
@@ -170,14 +179,14 @@ async function limitWindowsFor(providerId, chat, { force = true, account = "" } 
       // project home counts only with the rollout of its own thread (above).
       const snap = codexRateLimitSnapshot({ threadId: chat?.claudeSessionId || "", account: whose });
       const own = snap ? limits.codexWindows(snap) : [];
-      if (own.some(limits.isExhausted)) return limits.windowForModel(own, model);
-      const live = await codexLiveLimits({ account: whose, force: true });
+      if (own.some(limits.isExhausted) || !by) return limits.windowForModel(own, model);
+      const live = await codexLiveLimits({ account: by, force: true });
       if (live) return limits.windowForModel(limits.codexWindows(live.snapshot), model);
       if (snap) return limits.windowForModel(own, model);
-      const u = codexUsage("", { projectHomes: false, account: whose });
+      const u = codexUsage("", { projectHomes: false, account: by });
       return u?.connected ? limits.windowForModel(limits.codexWindows(u), model) : [];
     }
-    if (providerId === "claude") return limits.windowForModel(limits.claudeWindows(await fetchUsageLimits({ account: whose, force })), model);
+    if (providerId === "claude") return by ? limits.windowForModel(limits.claudeWindows(await fetchUsageLimits({ account: by, force })), model) : [];
   } catch (e) { console.error("[limit] windows not readable:", e?.message || e); }
   return [];
 }
@@ -192,7 +201,9 @@ async function limitWindowsFor(providerId, chat, { force = true, account = "" } 
 // The measurement in memory is taken while it is younger than LIMIT_RECHECK_MS (the clients poll it anyway); otherwise the
 // provider is asked, so parked agents cost at most one question per span and account. `account`: the one the agent parked with.
 const LIMIT_RECHECK_MS = 5 * 60_000;
-async function limitFreeByMeasurement({ provider = "", account = provider, model = "", measured, since = 0 } = {}) {
+async function limitFreeByMeasurement({ provider = "", account: parkedWith = provider, model = "", measured, since = 0 } = {}) {
+  const account = measuredAs(parkedWith);
+  if (!account) return false;
   if (!(measured === true || (measured === undefined && provider === "codex"))) return false;
   const recent = (z) => (z && Date.now() - (Number(z.at) || 0) < LIMIT_RECHECK_MS ? z : null);
   let state = null;
@@ -309,17 +320,22 @@ async function creditGateStatus(providerId, { model = "", account = providerId }
 //
 // → { ok:true, reason } · { ok:true, reason:"overruled"|"stale", window, percent }
 //   · { ok:false, reason:"credit-gate", window, percent, windows }
-//   `account`: whose windows; left out: the one the chat's workspace has chosen.
+//   `now`: whose windows, asked again after the reading; left out: the account the chat's workspace has chosen. One that nothing here
+//   measures (a machine's own) is held by nothing here.
 //   `windows` are the windows of THIS chat (limits.windowForModel): the turn caller computes the wait time from
 //   them — with all windows it would take the reset of a foreign model.
-async function gateVerdict({ providerId, account = "", chatId = "", model = "", overruled = false } = {}) {
+async function gateVerdict({ providerId, now = null, chatId = "", model = "", overruled = false } = {}) {
   const gateOn = creditGateOn();
   if (!gateOn) return { ok: true, reason: "off" };
   // Another account chosen while the gate was reading: the verdict would be about the old one. So the new one is asked — otherwise the
   // start would wait for a reset nobody waits for any more, and the choice (account-switch.js) has found nothing to wake yet.
   let state, whose;
-  const now = () => account || accountFor({ chatId, provider: providerId });
-  do state = await creditGateStatus(providerId, { model, account: whose = now() }); while (whose !== now());
+  now ||= () => accountFor({ chatId, provider: providerId });
+  do {
+    const by = measuredAs(whose = now());
+    if (!by) return { ok: true, reason: "unknown" };
+    state = await creditGateStatus(providerId, { model, account: by });
+  } while (whose !== now());
   if (!state) return { ok: true, reason: "unknown" };
   const verdict = limits.mayStartTurn({ windows: state.window, gateOn, overruled, model });
   if (verdict.ok && verdict.reason !== "overruled") return { ok: true, reason: verdict.reason };
@@ -348,13 +364,18 @@ async function gateVerdict({ providerId, account = "", chatId = "", model = "", 
 // before every start anyway (runs/agents.js → providers/index.js, `purpose: "agent"`), with the subagent's provider.
 // "Start anyway" of the parent turn comes along as `overruled` — as long as that turn runs, not beyond.
 //
+// An agent on a connected machine runs on the account of that machine: what this server measures of its own holds it no more than the turn of its
+// chat (creditGateHolds). `identifier`: its instance; left out that of the chat, unless the caller says `here`. A oneshot runs beside the
+// backend, also for such a chat, and is held.
+//
 // An error in the check itself lets the call through: the gate is a cost brake, not a safeguard — a oneshot failing
 // on a read error of the usage cache would be an outage without a benefit.
-async function gateVerdictHook({ provider, account = "", model = "", chatId = "", purpose = "oneshot", approval = false, overruled = false } = {}) {
+async function gateVerdictHook({ provider, account = "", model = "", chatId = "", purpose = "oneshot", approval = false, overruled = false, identifier, here = false } = {}) {
   if (approval === true) return { ok: true };
+  const now = account ? () => account : purpose === "agent" ? () => accountAt({ identifier: here ? null : identifier || undefined, chatId, provider }) : null;
   const what = purpose === "agent" ? "Subagent" : "Oneshot";
   let u;
-  try { u = await gateVerdict({ providerId: provider, account, chatId, model, overruled: overruled === true }); }
+  try { u = await gateVerdict({ providerId: provider, now, chatId, model, overruled: overruled === true }); }
   catch (e) { console.error(`[credit-gate] start gate (${what}):`, e?.message || e); return { ok: true }; }
   if (u.ok) return { ok: true };
   console.log(`[credit-gate] ${what}${chatId ? ` (${chatId})` : ""}: ${u.window?.label || u.window?.group || "?"} at ${u.percent} % — not started`);
@@ -376,9 +397,10 @@ const promptShort = (s) => String(s || "").split("\n").map((l) => l.trim()).find
 // What a run row carries besides its prompt: the cause of its run and the announcements of its inputs (human-input.js) — the
 // continuation has both again (auto-continue.js). Plus the history row its input begins with (`inputFrom`, active-turn.js), `begun`: the
 // model had begun with this turn, part of its work may be done (hints.js LIMITED_TURN), and `sent`: the input stands in the chat's session —
-// without it a discarded row leaves a message the model never got (auto-continue.js cancelAutoContinue). `null` = nothing of it.
-const waitPayload = (cause, announcements = [], { inputFrom = 0, begun = false, sent = false } = {}) => {
-  const p = { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}), ...(inputFrom ? { inputFrom } : {}), ...(begun ? { begun: true } : {}), ...(sent ? { sent: true } : {}) };
+// without it a discarded row leaves a message the model never got (auto-continue.js cancelAutoContinue), `typed`: a person typed it a moment ago and
+// is told when its wait is in vain (project-lock.js forTyped). `null` = nothing of it.
+const waitPayload = (cause, announcements = [], { inputFrom = 0, begun = false, sent = false, typed = false } = {}) => {
+  const p = { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}), ...(inputFrom ? { inputFrom } : {}), ...(begun ? { begun: true } : {}), ...(sent ? { sent: true } : {}), ...(typed ? { typed: true } : {}) };
   return Object.keys(p).length ? p : null;
 };
 /** Had the turn of this chat's wait row begun? Asked by its continuation (`resumption`), which may be parked again before a word. */
@@ -442,7 +464,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
   const model = chat.model || defaultModelFor(providerId);
   // `chatId` goes along: a resume retry (doRun calls itself with `noResume`) belongs to the turn that already
   // passed the gate and is not asked a second time.
-  const u = await gateVerdict({ providerId, chatId: chat.id, model, overruled });
+  const u = await gateVerdict({ providerId, now: () => accountOfChat(chat, providerId), chatId: chat.id, model, overruled });
   if (u.ok && u.reason !== "overruled" && u.reason !== "stale") return false;
 
   const window = u.window;
@@ -542,6 +564,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
 //          start (runs/auto-continue.js fireAutoContinueInner). The transition to ready sets the timer
 //          (projectbox/idle.js); `dueAt` is only the check-back in case it fails to come — for "serverEnd" NOW: the
 //          sweeper of the next process takes the row.
+//          `typed`: a person has just typed this message — then the lock may answer with an error where everything else waits (project-lock.js).
 //   error  The instance of a relocated project is in the error state: the start ends visibly AT ONCE — a message of
 //          the role `hint` ("project container not ready: <reason>", sent live) and `run_aborted` (only the end of
 //          waiting in the clients, without text — see endVisible); the user's message stays, repeating means sending
@@ -550,8 +573,8 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
 //          same way) — otherwise the queues of all chats of the project would stand forever without a display.
 // `parentSince`: the beginning of the work this turn belongs to — only the graph driver passes it (start time of its
 // run, workflows/driver.js); the layout lock lets through the next step of a run that began before the job.
-function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", resumption = false, parentSince = null, inputs = [], inputFrom = 0 } = {}) {
-  const u = startLock(chat.id, "turn", { parentSince });
+function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cause = "user", resumption = false, parentSince = null, inputs = [], inputFrom = 0, typed = false } = {}) {
+  const u = forTyped(startLock(chat.id, "turn", { parentSince }), typed);
   if (!u) return false;
   // The start ends VISIBLY (error, or the wait row could not be written) — the message stays, repeating means
   // sending again, and the queue goes on.
@@ -567,7 +590,8 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
     if (!(resumption && sentBefore(chat.id))) { try { inputLost(chat.id, { provider: providerForChat(chat) }); } catch { /* the message stays readable in the chat */ } }
     if (resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the abort stands */ } }
     fireHooks("afterRunFailed", { chat, code: "project", aborted: false });
-    fireHooks("beforeRunBroadcast", { chat, error: text.slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
+    // What a machine refuses only a person can change: an occurrence is not repeated for it (scheduled/run.js).
+    fireHooks("beforeRunBroadcast", { chat, error: text.slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs, final: u.reason === "machine" });
     // The queue goes on — started by clearAwayGateWithoutTurn, which doRun calls right after: ONE place for holding,
     // throw and stop (a drain here as well would start a second entry next to it).
     console.log(`[project] ${chat.id}: turn not started — ${text}`);
@@ -576,16 +600,14 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
   if (u.kind === "error") return endVisible(String(u.text || "").trim() || T("Project container not ready."));
   const now = Date.now();
   const serverEnd = u.reason === "serverEnd";
-  // "Unreadable" is woken by no transition: checked back at the sweeper's tick instead of after the lock's cap.
-  const checkBack = withoutTransition(u) ? autoContinueSweepMs() : projectCheckBackMs();
   let written;
   try {
     written = parkOrQueue(chat, {
-      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id), sent: resumption && sentBefore(chat.id) }),
+      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs), { inputFrom, begun: resumption && begunBefore(chat.id), sent: resumption && sentBefore(chat.id), typed: typed && Boolean(u.until) }),
       prompt: prompt || "", goalDepth, attachments,
       provider: providerForChat(chat), limitGroup: "", limitLabel: "",
-      reason: serverEnd ? "serverEnd" : "project", evidence: String(u.state || u.reason || ""),
-      resetsAt: 0, dueAt: serverEnd ? now : now + checkBack,
+      reason: lockReason(u), evidence: String(u.state || u.reason || ""),
+      resetsAt: 0, dueAt: lockDueAt(u, now, autoContinueSweepMs()),
       // OPEN, not "running" — the same notion as at the credit gate (see there).
       workflow: store.workflowOpenFor(chat.id),
       now,
@@ -642,7 +664,7 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   // A parked run is persisted by its WAIT ROW, not by active_runs. doRun has written that row before the gate:
   // resumeInterruptedWork starts exactly the runs from active_runs, so it would be started a second time next to the
   // wait row's continuation at the next start.
-  try { store.clearActiveRun(chat.id); } catch {}
+  noTurnComes(chat.id);
   // Only AFTER removing it, to the clients: autoContinueView is silent for a running chat. Plus the run end in the
   // same form as in the finally of doRun (without push): the client set `busy` when sending, and without this event
   // the spinner would turn forever.

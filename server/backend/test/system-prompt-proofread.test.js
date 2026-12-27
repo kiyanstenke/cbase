@@ -237,9 +237,9 @@ function jsFiles(root) {
   }
   return out;
 }
-// A firer: a call of a hook path with the kind's name as literal (engine.js fireNotifyHook/fireContextHook/matchHooks,
-// providers/hook-run.js fireAgentHook/matchingHooks).
-const FIRER = /\b(?:fireNotifyHook|fireContextHook|matchHooks|fireAgentHook)\(\s*"([A-Za-z]+)"|\bpassendeHooks\([^,()]+,\s*"([A-Za-z]+)"/g;
+// A firer: a call of a hook path with the kind's name as literal (engine.js fireNotifyHook/matchHooks,
+// providers/hook-run.js fireAgentHook/contextFromHooks/matchingHooks).
+const FIRER = /\b(?:fireNotifyHook|contextFromHooks|matchHooks|fireAgentHook)\(\s*"([A-Za-z]+)"|\bpassendeHooks\([^,()]+,\s*"([A-Za-z]+)"/g;
 
 test("(a) every offered hook kind has a firer", () => {
   const fired = new Set();

@@ -73,3 +73,4 @@ cbase_child_chat
 cbase_instance_http
 cbase_login
 cbase_board
+cbase_machine

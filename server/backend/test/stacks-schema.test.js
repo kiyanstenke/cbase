@@ -321,6 +321,10 @@ const PATH_EXCEPTIONS = [
     reason: "not a path of the copy: `.git/objects/…` of a repo in the keys and German entries of the messages from stacks/objects.js (linkObjects).",
   },
   {
+    file: "server/machines/code-program.js", marker: "objects", count: 10,
+    reason: "not a path of the copy: the folder `objects` of git itself, and that of git-lfs, in the repositories this program reads and writes, here or on a machine; it is given to node as text and imports nothing.",
+  },
+  {
     file: "server/projectbox/helper.js", marker: "returnPath", count: 1,
     reason: "no path: the kind of the helper `returnPath` in HELPER_KINDS (the helper rebuilds a relocation or a copy backward).",
   },

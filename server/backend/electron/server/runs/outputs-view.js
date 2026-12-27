@@ -16,12 +16,13 @@
 // move. The current location is read first, then every other where the chat has an output location; identical paths take the
 // current one.
 //
-// A leaf: imports only node:*, runs/runtime-location.js, runs/runtime-write.js and runtime/real-path.js.
+// A leaf: imports only node:*, runs/runtime-location.js, runs/runtime-write.js, runs/machine-run.js and runtime/real-path.js.
 // Consumer: chats/outputs-routes.js. Guards: server/backend/test/outputs-view.test.js, outputs-folder-zip.test.js (folder ZIP).
 import fs from "node:fs";
 import path from "node:path";
 import { allLocations, outputLocationIn, locationForChat } from "./runtime-location.js";
 import { runtimeFolderOf } from "./runtime-write.js";
+import { outputRootsThere } from "./machine-run.js";
 import { traverseWithoutReferences, realRoots, openFileWithoutReference, openInArea } from "../runtime/real-path.js";
 
 /** At most this many entries go to the client — the newest. A cap, and the response says when it took effect. */
@@ -101,7 +102,7 @@ export function outputsList(chat, { max = OUTPUTS_LIST_MAX, walkMax = OUTPUTS_WA
   const all = [...seen.values()].sort((a, b) => b.changed - a.changed || a.path.localeCompare(b.path));
   if (all.length > max) clipped = true;
   return {
-    roots: roots.map((w) => w.path),
+    roots: [...roots.map((w) => w.path), ...outputRootsThere(String(chat.id))], // on a connected machine: what an answer names, and what came home from there
     entries: all.slice(0, max),
     total: clipped && visited > walkMax ? walkMax : all.length,
     clipped,

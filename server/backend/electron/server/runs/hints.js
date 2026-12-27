@@ -145,6 +145,12 @@ export function earmarkLostInput(chatId, { refused = false } = {}) {
   depositHint(chatId, refused ? REFUSED_INPUT : lostInput(chatId), { source: LOST_INPUT_SOURCE });
 }
 
+// What went into a running turn that then broke off: whether it was read, nobody can say, or that it was not. A notice, a report, a message of another
+// chat, or one of the person that had just been handed over.
+export const UNREAD_SOURCE = "turn-unread";
+export const UNREAD = "This reached the chat right before your last turn broke off, and you may not have read it:";
+export const earmarkUnread = (chatId, prompts) => (prompts.length ? depositHint(chatId, `${UNREAD}\n\n${prompts.join("\n\n")}`, { source: UNREAD_SOURCE }) : 0);
+
 // At most ONE open hint of a source per chat.
 function earmarkOnce(chatId, text, source) {
   try {

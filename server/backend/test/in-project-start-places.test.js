@@ -101,12 +101,39 @@ export const START_PLACES = [
   { file: "server/providers/hook-run.js", name: "inProject", first: "instance",
     origin: "hooks: executeHook({ instance }) ← engine.js `spec.instance || null` (spec of the run, as claude.js) or fireAgentHook ← runs/agents.js `instance || null` (the instance of the core, SubagentStop)",
     lfs: true, lfsReason: `the hooks of the loop engine and the SubagentStop of the core — like the hooks of the Claude CLI, which inherit the environment; ${LFS_IN_AGENT_SHELL}` },
+  { file: "server/providers/tools-there.js", name: "inProject", first: "run.command(ctx.toolUseId, timeoutMs)",
+    origin: "Bash of the loop engine on a connected machine: bashThere(ctx) ← tool-runtime.js bashTool ← toolCtx of the engine; `run` ← machines/engine-run.js (prepareRun, prepareAgent)",
+    lfs: false, lfsReason: "git on the machine uses the access of the person there" },
+  { file: "server/providers/tools-there.js", name: "inProject", first: "run ? run.hook(deadline) : instance",
+    origin: "hooks on a connected machine: hookThere({ instance }) ← hook-run.js executeHook, only for an instance of a machine; without a run the SubagentStop of the core",
+    lfs: false, lfsReason: "git on the machine uses the access of the person there" },
+  { file: "server/machines/engine-again.js", name: "inProject", first: "{ ...inst, run }",
+    origin: "a command of the loop engine that an earlier server began: attached to, never started (`attach`); inst ← machineInstance(row.machineCopy)",
+    lfs: false, lfsReason: "nothing is started here: the command has the environment it began with" },
   { file: "server/providers/mcp-client.js", name: "inProject", first: "this.instance",
-    origin: "stdio MCP: StdioClient ← makeClient ← connectMcpServers({ instance }) ← engine.js `spec.instance || null`",
+    origin: "stdio MCP: StdioClient ← makeClient ← connectMcpServers({ instance }) ← engine.js `spec.instance || null`; on a connected machine `place.instance` of the entry ← machines/engine-run.js (its container on the server, or null)",
     lfs: false, lfsReason: "a stdio MCP server is a tool server, no agent shell (not at the MCP client)" },
   { file: "server/providers/monitor-runtime.js", name: "inProject", first: "instance",
     origin: "monitor: createMonitorRuntime({ instance }) ← runs/monitors.js startMonitor({ instance }) ← do-run.js (turn instance, held at the start — the monitor lives on the chat afterwards)",
     lfs: true, lfsReason: `the monitor, a command that the agent starts; ${LFS_IN_AGENT_SHELL}` },
+  { file: "server/machines/program-there.js", name: "inProject", first: "inst",
+    origin: "belongings of a chat on a connected machine: askThere/filesFrom(inst) ← machines/belongings.js and sessions.js ← the turn's `spec.instance` (machines/run.js) or machineInstance(copyId) of the record",
+    lfs: false, lfsReason: "a program of cbase that reads and lists files, no agent shell" },
+  { file: "server/machines/mcp-host.js", name: "inProject", first: "{ ...this.#inst, run: start }",
+    origin: "carrier of the tools of a run on a connected machine: McpHost(inst) ← machines/run.js `this.inst` = `spec.instance` of the turn (prepareRun)",
+    lfs: false, lfsReason: "a program of cbase that passes lines on, no agent shell" },
+  { file: "server/machines/mcp-host.js", name: "inProject", first: "entry.container || null",
+    origin: "MCP server of a run on a connected machine: `container` ← machines/tools.js placed (the person's servers of a relocated project in its main instance, everything else beside the backend)",
+    lfs: false, lfsReason: "a stdio MCP server is a tool server, no agent shell" },
+  { file: "server/machines/code-way.js", name: "inProject", first: "inst",
+    origin: "repositories of a copy: begin({ inst }) ← ask/stream/carry ← code-out.js/code-back.js: the instance of the chat or of the project (copies.js sourceOf, targetOf), or the machine (placeThere)",
+    lfs: false, lfsReason: "a program of cbase; the content of large files is fetched on the machine, with the access of the person there" },
+  { file: "server/machines/docker-there.js", name: "inProject", first: "place",
+    origin: "services in a folder on a connected machine: begin(inst) ← machines/services.js and data.js: the machine (machineInstance(copyId) of the record), and for the data of a database the instance the chat came from (copies.js targetOf)",
+    lfs: false, lfsReason: "the start command of a service and the docker of a machine, no agent shell" },
+  { file: "server/machines/terminal.js", name: "inProject", first: "inst",
+    origin: "terminal on a connected machine: terminalThere(instance) ← terminal.js createTerminal({ instance })",
+    lfs: false, lfsReason: "the terminal of the human, as in the project container" },
   { file: "server/terminal.js", name: "inProjectCall", first: "instance",
     origin: "terminal (pty): createTerminal({ instance }) ← code-route.js `inst` (tag chat:<id> => opts.instanceForChat, otherwise opts.instance) ← devtools/routes.js instanceForProject",
     lfs: false, lfsReason: "the terminal of the human (not for terminals — there `git lfs pull` asks the helper without an environment, it stays silent)" },
@@ -144,7 +171,7 @@ export const START_PLACES = [
 // the first one AFTER this wording): the object that the last `{` of the anchor opens carries the property `instance` on its top
 // level — `short` (shorthand) or exactly the expression `value`.
 export const EDGES = [
-  { file: "server/runs/do-run.js", row: "const instance = instanceOfChat(chat, runLocation);", purpose: "the instance of the turn (fixed at the start of the turn)" },
+  { file: "server/runs/do-run.js", row: "const instance = adopt?.place || instanceOfChat(chat, runLocation);", purpose: "the instance of the turn (fixed at the start of the turn)" },
   { file: "server/runs/do-run.js", anchor: "const spec = {", short: true, purpose: "spec of the turn → Claude, Codex, engine (Bash, hooks, stdio MCP)" },
   // The monitor belongs to the chat (runs/monitors.js) — the instance of the turn goes along at the start and stays on it.
   { file: "server/runs/do-run.js", anchor: "startMonitor(chat.id, inputArgs, {", short: true, purpose: "monitor: start with the instance of the turn" },
@@ -156,9 +183,14 @@ export const EDGES = [
   { file: "server/runs/agents.js", after: "const agentInstance = ", anchor: "const spec = {", value: "agentInstance", purpose: "spec of a subagent" },
   { file: "server/providers/engine.js", anchor: "const toolCtx = {", value: "spec.instance || null", purpose: "Bash of the engine" },
   { file: "server/providers/engine.js", row: "runBuiltinTool(name, args, { ...toolCtx, toolUseId: id })", purpose: "Bash gets the toolCtx" },
-  { file: "server/providers/engine.js", anchor: "connectMcpServers(spec.mcpServers || {}, {", value: "spec.instance || null", purpose: "stdio MCP of the engine" },
-  { file: "server/providers/engine.js", anchor: "executeHook(command, payload, {", value: "spec.instance || null", purpose: "hooks of the engine with effect (PreToolUse, PostToolUse, …)" },
-  { file: "server/providers/engine.js", anchor: "fireAgentHook(event, payload, {", value: "spec.instance || null", purpose: "hooks of the engine without effect" },
+  { file: "server/providers/engine.js", anchor: "connectMcpServers(spec.mcpServers || {}, {", value: "spec.instance || null", purpose: "stdio MCP of the engine (on a connected machine each entry has its own place, machines/engine-run.js)" },
+  { file: "server/providers/engine.js", anchor: "const asRun = {", value: "spec.instance || null", purpose: "hooks of the engine" },
+  { file: "server/providers/engine.js", row: "tool_name: toolName, tool_input: toolInput, cwd }, asRun);", purpose: "PreToolUse" },
+  { file: "server/providers/engine.js", row: "return afterTool(res, { name, args }, asRun);", purpose: "PostToolUse" },
+  { file: "server/providers/engine.js", row: 'contextFromHooks("UserPromptSubmit", { prompt: input }, asRun)', purpose: "UserPromptSubmit" },
+  { file: "server/providers/engine.js", row: 'contextFromHooks("SessionStart", { source: spec.sessionId ? "resume" : "startup" }, asRun)', purpose: "SessionStart" },
+  { file: "server/providers/engine.js", row: "fireAgentHook(event, payload, { ...asRun, sessionId });", purpose: "hooks of the engine without effect" },
+  { file: "server/providers/hook-run.js", anchor: "executeHook(h.command, { hook_event_name: event, ...payload, cwd }, {", short: true, purpose: "contextFromHooks and afterTool pass the instance to the hook run" },
   { file: "server/providers/hook-run.js", anchor: "executeHook(h.command, { hook_event_name: event, ...payload, cwd, session_id: sessionId }, {", short: true, purpose: "fireAgentHook passes the instance to the hook run" },
   { file: "server/runs/agents.js", anchor: 'fireAgentHook("SubagentStop", { agent: type, agent_id: String(rep.agentId || ""), ...content }, {', value: "instance || null", purpose: "SubagentStop of the core: the instance of the core" },
   { file: "server/providers/mcp-client.js", anchor: "makeClient(name, def, {", short: true, purpose: "stdio MCP: pool → client" },
@@ -169,7 +201,7 @@ export const EDGES = [
   { file: "server/devtools/code-route.js", anchor: "createTerminal({", value: "inst", purpose: "terminal of a project: start in the instance that the lock checked" },
   { file: "server/devtools/code-route.js", row: "const inst = opts.instance || null;", purpose: "debugger of a project: its instance (before the lock)" },
   { file: "server/devtools/code-route.js", anchor: "debugLaunch({", value: "inst", purpose: "debugger of a project" },
-  { file: "server/devtools/routes.js", anchor: "codeRoute(proj.path, sub, m, req, res, url, {", value: "target", purpose: "code routes of a project (the target instance, see the two lines below)" },
+  { file: "server/devtools/routes.js", anchor: "codeRoute(onMachine ? target.root : proj.path, sub, m, req, res, url, {", value: "target", purpose: "code routes of a project (the target instance, see the two lines below)" },
   { file: "server/devtools/routes.js", row: 'try { target = targetInstance(ctx, url.searchParams.get("chat")); }', purpose: "the target instance of the project routes comes from targetInstance — never a value of its own" },
   { file: "server/devtools/routes.js", row: "try { target = withSelectedInstance(ctx, url, target); }", purpose: "the instance choice of the code tab (?instance=) — from selectedInstance, never a value of its own" },
   { file: "server/devtools/routes.js", row: "return chatId ? instanceOfChat(String(chatId), { projectId: ctx.proj.id }) : instanceForProject(ctx.proj.id);", purpose: "targetInstance without a fence — the copy of the chat, otherwise that of the project (main as before)" },
@@ -201,7 +233,7 @@ export const EDGES = [
   // projects count as busy while a git action runs, no instance. Plus `...creation` — upload
   // stamp and write lock of the setup, only in operation; no instance (the exception "terminal and debugger of the workspace level"
   // below checks the object at the anchor).
-  { file: "server/workspaces/routes.js", row: "{ gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation }", purpose: "git of the workspace level: per repo the instance of its project" },
+  { file: "server/workspaces/routes.js", row: "{ gitInstanceSource: gitInstanceForWorkspace, instanceForChat: machineOfChat, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation }", purpose: "git of the workspace level: per repo the instance of its project" },
   { file: "server/git.js", row: "const instance = instanceFrom(opts, root);", purpose: "git.js: the instance of an action (the repo root)" },
   { file: "server/git.js", row: "const including = (o) => ({ ...(o || {}), instance });", purpose: "git.js: the bound starters of an action" },
   { file: "server/git.js", row: "const inst = instanceFrom(opts, e.root);", purpose: "git.js: the git view per repo" },
@@ -263,7 +295,7 @@ export const EDGES = [
 // stdio server as a child. It is itself a child of the CLI and runs in the namespace of the run (with an instance in the project
 // container, because the CLI starts there); its child inherits it. The entry holds that it stays at exactly this ONE start
 // (counter-test: a second `spawn` in the wrapper => (A1) red).
-const START_PATHS = (file) => /^server\/(providers\/|devtools\/)/.test(file) || ["server/terminal.js", "server/debug.js", "server/browsers.js", "server/browser-launch.js", "server/services.js", "mcp/airlock.js"].includes(file);
+const START_PATHS = (file) => /^server\/(providers\/|devtools\/)/.test(file) || ["server/terminal.js", "server/debug.js", "server/browsers.js", "server/browser-launch.js", "server/services.js", "server/service-command.js", "server/service-measure.js", "mcp/airlock.js"].includes(file);
 export const KIND_IMPORTS = {
   "server/providers/agent-runtime.js": ["spawnSync"],
   "server/providers/connectors/claude.js": ["spawn"],
@@ -271,6 +303,8 @@ export const KIND_IMPORTS = {
   "server/providers/connectors/codex-limits.js": ["spawn"],
   "server/providers/vision-blocks.js": ["spawn"],
   "server/services.js": ["execFile", "spawnSync"], // `spawn` is gone, the start goes through inProject
+  "server/service-command.js": ["spawnSync"],
+  "server/service-measure.js": ["execFile"],
   "mcp/airlock.js": ["spawn"], // coding MCP airlock: the real stdio server as a child of the wrapper
 };
 // Child processes of the start paths that do NOT belong in the project container — each with a reason. `begin`: the call verbatim.
@@ -284,11 +318,11 @@ export const CHILDREN_ALLOWED = [
   { file: "server/terminal.js", begin: "pty.spawn(call.program, call.args,", reason: "THE way with an instance: `docker exec -it` from inProjectCall" },
   { file: "server/terminal.js", begin: "pty.spawn(command, args || [],", reason: "without an instance: login console of the providers (account/routes.js), terminal in B" },
   { file: "server/terminal.js", begin: 'pty.spawn(program, ["-l"],', reason: "without an instance: terminal in B (workspace, not converted project)" },
-  // The remaining child processes of services.js — none starts a service.
+  // The remaining child processes of the services — none starts a service.
   { file: "server/services.js", begin: 'execFile("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"]', reason: "pidsOnPort: stop at the port in B; a converted project asks `lsof` in the container (pidsOnPortIn through docker exec)" },
   { file: "server/services.js", begin: 'execFile("docker", args, opts, cb)', reason: "localDocker: the docker of B without an operating mark and for not converted projects; a converted one goes through projectbox/docker.js" },
-  { file: "server/services.js", begin: 'execFile("du", ["-sk", dir]', reason: "folder size of the resources: reads the project folder, B sees it at the same path" },
-  { file: "server/services.js", begin: 'spawnSync(bash, ["-nc", c]', reason: "syntax check of the start command (bash -n, executes nothing)" },
+  { file: "server/service-measure.js", begin: 'execFile("du", ["-sk", dir]', reason: "folder size of the resources: reads the project folder, B sees it at the same path" },
+  { file: "server/service-command.js", begin: 'spawnSync(bash, ["-nc", c]', reason: "syntax check of the start command (bash -n, executes nothing)" },
   { file: "server/services.js", begin: 'spawnSync("ps", ["-o", "lstart=", "-p", String(pid)]', reason: "processStart: start time of a group in B without /proc (macOS, operating mark only in tests); reads, starts nothing" },
   { file: "server/services.js", begin: 'spawnSync(SYSCTL, ["-n", "kern.boottime"]', reason: "bootMarker: boot time of the Mac without /proc — the identity of a group with an ended leader; reads, starts nothing" },
   { file: "server/services.js", begin: 'execFile("ps", ["-A", "-o", "pid=,ppid="]', reason: "ownLine: the own process and its ancestors in B, which the stop at the port never hits; reads, starts nothing" },
@@ -307,7 +341,7 @@ export const EXCEPTIONS_WITHOUT_INSTANCE = [
     reason: "the browser tab of the workspace level stays in B: it reaches the projects through `<project>.cbase`" },
   // The call carries options — only the source of the git (`gitInstanceSource`), never `instance`.
   { file: "server/workspaces/routes.js", anchor: "codeRoute(ws.path, sub, m, req, res, url, {",
-    reason: "terminal and debugger of the workspace level stay in B: into the namespace of a project leads `cbase-project <name> -- <command>`" },
+    reason: "terminal and debugger of the workspace level stay in B (but for the terminal of a chat on a connected machine, `instanceForChat`): into the namespace of a project leads `cbase-project <name> -- <command>`" },
   // The way of EVERY start without an instance (tool-runtime.js, claude.js, codex.js, … stay unchanged).
   { file: "server/runtime/inProject.js", call: "spawn(cmd, args, withGitWrapperFront(opts))",
     reason: "every start without an instance stays in B; in operation the git folder stands at the front of the PATH, a `git` on paths of converted projects goes through cbase-git into their project container" },
@@ -684,10 +718,14 @@ test("(A2) built-in sabotage: literal null, missing and new place, lost edge, ne
 // ── (E) Administration git ─────────────────────────────────────────────────────────────────
 // Every git start under server/backend/electron/: the function it stands in and what it is. `fallback`: the current starter of the
 // file — reachable ONLY through `fallback: () => <function>(` (runtime/git-run.js gitRun calls it only without an instance).
-// There are only fallbacks — a kind for a start that still ran in B is gone, (E1) checks it.
+// `program`: the text of a program that inProject starts where the repository lies; (E1) checks that only its starter knows the text. A kind for a
+// start that still ran in B is gone, (E1) checks that too.
 export const GIT_STARTER = [
   { file: "server/git.js", fn: "gitInB", kind: "fallback", reason: "code view without an instance: the starter from before the instance routing" },
   { file: "server/git.js", fn: "gitStdinInB", kind: "fallback", reason: "`git apply` without an instance: the starter from before the instance routing" },
+  { file: "server/machines/code-program.js", fn: "ask", kind: "program", reason: "the program of the repositories of a copy (code-program.js): this text never runs in the server, code-way.js gives it to `node -e` through inProject, so git runs where the repository lies" },
+  { file: "server/machines/code-program.js", fn: "pack", kind: "program", reason: "as `ask`" },
+  { file: "server/machines/code-program.js", fn: "take", kind: "program", reason: "as `ask`" },
   { file: "server/okf.js", fn: "gitInB", kind: "fallback", reason: "OKF anchor without an instance" },
   { file: "server/projectbox/projectRepo.js", fn: "gitInB", kind: "fallback", reason: "project repo without an instance" },
   { file: "server/projectbox/relocation/collect.js", fn: "gitInB", kind: "fallback", reason: "relocation plan (step 1): the project is not relocated yet, git runs in B as before; a converted one rejects the collection" },
@@ -750,8 +788,12 @@ export function checkGit(sources) {
 test("(E1) administration git: every git start is the named fallback without an instance — no open item any more", () => {
   const findings = checkGit(allSources());
   assert.deepEqual(findings, [], `\n${findings.join("\n")}`);
-  const open = GIT_STARTER.filter((e) => e.kind !== "fallback");
+  const open = GIT_STARTER.filter((e) => !["fallback", "program"].includes(e.kind));
   assert.deepEqual(open.map((e) => `${e.file} ${e.fn} (${e.kind})`), [], "a git start that is no fallback without an instance would run in B with an instance");
+  for (const program of new Set(GIT_STARTER.filter((e) => e.kind === "program").map((e) => path.basename(e.file)))) {
+    const users = Object.entries(allSources()).filter(([, src]) => src.includes(`/${program}"`)).map(([file]) => file);
+    assert.deepEqual(users, ["server/machines/code-way.js"], `${program} is text for a process of its own: whoever else imports it could run its git here`);
+  }
   console.log(`# git starts: ${GIT_STARTER.length} fallbacks, ${open.length} open`);
 });
 

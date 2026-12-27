@@ -17,8 +17,13 @@ const chatInstance = () => process.env.CBASE_INSTANCE || undefined;
 // the fence sets its own anyway). Without an instance it is missing, and the URL is the plain one.
 const serviceInstance = (svc) => {
   const k = chatInstance();
-  return k && k.startsWith(`${svc.projectId}/`) ? k : undefined;
+  if (k && k.startsWith(`${svc.projectId}/`)) return k;
+  // Without an instance it would start on the server, where this agent does not work and nobody would look for it.
+  if (onMachine()) throw new Error(`"${svc.name}" belongs to another project than this chat, so it cannot run in the folder you work in.`);
+  return undefined;
 };
+// A run on a connected machine (toolchain/mcp-config.js): the services run in its folder there.
+const onMachine = () => process.env.CBASE_MACHINE === "1";
 
 // The reading guide of an answer of cbase_ports_running: one sentence per field THIS answer carries — it names its meaning itself,
 // instead of the description explaining every conceivable field. The fields themselves stay as the route delivers them (projects/routes.js
@@ -54,6 +59,8 @@ const PORTS_LIST_HEADER = "This is the only port source — there is no separate
 export const PORTS_LIST_IN_B = `All registered services of the projects with the port each CLAIMS (with service id, project, name, startCommand; without a port: port null, at the end). ${PORTS_LIST_HEADER} A port CONFLICT exists as soon as more than one project in this network claims the same port; a project in its own container (entry with \`hint\`) listens in its own network namespace and is in no conflict. Entries of foreign workspaces appear only as {port, external:true} (for the conflict check), without project details.`;
 export const PORTS_LIST_IN_PROJECT = `The registered services of THIS project with the port each CLAIMS (with service id, name, startCommand, \`hint\`; without a port: port null, at the end). ${PORTS_LIST_HEADER} The project runs in its own container with its own network namespace: ports of other projects do not appear here, and the same port of another project is no conflict.`;
 
+export const PORTS_LIST_ON_MACHINE = `The registered services of THIS project with the port each uses (with service id, name, startCommand; without a port: port null, at the end). ${PORTS_LIST_HEADER} They run in your folder on the human's machine; whether a port is free there is said when you start the service.`;
+
 // The refusals of a start that another tool resolves, by the `code` of the route (projects/routes.js): there the sentence is for the
 // button of a human, in their language and without a tool.
 const START_REFUSED = (svc) => ({
@@ -62,16 +69,29 @@ const START_REFUSED = (svc) => ({
   NO_START_COMMAND: `"${svc.name}" has no start command stored — store it with cbase_service_update (id ${svc.id}, startCommand), then start it again.`,
 });
 
+// The same on a connected machine, where the route says what it found (server/machines/services.js).
+const some = (list) => (list || []).join(", ");
+const START_REFUSED_THERE = (svc) => ({
+  SERVICE_RUNNING: START_REFUSED(svc).SERVICE_RUNNING, NO_START_COMMAND: START_REFUSED(svc).NO_START_COMMAND,
+  PORT_OCCUPIED: (r) => `Port ${r.port} on the human's machine is in use by ${r.program || "another program"}${r.by ? `: it is the service "${r.by.service}" of the chat "${r.by.chat}" (chat:${r.by.chatId}). A project's service runs in one copy at a time; ask the human whether it may be stopped there` : ". It is not yours to end: ask the human, or start your service with another port"}.`,
+  MACHINE_NEEDS: (r) => `"${svc.name}" was not started: ${some(r.missing)} is missing or not running on the human's machine. Tell them; install nothing yourself.`,
+  IMAGE_ARCH: (r) => `"${svc.name}" was not started: there is no image for the processor of the human's machine: ${some(r.missing)}.`,
+  COMPOSE_OUTSIDE: (r) => `"${svc.name}" was not started, because it leads out of your folder: ${some(r.outside)}. On the human's machine a service uses only what lies in its folder and what cbase creates for it.`,
+  COMPOSE_COMMAND: `"${svc.name}" was not started: on the human's machine containers start only with a start command of the form "docker compose up <service>" (also with -f, --profile and --build), so that cbase can give them names and ports of their own. Do not start them from your shell instead.`,
+});
+const WAITS_FOR_DATA = "Nothing has started yet: the human first decides what becomes of the data of its databases (copied from the server, or empty). They see the question in this chat. You are told when they have answered, so do not start it again and do not wait: go on with something else or end your turn.";
+
 const serviceTools = [
   {
     name: "cbase_ports_list",
     // Depends on the run: in the project container (CBASE_INSTANCE) the fence lets only the ports of THIS project through
     // (projectbox/fence.js filter "ports"), and the same port of another project is no conflict (own network namespace,
     // SET_PORTS_IN_PROJECT in the focus).
-    description: () => (chatInstance() ? PORTS_LIST_IN_PROJECT : PORTS_LIST_IN_B),
+    description: () => (onMachine() ? PORTS_LIST_ON_MACHINE : chatInstance() ? PORTS_LIST_IN_PROJECT : PORTS_LIST_IN_B),
     inputSchema: obj({}),
     handler: async () => {
       const [ports, services] = await Promise.all([api("GET", "/api/ports"), api("GET", "/api/project-services")]);
+      if (onMachine()) return services.filter((s) => chatInstance()?.startsWith(`${s.projectId}/`)).sort((a, b) => (a.port ?? Infinity) - (b.port ?? Infinity)).map(({ port, id, name, kind, tech, startCommand, description }) => ({ port, id, name, kind, tech, startCommand, description }));
       const ws = await scopeWorkspace();
       // A service without a port claims none and is missing in /api/ports, but it is started, stopped and changed by its id like any
       // other (serviceInScope finds it) — and this list is the only place a run gets the id from.
@@ -157,7 +177,10 @@ const serviceTools = [
     inputSchema: obj({ id: int("service id from cbase_ports_list") }, ["id"]),
     handler: async (a) => {
       const svc = await serviceInScope(a.id);
-      return refusalAs(START_REFUSED(svc), () => api("POST", `/api/projects/${enc(svc.projectId)}/services/${enc(svc.id)}/start${qs({ instance: serviceInstance(svc) })}`, { mode: "simple" }));
+      const start = (body) => api("POST", `/api/projects/${enc(svc.projectId)}/services/${enc(svc.id)}/start${qs({ instance: serviceInstance(svc) })}`, body);
+      if (!onMachine()) return refusalAs(START_REFUSED(svc), () => start({ mode: "simple" }));
+      const r = await refusalAs(START_REFUSED_THERE(svc), () => start({ mode: "simple", chatId: process.env.CBASE_CHAT_ID }));
+      return r.waits === "data" ? WAITS_FOR_DATA : r;
     },
   },
   {

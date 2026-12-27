@@ -80,7 +80,8 @@
 //   "verdict"       payload `{ at, chatId, chat, payload, overruled }`; answer `false` = the situation no longer
 //                   fits, a promise = taken over — the caller waits and reports true; `at === "goal"` stays in
 //                   runs/, see resumeJudge.
-//   "followUpRun"   payload `{ chat, next }`; answer `true` = a waiting workflow took the queued message.
+//   "followUpRun"   payload `{ chat, next }`; answer `true` = a waiting workflow took the queued message,
+//                   a promise = it is reading it as its answer.
 //   "hold"          do-run.js, at the preparation: does the domain side hold this turn open while its background
 //                   work lives, EVEN IF the run kind says "do not hold"? payload `{ chat }` → `true` = hold (a graph
 //                   workflow is open in this chat: its step is only finished when the reports of its agents are

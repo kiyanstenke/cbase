@@ -12,6 +12,9 @@ import path from "node:path";
 import { classifyContext, routeDumpToProject } from "../claude.js";
 import { rankContext } from "../retrieval.js";
 import { findFilesByName } from "../files.js";
+import { findFilesByName as findFilesThere } from "../files-in-copy.js";
+import { machineOfChat } from "../runs/instance.js";
+import { refusalThere } from "../runtime/onMachine.js";
 import { ensureUserBrowser } from "../browsers.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
@@ -213,6 +216,17 @@ export async function tailWorkspaceRoutes(ctx) {
         // File name search in the workspace (for @-mentions in chat — cwd is the workspace).
         if (sub === "/file-search" && m === "GET") {
           const q = String(url.searchParams.get("q") || "");
+          // `chat`: for a chat in a folder of a connected machine the search runs there, and its paths are those of that folder.
+          const chatId = url.searchParams.get("chat");
+          if (chatId) {
+            if (store.getChat(chatId)?.workspaceId !== ws.id) return send(res, 404, { error: "chat not found" });
+            try {
+              const inst = machineOfChat(chatId);
+              const no = refusalThere(inst);
+              if (no) throw no;
+              if (inst) return send(res, 200, await findFilesThere(inst, inst.root, q));
+            } catch (e) { return send(res, Number(e?.status) || 409, { ...(e?.code ? { code: e.code } : {}), error: String(e?.message || e) }); }
+          }
           if (!fs.existsSync(ws.path)) return send(res, 200, { results: [], truncated: false });
           // The same limit as the file routes of the workspace level — in a converted project the search follows no
           // link (without the ops marker it is null and nothing changes).
@@ -403,7 +417,7 @@ export async function tailWorkspaceRoutes(ctx) {
           setupLock: (paths) => setupAtPath(ws.id, paths),
           setupPerPath: true,
         } : {};
-        if (await codeRoute(ws.path, sub, m, req, res, url, { gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation })) return; // access of THIS workspace
+        if (await codeRoute(ws.path, sub, m, req, res, url, { gitInstanceSource: gitInstanceForWorkspace, instanceForChat: machineOfChat, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation })) return; // access of THIS workspace
   return NEXT;
 }
 

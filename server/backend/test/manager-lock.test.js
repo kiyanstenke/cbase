@@ -45,7 +45,7 @@ import { fireAutoContinue, runInputsRestartGrace } from "../electron/server/runs
 import { doRun } from "../electron/server/runs/do-run.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
-import { pendingRunInputs, persistRunInputs, running } from "../electron/server/runs/state.js";
+import { changeRunInputs, pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { ROLES_AFTER_MARKER, migrateRoleLevelsLater } from "../electron/server/chats/auto-gone.js";
 import { areaMatches } from "../electron/server/outerloop/activation.js";
 import { dynWorkflowsRestartGrace } from "../electron/server/dynworkflows/run.js";
@@ -215,7 +215,7 @@ test("(2) start paths without a route: no turn of a manager chat (delivery, queu
 
     // (b) The inherited queue after the restart: the manager chat does not start, its queue stays (memory AND row).
     const entry = (text) => ({ id: crypto.randomUUID(), prompt: text, display: text, attachments: [], cause: "user", causeSpecified: "user", silent: false });
-    for (const c of [m, control]) { pendingRunInputs.set(c.id, [entry("Queue b")]); persistRunInputs(c.id); }
+    for (const c of [m, control]) changeRunInputs(c.id, { queue: [entry("Queue b")] });
     assert.equal(runInputsRestartGrace(), 1, "(b) exactly ONE chat started from the queue — the control");
     await new Promise((r) => queueMicrotask(r)); // the follow-up start runs in the microtask
     untouched("(b) Queue");

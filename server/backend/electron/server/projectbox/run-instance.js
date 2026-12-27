@@ -25,6 +25,7 @@ import * as store from "../store.js";
 import { MAIN, containerName } from "./creation.js";
 import { projectboxOps } from "./ops.js";
 import { projectContainerName } from "./cleanUp.js";
+import { onlyInContainer } from "../runtime/onMachine.js";
 
 export function runInstance(projectId, instance = MAIN) {
   if (!projectId || !projectboxOps()) return null;
@@ -41,6 +42,7 @@ export function runInstance(projectId, instance = MAIN) {
 }
 
 export const containerOf = (inst) => {
+  if (inst?.kind === "machine") throw onlyInContainer();
   if (inst?.helperId !== undefined) {
     const id = String(inst.helperId || "");
     if (!/^[0-9a-f]{12,64}$/.test(id)) throw new TypeError(`containerOf: invalid helper id “${id}”`);

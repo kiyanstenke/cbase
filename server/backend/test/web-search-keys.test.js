@@ -6,6 +6,7 @@
 // assigned to the chosen provider => (2) · no `apiKey` beside the keys, or another provider's => (1).
 //
 // Run:  node --test server/backend/test/web-search-keys.test.js
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

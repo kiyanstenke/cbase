@@ -528,7 +528,7 @@ for (const what of ["Chat", "Workspace"]) {
       await waitForTruthy(async () => ((await json(`${base}/api/runs/active`)).runs === 0 ? true : null), "turn end");
       assert.equal((await liveIn(base, chat.id)).length, 1);
       const url = what === "Chat" ? `${base}/api/chats/${chat.id}` : `${base}/api/workspaces/${ws.id}`;
-      const res = await fetch(url, { method: "DELETE", headers: { Connection: "close", "Content-Type": "application/json" }, body: JSON.stringify({ name: ws.name }) });
+      const res = await fetch(url, { method: "DELETE", headers: { Connection: "close", "Content-Type": "application/json" }, ...(what === "Workspace" ? { body: JSON.stringify({ name: ws.name }) } : {}) });
       assert.equal(res.status, 200, await res.text());
       await waitForTruthy(() => (livePids(root).length === 0 ? true : null), "all fake processes ended");
       gate.open("sub"); // a survivor would now run on — there is none

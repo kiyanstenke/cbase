@@ -87,3 +87,24 @@ export function notDelivered({ agentId, name = "", status = "", message, reason 
     "</task-notification>",
   ].join("\n");
 }
+
+/** What such an agent leaves behind in place of its report. `systemText`: the notice as it goes into a turn that holds its agents. */
+export const restartReport = (a) => {
+  const report = { status: "failed", agentId: a.agentId, description: a.description || a.name, error: "cbase restarted in the middle of its work", outputFile: a.outputFile };
+  return { ...report, systemText: completionNotice(report, { toolUseId: a.parentToolUseId || "" }) };
+};
+/** The notice about subagents a restart of cbase ended in the middle of their work, in ONE message (agent-restart.js). `agents`: their images. */
+export function restartNotice(agents) {
+  if (agents.length === 1) return restartReport(agents[0]).systemText;
+  return [
+    FINISHED_MARKER,
+    `<task-id>${xml(agents.map((a) => a.agentId).join(", "))}</task-id>`,
+    `<name>${xml(agents.map((a) => a.description || a.name || a.agentId).join(", "))}</name>`,
+    "<status>failed</status>",
+    `<summary>${xml(`${agents.length} subagents failed: cbase restarted in the middle of their work`)}</summary>`,
+    `<result>${xml(agents.map((a) => `${a.agentId}: "${a.description || a.name || a.agentId}"${a.outputFile ? `, output file ${a.outputFile}` : ""}`).join("\n"))}</result>`,
+    "<recovery>What each had until then is in its output file. Continue one with cbase_agent_send (its agentId): it keeps its context.</recovery>",
+    "<note>This is a system notice about your subagents, not a user reply. Evaluate it and keep working.</note>",
+    "</task-notification>",
+  ].join("\n");
+}

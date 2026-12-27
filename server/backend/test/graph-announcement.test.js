@@ -134,7 +134,7 @@ test("store round trip: run_inputs carries the announcement, active_runs.announc
       db.prepare("UPDATE active_runs SET announcements = ? WHERE chat_id = ?").run('{"id":"no-array"}', cid);
       assert.deepEqual(activeRow(cid).announcements, []);
     } finally {
-      store.clearRunInputs(cid);
+      store.replaceRunInputs(cid, []);
       store.clearActiveRun(cid);
     }
   }, { claude });

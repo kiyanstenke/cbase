@@ -22,6 +22,7 @@
 //  10. The chat of an OpenRouter subagent is deleted mid-turn: its core is silenced, its exact sum is booked all the same => ONE row.
 //
 // Counter-tests (each shown red once):
+//   - runs/do-run.js that books in a setImmediate again => (0) red (0 rows when the row of the turn goes).
 //   - the old state (agent-runtime.js: settle without `if (rec.inTurn && rec.billing !== "metered") counterFold(rec);` AND drive
 //     without the late booking after settle) => (1), (2), (3) red - 0 rows instead of 1.
 //   - settle without the fold only => (1) and (3) red at "booked as soon as ..." (the row would only come with the end of the
@@ -138,6 +139,21 @@ async function afterTheEnd({ waitForTruthy, waitForQuiet }, pid) {
   await waitForTruthy(() => (alive(pid) ? null : true), `process ${pid} gone`);
   await waitForQuiet();
 }
+
+test("(0) the row of a turn, from which a restart books, goes only when the turn is booked", async () => {
+  await withAgentsServer(async ({ base, chat, waitForQuiet }) => {
+    dbModule.db.exec("CREATE TEMP TABLE booked_then (n); CREATE TEMP TRIGGER at_the_end BEFORE DELETE ON active_runs BEGIN INSERT INTO booked_then SELECT count(*) FROM usage_events WHERE chat_id = OLD.chat_id AND source = ''; END");
+    try {
+      await post(`${base}/api/chats/${chat.id}/message`, { text: "Go" });
+      await waitForQuiet();
+      assert.deepEqual(dbModule.db.prepare("SELECT n FROM booked_then").all().map((r) => r.n), [1]);
+    } finally { dbModule.db.exec("DROP TRIGGER at_the_end; DROP TABLE booked_then"); }
+  }, { claude: fakeClaude({ main: `
+    say({ type: "system", subtype: "init", session_id: "s-0" });
+    say({ type: "assistant", message: { id: "m-0", usage: { input_tokens: 7, output_tokens: 3 }, content: [{ type: "text", text: "done" }] } });
+    finished();
+    say({ type: "result", result: "done", session_id: "s-0" });` }) });
+});
 
 test("(1) Claude, stopped by the human mid-turn => exactly one row (cache separated, agent_id), no second afterwards", async () => {
   await withAgentsServer(async (ctx) => {

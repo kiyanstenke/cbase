@@ -83,10 +83,11 @@ function errorText(data, status) {
 }
 
 // A refusal of a route humans use as well, said for the model: `texts` holds the sentence per `code` of the response, naming the tool
-// that helps. Without a sentence for the code the error passes unchanged.
+// that helps, or makes it of what the response carries. Without a sentence for the code the error passes unchanged.
 async function refusalAs(texts, call) {
   try { return await call(); } catch (e) {
-    const text = texts[e?.response?.code];
+    const words = texts[e?.response?.code];
+    const text = typeof words === "function" ? words(e.response) : words;
     throw text ? Object.assign(new Error(text), { status: e.status, response: e.response }) : e;
   }
 }

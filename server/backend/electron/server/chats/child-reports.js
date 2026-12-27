@@ -16,6 +16,8 @@
 //   on with; one without an entry speaks for all.
 //   A child put on a task of the board that still waits for somebody else owes nothing before it is free: nobody is woken because it ended its
 //   turn, as it was told to. Where nobody has what it waits for, or the parent itself, it owes from the start, and the net says what it waits for.
+//   What a child wrote in a copy of the project on a connected machine is named in its report, so the report waits until that work has arrived
+//   here, or cannot (runs/machine-run.js workOnMachine). A parent in the same folder has it anyway and waits for nothing.
 //   No end of the work: steering (the next turn goes on with it) and a usage limit (its turn goes on after the reset).
 //   THE NET: all children (each/all) rest with everything below them, and one still owes ⇒ the parent is woken ONCE, with what was
 //   held back and the last answer of the silent ones; after that they owe nothing. A silent child whose last word was a MESSAGE to the
@@ -57,7 +59,10 @@ import { readMessage } from "../runs/message-marker.js";
 import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
+import { workOnMachine } from "../runs/machine-run.js";
+import { branchNow, ownWorktree } from "../runs/own-worktree.js";
 import { waitsForPerson } from "../runs/logins.js";
+import { owedTurn } from "../runs/next-turn.js";
 import { pendingPermissions } from "../runs/permissions.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
 import { isAgentChild } from "./genus.js";
@@ -289,14 +294,14 @@ function chatRests(id) {
   // Its next turn is on its way: taken out of the queue, or held by a steering that waits for the end of the old one.
   if (followUpStarts.has(id) || controlActive.has(id)) return false;
   if (running.has(id) || compacting.has(id) || targetCheck.get(id) || workflowDecides.has(id)) return false;
-  if (startableEntries(id, pendingRunInputs.get(id) || []).length || workGoesOn(id) || wakeupOf(id)) return false;
+  if (startableEntries(id, pendingRunInputs.get(id) || []).length || workGoesOn(id) || wakeupOf(id) || workOnMachine(id)?.coming) return false;
   if (store.getWorkflowRun(id)?.status === "running") return false;
   const waits = store.getPendingResume(id)?.kind;
   if (waits === "run" || waits === "judge") return false;
-  return !store.listActiveRuns().some((r) => r.chatId === id); // interrupted by a server end: it is repeated
+  return !owedTurn(id); // interrupted by a server end: it is repeated
 }
 /** Its turn was cut off by a server end and is not taken up again yet: a message now would begin another turn in its place. */
-const interrupted = (id) => !running.has(id) && store.listActiveRuns().some((r) => r.chatId === id);
+const interrupted = (id) => Boolean(owedTurn(id));
 const subtreeRests = (id) => [id, ...store.chatDescendantIds(id)].every(chatRests);
 
 /** Was the child's last word a message to its parent, or one to it on the board — after its newest input, and no `working` after it? */
@@ -326,8 +331,7 @@ export function reportsAtServerStart() {
 }
 /** The restart pass is through: reports of turns nobody repeats count now, and the net is checked once. */
 export function reportsRestartGrace() {
-  const repeated = new Set(store.listActiveRuns().map((r) => r.chatId));
-  const goesOn = (id) => running.has(id) || repeated.has(id);
+  const goesOn = (id) => running.has(id) || interrupted(id);
   for (const id of store.boardWakesHeldBy()) if (!goesOn(id)) boardTurnOver(id);
   for (const id of store.chatsWithOpenReports()) if (!goesOn(id) && store.getPendingResume(id)?.kind !== "run") closeTurn(id);
   netWaits.clear();
@@ -361,8 +365,8 @@ function notGiven(chat, what) {
   return left;
 }
 /** → does the chat have it? What throws after its turn has begun has reached it. */
-function wakes(chat, parts) {
-  try { return wakeChat(chat, parts); } catch (e) {
+function wakes(chat, parts, told) {
+  try { return wakeChat(chat, parts, told); } catch (e) {
     if (!running.has(chat.id)) throw e;
     console.error(`[child-reports] ${chat.id}: woken, then`, e?.message || e);
     return true;
@@ -403,7 +407,8 @@ function settleChat(parentId, read) {
   const held = (c) => c.wakeMode === "all" && c.report.state === "done";
   const waiting = notGiven(parent, { reports: children.flatMap((c) => store.dueReports(c.chat.id)), board: [], silent: [] }).reports;
   const open = children.flatMap((c) => waiting.filter((report) => report.chatId === c.chat.id).map((report) => ({ ...c, report })));
-  let ready = open.filter((c) => !held(c));
+  const here = open.filter((c) => !workElsewhere(c.chat)?.coming);
+  let ready = here.filter((c) => !held(c));
   let silent = [];
   if (!running.has(parentId) || runWaiting.has(parentId)) { // not in the middle of a turn of its own (header)
     const owing = counted.filter((c) => c.owes);
@@ -414,7 +419,7 @@ function settleChat(parentId, read) {
       const left = notGiven(parent, { reports: [], board: [], silent: owing.map((c) => c.chat.id) }).silent;
       silent = owing.filter((c) => left.includes(c.chat.id));
     }
-    if (silent.length || (allRest && !owing.length) || !(toCome.length || owing.some((c) => c.wakeMode === "all"))) ready = open;
+    if (silent.length || (allRest && !owing.length) || !(toCome.length || owing.some((c) => c.wakeMode === "all"))) ready = here;
   }
   // A report held back for its siblings will name its entry: that the child changed it is not told apart from it (as bundle in board-message.js).
   const later = new Set(open.filter((c) => !ready.includes(c)).map((c) => `${c.chat.id} ${c.report.refs[0]}`));
@@ -422,12 +427,19 @@ function settleChat(parentId, read) {
   if (!ready.length && !silent.length && !board.length) return;
   ready.sort((a, b) => a.report.id - b.report.id);
   const parts = [...ready.map((c) => reportPart(c.chat, c.report)), ...silent.map((c) => silentPart(c.chat, { left: tasksOwed(c.chat, c, read), waits: waitsOnOthers(c.chat, read)?.ids || [] })), ...board];
-  if (!wakes(parent, parts)) return;
-  given(parent, { reports: ready.map((c) => c.report), board: due, silent: silent.map((c) => c.chat.id) });
+  wakes(parent, parts, () => given(parent, { reports: ready.map((c) => c.report), board: due, silent: silent.map((c) => c.chat.id) }));
 }
 
 // ── The message ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-const place = (chat) => { const wt = store.chatWorktree(chat.id); return wt ? { branch: wt.branch, dir: wt.dir } : {}; };
+/** Its work in a copy on a machine, unless the chat above works in the same one. */
+const workElsewhere = (chat) => (store.chatInstance(chat.parentChatId) === chat.instance ? null : workOnMachine(chat.id));
+function place(chat) {
+  const { names, machine } = workElsewhere(chat) || {};
+  if (names) return { came: names, machine };
+  const wt = ownWorktree(chat);
+  // In the folder of the chat above there is nothing it would not see itself.
+  return wt && wt.dir !== ownWorktree(store.getChat(chat.parentChatId))?.dir ? { branch: branchNow(wt), dir: wt.dir } : {};
+}
 const reportPart = (chat, r) => ({ chatId: chat.id, title: (chat.title || "Chat").trim(), state: r.state, text: r.text, refs: r.refs, ...place(chat) });
 /** A child that came to rest without a report: its last answer — only one it gave after its newest input. `left`: the tasks it still owes, `waits`: what
  *  stands before all of them. */

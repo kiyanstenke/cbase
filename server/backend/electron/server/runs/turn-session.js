@@ -132,6 +132,8 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
   };
   return {
     get live() { return live; },
+    /** The attempt nobody has answered yet, or null. */
+    get attempt() { return trying; },
     /** The CLI named its session (`init`). */
     named(id) {
       if (id && id !== live) { live = String(id); kept = false; }
@@ -216,10 +218,8 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
       const marker = mark({ ...stuck.marker.fields, answers: 0 }, [stuck.marker.id]);
       store.deleteAnswers(chat.id, errors.filter((id) => id >= begins));
       if (anew || !next.text) treeForgotten(chat.id); // digests are no rows: the text does not have them
-      const without = !next.text ? { claudeSessionId: null, contextSummary: "", forkPending: false }
-        : anew && !trying ? { claudeSessionId: null, contextSummary: chat.contextSummary || summaryBefore(chat.id), forkPending: true } : {};
       const held = next.step === "held";
-      return { attempt: { ...next, marker, session, apart, givesUp, anew, heldHints: !held ? [] : hints.length ? hints : hintIds, heldWords: held && words }, chat: without, inputFrom: begins };
+      return { attempt: { ...next, marker, session, apart, givesUp, anew, heldHints: !held ? [] : hints.length ? hints : hintIds, heldWords: held && words }, chat: rowOfAttempt(chat, { text: next.text, anew }), inputFrom: begins };
     },
     /**
      * The turn failed and the model never answered. Three cases (at the loop engine only the second: its look-back has every message):
@@ -301,6 +301,35 @@ export function refusedInput(chatId, inputs, preamble = "") {
   const without = (words) => (words ? inputs.filter((id) => store.changeInput(chatId, id, (text) => text.replace(withHints(words, ""), () => ""))).length > 0 : false);
   if (without(told)) inputTakenBack(chatId);
   without(preamble);
+}
+
+/** What is different in the row of a chat for an attempt: without the conversation, or with it as text in a session of its own. */
+const rowOfAttempt = (chat, { text, anew }) => (!text ? { claudeSessionId: null, contextSummary: "", forkPending: false }
+  : anew ? { claudeSessionId: null, contextSummary: chat.contextSummary || summaryBefore(chat.id), forkPending: true } : {});
+
+/**
+ * The row of a chat as the turn began with it that a new server finds again in its process on a connected machine (../machines/adopt.js). `resumed`: the
+ * session that process was to resume, "" = none: by now the row may name the one it opened itself, with nothing but this input in it. undefined: the
+ * process has gone on to a later turn, and the row is right. `attempt`: the turn is one, and nobody has answered it yet.
+ */
+export function chatAtTurnBegin(chat, { resumed, attempt = null }) {
+  const then = resumed === undefined ? chat : { ...chat, claudeSessionId: resumed || null };
+  return attempt ? { ...then, ...rowOfAttempt(then, attempt) } : then;
+}
+
+/**
+ * A turn on a connected machine goes on after a loss (../machines/go-on.js): with which session? `chat`: its row NOW, `named`: the session the
+ * CLI named in this turn, `began`: it had taken the input up. While something else still carries the memory (see the head), a session that never
+ * got the input holds nothing: the turn begins once more from where it began. An attempt nobody answered is not asked for here: it changes
+ * nothing. → what changes in the row of the chat.
+ */
+export function sessionAfterLoss(chat, named, began) {
+  if (!named || (!began && (chat.forkPending || chat.contextSummary))) return {};
+  return { claudeSessionId: named, forkPending: 0 };
+}
+/** And that written down; nothing where nothing changes. */
+export function keepSessionAfterLoss(chatId, { claudeSessionId } = {}) {
+  if (claudeSessionId) store.updateChat(chatId, { claudeSessionId, forkPending: 0 });
 }
 
 // Why a turn ended without an answer, as a row of the history: the event reaches only the clients that have the chat open, and after a

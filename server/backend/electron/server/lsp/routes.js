@@ -14,7 +14,7 @@ import { LspNot } from "./sessions.js";
 export function responseFromError(e) {
   if (e instanceof LspNot) return { status: 200, body: e.body };
   if (e instanceof LspError) return { status: e.status, body: e.body };
-  if (Number.isInteger(e?.status) && e.status >= 400) return { status: e.status, body: { error: String(e?.message || e), ...(typeof e?.code === "string" ? { code: e.code } : {}) } };
+  if (Number.isInteger(e?.status) && e.status >= 400) return { status: e.status, body: { error: String(e?.message || e), ...(typeof e?.code === "string" ? { code: e.code } : {}), ...(e?.trust ? { trust: e.trust } : {}) } };
   const text = String(e?.message || e);
   if (e?.code === "EDEADLINE") return { status: 504, body: { error: text } };
   if (e?.code === "EEND") return { status: 502, body: { error: text } };

@@ -1,6 +1,6 @@
 // State of the runs (a run = one turn of a chat) — the maps and sets that every domain imports by name: running,
 // compacting, runChildren, abortedRuns, runWaiting, runBackground, runContext, runTokens, runStreamText, pendingRunInputs
-// (persisted in run_inputs), the controller maps, SUBAGENT_TOOLS — and stopRun; also the set of run causes CAUSES,
+// (persisted in run_inputs, changed only by changeRunInputs), the controller maps, SUBAGENT_TOOLS — and stopRun; also the set of run causes CAUSES,
 // the second re-entry lock `workflowDecides` and `runCause`.
 // Pure state: maps and sets are changed via their methods, never rebound.
 
@@ -8,10 +8,23 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { clearChatPermissions } from "./approvals.js"; // the leaf, not permissions.js — otherwise an import cycle
 import { withdrawLogins } from "./logins.js";
+import { moveStopped, stopHeld } from "./machine-run.js";
 
 
 // ── Chat-Run ─────────────────────────────────────────────────────────────────
-const running = new Set();
+// Whoever has to know that a turn is over without holding it up is told here, behind it (machines/gate.js: a place is free). Every end is told, also
+// that of a turn an earlier server run began: whoever waited for one named turn would miss the one that took the place in between.
+const endObservers = new Set();
+class Running extends Set {
+  delete(id) {
+    const ended = super.delete(id);
+    if (ended) for (const fn of endObservers) queueMicrotask(() => fn(id));
+    return ended;
+  }
+}
+const running = new Running();
+/** `fn(chatId)` behind the end of every turn. → ends that */
+const onRunEnd = (fn) => { endObservers.add(fn); return () => endObservers.delete(fn); };
 // Maximum number of automatic resumptions per run — prevents crash loops (in case the run itself caused the crash,
 // e.g. an OOM). After that the run is marked as interrupted (resume.js). A graph step repeated after a restart counts
 // by the same number (workflows/driver.js repeatStep).
@@ -55,17 +68,34 @@ const RUN_STREAM_MAX = 200_000;
 // switches) and are injected into the same logical run at the next safe turn boundary. Only on successful
 // injection are they persisted as a user message so that the DB history stays correct in time.
 //
-// The map survives a restart: every mutation updates its image in the table `run_inputs` (persistRunInputs), the
-// start reads it back (loadRunInputs) and starts whatever stands there without a runner (runInputsRestartGrace).
-// Reason: an entry behind a parked continuation waits until the reset — hours, with a weekly limit days — and a
-// restart in that time would lose it without a trace. The map stays the truth in the process, the table its image.
+// The map survives a restart: its image stands in the table `run_inputs`, the start reads it back (loadRunInputs) and starts
+// whatever stands there without a runner (runInputsRestartGrace). Reason: an entry behind a parked continuation waits until the
+// reset — hours, with a weekly limit days — and a restart in that time would lose it without a trace.
 const pendingRunInputs = new Map(); // chatId -> [{id,prompt,display,attachments,cause,silent}]
-// The ONE write site of the image: call AFTER every mutation of the map for this chat (queue, take over, inject,
-// discard, steer). No write-ahead — the table follows the map, never the other way round; and
-// a write error holds up no turn: it only costs the restart safety of this one state, and that is in the log.
-function persistRunInputs(chatId) {
-  try { store.replaceRunInputs(chatId, pendingRunInputs.get(chatId) || []); }
-  catch (e) { console.error(`[queue] ${chatId}: queue not saved:`, e?.message || e); }
+// Entries somebody has taken out who has not yet written down what becomes of them: a "steer" that waits for the running turn to end (queue.js
+// controlNow), an answer a waiting workflow is reading (workflows/gates.js). Nothing else starts them, and a server that dies meanwhile has them queued.
+const asideRunInputs = new Map(); // chatId -> entries
+/**
+ * The ONE way to change the queue of a chat, `queue` what is in it from now on, `aside` what is taken out of it: the table first, then the
+ * maps, and with the transaction of the caller both are taken back. Throws when it cannot be written: then nothing has changed, and the
+ * caller tells whoever sent the message, or tries again (auto-continue.js drainAgain). Never change the lists in place.
+ */
+function changeRunInputs(chatId, { queue = pendingRunInputs.get(chatId) || [], aside = asideRunInputs.get(chatId) || [] }) {
+  const before = [pendingRunInputs.get(chatId), asideRunInputs.get(chatId)];
+  const put = (...lists) => [pendingRunInputs, asideRunInputs].forEach((map, i) => { if (lists[i]?.length) map.set(chatId, lists[i]); else map.delete(chatId); });
+  store.replaceRunInputs(chatId, [...aside, ...queue]);
+  put(queue, aside);
+  store.onRollback(() => put(...before));
+}
+/** How long whoever could not write something down waits before it tries again. */
+const againMs = () => Number(process.env.CBASE_AGAIN_MS) || 5_000;
+const triesAgain = new Map(); // key → timer
+/** `fn` once more after that time, once per `key` however often it is asked for. It asks itself whether there is still something to do. */
+function tryAgain(key, fn) {
+  if (triesAgain.has(key)) return;
+  const t = setTimeout(() => { triesAgain.delete(key); fn(); }, againMs());
+  t.unref?.();
+  triesAgain.set(key, t);
 }
 // At start: fill the map from the table. It is EMPTIED first — at start the table is the truth, not a remnant of
 // an earlier server life of the same process (in operation there is none; in tests dozens of servers run one after
@@ -73,6 +103,8 @@ function persistRunInputs(chatId) {
 // An old entry with `todos: true` is taken over silently — nobody reads the field any more.
 function loadRunInputs() {
   pendingRunInputs.clear();
+  asideRunInputs.clear();
+  store.forgetHeldRows();
   let rows = [];
   try { rows = store.listRunInputs(); }
   catch (e) { console.error("[queue] queue not loaded:", e?.message || e); return 0; }
@@ -200,9 +232,27 @@ function inputFitsIntoTheRun(chatId, cause) {
 // endAborted). Empty for a stop that concerns no next turn (deleting, a workflow's own steps).
 // Whoever is stopped waits for no sign-in any more; a turn that only makes room for the next message ("steer") goes on waiting. A chat
 // at rest is stopped by workflows/stop-chat.js.
+const runPreparing = new Map(); // chatId → what ends the wait of a turn that has no process yet
+/** What a turn asks of its machine before it begins: `fn(signal)`, which may take as long as that machine does. A stop does not wait for it: → rejects at once,
+ *  and what `fn` still does after that must have no effect (it looks at the signal behind every wait). */
+function untilStopped(chatId, fn) {
+  const stop = new AbortController();
+  if (abortedRuns.has(chatId)) stop.abort();
+  const stopped = new Promise((_, reject) => { const say = () => reject(stop.signal.reason); if (stop.signal.aborted) say(); else stop.signal.addEventListener("abort", say, { once: true }); });
+  runPreparing.set(chatId, stop);
+  const work = (async () => { stop.signal.throwIfAborted(); return fn(stop.signal); })();
+  return Promise.race([work, stopped]).finally(() => { if (runPreparing.get(chatId) === stop) runPreparing.delete(chatId); });
+}
+
+// The turns whose end waits, for the check of their instance or for a database that does not take it (turn-rows.js): chatId → resolved when it is through.
+const turnEnds = new Map();
+
 function stopRun(id, { by = "" } = {}) {
+  if (by && by !== "steer") { withdrawLogins(id, ""); moveStopped(id); }
+  if (stopHeld(id, by)) return true; // it only waited for its machine (machines/adopt.js): over
   abortedRuns.set(id, by);
-  if (by && by !== "steer") withdrawLogins(id, "");
+  runPreparing.get(id)?.abort();
+  try { store.setActiveRunStop(id, by); } catch { /* the stop counts all the same, only a restart would forget it */ }
   const child = runChildren.get(id);
   if (child) {
     try { child.kill("SIGTERM"); } catch {}
@@ -215,10 +265,12 @@ function stopRun(id, { by = "" } = {}) {
 }
 
 // If a turn is running, it must end first — otherwise two runs of the same chat would be in the `running` set at
-// the same time. A run concept: it only reads `running` (callers: runs/queue.js and workflows/gates.js).
-async function waitForRunEnd(chatId, ms = 8000) {
+// the same time. A run concept: it only reads `running` (callers: runs/queue.js, workflows/gates.js, machines/place.js). It gives up after
+// `ms` and answers whether the turn is over; `open`: is it still that turn (a queued message may have begun the next one in between)?
+async function waitForRunEnd(chatId, ms = 8000, open = () => running.has(chatId)) {
   const until = Date.now() + ms;
-  while (running.has(chatId) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  while (open() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  return !open();
 }
 
-export { CAUSES, MAX_RESUME_ATTEMPTS, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, followUpStarts, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };
+export { turnEnds, CAUSES, MAX_RESUME_ATTEMPTS, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, followUpStarts, inputFitsIntoTheRun, runCause, pendingRunInputs, asideRunInputs, changeRunInputs, againMs, tryAgain, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, onRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff, untilStopped };

@@ -9,6 +9,7 @@
 //
 // Counter-tests: the call `migrateAutoChats()` in server.js commented out ⇒ the server test turns red (empty chats stay
 // empty); the 400 line in chats/routes.js removed ⇒ the same test turns red (empty is silently saved).
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";

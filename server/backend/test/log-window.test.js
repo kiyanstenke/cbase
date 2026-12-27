@@ -17,6 +17,7 @@
 //   - log-window.js: `s = raw.length - WINDOW_ROWS` without the boundary search => (2) red ("the start is at a boundary").
 //   - log-window.js: `staysWhole` always false => (3) red ("a subagent's report stays whole").
 //   - http.js `send`: encoding always null => (5) red.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

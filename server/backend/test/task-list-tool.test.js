@@ -86,9 +86,9 @@ test("(1) reading the list: whole list per call, checked; empty clears; the answ
 });
 
 test("(2) through the MCP server: main run, subagent and workflow agent have it, the outer loop does not; a bad list is an error result", async () => {
-  // Behind it stand only the child-chat group, the question thread's HTTP tool and the sign-in (mcp/tools/childchats.js, questions.js, login.js,
+  // Behind it stand only the child-chat group, the question thread's HTTP tool, the sign-in, the board and the machines (mcp/tools/childchats.js, questions.js, login.js, board.js, machine.js,
   // appended later — the prefix stays).
-  assert.equal(CATALOG_NAMES.at(-5), NAME, "the group stands last in the catalog but for the child chats, the question tool, the sign-in and the board (prompt prefix)");
+  assert.equal(CATALOG_NAMES.at(-6), NAME, "the group stands last in the catalog but for the child chats, the question tool, the sign-in, the board and the machines (prompt prefix)");
   const full = JSON.stringify([...CATALOG_NAMES]);
   for (const [what, env] of [
     ["main run", {}],

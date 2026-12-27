@@ -16,7 +16,7 @@ import * as store from "../store.js";
 import { codemapFiles } from "../codemap/index.js";
 import { readText } from "../codemap/files.js";
 import { lspTargetFor } from "../devtools/code-route.js";
-import { instanceOfChat } from "../runs/instance.js";
+import { instanceOfChat, placeOf } from "../runs/instance.js";
 
 let seams = { files: codemapFiles, read: readText };
 /** Test seam: `{ files(target), read(target, rel) }` — null restores the defaults. */
@@ -30,7 +30,10 @@ const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 export function questionTarget(chat) {
   const proj = chat?.projectId ? store.getProject(chat.projectId) : null;
   if (!proj?.path) return null;
-  try { return lspTargetFor(proj.path, { projectId: proj.id, instance: instanceOfChat(chat) }, null); } catch { return null; }
+  try {
+    const instance = instanceOfChat(chat);
+    return placeOf(instance) === "machine" ? null : lspTargetFor(proj.path, { projectId: proj.id, instance }, null); // the code map knows no machine
+  } catch { return null; }
 }
 
 /** The functions of the index as a list `{ id, file, name, container?, start, end }` — empty if there is no index. */

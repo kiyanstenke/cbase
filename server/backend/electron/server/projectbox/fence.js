@@ -43,7 +43,7 @@ import { PassThrough } from "node:stream";
 import zlib from "node:zlib";
 import * as store from "../store.js";
 import { browserTicket } from "../browser-tickets.js";
-import { instanceFromIdentifier, instanceForChat, instanceIdentifierOf, instanceNameFromIdentifier, turnIdentifier } from "../runs/instance.js";
+import { instanceForProject, instanceFromIdentifier, instanceForChat, instanceIdentifierOf, instanceNameFromIdentifier, turnIdentifier } from "../runs/instance.js";
 import { chatAliveInInstance } from "../runs/agents.js";
 import { running } from "../runs/state.js";
 import { send } from "../runtime/http.js";
@@ -350,6 +350,10 @@ export function setFenceSource(fn) {
  *  (projectbox/git-assignment.js gitAccessResponse: loopback only). */
 export const requestSource = (req) => (sourceOf ? sourceOf(req) : req?.socket?.remoteAddress);
 
+// A run on a connected machine has no network of its own: its MCP servers of the person run in the project's main container (machines/tools.js),
+// so that is where its token may come from — beside the loopback, as for every token.
+const networkOf = (instance) => (instance.kind === "machine" ? { ...instance, subnet: instanceForProject(instance.projectId)?.subnet || null } : instance);
+
 function verdictFor(req, method, filePath) {
   const header = req.headers?.[TOKEN_HEADER];
   const token = typeof header === "string" ? header : "";
@@ -357,7 +361,7 @@ function verdictFor(req, method, filePath) {
   const instance = identifier ? instanceFromIdentifier(identifier) : null;
   return fenceVerdict({
     source: requestSource(req), token, method, path: filePath,
-    instances: instance ? [instance] : [], identifierOfToken: () => identifier,
+    instances: instance ? [networkOf(instance)] : [], identifierOfToken: () => identifier,
   });
 }
 

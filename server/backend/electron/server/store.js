@@ -5,7 +5,7 @@
 // list and would otherwise no longer arrive on the facade). New code imports `store/<topic>.js` directly; the facade should shrink.
 // `export *` swallows name collisions silently; the guard against that is server/backend/test/store-facade.test.js (frozen names,
 // no name in two files).
-export { initStore, nowMs, isUniqueViolation } from "./store/db.js";
+export { initStore, nowMs, isUniqueViolation, inOneTransaction, onRollback, afterCommit } from "./store/db.js";
 export * from "./store/workspaces.js";
 export * from "./store/toolchain.js";
 export * from "./store/chats.js";
@@ -34,6 +34,8 @@ export * from "./store/agenda.js";
 export * from "./store/skill-history.js";
 export * from "./store/scheduled.js";
 export * from "./store/agenda-upkeep.js";
+export * from "./store/agenda-age.js";
+export * from "./store/agenda-checks.js";
 export * from "./store/timeline.js";
 export * from "./store/instructions.js";
 export * from "./store/child-chats.js";
@@ -43,6 +45,7 @@ export * from "./store/questions.js";
 export * from "./store/notes.js";
 export * from "./store/login-requests.js";
 export * from "./store/person-rows.js";
+export * from "./store/machines.js";
 export * from "./store/login-lines.js";
 export { slugifyTitle } from "./store/_util.js";
 
@@ -58,7 +61,7 @@ import { registerSchema } from "./store/schema.js";
 import { removeChannels } from "./store/channels-removed.js";
 import { removeAdjust } from "./store/adjust-removed.js";
 import { initArchiveReasonSchema, initArchiveSchema, initChatJobSchema, initChatInstanceSchema, initEffortOwnSchema, initUpstreamSchema, initTargetPauseSchema, migrateUltraToMax } from "./store/chats.js";
-import { initActiveRunConsumptionSchema, initActiveRunTurnSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
+import { initActiveRunConsumptionSchema, initActiveRunMachineSchema, initActiveRunTurnSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
 import { initSubagentsSchema } from "./store/subagents.js";
 import { initDynWorkflowSchema } from "./store/dynworkflows.js";
 import { initDynWorkflowRunSchema } from "./store/dynworkflow-runs.js";
@@ -78,6 +81,7 @@ import { initAgendaSchema } from "./store/agenda.js";
 import { initSkillHistorySchema } from "./store/skill-history.js";
 import { initScheduledSchema } from "./store/scheduled.js";
 import { initAgendaUpkeepSchema } from "./store/agenda-upkeep.js";
+import { initAgendaChecksSchema } from "./store/agenda-checks.js";
 import { initTimelineSchema } from "./store/timeline.js";
 import { initInstructionsSchema } from "./store/instructions.js";
 import { initChildChatSchema } from "./store/child-chats.js";
@@ -87,6 +91,7 @@ import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
 import { initLoginRequestsSchema } from "./store/login-requests.js";
 import { initPersonRowsSchema } from "./store/person-rows.js";
+import { initMachinesSchema } from "./store/machines.js";
 import { initLoginLinesSchema } from "./store/login-lines.js";
 import { initAccountsSchema } from "./store/accounts.js";
 
@@ -132,6 +137,9 @@ registerSchema("active-runs-consumption", initActiveRunConsumptionSchema);
 // The turn a restart runs again when a process carried several: columns `turn_after` and `input_from` on `active_runs` (store/runs.js,
 // runs/active-turn.js). Without this line every setActiveRun would fail: no run would survive a restart.
 registerSchema("active-runs-turn", initActiveRunTurnSchema);
+// The process of a turn on a connected machine: columns `machine_key`, `machine_at`, `machine_in` on `active_runs` (store/runs.js). Without
+// this line every setActiveRun would fail as well, and no run anywhere would survive a restart.
+registerSchema("active-runs-machine", initActiveRunMachineSchema);
 // The graph workflow starts from the chat: table `graph_starts` with three indexes (store/graph-starts.js). Without this line
 // `cbase_workflow_start` would accept nothing (no such table), and no start would be visible in list, stop or event.
 registerSchema("graph-starts", initGraphStartSchema);
@@ -235,6 +243,9 @@ registerSchema("scheduled", initScheduledSchema);
 // agenda/change.js) and every write path of the main agent (it reads the open rows in the same step): the agenda would be
 // unwritable for everyone; the delete paths of chat, workspace and outer loop agent would also throw.
 registerSchema("agenda-upkeep", initAgendaUpkeepSchema);
+// What the agenda keeper has looked at among the old open items: table `agenda_checks` (store/agenda-checks.js), bound to no order (only
+// CREATE TABLE). Without this line the keeper's look at old items would throw, and so would the delete paths of chat and workspace.
+registerSchema("agenda-checks", initAgendaChecksSchema);
 // The timeline per project: tables `timeline_events`, `timeline_tags`, `timeline_parts`, `timeline_dismissals`, `timeline_revisions`
 // with their lock triggers (append-only) and the column `projects.timeline_off` (store/timeline.js). AFTER the base schema (the
 // trigger names `projects`), otherwise bound to no order. Without this line every timeline route would answer 500 (no such table),
@@ -271,6 +282,10 @@ registerSchema("login-requests", initLoginRequestsSchema);
 // table it asks beside it. Without this line every line of a scheduled run would lift a person's refusal of a sign-in.
 registerSchema("person-rows", initPersonRowsSchema);
 
+// The connected machines: tables `machines`, `machine_copies`, `machine_projects`, `machine_services` (store/machines.js), bound to no
+// order (only CREATE TABLE). Without this line no chat bound to a machine could be resolved, and deleting a chat, a project or a
+// workspace would throw (chats/erase.js, store/workspaces.js).
+registerSchema("machines", initMachinesSchema);
 // Whose sign-ins a website's are, and what was imported: tables `login_owned` and `login_imports` (store/login-lines.js), bound to no order (only
 // CREATE TABLE). Without this line deleting a project or a workspace would throw (store/workspaces.js).
 registerSchema("login-lines", initLoginLinesSchema);

@@ -65,6 +65,8 @@
  * @property {string|null} sessionId
  * @property {string|null} resultText
  * @property {string}      stderr
+ * @property {boolean}     [connectionLost]  the turn ended because the CLI could not reach its provider (any more) — asked for a run on a
+ *   connected machine only, whose network is its own (machines/go-on.js)
  * @property {boolean}     [sessionMissing]  the CLI itself says the session it was to resume does not exist — the ONLY
  *                                           reason to drop a chat's session (runs/do-run.js). Every other failure (limit,
  *                                           crash, network) leaves it out, and the session stays.

@@ -13,7 +13,6 @@
 //   limit-gate.js gateVerdict: `account: providerId` / without the second look                               => (2), it never comes to rest / (3)
 //   limit-gate.js inTime: returns the question itself; also for the first account                             => (4), the first never comes to rest
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
-process.env.CBASE_GATE_ASK_MS = "50"; // the span under test: it has to pass, not to be met
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -88,11 +87,14 @@ test("(3) a choice while the gate is asking: the verdict is about the account ch
   assert.equal((await gateVerdictHook({ provider: "claude", account: "claude", model: "claude-haiku-4-5-20251001" })).ok, false, "whoever names the account gets that one's");
 }));
 
-test("(4) a further account that does not answer holds a start only so long", () => withAccounts(async ({ further }) => {
+test("(4) a further account that does not answer holds a start only so long", (t) => withAccounts(async ({ further }) => {
   const never = new Promise(() => {});
+  process.env.CBASE_GATE_ASK_MS = "50"; // only here, where it has to pass: in the others a question under load must be answered in time
+  t.after(() => { delete process.env.CBASE_GATE_ASK_MS; });
   await assert.rejects(inTime(never, further("claude")), /no answer/);
   // The first one: the question itself, whatever it takes.
   assert.equal(inTime(never, "claude"), never);
+  delete process.env.CBASE_GATE_ASK_MS;
   assert.equal(await inTime(Promise.resolve(HOUR), further("claude", "Third")), HOUR);
 }));
 

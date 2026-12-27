@@ -16,11 +16,16 @@
 //
 // The agenda is a tree: the points stand indented (two spaces per level) as `- s3 [in_work 2/5] text {Project: X}` — at a point with
 // subpoints the COMPUTED status and done/all leaves (store/agenda.js agendaTree, the same computation as route and bar), the project
-// only at top-level points and only while the project still exists.
+// only at top-level points and only while the project still exists. A leaf untouched for a day or more says so; the ones untouched longest
+// stand once more in a part of their own with the request to check them (store/agenda-age.js).
 
-import { agendaTree, agendaIsEmpty, readAgenda, chatKeepsAgenda, getWorkspace, agendaArchiveCount } from "../store.js";
+import { agendaTree, agendaIsEmpty, readAgenda, chatKeepsAgenda, getWorkspace, agendaArchiveCount, OLD_LISTED, oldPoints, openLeaves, shortNotes, untouchedDays } from "../store.js";
+import { OLD_ITEMS_RULE } from "../../mcp/agenda-title-rule.js";
 
 const MARKER = "cbase-agenda";
+// The notes in the block (characters): so much of those touched last stands whole, of every other one the beginning. A long agenda
+// otherwise buries its headings — and what went stale among them — under notes nobody asked for.
+const NOTES = Object.freeze({ whole: 4000, cut: 120 });
 const disarm = (s) => String(s ?? "").replace(/<(\s*\/?\s*cbase-agenda)/gi, "‹$1");
 
 /** Does the run of this chat with this toolset ("" = the full one) keep the agenda — does it have the write tool? */
@@ -31,7 +36,7 @@ export function runWritesAgenda(chat, toolset = "") {
 /** The fenced block of an agenda; empty ⇒ "". `projects` = Map id → name (the labels of the top-level points); `archived` = the
  *  number of archive entries. Only the UNFINISHED points stand in it (like cbase_agenda's default): a finished point is history —
  *  one line says how many were left out and how to read them. Pure, exported for tests. */
-export function agendaFence(agenda, projects = new Map(), { archived = 0 } = {}) {
+export function agendaFence(agenda, projects = new Map(), { archived = 0, now = Date.now() } = {}) {
   // Empty AND nothing archived ⇒ no block (the golden runs stay byte-equal); everything archived still says that there is an archive.
   if (agendaIsEmpty(agenda) && !archived) return "";
   const state = agenda.changedAt ? new Date(agenda.changedAt).toISOString() : "";
@@ -46,15 +51,24 @@ export function agendaFence(agenda, projects = new Map(), { archived = 0 } = {})
     rows.push("Points not yet done (in their order, indented = subpoint; at points with subpoints the computed status and done/total):");
     const tree = agendaTree(points);
     const computed = new Map(all.map((s, i) => [s.id, full[i]]));
+    const short = shortNotes(points, now, NOTES);
+    const leaves = new Set(openLeaves(points).map((s) => s.id));
     points.forEach((s, i) => {
       // Depth from the filtered tree (the same — a kept point's ancestors are kept), counts from the whole one.
       const b = { ...computed.get(s.id), depth: tree[i].depth };
       const inset = "  ".repeat(b.depth);
       const count = b.subitems ? ` ${b.done}/${b.total}` : "";
       const name = b.depth === 0 && s.projectId ? projects.get(s.projectId) : undefined;
-      rows.push(`${inset}- ${s.id} [${b.status}${count}] ${disarm(s.text)}${name ? ` {Project: ${disarm(name)}}` : ""}`);
-      if (s.note) rows.push(`${inset}  Note: ${disarm(s.note).replace(/\n/g, `\n${inset}  `)}`);
+      const days = leaves.has(s.id) ? untouchedDays(s, now) : 0;
+      rows.push(`${inset}- ${s.id} [${b.status}${count}${days ? ` · untouched ${days} d` : ""}] ${disarm(s.text)}${name ? ` {Project: ${disarm(name)}}` : ""}`);
+      if (s.note) rows.push(`${inset}  Note: ${disarm(short.notes.get(s.id)).replace(/\n/g, `\n${inset}  `)}`);
     });
+    if (short.cut) rows.push(`(${short.cut} ${short.cut === 1 ? "note" : "notes"} cut, marked "…" at the end: cbase_agenda with id shows the whole one)`);
+    const old = oldPoints(points, now);
+    if (old.length) {
+      rows.push(`${OLD_ITEMS_RULE}${old.length > OLD_LISTED ? ` (${OLD_LISTED} of ${old.length})` : ""}`,
+        ...old.slice(0, OLD_LISTED).map((s) => `- ${s.id}, ${untouchedDays(s, now)} d: ${disarm(s.text)}`));
+    }
   }
   if (hidden || archived) {
     const parts = [...(hidden ? [`${hidden} done ${hidden === 1 ? "point" : "points"} left out (cbase_agenda with done: true)`] : []),

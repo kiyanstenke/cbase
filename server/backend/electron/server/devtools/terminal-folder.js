@@ -5,7 +5,7 @@
 // THE PROMISE: the folder lies INSIDE the root — lexically (no ".." out of it) AND at its real location (a link that
 // leads outside is no start folder). The question is asked WHERE the shell runs: without an instance in the backend
 // (realpath), with an instance (main or copy of a converted project) in the project container via
-// runtime/fileAccess.js `stat` (→ `real`) — a copy sees its overlay view there, the backend would see main. A folder that
+// runtime/fileAccess.js `stat` (→ `real`; on a connected machine there, with its path rules) — a copy sees its overlay view there, the backend would see main. A folder that
 // is missing, is not a folder or leads outside is a 400 (`code: "TERMINAL_FOLDER"`) — never silently the root instead.
 //
 // → the absolute folder as the user chose it (lexical; the shell shows it that way, a link INSIDE stays visible).
@@ -13,15 +13,17 @@
 // check keeps the promise "starts in the chosen folder of the root", it is not a boundary for the user.
 // Guard: server/backend/test/terminal-folder.test.js.
 import fs from "node:fs";
-import path from "node:path";
 import { T } from "../i18n.js";
 import { stat as statInContainer } from "../runtime/fileAccess.js";
+import { pathOf } from "../runtime/machine-paths.js";
 
 const error = (text) => Object.assign(new Error(text), { status: 400, code: "TERMINAL_FOLDER" });
-const inside = (root, location) => location === root || location.startsWith(root + path.sep);
+const insideBy = (path) => (root, location) => location === root || location.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
 /** `stat` is replaceable only for the test (the instance without a container). */
 export async function terminalFolder(root, cwd, inst = null, { stat = statInContainer } = {}) {
+  const path = pathOf(inst);
+  const inside = insideBy(path);
   const base = path.resolve(root);
   if (cwd !== undefined && cwd !== null && typeof cwd !== "string") throw error(T("The terminal folder is not a path."));
   const rel = String(cwd ?? "").replace(/^[/\\]+/, "");

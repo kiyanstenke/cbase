@@ -3,10 +3,11 @@
 //
 //   GET    /api/workspaces/:id/deletion         what goes, in real numbers, and what holds it up (`deletionOverview`)
 //   GET    /api/workspaces/:id/deletion/files   what would be lost with the files: commits only here, open changes (./unsaved.js; slower)
-//   DELETE /api/workspaces/:id { name, files, seen }  `name`: the workspace's name (400 NAME_REQUIRED, 409 NAME_MISMATCH); `files: true` also
+//   DELETE /api/workspaces/:id { name, files, seen, machineCopies }  `name`: the workspace's name (400 NAME_REQUIRED, 409 NAME_MISMATCH); `files: true` also
 //                                               takes the files on the server: the workspace's own folder (./folder.js) and what `?purge=1`
 //                                               means — volumes and runtime folders of the project containers. With it `seen`, the mark of
-//                                               `…/deletion/files` (400 SEEN_REQUIRED; null: it could not be read, and the person knows)
+//                                               `…/deletion/files` (400 SEEN_REQUIRED; null: it could not be read, and the person knows).
+//                                               `machineCopies: true`: the copies cbase made on connected machines go to the trash there
 //
 // THE ORDER of the deletion. Refused is before anything has happened: the name, a folder that may not go (409 FOLDER_KEPT), open work (409),
 // a project container that is occupied (409). Then
@@ -16,11 +17,15 @@
 // Between 1 and 2 files that are no longer what the person was shown refuse it (409 FILES_CHANGED with the new reading): earlier, whoever
 // keeps writing would hold the deletion up for ever; later, the databases of the containers would be gone by then. What changes during 2 all
 // the same is refused too, and the sentence says what is already deleted.
+// NOTHING ON A CONNECTED MACHINE IS DELETED without `machineCopies`, and never a folder of the person. What runs there ends (one that is away ends it at the next contact), what is being carried to or from it stops, and
+// its folders stay as they are; they are named in the question (`machines`) and in the answer and the event (`onMachines`). With `machineCopies` the copies
+// follow behind the rows, when nothing can refuse the deletion any more (../machines/trash.js); `onMachines` then names of them only what is not in the trash
+// yet or could not get there, with `trash`: "later" | "left" | "data".
 // What a person would miss or fear goes BEFORE the rows: if a step before 4 breaks, the workspace is still in the list, the answer says what
 // is already gone (`gone`) and what is left (`leftBehind`), and the same request goes on from there. What stays in 5 or came back in between
 // is in the answer and in the event (`leftBehind`). Afterwards every window hears `workspace_deleted`.
 //
-// Guards: server/backend/test/workspace-delete.test.js, workspace-delete-running.test.js, workspace-delete-containers.test.js (this file), closePath.test.js, projectbox-delete.test.js.
+// Guards: server/backend/test/workspace-delete.test.js, workspace-delete-running.test.js, workspace-delete-containers.test.js, machine-workspace.test.js, machine-trash.test.js (this file), closePath.test.js, projectbox-delete.test.js.
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { DIRS } from "../app-state.js";
@@ -30,7 +35,7 @@ import { closeUserBrowser } from "../browsers.js";
 import { dropLoginsOf, loginFoldersOf, loginsLeft } from "../logins/forget.js";
 import { closeChatBrowser, tabProfilesOf, userBrowserTarget } from "../devtools/user-browser.js";
 import { playwrightProfileDir } from "../toolchain/playwright.js";
-import { countTerminalsByTag, killTerminalsByTag } from "../terminal.js";
+import { countTerminalsByTag, countTerminalsThere, killTerminalsByTag } from "../terminal.js";
 import { workGone, workOf } from "../runtime/work-ends.js";
 import { endDebugWithNotice } from "../debug.js";
 import { dropNotices, endRunsOfProject, removeServiceLog } from "../services.js";
@@ -45,6 +50,9 @@ import { stopMonitor } from "../runs/monitors.js";
 import { stopDynWorkflow } from "../dynworkflows/run.js";
 import { stopKindRuns } from "../workflows/graph-start.js";
 import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
+import { copiesGoOn, holdCopies } from "../machines/copies.js";
+import { machinesOfWorkspace, rootOf, stopsThere, workThere } from "../machines/of-workspace.js";
+import { trashNoted, trashOf } from "../machines/trash.js";
 import { projectboxOps } from "../projectbox/ops.js";
 import { deleteLock as projectLock, deleteProjectbox } from "../projectbox/erase.js";
 import { endLanguageServices, projectIdle, workspaceDeleteLock } from "../projectbox/idle.js"; // holds starts in ALL chats
@@ -65,13 +73,20 @@ function wsDeleteObstacles(wid, omit = () => false) {
   return open;
 }
 
-/** Open work the way a person finds it: with the names of its chat and project. */
+// Of these a connected machine is the place; everything else that holds up or is ended works on the server.
+const WORKS_THERE = new Set(["running", "agent", "monitor", "terminalThere"]);
+/** Whoever has to end it, or hears that it is ended, learns where it runs — and that one that is away takes it up later. */
+function withMachine({ chatId, text }) {
+  const m = workThere(chatId);
+  return !m ? text : m.connected ? T`${text} (on ${m.name})` : T`${text} (on ${m.name}, not connected: it ends there at the next contact)`;
+}
+/** Open work the way a person finds it: with the names of its chat and project, and of the machine it runs on. */
 function withNames(rows, projects) {
   const names = new Map(projects.map((p) => [String(p.id), p.name]));
   return rows.map((o) => {
     const chat = o.chatId ? store.getChat(o.chatId) : null;
     const projectId = o.projectId ?? chat?.projectId ?? null;
-    return { ...o, chatId: o.chatId ?? null, chatTitle: chat?.title ?? null, projectId, projectName: names.get(String(projectId)) ?? null };
+    return { ...o, ...(chat && WORKS_THERE.has(o.reason) ? { text: withMachine(o) } : {}), chatId: o.chatId ?? null, chatTitle: chat?.title ?? null, projectId, projectName: names.get(String(projectId)) ?? null };
   });
 }
 /** A sentence of the project containers with the projects' names instead of their ids. */
@@ -92,7 +107,7 @@ export function deletionOverview(ws) {
     const alive = store.liveStackCopies(p.id);
     copies.push(...alive.map((k) => ({ projectId: p.id, projectName: p.name, name: k.name })));
     if (!isConverted(p.id)) continue;
-    running.push(...projectIdle(p.id).open.map((o) => ({ projectId: p.id, ...o })));
+    running.push(...projectIdle(p.id, { machines: true }).open.map((o) => ({ projectId: p.id, ...o })));
     const lock = alive.length ? null : projectLock([p.id]);
     if (lock) running.push({ projectId: p.id, reason: "container", text: byName(lock.error, projects) });
   }
@@ -114,8 +129,10 @@ export function deletionOverview(ws) {
     },
     running: withNames(running, projects),
     // Ended by the deletion itself.
-    stops: withNames(stops, projects),
-    terminals: [...scopesOf(ws.id, projects), ...chatScopes(ws.id)].reduce((n, tag) => n + countTerminalsByTag(tag), 0),
+    stops: withNames([...stops, ...stopsThere(ws)], projects),
+    terminals: [...scopesOf(ws.id, projects), ...chatScopes(ws.id)].reduce((n, tag) => n + countTerminalsByTag(tag) - countTerminalsThere(tag), 0), // those of a machine: `stops`
+    // What stays on the connected machines, and whether anything was allowed there (../machines/of-workspace.js).
+    machines: machinesOfWorkspace(ws),
     copies,
     // `containers`: without `files` their volumes stay on the server too.
     files: { ...folder, containers: projects.some((p) => isConverted(p.id)), outside: folder.deletable ? projectsOutside(ws).map((p) => ({ id: p.id, name: p.name, path: p.path })) : [] },
@@ -132,6 +149,7 @@ const somethingRuns = (wid, projects) => store.chatIdsInWorkspace(wid).some((id)
 async function endWhatRuns(wid, projects) {
   const chatIds = store.chatIdsInWorkspace(wid), scopes = scopesOf(wid, projects), tags = [...scopes, ...chatScopes(wid)];
   const work = workOf(tags);
+  holdCopies(wid);
   abortOuterLoop({ agentIds: store.outerLoopAgentsOf(wid).map((a) => a.id), reason: T("Workspace deleted") });
   // A script first, it would start the next agent.
   const open = chatIds.flatMap((id) => backgroundWork(id));
@@ -185,7 +203,7 @@ const sameName = (a, b) => reads(a) === reads(b);
 const some = (left) => left.slice(0, 5).join(", ") + (left.length > 5 ? T` and ${left.length - 5} more` : "");
 
 /** `DELETE /api/workspaces/:id` → `{ status, body }`. */
-async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false }) {
+async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false, machineCopies = false }) {
   const wid = ws.id;
   const no = (status, body) => ({ status, body });
   if (typeof name !== "string" || !name.trim()) return no(400, { code: "NAME_REQUIRED", error: T("Send the name of the workspace along to delete it.") });
@@ -301,7 +319,10 @@ async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false
     const folderIds = store.listChatFolders(wid, "normal", { archive: "including" }).map((f) => f.id);
     const projectIds = projects.map((p) => p.id), scopes = scopesOf(wid, projects);
     abortOuterLoop({ agentIds: store.outerLoopAgentsOf(wid).map((a) => a.id), reason: T("Workspace deleted") });
+    const there = machinesOfWorkspace({ id: wid, projects }).flatMap((m) => m.folders.map((f) => ({ id: f.id, machine: m.name, root: f.root, projectName: f.projectName, unfetched: f.unfetched, data: f.data })));
+    const noted = machineCopies ? trashNoted({ id: wid, name: ws.name }, rootOf) : [];
     const chatIds = closeChats([], () => store.deleteWorkspace(wid).chatIds);
+    const thrownAway = trashOf(noted);
     // Again: a shell or a browser somebody opened between step 2 and here.
     const tags = [`ws:${wid}`, ...projectIds.map((id) => `proj:${id}`)], late = workOf([...tags, ...chatIds.map((id) => `chat:${id}`)]);
     for (const s of tags) killTerminalsByTag(s);
@@ -312,9 +333,12 @@ async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false
     // Something nobody here knows may have made the folder anew: gone is only what is gone.
     const back = files && standing(ws.path) ? await removeWorkspaceFolder(ws, { helper: projectboxOps() }) : null;
     if (back && !back.removed) leftBehind.push(...back.left);
-    broadcast({ type: "workspace_deleted", workspaceId: wid, name: ws.name, projectIds, chatIds, folderIds, ...(leftBehind.length ? { leftBehind } : {}) });
+    const trashed = await thrownAway;
+    const stays = there.filter((f) => trashed.get(f.id) !== "done").map(({ id, ...f }) => ({ ...f, ...(trashed.has(id) ? { trash: trashed.get(id) } : {}) }));
+    const onMachines = stays.length ? { onMachines: stays } : {};
+    broadcast({ type: "workspace_deleted", workspaceId: wid, name: ws.name, projectIds, chatIds, folderIds, ...(leftBehind.length ? { leftBehind } : {}), ...onMachines });
     return no(200, {
-      ok: true, removedChats: chatIds.length, ...(files ? { filesDeleted: !back || back.removed } : {}), ...(leftBehind.length ? { leftBehind } : {}),
+      ok: true, removedChats: chatIds.length, ...(files ? { filesDeleted: !back || back.removed } : {}), ...(leftBehind.length ? { leftBehind } : {}), ...onMachines,
       note: leftBehind.length ? T`Not everything could be deleted. Left on the server are: ${some(leftBehind)}.` : files ? T("The files on the server are deleted.") : T("The folder on disk is kept."),
       ...box.fields,
     });
@@ -322,7 +346,7 @@ async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false
     // FIRST the workspace lock (after a refusal it wakes the chats whose start it held — except those of a project
     // whose lock still stands), THEN the locks of the converted projects (wakeProject wakes their chats). The other
     // way round wakeProject would hit the still standing workspace lock and push their wait rows to the next look.
-    try { wsLock.resolve(); } finally { try { hold.resolve?.(); } finally { holdNew.resolve?.(); } }
+    try { wsLock.resolve(); } finally { try { hold.resolve?.(); } finally { try { holdNew.resolve?.(); } finally { void copiesGoOn(wid); } } }
   }
 }
 
@@ -331,9 +355,10 @@ export async function deletionWorkspaceRoutes(ctx) {
   if (sub === "" && m === "DELETE") {
     const b = await readBody(req);
     if (b.files !== undefined && typeof b.files !== "boolean") return send(res, 400, { error: T("“files” is true or false.") });
+    if (b.machineCopies !== undefined && typeof b.machineCopies !== "boolean") return send(res, 400, { error: T("“machineCopies” is true or false.") });
     const fresh = store.getWorkspace(wid); // the body took a moment
     if (!fresh) return send(res, 404, { error: "workspace not found" });
-    const { status, body } = await deleteTheWorkspace(fresh, { name: b.name, files: b.files === true, seen: b.seen, purge: url.searchParams.get("purge") === "1" });
+    const { status, body } = await deleteTheWorkspace(fresh, { name: b.name, files: b.files === true, seen: b.seen, purge: url.searchParams.get("purge") === "1", machineCopies: b.machineCopies === true });
     return send(res, status, body);
   }
   if (sub === "/deletion" && m === "GET") return send(res, 200, deletionOverview(ws));

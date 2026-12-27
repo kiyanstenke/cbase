@@ -21,6 +21,7 @@
 // COUNTER-TESTS (each turns the named test red): K1 101 instead of 403 ("foreign origin at the tunnel"); H1 200 instead of 403;
 // H2 the child dies at `new URL` (node:internal/url); H10 two U+FFFD instead of "ä"; text/plain parsed by readBody ("ok"
 // instead of 415); N1 "write EPIPE" instead of 413; headless.js without registering the watch.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";

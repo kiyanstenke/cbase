@@ -109,8 +109,8 @@ test("runSchemata() without a single registration throws — the bypass of the f
 
 test("the facade's registration list is filled and in call order", async () => {
   const { schemaNames } = await import("../electron/server/store/schema.js");
-  assert.deepEqual(schemaNames(), ["channels-removed", "adjust-removed", "chat-archive", "effort-ultra-max", "chat-hints", "subagents", "dyn-workflows", "dyn-workflow-runs", "ultracode-reminder", "chat-upstream", "active-runs-announcements", "active-runs-consumption", "active-runs-turn", "graph-starts", "project-instances", "project-relocations", "stack-copies", "ws-agents-default", "project-setup", "project-layout", "chat-search", "outer-loop", "preview-links", "chat-instance", "usage-cost", "usage-breakdown", "skills-area", "mcp-airlock", "chat-archive-reason", "chat-effort-own", "chat-target-pause", "chat-agenda", "skill-history", "mcp-hidden", "chat-job", "scheduled", "agenda-upkeep", "timeline", "instructions", "child-chats", "chat-family", "board", "questions", "notes", "login-requests", "person-rows", "login-lines", "accounts"]);
-  // Names of the notable entries: "agenda-upkeep" (the agenda keeper's log),
+  assert.deepEqual(schemaNames(), ["channels-removed", "adjust-removed", "chat-archive", "effort-ultra-max", "chat-hints", "subagents", "dyn-workflows", "dyn-workflow-runs", "ultracode-reminder", "chat-upstream", "active-runs-announcements", "active-runs-consumption", "active-runs-turn", "active-runs-machine", "graph-starts", "project-instances", "project-relocations", "stack-copies", "ws-agents-default", "project-setup", "project-layout", "chat-search", "outer-loop", "preview-links", "chat-instance", "usage-cost", "usage-breakdown", "skills-area", "mcp-airlock", "chat-archive-reason", "chat-effort-own", "chat-target-pause", "chat-agenda", "skill-history", "mcp-hidden", "chat-job", "scheduled", "agenda-upkeep", "agenda-checks", "timeline", "instructions", "child-chats", "chat-family", "board", "questions", "notes", "login-requests", "person-rows", "machines", "login-lines", "accounts"]);
+  // Names of the notable entries: "agenda-upkeep" (the agenda keeper's log), "agenda-checks" (which old items it has looked at),
   // "instructions" (agent instructions per workspace and project), "timeline" (the per-project timeline: four append-only tables
   // with triggers, column `projects.timeline_off`), "chat-agenda" (the agenda per coding chat), "mcp-airlock" (headers, tool cache,
   // choice, markers, "subagents inherit" and the baseline marker on mcp_servers, behind "skills-area"), "skill-history" (history
@@ -149,6 +149,7 @@ const EXCEPTIONS_WORKSPACE = {
   // Deleting in the data layer would leave the ngrok listener open and the reserved name at ngrok. The delete path itself ends every
   // active link of its project AT ONCE (store.setTargetRemovedObserver → preview/links.js targetRemoved); the expiry tick is the safety
   // net; the row stays as history.
+  machine_trash: "copies of a deleted workspace that wait for their machine: the row is written by the deletion itself, names the project for the notice and falls once the machine has answered or is taken away (machines/trash.js, store.forgetMachine)",
   preview_links: "history of the preview links: an active link of a deleted project is ended at once by the delete path (store.setTargetRemovedObserver → preview/links.js targetRemoved: listener closed, name free), the expiry tick catches the rest; the row stays as history (the last 20)",
 };
 const EXCEPTIONS_PROJECT = {

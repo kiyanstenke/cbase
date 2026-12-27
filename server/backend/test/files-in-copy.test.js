@@ -56,7 +56,7 @@ import { codeProjectRoutes, writeLockCopy } from "../electron/server/devtools/ro
 import { FIND_CAP, COPY_READING, copyWritePath } from "../electron/server/devtools/code-route.js";
 import { setCopyState } from "../electron/server/stacks/state.js";
 import { killTerminal } from "../electron/server/terminal.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import { productionView, fenceContext } from "../electron/server/projectbox/fence.js";
 import { endAllSessions } from "../electron/server/lsp/sessions.js";
 import { json } from "./agent-harness.mjs";
@@ -107,7 +107,7 @@ async function copyWithChat(ctx, b) {
   await json(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: pid }) });
   await buildCopy(b, { chatId: ctx.chat.id });
   const inst = instanceForProject(pid, "copy-k1");
-  assert.ok(inst && instanceIsCopy(inst), "the copy instance must resolve");
+  assert.ok(inst && placeOf(inst) === "copy", "the copy instance must resolve");
   return inst;
 }
 const withoutDirSize = (entries) => entries.map((e) => (e.type === "dir" ? { ...e, size: 0 } : e));

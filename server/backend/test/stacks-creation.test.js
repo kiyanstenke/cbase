@@ -1246,7 +1246,7 @@ test("(16) if the server end begins during the dismantling after a failed step, 
     } finally {
       // First empty the chat's queue, then the marker: without the marker the queued system message would start a turn.
       pendingRunInputs.delete(chatId);
-      store.clearRunInputs(chatId);
+      store.replaceRunInputs(chatId, []);
       serverEndMarkerForTest(false);
     }
   });

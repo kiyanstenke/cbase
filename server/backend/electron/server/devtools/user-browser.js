@@ -27,18 +27,25 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { recordNotice } from "../services.js";
 import { chatBrowserProfile, chatBrowserProfileElsewhere, locationForChat, playwrightProfileRoot, projectBrowserProfile, workspaceBrowserProfile } from "../runs/runtime-location.js";
-import { instanceIdentifierOf, instanceIsCopy, instanceOfChat } from "../runs/instance.js";
+import { instanceIdentifierOf, placeOf, instanceOfChat } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
 import { workspaceProfiles } from "../logins/forget.js";
 import { NEXT, send } from "../runtime/http.js";
+import { noFromMachine } from "../runtime/onMachine.js";
+
+// Its pages would be those of the server: "localhost" of the chat is another one.
+function notOnMachine(instance) {
+  if (placeOf(instance) === "machine") throw noFromMachine("MACHINE_PLACE", T("The browser runs on the server and cannot be opened for a chat on a connected machine."));
+}
 
 /**
  * The own browser of a scope — the arguments of `ensureUserBrowser`. Project: `proj:<id>` or in a copy
  * `proj:<id>@copy-<name>` with its own profile, started in the instance; workspace: `ws:<id>` in the backend.
  */
 export function userBrowserTarget({ workspace = null, project = null, instance = null }) {
+  notOnMachine(instance);
   if (project) {
-    const copy = instanceIsCopy(instance) ? `@${instance.instance}` : "";
+    const copy = placeOf(instance) !== "main" ? `@${instance.instance}` : "";
     const profileDir = `${projectBrowserProfile(project.id)}${copy}`; // in the project's runtime folder if it is converted
     return {
       scopeKey: `proj:${project.id}${copy}`, workspaceId: project.workspaceId, label: project.name,
@@ -60,6 +67,7 @@ export function userBrowserTarget({ workspace = null, project = null, instance =
  * profile: the old Playwright profile of the main agent (`playwright-profiles/chat-<id>` at the chat's location) and after a project change the profile at the old location.
  */
 export function chatBrowserTarget(chat, { instance = null } = {}) {
+  notOnMachine(instance);
   const project = chat.projectId ? store.getProject(chat.projectId) : null;
   const workspace = project ? null : store.getWorkspace(chat.workspaceId);
   if (!project && !workspace) throw new Error(T("neither the chat's project nor its workspace was found"));
@@ -116,7 +124,7 @@ const ELSEWHERE = "this chat was moved to another project or copy during your tu
 // belong to another project.
 function targetNow(chatId, target) {
   const chat = store.getChat(chatId);
-  const now = chat ? chatBrowserTarget(chat, { instance: chat.projectId ? instanceOfChat(chat, locationForChat(chat)) : null }) : null;
+  const now = chat ? chatBrowserTarget(chat, { instance: instanceOfChat(chat, locationForChat(chat)) }) : null;
   if (now?.profileDir !== target.profileDir || (instanceIdentifierOf(now.instance) || "") !== (instanceIdentifierOf(target.instance) || "")) throw new Error(ELSEWHERE);
   return now;
 }
@@ -205,7 +213,7 @@ export async function userBrowserChatRoutes(ctx) {
     const chat = store.getChat(id);
     if (!chat) return send(res, 404, { error: "chat not found" });
     try {
-      const instance = chat.projectId ? instanceOfChat(chat, locationForChat(chat)) : null;
+      const instance = instanceOfChat(chat, locationForChat(chat));
       return send(res, 200, await ensureUserBrowser(chatBrowserTarget(chat, { instance })));
     } catch (e) {
       if (e?.code === CHAT_BROWSER_CAP_CODE) return send(res, 429, { error: String(e.message), cap: true });

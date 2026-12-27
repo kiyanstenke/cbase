@@ -25,6 +25,7 @@ each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spread
 | `questions.js` | Code map question threads | `cbase_instance_http`: GET/HEAD/OPTIONS to a registered port of the project in the thread's instance (10 s, body cut after 64 KB; `server/questions/http.js`). Only the run of the named set `question` (`../visibility.js` lockedForToolset) |
 | `login.js` | Signing in through a person | `cbase_login`: a person approves, the value goes past the agent into the page of its browser (`server/vault/`). Main agents, subagents and workflow agents, only with the marker `CBASE_LOGIN` (`../offering.js`) |
 | `board.js` | The board of a tree of chats | `cbase_board` (actions `read`, `create`, `change`, `take`, `reply`, `delete`, `restore`, `follow`; `server/board/`): only the main agent of a coding chat, and not where its tree cannot have a board (marker `CBASE_NO_BOARD`, `../offering.js`) |
+| `machine.js` | The connected machines of the human | `cbase_machine` (actions `list`, `move`; `server/machines/move.js`): only the main agent of a coding chat, and only once a machine is connected (marker `CBASE_MACHINES`, `../offering.js`) |
 
 **What does NOT live here:** the helpers (everything a group imports comes from `../lib.js`: `api`, `enc`, `qs`, `str`/`int`/`obj`,
 `need*`, the scope checks, `timeText`/`parseSince`, text blocks); the sets and filter inputs (`../toolsets.js`); the catalog

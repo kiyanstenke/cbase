@@ -32,7 +32,7 @@ by the domain folders — here are only rows.
 | Trees of chats: wake mode, role, debt and digest watermark per chat (`chat_family`), the reports (`chat_reports`, append only, the newest 50 per chat), the delivery counters per root (`chat_trees`); triggers end a debt with the archive or a detach and delete the rows with the chat | `chat-family.js` |
 | The board of a tree of chats: its clock (`boards`), entries, replies, open questions to the person, the log with earlier wordings, who follows what, the outbox of wakes, what each chat has been told and what it waits to hear by a wake (`board_*`); two triggers let the rows go with a chat. The forms: `../board/README.md` | `board.js` |
 | Ultracode reminder state per chat | `ultracode-reminder.js` |
-| Agenda per Coding chat (`chat_agenda`), log of the agenda keeper (`agenda_upkeep`) | `agenda.js`, `agenda-upkeep.js` |
+| Agenda per Coding chat (`chat_agenda`), log of the agenda keeper (`agenda_upkeep`), which old items it has looked at (`agenda_checks`), the age of an item (pure) | `agenda.js`, `agenda-upkeep.js`, `agenda-checks.js`, `agenda-age.js` |
 | Skill history, trash and deletion requests | `skill-history.js` |
 | Instructions for agents (sections per workspace/project) | `instructions.js` |
 | Outer loop: agents, takeover, activation, runs, notes with FTS | `outer-loop.js` |
@@ -42,6 +42,7 @@ by the domain folders — here are only rows.
 | Timeline (append-only) | `timeline.js` |
 | Which user rows no person typed (`messages_fts_unattended`), when one was typed that waited in the queue (`messages_fts_typed`), and `personWrote`: has a person written there since. `copyRowMarks` takes the marks along into a fork | `person-rows.js` |
 | Sign-ins agents wait for (`login_requests`) what became of each delivery (`login_outcomes`), and for which other chat a chat works right now (`login_origins`) — never a value | `login-requests.js` |
+| Connected machines (`machines`), the folders chats work in there (`machine_copies`), per project the default machine and the files outside Git (`machine_projects`), services of such a folder (`machine_services`) | `machines.js` |
 | Which websites a project keeps its sign-ins of to itself (`login_owned`: allowed for it by name in the vault, or imported for it; one is enough, and it keeps everything) and what was imported from a browser (`login_imports`) — never a cookie, they lie in `../logins/stock.js` | `login-lines.js` |
 | Account, usage events (`usage_events`: source, agent, cost and its origin), provider access (the one row `openrouter` in `providers`), model migration | `account.js`, `provider.js`, `model-migration.js` |
 | The accounts of the providers: further ones beside the first (`provider_accounts`), the choice per workspace (`workspace_accounts`), under which one a session last answered (`session_accounts`), the column `account` on `usage_events` and `active_runs`. All three tables are empty as long as every provider has one account | `accounts.js` |

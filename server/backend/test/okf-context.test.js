@@ -10,6 +10,7 @@
 // the marker as soon as a reader is there; a blocking reader (the bug) ends RED instead of hanging.
 // COUNTER-TEST: okf.js before the repair => both tests red: staleInfo reports `stale: false` (B read the marker from the FIFO or
 // behind the link), no git for `link`.
+import "./no-real-cli.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -115,7 +115,7 @@ async function response(url, init = {}) {
   const r = await fetch(url, { ...init, headers: { "Content-Type": "application/json", Connection: "close", ...(init.headers || {}) } });
   return { status: r.status, body: await r.json() };
 }
-const erase = (base, what, id, { purge = false } = {}) => response(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE", ...(what === "workspaces" ? { body: JSON.stringify({ name: store.getWorkspace(id).name }) } : {}) });
+const erase = (base, what, id, { purge = false } = {}) => response(`${base}/api/${what}/${id}${purge ? "?purge=1" : ""}`, { method: "DELETE", ...(what === "workspaces" ? { body: JSON.stringify({ name: store.getWorkspace(id)?.name }) } : {}) });
 
 // A coding chat with a title (no title oneshot) in workspace and project.
 async function chatIn(ctx, { wsId = ctx.ws.id, pid = null, folderId = null } = {}) {
@@ -669,8 +669,8 @@ test("(8) server.js: hooks, setters, waker and the place in the restart-grace ti
     "setCopySource(copyOfTheChat, { atSwitch: copyAtProjectSwitch, kind: copyKind });",
     "setCopyDeleteStep(copyDeleteStep);",
     "setQueueWakeup(() => { storageQueueSoon(); copiesRemoveWake(); });",
-    // right after in the same observer the layout job — the copies stay second.
-    "end: (a) => { try { recreateTurnObserver.end(a); } finally { try { copiesRemoveTurnEnd(a); } finally { layoutAfterChat(a?.chatId); } } },",
+    // right after in the same observer the layout job. The copies on machines come first: they only take note of a turn and wait for nothing.
+    "end: (a) => { try { machineTurnEnded(a); } finally { try { recreateTurnObserver.end(a); } finally { try { copiesRemoveTurnEnd(a); } finally { layoutAfterChat(a?.chatId); } } } },",
     "atClose(() => stopTunnel(null), cleanUpRecreate, copiesRemoveCleanUp,",
   ]) assert.ok(server.includes(row), `server.js: ${row}`);
   const block = server.slice(server.indexOf("const restartGrace = setTimeout("), server.indexOf("}, restartGraceMs());"));

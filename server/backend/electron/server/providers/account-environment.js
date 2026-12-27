@@ -8,6 +8,8 @@
 // A first account adds NOTHING, not even an empty value: `{}` means "as it always was", and an empty
 // CLAUDE_SECURESTORAGE_CONFIG_DIR is a statement of the image (entry.sh sets it when the move of the login failed).
 //
+// ON A CONNECTED MACHINE it is always `{}`: a CLI there has the sign-in of that machine, and no folder of this server means anything there.
+//
 // A shell or a project container cannot be told later: the values hold until the child ends. So they are made right before a start,
 // and the Codex home is complete by then (connectors/codex-home.js prepareCodexHome).
 import { accountFor, loginFolder } from "./accounts.js";
@@ -21,6 +23,7 @@ import { prepareCodexHome } from "./connectors/codex-home.js";
  * @returns {Record<string, string>}
  */
 export function accountEnvironment(workspaceId, instance = null, own = {}) {
+  if (instance?.kind === "machine") return {};
   const of = (provider) => (own?.provider === provider && own.account ? own.account : accountFor({ workspaceId, provider }));
   const env = {};
   const claude = loginFolder(of("claude"));

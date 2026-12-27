@@ -10,6 +10,7 @@
 //   (5) An old chat of a fallen kind (context, ingest, service, workflow) is in no list and starts no turn (409).
 //
 //   The dump route taking a project from any workspace (`|| store.getProject(…)`) => red ((2), "nothing is filed …").
+//   startServiceChat without `turnComes` => red ((3), the message stands although its turn could not be written).
 // Counter-tests: jobChat with kind "service" => red ("coding chat"); ONLY_READABLE_KINDS without "ingest" => red ((5), 409).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -19,6 +20,7 @@ import test from "node:test";
 
 import { fakeClaude, json, withAgentsServer, projectWithoutInstance, waitForTruthy } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
+import { db as rawDb } from "../electron/server/store/db.js";
 import { detachReason } from "../electron/mcp/detach-rule.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 
@@ -96,6 +98,14 @@ test("(1)-(5) the app-agent jobs are coding chats; an unclear dump falls into th
     for (const [, command] of first.text.matchAll(/`([^`]+)`/g)) assert.equal(detachReason({ command }), null, command);
     assert.ok(store.listChats(ws.id).some((c) => c.id === c3.id), "is in the coding list");
     await waitForTruthy(() => store.listMessages(c3.id).some((m) => m.role === "assistant"), "reply of the service chat");
+
+    // … or neither message nor turn: a server that dies between the two would show a job nobody ever begins.
+    rawDb.exec("CREATE TEMP TRIGGER no_turn BEFORE INSERT ON active_runs WHEN NEW.prompt LIKE '%NOT-WRITTEN%' BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+    try {
+      const refused = await raw(`${base}/api/projects/${till.id}/services/${service.id}/start`, { method: "POST", body: JSON.stringify({ mode: "agent", instructions: "NOT-WRITTEN" }) });
+      assert.notEqual(refused.status, 202, JSON.stringify(refused.body));
+      assert.equal(rawDb.prepare("SELECT count(*) AS n FROM messages WHERE text LIKE '%NOT-WRITTEN%'").get().n, 0);
+    } finally { rawDb.exec("DROP TRIGGER no_turn"); }
 
     // (4) Gone.
     assert.equal((await raw(`${base}/api/agent-chats`)).status, 404);

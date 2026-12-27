@@ -18,6 +18,9 @@
 //                                          `reason` IMMEDIATELY, and so does every new one (never a hang on a server that is just
 //                                          leaving); it waits at most `deadline` (FAREWELL_MS) each for `shutdown` and then for
 //                                          the process end. → whether the process left on its own (otherwise the caller kills it).
+//   lose(error)                            nobody hears of the process any more (its machine is not connected): every open and every new request
+//                                          throws `error`, and what still arrives is no longer read.
+//   errorOfEnd = (end) => error | null     set by the caller: what the open requests throw when the process ended, instead of `EEND`.
 // CAPS: a header at most HEADER_MAX, a message at most MESSAGE_MAX bytes — beyond that it is a protocol error and the process is
 // killed (SIGKILL). Without the cap B would buffer whatever a server announces; the server runs with the TypeScript and the
 // plugins of the PROJECT.
@@ -40,21 +43,27 @@ export class Connection {
     this.requestGiver = new Map();
     this.noteGiver = new Map();
     this.endGiver = [];
-    this.buffer = Buffer.alloc(0);
+    this.buffer = Buffer.alloc(0); // from the beginning of a message; `more`: the pieces behind it, joined only when the message is whole
+    this.more = [];
+    this.missing = 0;              // bytes until then
     this.stderr = "";
     this.closed = false;
     this.farewellReason = null; // the reason while `farewell` is running — new requests throw it
     this.dismissed = false;
     this.end = null;
+    this.errorOfEnd = null;
+    this.lost = null;
+    this.askedAt = 0; // the last request to the server
     kind.stdout?.on("data", (c) => this.#read(c));
     kind.stderr?.on("data", (c) => { this.stderr = (this.stderr + String(c)).slice(-STDERR_MAX); });
-    kind.on("error", (e) => this.#end({ code: null, signal: null, error: String(e?.message || e) }));
+    kind.on("error", (e) => this.#end({ code: null, signal: null, error: String(e?.message || e), cause: e }));
     kind.on("exit", (code, signal) => this.#end({ code, signal }));
   }
 
   get alive() { return !this.closed; }
 
   request(method, params, { deadline = REQUEST_DEADLINE_MS, signal = null, answered = null } = {}) {
+    this.askedAt = Date.now();
     if (this.closed) return Promise.reject(this.#endError());
     if (this.farewellReason) return Promise.reject(this.#farewellError());
     const abort = () => Object.assign(new Error(`Aborted (${method})`), { code: "EABORT" });
@@ -102,6 +111,13 @@ export class Connection {
     return this.closed;
   }
 
+  lose(error) {
+    if (this.closed) return;
+    this.lost = error;
+    this.dismissed = true;
+    this.#end({ code: null, signal: null, error: error.message });
+  }
+
   #farewellError() { return Object.assign(new Error(this.farewellReason), { code: "EEND" }); }
 
   #write(message) {
@@ -112,7 +128,12 @@ export class Connection {
 
   #read(chunk) {
     if (this.dismissed) return; // after a protocol error the rest of the stream is no longer protocol; the process is being killed
-    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : Buffer.from(chunk);
+    this.more.push(chunk);
+    this.missing -= chunk.length;
+    if (this.missing > 0) return; // joined at every piece, a message of MESSAGE_MAX would be copied a thousand times and hold up everything else here
+    this.buffer = Buffer.concat([this.buffer, ...this.more]);
+    this.more = [];
+    this.missing = 0;
     for (;;) {
       const separator = this.buffer.indexOf("\r\n\r\n");
       if (separator < 0) {
@@ -125,7 +146,7 @@ export class Connection {
       const length = Number(m[1]);
       if (!Number.isSafeInteger(length) || length > MESSAGE_MAX) { this.#logError(`message too large (Content-Length ${m[1].slice(0, 20)}, cap ${MESSAGE_MAX})`); return; }
       const beginning = separator + 4;
-      if (this.buffer.length < beginning + length) return;
+      if (this.buffer.length < beginning + length) { this.missing = beginning + length - this.buffer.length; return; }
       const body = this.buffer.subarray(beginning, beginning + length).toString("utf8");
       this.buffer = this.buffer.subarray(beginning + length);
       let n;
@@ -137,6 +158,7 @@ export class Connection {
   #logError(text) {
     this.stderr = `${this.stderr}\n[cbase] ${text}`.slice(-STDERR_MAX);
     this.buffer = Buffer.alloc(0);
+    this.more = [];
     this.dismissed = true;
     try { this.kind.kill("SIGKILL"); } catch { /* gone */ }
   }
@@ -169,6 +191,8 @@ export class Connection {
 
   #endError() {
     const e = this.end || {};
+    const own = this.lost || this.errorOfEnd?.(e);
+    if (own) return own;
     const reason = e.error || (e.signal ? `Signal ${e.signal}` : `Exit ${e.code ?? "?"}`);
     const rest = this.stderr.trim().split("\n").slice(-3).join(" · ");
     return Object.assign(new Error(T`The language server has exited (${reason})${rest ? `: ${rest}` : ""}`), { code: "EEND" });

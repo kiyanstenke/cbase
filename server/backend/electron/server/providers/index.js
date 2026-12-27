@@ -12,6 +12,7 @@
 // Connectors fulfil the contract from contract.js. "Native" ones (ownsAgentLoop:true) bring their agentic loop along
 // (Claude/Codex CLI); "completion" ones (ownsAgentLoop:false) deliver only one round and are driven by the generic
 // loop engine (engine.js).
+import { notPrepared } from "../runtime/onMachine.js";
 import * as store from "../store.js";
 import { normalizeCaps, parseModelRef, validateConnector } from "./contract.js";
 import { runChatViaEngine } from "./engine.js";
@@ -26,7 +27,7 @@ import { runningModel } from "./retired.js";
 import { makeOpenRouterConnector } from "./connectors/openrouter.js";
 import { catalogKnows } from "./openrouter-catalog.js";
 import { PROVIDER, OPENROUTER_ID } from "../account/usage-contract.js";
-import { accountFor, accountsOf, configFolder, isFirstAccount, noteSeen, openRouterKey, seenOf, severalOf, workspaceOf } from "./accounts.js";
+import { accountFor, accountsOf, configFolder, isFirstAccount, machineAccount, machineAccountKind, machineOfAccount, noteSeen, openRouterKey, seenOf, severalOf, workspaceOf } from "./accounts.js";
 import { setCatalogAccounts } from "./native-catalog.js";
 import { beginsWith, chatOfSpec, signedOutText } from "./running.js";
 // The level order, its clamp and the storage verdict: the leaf workflows.js (no imports of its own except
@@ -410,7 +411,7 @@ export function forgetAccountKind(providerId, account = providerId) {
  * subagent into the 400.
  */
 function accountKind(providerId, account = providerId) {
-  if (!isFirstAccount(account)) { try { return String(seenOf(account).kind || ""); } catch { return ""; } }
+  if (!isFirstAccount(account)) { try { return machineOfAccount(account) !== null ? machineAccountKind(account) : String(seenOf(account).kind || ""); } catch { return ""; } }
   const id = String(providerId || "");
   const seen = accountKinds.get(id);
   if (seen) return seen;
@@ -457,9 +458,11 @@ function openRouterShortlist(models) {
   return ids.map((id) => ({ id, label: byIdMap.get(id)?.label || id }));
 }
 // `workspaceId`: the list for the accounts this workspace works with (without it: the first accounts). An account is NEVER named
-// in it: the list stands in every system prompt, and with one account it has to stay the same byte for byte.
-export function agentHosts(workspaceId = null) {
-  const accountOf = (provider) => (workspaceId ? accountFor({ workspaceId, provider }) : provider);
+// in it: the list stands in every system prompt, and with one account it has to stay the same byte for byte. `instance`: where they are to
+// work — on a connected machine the sign-ins there say which models run (OpenRouter's key is here all the same).
+export function agentHosts(workspaceId = null, instance = null) {
+  const accountOf = (provider) => (instance?.kind === "machine" && provider !== OPENROUTER_ID ? machineAccount(provider, instance.machineId)
+    : workspaceId ? accountFor({ workspaceId, provider }) : provider);
   const out = [];
   for (const c of listConnectors()) {
     if (c.id === OPENROUTER_ID) {
@@ -489,6 +492,7 @@ export function modelSelectable(providerId, model) {
 export function runChat({ providerId, spec, onEvent, onSpawn }) {
   const id = isProviderId(providerId) ? providerId : getActiveProviderId();
   const connector = getConnector(id);
+  if (spec.instance?.kind === "machine" && !spec.instance.run) throw notPrepared(); // `run`: prepared for the machine (machines/run.js)
   const signedOut = signedOutText(spec?.account);
   if (signedOut) return Promise.resolve({ code: 1, sessionId: spec.sessionId || null, resultText: null, errorText: signedOut, stderr: signedOut });
   const ended = beginsWith(spec?.account || id, chatOfSpec(spec));

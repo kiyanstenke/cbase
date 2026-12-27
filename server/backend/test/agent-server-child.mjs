@@ -5,13 +5,17 @@
 // Call: node agent-server-child.mjs <port> <dataRoot> <webDir>. Not a harness test (no `.test.js`), only the entry point.
 // SIGTERM closes in order and ends with 0 — by the SAME path as server/backend/headless.js: endServer (hook "serverEnd"
 // with a cap, closeAllConnections, close, exit 0). Guard: server/backend/test/projectbox-server-end.test.js.
+import fs from "node:fs";
 import path from "node:path";
 
 import { endServer, startServer } from "../electron/server/server.js";
 import { barrierInProcess } from "./quiet.mjs";
 
 const [port, dataRoot, webDir] = process.argv.slice(2);
+const played = process.env.CBASE_TEST_PLAYED_CONTAINER ? { ...JSON.parse(process.env.CBASE_TEST_PLAYED_CONTAINER), playContainer: (await import("./played-container.mjs")).playContainer } : null;
 const server = await startServer({ port: Number(port), dataRoot, webDir, pickDirectory: null, notify: null });
+// Behind the start (it sets the real sources) and before anything of the restart grace.
+if (played) played.playContainer({ ...played, state: () => fs.readFileSync(played.stateFile, "utf8").trim() });
 // SIGUSR2 = the test seam `wakeParkedNow` in the server process: the reset is reached — a test that runs the server as a
 // process does not share its module state and wakes it this way (ctx.wakeParked()).
 process.on("SIGUSR2", () => { import("../electron/server/runs/agents.js").then((m) => m.wakeParkedNow()).catch((e) => console.error("[child] wakeParkedNow:", e?.message || e)); });
@@ -27,6 +31,16 @@ process.on("SIGWINCH", () => { import("../electron/server/projectbox/docker.js")
 // test that runs the fence with a token against a server as a process gets at it only this way.
 if (process.send) {
   process.channel?.unref?.();
+  // The test process is gone without its finally (killed, aborted): this server has a process group of its own, so nobody else would end it.
+  // With what stands in the harness's `pids` (its fakes, `g…` = a group of their own). Guard: server/backend/test/agent-harness.test.js.
+  process.once("disconnect", () => {
+    const kill = (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } };
+    let entered = [];
+    try { entered = fs.readdirSync(path.join(path.dirname(dataRoot), "pids")); } catch { /* not a folder of the harness */ }
+    for (const e of entered.filter((x) => /^g?[1-9]\d*$/.test(x) && x !== `g${process.pid}`)) kill(e.startsWith("g") ? -Number(e.slice(1)) : Number(e));
+    kill(-process.pid);
+    kill(process.pid); // not the head of a group
+  });
   process.on("message", (m) => {
     if (m?.kind === "token") {
       import("../electron/server/projectbox/token.js").then(
@@ -41,6 +55,28 @@ if (process.send) {
       import("./agent-harness.mjs").then(
         (h) => process.send?.({ kind: "project", id: m.id, project: h.projectWithoutInstance({ workspaceId: m.workspaceId, name: m.name, path: m.path }) }),
       ).catch((e) => process.send?.({ kind: "project", id: m.id, error: String(e?.message || e) }));
+      return;
+    }
+    // A chat's folder on a connected machine (`{ kind: "folder", id, chatId, machineId, folder }`): what the interface will do. Waits for the
+    // machine if it is not here yet.
+    if (m?.kind === "folder") {
+      Promise.all([import("../electron/server/machines/folders.js"), import("../electron/server/machines/channel.js"), import("../electron/server/store.js")]).then(async ([folders, channel, store]) => {
+        while (!channel.machineOnline(m.machineId)) await new Promise((r) => { const off = channel.onArrival(() => { off(); r(); }); });
+        process.send?.({ kind: "folder", id: m.id, answer: await folders.openFolder(store.getChat(m.chatId), m.machineId, m.folder, { separator: false }) });
+      }).catch((e) => process.send?.({ kind: "folder", id: m.id, error: String(e?.message || e) }));
+      return;
+    }
+    // Something of cbase itself reaches a chat (`{ kind: "deliver", id, chatId, text, cause }`), as the notice of a task that ended does.
+    if (m?.kind === "deliver") {
+      Promise.all([import("../electron/server/runs/queue.js"), import("../electron/server/store.js")]).then(([queue, store]) => {
+        process.send?.({ kind: "deliver", id: m.id, answer: queue.deliverUserPrompt(store.getChat(m.chatId), { prompt: m.text, display: m.text, cause: m.cause }) });
+      }).catch((e) => process.send?.({ kind: "deliver", id: m.id, error: String(e?.message || e) }));
+      return;
+    }
+    // The server forgets a connected machine (`{ kind: "forget-machine", id, machineId }`), as the interface will do it: its turns end.
+    if (m?.kind === "forget-machine") {
+      import("./machine-harness.mjs").then((h) => h.removeMachine(m.machineId)).then((answer) => process.send?.({ kind: "forget-machine", id: m.id, answer }),
+      ).catch((e) => process.send?.({ kind: "forget-machine", id: m.id, error: String(e?.message || e) }));
       return;
     }
     if (m?.kind !== "barrier") return;

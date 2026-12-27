@@ -10,6 +10,7 @@ import path from "node:path";
 import { languageOf } from "../lsp/actions.js";
 import { agentAction } from "../lsp/agents.js";
 import { responseFromError } from "../lsp/routes.js";
+import { relativeUnder, resolved, rulesOf } from "../lsp/text.js";
 import { AGENT_CHANGE, AGENT_READ } from "../lsp/contract.js";
 import { killTerminal, resizeTerminal, subscribeTerminal, terminalAvailable, terminalError, terminalExists, writeTerminal } from "../terminal.js";
 import { act as browserAct, closeBrowser, ensureUserBrowser, listBrowsers, resolveChromium } from "../browsers.js";
@@ -20,7 +21,7 @@ import { T } from "../i18n.js";
 import { DIRS, pickDirectoryFn } from "../app-state.js";
 import { appendMeasurement } from "../browser-measurement.js";
 import { runtimeFolderOf } from "../runs/runtime-location.js";
-import { instanceForProject, instanceIsCopy, instanceIdentifierOf, instanceNameFromIdentifier, instanceOfChat, projectFromIdentifier } from "../runs/instance.js";
+import { instanceForProject, instanceFromIdentifier, placeOf, instanceIdentifierOf, instanceNameFromIdentifier, instanceOfChat, machineOfChat, projectFromIdentifier } from "../runs/instance.js";
 import { ONLY_IN_OPS, projectboxOps } from "../projectbox/ops.js";
 import { areaOfTheInstance, instanceOfTheRuntimeFolder } from "../runs/runtime-limit.js";
 import { gitInstanceForWorkspace } from "../projectbox/git-assignment.js";
@@ -30,7 +31,7 @@ import { realPath, inArea } from "../runtime/real-path.js";
 import { NEXT, readBody, readBodyOrEmpty, send } from "../runtime/http.js";
 import { writeStream } from "../runtime/stream-write.js";
 import { userBrowserTarget } from "./user-browser.js";
-import { codeRoute, fileLimit, setupRunningResponse, copyNotReady, liesUnderCodeRoute } from "./code-route.js";
+import { codeRoute, fileLimit, notThere, setupRunningResponse, copyNotReady, liesUnderCodeRoute } from "./code-route.js";
 // Upload stamp, chunks with an operation and the write lock of the setup (see the header of code-route.js).
 import { setupRunning, layoutWriteLock } from "../projectbox/setup/status.js";
 import { writeChunks, chunkBegins } from "../projectbox/setup/operation.js";
@@ -95,9 +96,15 @@ export async function devtoolRoutes(ctx) {
         if (!AGENT_READ.includes(action) && !AGENT_CHANGE.includes(action)) {
           return send(res, 400, { code: "UNKNOWN_ACTION", error: T`Unknown action "${action}" — reading: ${AGENT_READ.join(", ")}; writing: ${AGENT_CHANGE.join(", ")}` });
         }
-        const file = path.resolve(String(b.file || ""));
+        // A run on a connected machine names its chat (MCP): the folder it works in, by the names of that machine. Never from a project network.
+        let machine = null;
+        try { machine = !ctx.fence && b.chatId ? machineOfChat(String(b.chatId)) : null; } catch (e) { return send(res, Number(e?.status) || 409, { ...(e?.code ? { code: e.code } : {}), error: String(e?.message || e) }); }
+        const file = machine ? null : path.resolve(String(b.file || ""));
         let target;
-        if (ctx.fence && instanceIsCopy(ctx.fence.instance)) {
+        if (machine) {
+          target = lspTargetThere(machine, String(b.file || ""));
+          if (target?.error) return send(res, target.status, { error: target.error });
+        } else if (ctx.fence && placeOf(ctx.fence.instance) !== "main") {
           target = lspCopyTarget(ctx, file);
           if (target?.error) return send(res, target.status, { error: target.error });
           if (!languageOf(file)) return send(res, 400, { error: noLanguageServer() });
@@ -120,6 +127,8 @@ export async function devtoolRoutes(ctx) {
           const a = responseFromError(e);
           // A location outside the instance is a no from the fence — nothing written.
           if (a.body?.code === "OUTSIDE") return send(res, 403, { ...a.body, error: `Fence (language-service): ${a.body.error}` });
+          if (a.body?.reason === "missing" && a.body.machine) a.body.error = T`The language servers are not set up on ${a.body.machine.name}. Only the human sets them up, in the editor or in the settings of the machine; go on without them.`;
+          if (a.body?.trust) a.body.error = T`No language server runs in this folder on ${a.body.trust.name}: the human has not said that it can be trusted. Only the human says so, in the editor of cbase; go on without them.`;
           return send(res, a.status, a.body);
         }
         if (r?.locked) return send(res, 409, r.locked.code === "COPY_NOT_READY" ? copyNotReady(r.locked) : setupRunningResponse(r.locked));
@@ -198,7 +207,7 @@ function terminalLocked(projectId, instance) {
  * be read, that is a lock (closed).
  */
 export function writeLockCopy(inst) {
-  if (!instanceIsCopy(inst)) return null;
+  if (placeOf(inst) !== "copy") return null;
   const projectId = String(inst.projectId ?? "");
   const identifier = `${projectId}/${inst.instance}`;
   let state;
@@ -229,7 +238,7 @@ export function selectedInstance(ctx, raw) {
     return ctx.fence.instance;
   }
   if (name === "main") return instanceForProject(projectId);
-  const inst = instanceForProject(projectId, name);
+  const inst = instanceFromIdentifier(identifier);
   if (!inst) throw error(404, projectboxOps() ? `unknown instance: ${identifier}` : ONLY_IN_OPS, "UNKNOWN_INSTANCE");
   return inst;
 }
@@ -292,12 +301,14 @@ export async function codeProjectRoutes(ctx) {
           const text = String(e?.message || e);
           const copy = e?.code === "COPY_LOCKED" && e.identifier ? { instance: instanceNameFromIdentifier(e.identifier) } : null;
           const choice = e?.instanceChoice ? { code: e.code, identifier: String(url.searchParams.get("instance") || "") } : null;
-          return send(res, Number(e?.status) || 409, { error: text, ...copy, ...choice });
+          return send(res, Number(e?.status) || 409, { ...(e?.machine ? { code: e.code } : {}), error: text, ...copy, ...choice });
         };
         try { target = targetInstance(ctx, url.searchParams.get("chat")); }
         catch (e) { return deny(e); }
         try { target = withSelectedInstance(ctx, url, target); }
         catch (e) { return deny(e); }
+        const onMachine = placeOf(target) === "machine";
+        if (onMachine && target.projectId !== proj.id) return deny(notThere(T("This chat works in a folder of a connected machine that is not of this project.")));
         // The explicit choice (`?instance=`, not empty) — a terminal with the tag of a chat must lie in THE SAME instance
         // (like `?chat=` in withSelectedInstance), else 400: the tag would silently override the choice.
         const choice = url.searchParams.get("instance") ? target : undefined;
@@ -307,7 +318,7 @@ export async function codeProjectRoutes(ctx) {
         // compares the responses across both); the one real difference — the wording for a missing root — is a parameter.
         // codeRoute returns true|false; here that becomes the contract of the route function (`return` means
         // answered, `NEXT` means not responsible).
-        if (await codeRoute(proj.path, sub, m, req, res, url, {
+        if (await codeRoute(onMachine ? target.root : proj.path, sub, m, req, res, url, {
           notFound: T("Project path not found"),
           workspaceId: proj.workspaceId, // the git accesses of the workspace of THIS project, not of the first matching path
           projectId: proj.id, // the small view of the Git overview in GET /git knows its project (code-route.js)
@@ -319,7 +330,7 @@ export async function codeProjectRoutes(ctx) {
           // instance in the relocation state. Checked in the branches `/terminal` and `/debug/launch` of codeRoute for the
           // instance in which the session STARTS — for a terminal with the tag `chat:<id>` that of the chat. Workspace
           // terminals (ws:) run in the backend and stay exempt.
-          sessionLock: (inst) => terminalLocked(proj.id, inst?.instance),
+          sessionLock: (inst) => (placeOf(inst) === "machine" ? null : terminalLocked(proj.id, inst?.instance)), // no lock of the server concerns a machine
           // The tag of the session — `proj:<id>` in main, `proj:<id>@copy-<name>` in a copy (projectbox/idle.js).
           sessionTag: (inst) => projectTerminalTag(proj.id, inst?.instance),
           // The writing file and git routes of a COPY whose instance row is not `ready` answer 409 COPY_NOT_READY
@@ -330,7 +341,7 @@ export async function codeProjectRoutes(ctx) {
           // an operation only into its staging (an operation ONLY in the body is checked and stamped only here,
           // `fromBody`), and 409 SETUP_RUNNING for every write path while a server step of the setup of THIS project
           // runs — regardless of the path (everything lies in the project).
-          ...(projectboxOps() ? {
+          ...(projectboxOps() && !onMachine ? {
             uploadBegins: (operation) => (operation ? chunkBegins(operation, proj.id) : uploadBegins(proj.id, "", { unresolved: true })),
             chunks: (operation, body, { fromBody = false, begin } = {}) => {
               const end = fromBody ? chunkBegins(operation, proj.id, { begin }) : null;
@@ -490,7 +501,7 @@ function lspAgentTarget(ctx, file, lz) {
     inst = instanceForProject(proj.id);
   }
   let area = lz?.area || null;
-  if (!area && inst && !instanceIsCopy(inst)) {
+  if (!area && inst && placeOf(inst) === "main") {
     try { area = areaOfTheInstance(inst); } catch (e) { return { status: 409, error: `Language service: the area of the instance cannot be determined (${e?.message || e})` }; }
   }
   return {
@@ -498,6 +509,14 @@ function lspAgentTarget(ctx, file, lz) {
     ...(area ? { area } : {}),
     ...(projectboxOps() ? { beforeWrite: () => setupLockOf(proj) } : {}),
   };
+}
+
+/** The target of a file on a connected machine: only below the folder the chat works in. */
+function lspTargetThere(inst, file) {
+  const abs = file && rulesOf(inst).isAbsolute(file) ? resolved(file, inst, inst.root) : null;
+  if (!abs || relativeUnder(inst.root, abs, inst) === null) return { status: 403, error: T`Only files in the folder of this chat, with their absolute path: ${inst.root}` };
+  if (!languageOf(abs)) return { status: 400, error: noLanguageServer() };
+  return { projectId: inst.projectId ? String(inst.projectId) : null, instance: inst, root: inst.root, base: null, abs };
 }
 
 const noLanguageServer = () => T("No language server for this file type (TypeScript/JavaScript, Python, YAML, JSON)");

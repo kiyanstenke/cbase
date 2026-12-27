@@ -12,7 +12,12 @@
 //                                  parent with its history (./fork.js) — at another provider, or one that cannot branch a session
 //                                  off, as text in its first input.
 //                                  `worktree: true` = an own git worktree (workflows/worktree.js, kind "child") in which it works
-//                                  for good (runs/system-prompt.js resolveCwd). `entry: "b3"` = put on that task of the board
+//                                  for good (runs/system-prompt.js resolveCwd). A parent that came back from a machine has its
+//                                  work in a folder of its own: the child works in that one too (runs/own-worktree.js
+//                                  shareTree), and its own worktree begins at the commit the parent's stands at. `machine` = a connected machine of the person, by its
+//                                  name: the child begins there, in a copy made from the parent's folder with its open changes
+//                                  (machines/copies.js `begins`); its first message waits until that stands, and is an error if it
+//                                  cannot be made. A child of a chat on a machine works without it in the parent's folder there. `entry: "b3"` = put on that task of the board
 //                                  (../board/): it becomes the child's, its title and text stand in the first message, and `task` may
 //                                  be left out. No count or depth cap of its own (KC6): the limit
 //                                  and storage gates of every run apply.
@@ -21,7 +26,7 @@
 //   reportChildChat(child, body)   the other direction: a child reports to its parent. What becomes of it — and that the end of a
 //                                  turn alone tells the parent nothing — is in ./child-reports.js.
 //   childWorktreeClosed(payload)   hook "chatClosed": the child chat is deleted — its worktree goes if unchanged; with work in
-//                                  it, it stays (folder and branch, for the human).
+//                                  it, it stays (folder and branch, for the human). One that others share is theirs from then on.
 //
 // Follow-up messages go through cbase_agent_send `chat:<childId>` — no second messaging path. A graph workflow's child chat
 // (chats/genus.js isChildChat) is never handled here: it reports through its run.
@@ -41,11 +46,14 @@ import { running } from "../runs/state.js";
 import { maybeAutoTitle } from "../runs/post-run.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { instanceOfChat } from "../runs/instance.js";
+import { branchNow, ownTree, ownWorktree, shareTree } from "../runs/own-worktree.js";
 import { locationForProject, worktreeRoot } from "../runs/runtime-location.js";
 import { messageFrame } from "../workflows/graph-message.js";
-import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.js";
+import { createGraphWorktree, headsOf, removeGraphWorktree } from "../workflows/worktree.js";
 import { stopChat } from "../workflows/stop-chat.js";
 import { senderOf } from "../communication/sender.js";
+import { beginOnMachine, machineOfChild } from "../machines/move.js";
+import { machineNameOf } from "../runs/machine-run.js";
 import { forkRefusal } from "./genus.js";
 import { branchesSession, forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
@@ -68,7 +76,7 @@ export const CHILD_TITLE_MAX = 59;
 // The role: fixed instructions in every turn of the chat.
 export const ROLE_MAX = 2000;
 // The body fields of the start; anything else is a 400 (a typo must not silently become a default).
-const START_FIELDS = ["entry", "task", "title", "fork", "worktree", "wake", "role", "model", "effort", "ofProfile", "workflowAgent", "outerLoop"];
+const START_FIELDS = ["entry", "task", "title", "fork", "worktree", "wake", "role", "model", "effort", "machine", "ofProfile", "workflowAgent", "outerLoop"];
 
 const refused = (status, error, reason = "") => ({ status, body: { error, ...(reason ? { reason } : {}) } });
 
@@ -86,8 +94,8 @@ function roleRefusal(parent, b) {
 }
 
 /**
- * Start a child chat. `b` = `{ task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
- * `{ chat, delivery, branch, hint, entry? }`. With `entry` everything that can fail comes before the child gets the task: then nothing has to be
+ * Start a child chat. `b` = `{ task, entry?, title?, fork?, worktree?, machine?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
+ * `{ chat, delivery, branch, machine?, hint, entry? }`. With `entry` everything that can fail comes before the child gets the task: then nothing has to be
  * taken back.
  */
 export async function startChildChat(parent, b) {
@@ -112,6 +120,11 @@ export async function startChildChat(parent, b) {
   if (role.error) return refused(400, role.error, "role");
   const run = runValues(parent, b);
   if (run.error) return refused(400, run.error, run.reason);
+  let machine = null;
+  if (b.machine !== undefined && b.machine !== "") {
+    try { machine = machineForChild(parent, b, run.provider); }
+    catch (e) { if (!Number.isInteger(e?.status)) throw e; return { status: e.status, body: { error: e.message, reason: "machine", ...(e.code ? { code: e.code } : {}), ...(e.machines ? { machines: e.machines } : {}) } }; }
+  }
   // A graph run's child chat is not forked (chats/genus.js) — not by an agent either.
   if (b.fork === true) {
     const r = forkRefusal(parent);
@@ -132,18 +145,24 @@ export async function startChildChat(parent, b) {
   // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
   store.updateChat(child.id, ultracodeFollowUp(child, { titled: title || !task ? 1 : 0 }));
 
-  let branch = null;
+  let branch = null, where = "";
   if (b.worktree === true) {
     try {
       const inst = instanceOfChat(child);
-      const info = await createGraphWorktree({ startId: child.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "child" });
+      const home = ownTree(parent);
+      const info = await createGraphWorktree({ startId: child.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "child", bases: home?.fromMachine ? await headsOf(home, inst) : null });
       store.setChatWorktree(child.id, info);
       branch = info.branch;
+      if (home?.fromMachine) where = T`Its branch begins at the last commit of your folder ${home.dir}; what is open there is not in it.`;
     } catch (e) {
       inUiLanguage(() => deleteChatPermanently(child));
       return refused(400, T`The worktree could not be created: ${String(e?.message || e).slice(0, 400)}`, e?.reason === "repo" ? "repo" : "worktree");
     }
   }
+
+  // Also one that is to begin on a machine: if it begins here after all, it does so with the work of its parent.
+  const shared = b.worktree === true ? null : shareTree(parent, child.id);
+  if (shared && !machine) where = T`It works in your folder ${shared.dir}, on your branch ${branchNow(shared)}.`;
 
   // Before its first turn: the turn's instructions name the wake mode and the role.
   store.setWakeMode(child.id, b.wake || "each");
@@ -157,6 +176,8 @@ export async function startChildChat(parent, b) {
   // A task that waits for others is no result yet: with its turn for it (`free`) comes the debt (../board/wakes.js boardPartsDelivered).
   if (!waitsOnOthers(store.getChat(child.id))?.comes) store.setOwes(child.id);
   memberStarted(parent.id, child.id);
+  // Before its first message: that one finds that it has to wait (machines/gate.js).
+  if (machine) beginOnMachine(store.getChat(child.id), machine.id, { from: parent.id, by: "parent" });
   const text = on ? [task, entryText(parent, entry, CHILD_TASK_MAX - task.length)].filter(Boolean).join("\n\n") : task;
   const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text });
   const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message" }));
@@ -164,8 +185,8 @@ export async function startChildChat(parent, b) {
   return {
     status: 201,
     body: {
-      chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch,
-      hint: startHint(child.id, b.wake || "each"), ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
+      chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch, ...(machine ? { machine: machine.name } : {}),
+      hint: `${machine ? `${T`It begins on ${machine.name} as soon as the copy of the project stands there; its commits and open changes come back as branches, which its report names.`} ` : ""}${where ? `${where} ` : ""}${startHint(child.id, b.wake || "each")}`, ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
     },
   };
 }
@@ -241,6 +262,16 @@ function runValues(parent, b) {
   return out;
 }
 
+/** The machine a child is to begin on, or an error that says why not. */
+function machineForChild(parent, b, providerId) {
+  const no = (status, text, code) => Object.assign(new Error(text), { status, code });
+  if (typeof b.machine !== "string") throw no(400, T("machine must be text"));
+  if (b.worktree === true) throw no(400, T("machine and worktree exclude each other: on a machine the child has a copy of its own."));
+  if (!parent.projectId) throw no(400, T("A copy on a machine needs a project — this chat has none."));
+  if (machineNameOf(parent.id)) throw no(409, T("You work on a machine yourself: a child chat without `machine` works in your folder there."), "MACHINE_PLACE");
+  return machineOfChild(parent, b.machine, providerId);
+}
+
 // A fresh child: the parent's place, through the ONE ultracode rule.
 function createFresh(parent, title, run) {
   const now = Date.now();
@@ -257,7 +288,7 @@ export function childChatsView(parent, markers = {}) {
   const role = roleRefusal(parent, markers);
   if (role) return role;
   const children = store.childChatIds(parent.id).map((id) => store.getChat(id)).filter(Boolean).map((c) => {
-    const wt = store.chatWorktree(c.id);
+    const wt = ownWorktree(c);
     const family = store.familyOf(c.id);
     return {
       chatId: c.id, title: c.title, address: `chat:${c.id}`,
@@ -265,7 +296,7 @@ export function childChatsView(parent, markers = {}) {
       report: publicReport(store.lastReport(c.id)), wake: family.wakeMode, owes: family.owes,
       ...(family.role ? { role: family.role } : {}), provider: providerForChat(c), model: c.model || "",
       children: store.childChatIds(c.id).length,
-      ...(wt ? { branch: wt.branch, worktree: wt.dir } : {}),
+      ...(wt ? { branch: branchNow(wt), worktree: wt.dir } : {}), ...(machineNameOf(c.id) ? { machine: machineNameOf(c.id) } : {}),
       createdAt: c.createdAt,
     };
   });
@@ -280,10 +311,10 @@ export function stopChildChat(parent, childId, markers = {}) {
     return refused(404, T("rejected: not a child chat of this chat"), "unknown");
   }
   if (!running.has(childId)) parentStopped(childId);
-  const { stopped, halted, withdrawn } = inUiLanguage(() => stopChat(store.getChat(childId), "parent"));
+  const { stopped, halted, withdrawn, moveEnded } = inUiLanguage(() => stopChat(store.getChat(childId), "parent"));
   const signIn = withdrawn ? T("The sign-in it waited for was withdrawn.") : "";
   if (stopped) return { status: 200, body: { ok: true, stopped: true, ...(signIn ? { note: signIn } : {}) } };
-  return { status: 200, body: { ok: true, stopped: halted, note: halted ? T("The workflow halts at this step.") : signIn || T("no run is running") } };
+  return { status: 200, body: { ok: true, stopped: halted, note: halted ? T("The workflow halts at this step.") : moveEnded ? T("The move its agent had asked for was taken back.") : signIn || T("no run is running") } };
 }
 
 /** A child reports to its parent. `b` = `{ state, text, refs?, entry? }` plus the run's markers. */
@@ -304,6 +335,13 @@ export function childWorktreeClosed({ chatId } = {}) {
   const info = chatId ? store.chatWorktree(chatId) : null;
   if (!info) return;
   store.deleteChatWorktree(chatId);
+  const others = store.chatsInWorktree(info.dir);
+  if (info.shared && others.length) return;
+  if (others.length) {
+    const { shared: _, ...its } = store.chatWorktree(others[0]);
+    store.setChatWorktree(others[0], its);
+    return;
+  }
   void removeGraphWorktree(info).then((r) => {
     if (r.changed) console.log(`[child-chats] ${chatId}: the worktree ${info.dir} carries work — it stays (branch ${info.branch})`);
     else if (r.error.length) console.error(`[child-chats] ${chatId}: worktree not removed:`, r.error.join(" · "));

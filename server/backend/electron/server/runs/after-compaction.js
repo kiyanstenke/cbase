@@ -13,6 +13,8 @@ import { backgroundWork } from "./background.js";
 import { liveMonitors } from "./monitors.js";
 import { fileNotes, backgroundTexts, skillAttachment, taskListAttachment } from "./compaction-attachments.js";
 import { attachmentFence } from "./compaction-baseline.js";
+import { outputRootsThere } from "./machine-run.js";
+import { relIn } from "../runtime/machine-paths.js";
 
 /** The `attachments` of the last compaction marker — null without a compaction since the last boundary (/clear). */
 export function lastCompaction(rows) {
@@ -25,12 +27,20 @@ export function lastCompaction(rows) {
   return null;
 }
 
+/** Was `file` read where the chat works now? What it read at its place before — a connected machine, or this server — is not known here, and
+ *  its path may name another file. `instance`: of the turn. */
+export function readHere(file, { chatId, instance = null }) {
+  if (instance?.kind === "machine") return relIn(instance, instance.root, file) !== null;
+  const roots = [...store.listMachineCopies().map((c) => c.root), ...outputRootsThere(chatId)].filter(Boolean);
+  return !roots.some((root) => file === root || file.startsWith(root + (root.includes("\\") ? "\\" : "/")));
+}
+
 /**
  * The fenced attachment for the first turn after the compaction, "" if there is nothing to attach.
  * `withFiles`: false for Codex (it reads through the shell — no call from which a path safely emerges; see compaction-attachments.js).
- * `location`: runtime location of the turn (output location of the monitors).
+ * `location`: runtime location of the turn (output location of the monitors), `instance`: where it works.
  */
-export function afterCompactionAttachment(chat, { withFiles = true, location } = {}) {
+export function afterCompactionAttachment(chat, { withFiles = true, location, instance = null } = {}) {
   try {
     const all = store.listMessages(chat.id, { marked: true });
     const { left } = refusedRows(all); // a task list in a turn the provider refused would be sent to it again
@@ -38,7 +48,7 @@ export function afterCompactionAttachment(chat, { withFiles = true, location } =
     const marker = lastCompaction(rows);
     const refs = marker?.attachments || { files: [], skills: [] };
     const texts = [];
-    if (withFiles) texts.push(...fileNotes(refs.files));
+    if (withFiles) texts.push(...fileNotes(refs.files.filter((d) => readHere(String(d?.path || ""), { chatId: chat.id, instance }))));
     const tasks = taskListAttachment(rows);
     if (tasks) texts.push(tasks);
     const monitors = new Map(liveMonitors(chat.id).map((m) => [m.taskId, m]));

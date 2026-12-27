@@ -50,6 +50,7 @@
 // wait for `connected` first) would become a hang without a line. For the global stream the writer cannot see that
 // (runtime/sse.js does not export the set) — wait for `init` there first.
 
+import "./no-real-cli.mjs"; // before everything else
 export const GLOBAL = "@global";
 export const isBarrier = (e) => Boolean(e) && e.type === "harness" && e.subtype === "barrier";
 

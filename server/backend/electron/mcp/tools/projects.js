@@ -16,6 +16,8 @@ async function ownEntry(a) {
   if (entry.origin !== "workspace") return { pid, id: entry.id };
   throw new Error(`"${entry.title}" is an entry of the workspace that this project has adopted — change it with cbase_workspace_context_update (id ${Math.abs(entry.id)}).`);
 }
+/** The chat of a run on a connected machine: the route then looks for the codePaths in ITS folder (server/projects/context.js writesThere). */
+const chatThere = () => (process.env.CBASE_MACHINE === "1" ? process.env.CBASE_CHAT_ID : undefined);
 const contextEntry = (pid, key) => api("GET", /^-?\d+$/.test(key) ? `/api/projects/${pid}/context/${enc(key)}` : `/api/projects/${pid}/context/by-slug/${enc(key)}`);
 
 const projectTools = [
@@ -115,7 +117,7 @@ const projectTools = [
     handler: async (a) => api("POST", `/api/projects/${await pidFor(a)}/context`, {
       category: a.category, title: a.title, body: a.body, summary: a.summary, tags: a.tags, validAsOf: a.validAsOf, pinned: a.pinned, force: a.force,
       slug: a.slug, owners: a.owners, codePaths: a.codePaths, symbols: a.symbols, links: a.links, status: a.status, confidence: a.confidence,
-      ofAgent: true,
+      ofAgent: true, fromChat: chatThere(),
     }),
   },
   {
@@ -156,7 +158,7 @@ const projectTools = [
         category: a.category, title: a.title, body: a.body, summary: a.summary, tags: a.tags, validAsOf: a.validAsOf, pinned: a.pinned,
         slug: a.slug, owners: a.owners, codePaths: a.codePaths, symbols: a.symbols, links: a.links,
         status: a.status, supersededBy: a.supersededBy, confidence: a.confidence,
-        ofAgent: true, // as in cbase_context_create
+        ofAgent: true, fromChat: chatThere(), // as in cbase_context_create
       });
     },
   },

@@ -18,6 +18,7 @@
 //     one's; the reader without its account
 //   - Codex rollouts name no account: with several they say nothing, and after one was removed nothing older counts, not even in a thread
 //     that goes on: codex.js without `severalOf`; codexAccountBegins struck; `ofAnother` struck
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import fs from "node:fs";
@@ -391,8 +392,9 @@ test("Codex, the real question is asked in the home of the account", async () =>
   createAccountFolders(work);
   fs.writeFileSync(loginFile(work), JSON.stringify({ OPENAI_API_KEY: "placeholder" }));
   fs.writeFileSync(bin, `#!/bin/sh\necho "$1|$CODEX_HOME" >> "${root}/codex.txt"\n`, { mode: 0o755 });
+  const before = process.env.CODEX_BIN;
   process.env.CODEX_BIN = bin;
-  try { assert.equal(await codexLiveLimits({ account: work }), null); } finally { delete process.env.CODEX_BIN; }
+  try { assert.equal(await codexLiveLimits({ account: work }), null); } finally { process.env.CODEX_BIN = before; }
   assert.equal(fs.readFileSync(path.join(root, "codex.txt"), "utf8"), `app-server|${configFolder(work)}\n`);
   store.deleteProviderAccount(work);
 });

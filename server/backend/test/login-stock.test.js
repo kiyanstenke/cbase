@@ -15,6 +15,7 @@
 // dot, `top_site` out of UNDER, atOnce without its transaction ⇒ (3); `room` not asked ⇒ (4); no ORDER BY ⇒ (5); the mode of the file, secure_delete ⇒ (6); forgetGoneLogins without the folders, dropSite out of
 // sweepLogins, a table out of PLACE_COLUMNS ⇒ (7); the event of the workspace, initLogins or its `catch` out of server.js ⇒ (8); the row "logins" out of fence-table.js ⇒ (9);
 // `cut` in putWhole or dropCopy always or never, the row left with `copy` null, putWhole without its transaction, touchCopies empty, `left` not asked in sweepStock ⇒ (10); dropProfile out of copyProfileRow ⇒ (5); either condition out of the reopening in settleChanged, the number not asked there, forgetChange out of replaceSite, either kind of row swept without its question ⇒ (11).
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

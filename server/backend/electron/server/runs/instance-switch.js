@@ -17,6 +17,7 @@
 //     A STOPPED instance row is live too (list LIVE_INSTANCE) — a chat may switch into it, its next turn starts it.
 //     Read-only, without effect — the PATCH's check comes BEFORE the write.
 // chatInstanceSet(chatId, instance, { separator = true, ofHuman = false }) → true if something changed
+//     `separator`: false for none, or its whole text.
 //     Sets the chat's instance; same ⇒ nothing; into a copy for a chat with a scheduled job without `ofHuman` ⇒
 //     nothing. Otherwise, in the same synchronous step: (1) the separator in the history — a message of role
 //     `hint` "This chat now works in copy-x" (Web and iOS show the role as a separator); (2) the event to the chat
@@ -27,7 +28,11 @@
 //     moves along at the next turn via runs/session-location.js sessionForStart (the CLI home belongs to the
 //     project, not the instance; only the slug of the working folder changes).
 // instanceSeparatorText(instance)   the separator's wording (for tests and the project switch).
-// instanceSwitchWakeText(instance)  the wake call after cbase_switch_instance — in the form of a system notice
+// placePinned(chatId)               a chat in a folder of a connected machine ⇒ 409 MACHINE_PLACE: neither its instance nor its project is
+//     changed here, so an older client cannot move it unnoticed. machines/place.js moves it, over chatInstanceSet like everybody.
+// instanceSwitchHint(instance, { from, carried })   the silent hint for the turn after such a move.
+// placeNews(text)   what a wake about the place of a chat says, for a silent hint in its stead; null: it is another text.
+// instanceSwitchWakeText(instance, { from })  the wake call after cbase_switch_instance — in the form of a system notice
 //     (runs/completionNotice.js FINISHED_MARKER, like the move-in wake call stacks/inset.js moveInWakeText). The
 //     route (chats/routes.js) delivers it with cause "event" — never into the running turn; the running turn stays
 //     pinned, the wake call becomes the next turn and begins in the new instance.
@@ -40,7 +45,7 @@
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { broadcast, sse } from "../runtime/sse.js";
-import { turnInstanceSwitched } from "./instance.js";
+import { machineCopyOf, turnInstanceSwitched } from "./instance.js";
 import { FINISHED_MARKER } from "./completionNotice.js";
 
 const MAIN = "main";
@@ -74,16 +79,67 @@ export function instancePinned(chatId) {
   throw new InstanceChoiceError(T`This chat is the child chat of a graph run and works fixed in ${where}, where its run began — its instance does not change.`, { code: "INSTANCE_PINNED" });
 }
 
+/** A binding to a folder on a connected machine → { name, root }; null for everything else. */
+function thereOf(instance) {
+  const id = machineCopyOf(instance);
+  if (id === null) return null;
+  const copy = store.getMachineCopy(id);
+  return { name: store.getMachine(copy?.machineId)?.name || "?", root: copy?.root || "?" };
+}
+/** A chat on a machine leaves it, and a chat comes there, only over POST /api/chats/:id/place (machines/place.js): everything else is a 409. */
+const onlyByPlace = () => new InstanceChoiceError(T("This chat works on a connected machine. Choose another place at the place of the chat."), { code: "MACHINE_PLACE" });
+export function placePinned(chatId) { if (chatId && thereOf(store.getChat(String(chatId))?.instance)) throw onlyByPlace(); }
+
 /** The separator's wording (see header). */
 export function instanceSeparatorText(instance) {
+  const there = thereOf(instance);
+  if (there) return T`This chat now works on ${there.name}, in ${there.root}.`;
   const name = normal(instance) || MAIN;
   return T`This chat now works in ${name}.`;
 }
 
+// ── To and from a connected machine ──────────────────────────────────────────────────────────────────────────────────────
+// Read by the model alone, so English. The name of the machine and the folder are words of somebody else: one line, without a tag.
+const oneLine = (v) => String(v).replace(/[\u0000-\u001f\u007f<>]/g, " ").trim();
+const placeInWords = (instance) => {
+  const there = thereOf(instance);
+  return there ? `on the human's machine "${oneLine(there.name)}" in ${oneLine(there.root)}` : `on the server, in ${normal(instance) || MAIN}`;
+};
+/** The silent hint for a chat that changed between a machine and the server, with the old and the new place. `carried`: what came along
+ *  (machines/place.js); without it, nothing did. `by`: "agent", it asked for this itself (cbase_machine); "parent" or "start",
+ *  the chat that started it or the human who set it up chose where it begins. `ended`: the names of the services that end because it left. */
+export function instanceSwitchHint(instance, { from = null, carried = "", by = "human", ended = [] } = {}) {
+  if (by === "parent" || by === "start") return `${by === "parent" ? "The chat that started you chose this place for you" : "The human chose this place when setting this chat up"}: you work ${placeInWords(instance)}, in a copy made of its project folder as it was then. ${oneLine(carried)}`;
+  return `${by === "agent" ? "This chat changed its place, as you asked." : "The human changed the place of this chat."} It now works ${placeInWords(instance)}; before, it worked ${placeInWords(from)}. `
+    + (carried ? oneLine(carried) : "Nothing was copied: files, commits, installed packages, terminals and services of the old place stay there, and its paths mean nothing here.")
+    + (ended.length ? ` What ran there of the services of the project ends, because no other chat works in that folder: ${ended.map(oneLine).join(", ")}.` : "");
+}
+function placeWakeText(instance, from, carried, by, ended) {
+  const summary = `This chat now works ${placeInWords(instance)}`;
+  const note = `This is a system notice, not a user reply. ${by === "agent" ? "You moved this chat with cbase_machine" : "The turn before this one was open when the human changed the place"}: go on with its task here, as far as it can be done here.`;
+  return [FINISHED_MARKER, `<task-id>place</task-id>`, `<summary>${xml(summary)}</summary>`, `<result>${xml(instanceSwitchHint(instance, { from, carried, by, ended }))}</result>`,
+    `<note>${xml(note)}</note>`, "</task-notification>"].join("\n");
+}
+
 const xml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** The agent asked for another place and ended its turn, and it did not work out: nobody else knows what it was about to do. `where`: it still is. */
+export function placeFailedText(where, reason) {
+  return [FINISHED_MARKER, `<task-id>place</task-id>`, `<summary>${xml(`This chat did not change its place: it still works ${placeInWords(where)}`)}</summary>`,
+    `<result>${xml(oneLine(reason))}</result>`,
+    "<note>This is a system notice, not a user reply. You asked for the move with cbase_machine. Go on here if the task allows it, otherwise tell the human what is missing.</note>", "</task-notification>"].join("\n");
+}
+
+export function placeNews(text) {
+  const [, summary, result] = String(text).startsWith(FINISHED_MARKER) && /<task-id>place<\/task-id>\n<summary>(.*?)<\/summary>\n<result>(.*?)<\/result>/s.exec(text) || [];
+  if (result === undefined) return null;
+  const plain = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  return summary.startsWith("This chat did not") ? `${plain(summary)}. ${plain(result)}` : plain(result);
+}
+
 /** The wake call after cbase_switch_instance (see header). Only the instance's name. */
-export function instanceSwitchWakeText(instance) {
+export function instanceSwitchWakeText(instance, { from = null, carried = "", by = "human", ended = [] } = {}) {
+  if (thereOf(instance) || thereOf(from)) return placeWakeText(instance, from, carried, by, ended);
   const name = normal(instance) || MAIN;
   const note = name === MAIN
     ? "This is a system notice, not a user reply. From this turn on everything you start NEW (CLI, file tools, subagents, terminal, browser, services) runs in the main of the project; what ran in the copy before stays there until it ends."
@@ -106,6 +162,8 @@ const carriesJob = (chatId) => Boolean(chatId && store.getChat(String(chatId))?.
 /** The check of a requested value (see header). `ofHuman`: only the PATCH from the UI (see above) — default no. */
 export function instanceChoice(projectId, value, { chatId = null, ofHuman = false } = {}) {
   if (chatId) instancePinned(chatId);
+  placePinned(chatId);
+  if (typeof value === "string" && machineCopyOf(value) !== null) throw onlyByPlace();
   if (!ofHuman && carriesJob(chatId)) throw new InstanceChoiceError(JOB_ONLY_HUMAN, { code: "JOB_ONLY_HUMAN" });
   if (value === null || value === MAIN) return null;
   if (typeof value !== "string") {
@@ -138,12 +196,14 @@ export function chatInstanceSet(chatId, instance, { separator = true, ofHuman = 
   if (!chat) return false;
   const fresh = normal(instance);
   if ((chat.instance || null) === fresh) return false;
+  // A copy that becomes ready takes its chat along, but not off a machine the person chose meanwhile.
+  if (thereOf(chat.instance) && !ofHuman) return false;
   if (fresh && chat.jobId && !ofHuman) {
     console.log(`[instance] chat ${chat.id}: carries a scheduled job — no switch to ${fresh} (only the human)`);
     return false;
   }
   store.updateChat(chat.id, { instance: fresh });
-  if (separator) store.addMessage(chat.id, "hint", instanceSeparatorText(fresh));
+  if (separator) store.addMessage(chat.id, "hint", typeof separator === "string" ? separator : instanceSeparatorText(fresh));
   sse(chat.id, { type: "harness", subtype: "chat_settings", instance: fresh });
   broadcast({ type: "chat_meta", chatId: chat.id });
   turnInstanceSwitched(chat.id);

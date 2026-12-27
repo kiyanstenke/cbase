@@ -17,17 +17,17 @@ import { attachmentFolderToRead, fetchAttachmentAtLocation, locationForChat } fr
 import { instanceOfChat } from "./instance.js";
 import { NEXT, attachmentGone, attachmentMime, readBody, readBodyOrEmpty, send, storedFileName } from "../runtime/http.js";
 import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-dimensions.js";
-import { answerWorkflow, holdWorkflow } from "../workflows/gates.js";
+import { holdWorkflow, takeAnswer } from "../workflows/gates.js";
 import { stopChat } from "../workflows/stop-chat.js";
 import { askAnswerDisplay, askAnswerPrompt, normalizeAskAnswers, normalizeAskQuestions, openAskOf, postAsk } from "./ask.js";
 import { autoContinueEnabled } from "./limit-gate.js";
 import { autoContinueView, cancelAutoContinue, fireAutoContinue, parkedAfterSwitch } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
-import { cancelRunInput, deliverUserPrompt, freeEntries, startableEntries, publicPendingInputs, controlNow } from "./queue.js";
+import { answerIsRead, cancelRunInput, deliverUserPrompt, freeEntries, startableEntries, publicPendingInputs, controlNow } from "./queue.js";
 import { compactChatContext, maybeAutoTitle, switchChatProvider } from "./post-run.js";
 import { emitWorkflowRun, logRunStep, withoutControlCharacters, countCalculator } from "../workflows/run-state.js";
 import { runningVerdicts } from "../workflows/driver.js";
-import { loadPermissionRules, openRequest, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
+import { loadPermissionRules, openRequest, pendingPermissions, placeOfCall, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { dynSlashRefusal } from "../dynworkflows/slash.js";
 import { treeProgress } from "../dynworkflows/tree.js"; // pure: phase and n/m of a run, the same calculation as its card
@@ -60,6 +60,8 @@ import { supersededInWork } from "../projectbox/layout/superseded.js"; // a remo
 import { runningActions } from "../projectbox/instance-action-status.js"; // actions on an instance (leaf)
 import { progressOf } from "../projectbox/copy-progress.js"; // copies being created, in the "active runs" pill
 import { managerLocked } from "./manager-lock.js";
+import { machineTurnsAway } from "./machine-run.js";
+import { owedTurn } from "./next-turn.js";
 
 // ── Open work: the ONE computation "is the server quiet?" ───────────────────────────────────────────────────────
 // `busy` (below) is the deploy's gate and means "a turn runs or a background agent lives" — no more, and deploy and
@@ -403,12 +405,17 @@ export async function activeRunsGateRoute(ctx) {
         // Forms of a sign-in being filled in (vault/requests.js): the turn is long over, and a swap in the middle would use up what a person
         // approved. Seconds, two minutes at most.
         const logins = store.loginsFilling();
+        // Turns whose connected machine is away: they count in `runs`, not in `busy` — their work is on the machine, nothing of it is
+        // here, and the restart takes them up again (machines/adopt.js). A machine that never comes back would otherwise hold every swap
+        // and keep the container awake for ever. `since`: when it was last heard of.
+        const machineTurns = machineTurnsAway().map((t) => ({ ...t, title: titleOf(t.chatId) }));
+        const awayChats = new Set(machineTurns.map((t) => t.chatId)); // their agents too: a swap ends those, and the chat is told
         // `quiet`/`open` stand NEXT TO `busy` and do not change it — see openWork above.
         const { quiet, open } = openWork({ agents: agents.length, monitors: monitors.length, dynWorkflows: dynWorkflows.length, projectInstances: projectWork.length, outerLoop: outerLoop.length, logins });
         return send(res, 200, {
-          busy: runs > 0 || agents.length > 0 || monitorsHolding > 0 || projectWork.length > 0 || outerLoop.length > 0 || uploadsActive > 0 || logins > 0, runs, verdicts, approvals, agents, monitors, dynWorkflows, projectWork, projectError, projectStopped, converted,
+          busy: runs > machineTurns.length || agents.some((a) => !awayChats.has(a.chatId)) || monitorsHolding > 0 || projectWork.length > 0 || outerLoop.length > 0 || uploadsActive > 0 || logins > 0, runs, verdicts, approvals, agents, monitors, dynWorkflows, projectWork, projectError, projectStopped, converted,
           relocationsOpen, relocationContainer, copies, copiesWaiting, episodesMultiple: episodesMultipleCount, layoutsOpen, layoutsWaiting, loginWaiting, outerLoop, wakeup, quiet, open,
-          setupOpen, setupError, withoutInstanceRow, uploadsActive,
+          setupOpen, setupError, withoutInstanceRow, uploadsActive, machineTurns,
         });
       }
   return NEXT;
@@ -744,9 +751,11 @@ export async function runChatRoutes(ctx) {
               holdWorkflow(chatS, runS);
               return send(res, 200, { ok: true, note: T("A verdict was still running — the workflow halts at this point.") });
             }
-            const { halted, withdrawn } = chatS ? stopChat(chatS, "human") : {};
+            const { stopped, halted, withdrawn, moveEnded } = chatS ? stopChat(chatS, "human") : {};
+            if (stopped) return send(res, 200, { ok: true });
             if (halted) return send(res, 200, { ok: true, note: T("The workflow halts at this step.") });
             if (withdrawn) return send(res, 200, { ok: true, note: T("The sign-in it waited for was withdrawn.") });
+            if (moveEnded) return send(res, 200, { ok: true, note: T("The move its agent had asked for was taken back.") });
             return send(res, 200, { ok: false, note: T("no run is running") });
           }
           const ok = stopChat(chat, "human").stopped;
@@ -775,7 +784,7 @@ export async function runChatRoutes(ctx) {
           const b = await readBody(req);
           // Permanent approvals apply on the CLI path too (the CLI asks through this tool), otherwise "do not ask
           // again" rules would only be effective in third-party chats.
-          if (loadPermissionRules().some((r) => ruleMatches(r, String(b.toolName || ""), b.input || {}))) {
+          if (loadPermissionRules(placeOfCall(id)).some((r) => ruleMatches(r, String(b.toolName || ""), b.input || {}))) {
             return send(res, 200, { behavior: "allow", updatedInput: b.input || {} });
           }
           // The requesting agent comes from the request: a subagent's MCP server carries its profile
@@ -816,31 +825,36 @@ export async function runChatRoutes(ctx) {
           if (!answers.some((a) => a.selected.length || a.text)) {
             return send(res, 400, { error: T("Please pick an option or write your own answer.") });
           }
-          store.addMessage(id, "ask_answer", JSON.stringify({ requestId: open.requestId, answers }));
-          sse(id, { type: "harness", subtype: "ask_resolved", requestId: open.requestId, answers });
-          resolveNotices({ id, requestId: open.requestId });
           const answerPrompt = askAnswerPrompt(answers);
           const answerDisplay = askAnswerDisplay(answers);
-          // If the card comes from a workflow skill, the run waits for THIS answer at the same node. Set it back to
-          // running before delivery; workflowGateAfterRun decides after the continuation turn whether the skill asks
-          // again or is done.
-          const waitingRun = store.getWorkflowRun(id);
-          const waitingPending = waitingRun?.status === "waiting" ? wf.pendingOf(waitingRun.cursor) : null;
-          if (waitingPending?.kind === "agent_ask") {
-            store.updateWorkflowRun(id, {
-              status: "running", cursor: wf.clearPending(waitingRun.cursor), question: "", note: "",
+          // In one commit with the answer itself (runs/queue.js `together`): a card that is closed while nobody has its answer could not be answered again.
+          const together = () => {
+            store.addMessage(id, "ask_answer", JSON.stringify({ requestId: open.requestId, answers }));
+            store.afterCommit(() => { // nobody hears of an answer that may still be taken back
+              sse(id, { type: "harness", subtype: "ask_resolved", requestId: open.requestId, answers });
+              resolveNotices({ id, requestId: open.requestId });
             });
-            logRunStep(waitingRun, "answer", {
-              nodeId: waitingPending.node, nodeTitle: waitingRun.nodeTitle, step: waitingRun.step,
-              detail: {
-                question: waitingRun.question, answer: answerDisplay.slice(0, 2000),
-                requestId: open.requestId, agent: true,
-              },
-            });
-            emitWorkflowRun(id, store.getWorkflowRun(id));
-          }
+            // If the card comes from a workflow skill, the run waits for THIS answer at the same node. Set it back to
+            // running before delivery; workflowGateAfterRun decides after the continuation turn whether the skill asks
+            // again or is done.
+            const waitingRun = store.getWorkflowRun(id);
+            const waitingPending = waitingRun?.status === "waiting" ? wf.pendingOf(waitingRun.cursor) : null;
+            if (waitingPending?.kind === "agent_ask") {
+              store.updateWorkflowRun(id, {
+                status: "running", cursor: wf.clearPending(waitingRun.cursor), question: "", note: "",
+              });
+              logRunStep(waitingRun, "answer", {
+                nodeId: waitingPending.node, nodeTitle: waitingRun.nodeTitle, step: waitingRun.step,
+                detail: {
+                  question: waitingRun.question, answer: answerDisplay.slice(0, 2000),
+                  requestId: open.requestId, agent: true,
+                },
+              });
+              store.afterCommit(() => emitWorkflowRun(id, store.getWorkflowRun(id)));
+            }
+          };
           // Cause explicitly "user": the human gave the answer (without the statement it would not count).
-          const delivery = deliverUserPrompt(chat, { prompt: answerPrompt, display: answerDisplay, cause: "user" });
+          const delivery = deliverUserPrompt(chat, { prompt: answerPrompt, display: answerDisplay, cause: "user", together });
           return send(res, 202, { ...delivery, requestId: open.requestId, answers });
         }
         // Fork a chat: a new chat with copied history + inherited Claude session; fork_pending makes the first run
@@ -884,7 +898,7 @@ export async function runChatRoutes(ctx) {
           // For native CLIs the approval goes through the MCP permission prompt — nobody can remember the rule there,
           // so the server does it at this one place for all.
           const ok = resolvePermission(rid, decision, { origin: "user", reason: String(b.message || "").trim() });
-          if (ok && behavior === "allow" && !isApproval && typeof b.remember === "string" && b.remember.trim()) rememberPermissionRule(b.remember);
+          if (ok && behavior === "allow" && !isApproval && typeof b.remember === "string" && b.remember.trim()) rememberPermissionRule(b.remember, placeOfCall(id));
           if (ok) sse(id, { type: "harness", subtype: "permission_resolved", requestId: rid, behavior });
           return send(res, 200, { ok });
         }
@@ -1032,7 +1046,7 @@ export async function runChatRoutes(ctx) {
         // injected once at the next prompt. Open background work does not hold it up — the first turn afterwards
         // carries it as an attachment (runs/after-compaction.js).
         if (sub === "/compact" && m === "POST") {
-          if (running.has(id)) return send(res, 409, { error: T("Run active — please wait for the agent to finish.") });
+          if (running.has(id) || owedTurn(id)) return send(res, 409, { error: T("Run active — please wait for the agent to finish.") });
           // Between two turns the chat can be occupied too — the target gate or the graph workflow is judging the last
           // one right now (the client releases `busy` already at `run_done`). A compaction now would start the queue
           // in its finally next to the continuation the verdict is about to launch.
@@ -1063,7 +1077,7 @@ export async function runChatRoutes(ctx) {
           if (!now) return send(res, 404, { error: "chat not found" });
           const change = { provider: b.provider, model: typeof b.model === "string" ? b.model.trim() : "" };
           const other = change.provider !== providerForChat(now);
-          if (other && running.has(id)) return send(res, 409, { error: T("Run active — please wait for the agent to finish.") });
+          if (other && (running.has(id) || owedTurn(id))) return send(res, 409, { error: T("Run active — please wait for the agent to finish.") });
           if (other && (targetCheck.has(id) || workflowDecides.has(id))) {
             return send(res, 409, { error: T("The verdict on the last turn is still running — please wait a moment.") });
           }
@@ -1204,18 +1218,18 @@ export async function messageChatRoutes(ctx) {
           // (DELETE /auto-continue).
           // If this chat's workflow waits for an answer to a question, this message IS the answer: it continues the
           // run instead of starting a turn of its own.
-          if (store.getWorkflowRun(id)?.status === "waiting") {
-            store.addMessage(id, "user", displayText, Date.now(), attachments);
-            sse(id, { type: "harness", subtype: "user_message", text: displayText, attachments: attachments || [] });
+          // Not beside a turn the restart is about to take up (next-turn.js): then it waits in the queue like every message, and becomes the answer behind it.
+          if (store.getWorkflowRun(id)?.status === "waiting" && !owedTurn(id)) {
             // The answer carries its attachments ALONG: an answer consisting only of a file would otherwise be empty
             // — the run would move on with an empty answer placeholder, and the file would never reach the model.
             const response = withoutControlCharacters(attachments.length
               ? [text, "", "[Attached files — open them first, each with the tool that can read it:]",
                  ...attachments.map((a) => `- ${path.join(attDir(a), a.file)}`)].join("\n").trim()
               : text);
+            const isRead = store.inOneTransaction(() => answerIsRead(id, { prompt: response, display: displayText, attachments, inputFrom: store.addMessage(id, "user", displayText, Date.now(), attachments) }));
+            sse(id, { type: "harness", subtype: "user_message", text: displayText, attachments: attachments || [] });
             // A message from another chat that waited at the gate is in the queue and follows the workflow (runs/queue.js).
-            answerWorkflow(chat, response)
-              .catch((e) => console.error("[workflow] answer failed:", e?.message || e));
+            takeAnswer(chat, response).then(isRead);
             return accept({ ok: true, workflow: true });
           }
           // During a turn deliverUserPrompt accepts on the server side (queue, or inject at once in the waiting

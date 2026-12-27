@@ -31,7 +31,7 @@ import path from "node:path";
 
 import * as store from "../store.js";
 import { T, inEnglish } from "../i18n.js";
-import { effortRunning, getConnector, startGateVerdict } from "../providers/index.js";
+import { agentHosts, effortRunning, getConnector, startGateVerdict } from "../providers/index.js";
 import { probeDelayMs } from "../limits.js";
 import { effortFallback, effortSavable } from "../workflows.js";
 import { predecessorOf } from "../providers/retired.js";
@@ -41,11 +41,12 @@ import { removeAsRoot } from "../projectbox/cleanUp.js";
 import { autoContinueEnabled } from "../runs/limit-gate.js";
 import { projectCheckBackMs } from "../runs/project-lock.js";
 import { agentContextWithoutTurn } from "../runs/do-run.js";
-import { instanceFromIdentifier, instanceIsCopy, instanceIdentifierOf, instanceOfChat, turnIdentifier } from "../runs/instance.js";
+import { instanceFromIdentifier, placeOf, instanceIdentifierOf, instanceOfChat, turnIdentifier } from "../runs/instance.js";
 import { deliverUserPrompt, noticeStands } from "../runs/queue.js";
 import { workflowScripts } from "../runs/outputs.js";
 import { afterRelocation } from "../runs/runtime-location.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
+import { hostsAt } from "../runs/machine-run.js";
 import { instanceOfTheChat, readInRuntimeFolder, readInTheInstance } from "../runs/runtime-limit.js";
 import { FINISHED_RESULT_MAX, FINISHED_MARKER } from "../runs/completionNotice.js";
 import { depositHint } from "../runs/hints.js";
@@ -273,7 +274,7 @@ export async function readAloudCopy(chat, b = {}) {
   if (!detail) return null;
   let inst;
   try { inst = instanceOfTheChat(chat); } catch { return null; } // startDynWorkflow reports a missing instance of the turn itself (EOUTSIDE)
-  if (!instanceIsCopy(inst)) return null;
+  if (placeOf(inst) === "main") return null;
   const filePath = afterRelocation(chat, detail);
   if (!path.isAbsolute(filePath)) return null; // the message "absolute path" belongs to startDynWorkflow
   try { return { path: filePath, script: await readInTheInstance(filePath, { instance: inst, encoding: "utf8" }) }; } catch (e) { return { path: filePath, error: e.code || e.message }; }
@@ -697,6 +698,8 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       run2.slots.request({ storage: false }).then((f) => { if (!f) return; if (e.end || e.parked || e.approve) f(); else e.approve = f; });
     }
   };
+  // The core's instance (its identifier) — the lock and the account are judged by it, not by the chat's.
+  const placeOfRun = () => run2.ctl?.instance || run2.instanceIdentifier || null;
   // The credit gate for an agent's provider (the core asks it before EVERY start — here only the reading for workflow
   // agents: wait instead of fail). null ⇒ start; otherwise the state and when to ask again (reset of the window,
   // unknown ⇒ in growing steps as with parking, limits.probeDelayMs). For providers other than Claude the gate knows
@@ -706,8 +709,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     // The core's project: once the core exists, the agent works in ITS project — even if the chat has switched in the
     // meantime. Before the first agent() there is no core; then the chat's, with which it is about to be opened.
     const projectId = run2.ctl?.project || null;
-    // And the core's instance (its identifier) — the lock judges it, not the chat's.
-    const identifier = projectId ? run2.ctl?.instance || null : null;
+    const identifier = placeOfRun();
     // The next agent belongs to this run — the "layout" lock lets it through in `waiting` when the run began before the
     // job (`parentSince`).
     try { u = await startGateVerdict({ provider: target.provider, model: target.model, chatId, purpose: "agent", ...(projectId ? { projectId } : {}), ...(identifier ? { identifier } : {}), parentSince: run2.startedAt }); } catch { return null; }
@@ -749,7 +751,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         }
         gateAttempt += 1;
         journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason: "credit-gate", provider: target.provider, percent: gate.percent, window: gate.window, until: gate.until });
-        await run2.park.atGate({ until: gate.until, wakeup: setParkWakeup, owner: { chatId, provider: target.provider } });
+        await run2.park.atGate({ until: gate.until, wakeup: setParkWakeup, owner: { chatId, provider: target.provider, ...(placeOfRun() ? { identifier: placeOfRun() } : {}) } });
         continue;
       }
       // Under both caps AND at the storage gate (cap.js): whoever waits for memory is in the journal as "waiting" with
@@ -815,7 +817,8 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     // because its model applies when the call names none.
     const { type, model: typeModel } = agentTypeOf(opts, () => coreOf(run2, atEnd).types());
     // Model and effort BEFORE everything else: a throw here starts nothing and writes no journal.
-    const target = resolveAgentModel(opts.model ?? (typeModel || undefined), chat);
+    const place = instanceFromIdentifier(run2.instanceIdentifier);
+    const target = resolveAgentModel(opts.model ?? (typeModel || undefined), chat, { hosts: hostsAt(place, agentHosts(chat?.workspaceId, place)) });
     const level = effortSavable(opts.effort === null || opts.effort === undefined ? undefined : opts.effort);
     if (level.kind === "unknown") throw new Error(`agent(): Unknown effort level “${String(opts.effort).slice(0, 40)}”. Allowed: 'low' | 'medium' | 'high' | 'xhigh' | 'max' — or omit effort.`);
     // The schema likewise BEFORE everything else: an unsatisfiable one throws, without journal and without an agent process.

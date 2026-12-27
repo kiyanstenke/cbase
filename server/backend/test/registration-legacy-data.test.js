@@ -45,7 +45,7 @@ import { doRun } from "../electron/server/runs/do-run.js";
 import { maybeAutoTitle } from "../electron/server/runs/post-run.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
-import { pendingRunInputs, persistRunInputs, running } from "../electron/server/runs/state.js";
+import { changeRunInputs, pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { fakeClaude, freePort, json, withAgentsServer } from "./agent-harness.mjs";
 
 // The fake CLI records what a run received: the appended system prompt, the resumed session and the environment of the cbase
@@ -241,7 +241,7 @@ test("no start path without a route begins a turn in a `conflict` chat (delivery
 
     // (b) The inherited queue after the restart: both chats carry an entry as run_inputs returns it.
     const entry = (text) => ({ id: crypto.randomUUID(), prompt: text, display: text, attachments: [], cause: "user", causeSpecified: "user", silent: false });
-    for (const c of [old, control]) { pendingRunInputs.set(c.id, [entry("Queue b")]); persistRunInputs(c.id); }
+    for (const c of [old, control]) changeRunInputs(c.id, { queue: [entry("Queue b")] });
     assert.equal(runInputsRestartGrace(), 1, "(b) exactly ONE chat started from the queue — the control");
     await new Promise((r) => queueMicrotask(r)); // the follow-up start runs in a microtask
     untouched("(b) Queue");

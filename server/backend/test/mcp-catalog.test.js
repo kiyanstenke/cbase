@@ -35,16 +35,19 @@ import { taskTools } from "../electron/mcp/tools/tasks.js";
 import { childChatTools } from "../electron/mcp/tools/childchats.js";
 import { boardTools } from "../electron/mcp/tools/board.js";
 import { loginTools } from "../electron/mcp/tools/login.js";
+import { machineTools } from "../electron/mcp/tools/machine.js";
 import { questionTools } from "../electron/mcp/tools/questions.js";
 
 const MCP_SCRIPT = fileURLToPath(new URL("../electron/mcp/cbase-mcp.js", import.meta.url));
 const SNAPSHOT = fileURLToPath(new URL("./fixtures/mcp-catalog.snapshot.txt", import.meta.url));
 const SNAPSHOT_NAMES = fs.readFileSync(SNAPSHOT, "utf8").split("\n").filter(Boolean);
-// Signing in through a person and, behind it, the board of a tree of chats close the catalog. Only a run with the marker CBASE_LOGIN sees
-// the first (last test); everything else here is measured without the marker, so without it. The board rides along at the end.
+// Signing in through a person, the board of a tree of chats and the connected machines close the catalog. Only a run with the marker CBASE_LOGIN sees
+// the first, only one with CBASE_MACHINES the last (last test, machine-agent.test.js); everything else here is measured without the markers. The board rides
+// along at the end.
 const LOGIN = loginTools.map((t) => t.name);
 const BOARD = boardTools.map((t) => t.name);
-const EXPECTED = SNAPSHOT_NAMES.filter((n) => !LOGIN.includes(n));
+const MACHINES = machineTools.map((t) => t.name);
+const EXPECTED = SNAPSHOT_NAMES.filter((n) => !LOGIN.includes(n) && !MACHINES.includes(n));
 // The identifier of an instance "<projectId>/<instance>" (toolchain/mcp-config.js CBASE_INSTANCE): the main of a relocated project and a copy.
 const INSTANCE_MAIN = "0123456789abcdef0123456789abcdef/main";
 const INSTANCE_COPY = "0123456789abcdef0123456789abcdef/copy-k1";
@@ -90,10 +93,11 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   // The order is the order of the group modules; groups that only some runs see (outer-loop, run-binding, copy tools, skill write,
   // timeline) stand at the end, so the prefix before them stays the same for every other run. A tool added, dropped or
   // moved changes the prompt prefix of every run once: update the snapshot knowingly.
-  assert.equal(SNAPSHOT_NAMES.length, 75, "the snapshot carries 75 names");
+  assert.equal(SNAPSHOT_NAMES.length, 76, "the snapshot carries 76 names");
   assert.deepEqual(LOGIN, ["cbase_login"]);
   assert.deepEqual(BOARD, ["cbase_board"]);
-  assert.deepEqual(SNAPSHOT_NAMES.slice(-(LOGIN.length + BOARD.length)), [...LOGIN, ...BOARD], "the sign-in tool and the board stand at the very end");
+  assert.deepEqual(MACHINES, ["cbase_machine"]);
+  assert.deepEqual(SNAPSHOT_NAMES.slice(-(LOGIN.length + BOARD.length + MACHINES.length)), [...LOGIN, ...BOARD, ...MACHINES], "the sign-in tool, the board and the machines stand at the very end");
   // The catalog itself against the snapshot: the query below loads CBASE_TOOLS = snapshot, so a NEW tool the snapshot does not
   // know would go unnoticed there.
   assert.deepEqual([...CATALOG_NAMES], SNAPSHOT_NAMES, "catalog.js carries exactly the names of the snapshot, in this order");

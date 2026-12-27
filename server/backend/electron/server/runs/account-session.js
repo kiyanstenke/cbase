@@ -12,13 +12,17 @@ import { T } from "../i18n.js";
 import { accountLabel, firstAccount, accountProvider } from "../providers/accounts.js";
 import { isPromptTooLong } from "../providers/too-long.js";
 import * as store from "../store.js";
+import { measuredAs } from "./place-account.js";
 
 const SAID = /\bfrom another organization\b|\bdifferent ChatGPT account or workspace\b/i;
 
 /** Did the provider refuse this session because another account led it? `stated`, `words`: of the failed turn. Never throws. */
 export function refusedElsewhere({ session, account, stated = false, words = "" }) {
   if (!session || !account || !(SAID.test(words) || (stated && !isPromptTooLong(words)))) return false;
-  try { return (store.sessionAccount(session) || firstAccount(accountProvider(account))) !== account; } catch { return false; }
+  try {
+    const led = store.sessionAccount(session) || firstAccount(accountProvider(account));
+    return led !== account && (measuredAs(led) || led) !== (measuredAs(account) || account); // a machine can be signed in with the same one
+  } catch { return false; }
 }
 /** The model has answered in this session under this account. Never throws. */
 export function answeredUnder(session, account) {

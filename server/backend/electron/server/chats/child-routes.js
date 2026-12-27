@@ -1,7 +1,7 @@
 // Routes of an agent's child chats (./child-chats.js) — the four actions of the MCP tool cbase_child_chat:
-//   POST /api/chats/:id/child-chats                 start   { task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort? } → 201 { chat, delivery, branch, hint, entry? }
+//   POST /api/chats/:id/child-chats                 start   { task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort?, machine? } → 201 { chat, delivery, branch, machine?, hint, entry? }
 //   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, report, wake, owes, role?, provider, model,
-//                                                                              children, branch?, worktree?, createdAt }] }
+//                                                                              children, branch?, worktree?, machine?, createdAt }] }
 //   POST /api/chats/:id/child-chats/:child/stop     stop    → 200 { ok, stopped }
 //   POST /api/chats/:id/child-chats/report          report  { state, text, refs?, entry? } → 200 { ok, state, note, entry?, notMoved? } — here `:id` is the CHILD
 // `:id` is the PARENT (the calling chat). The run's markers (`ofProfile`, `workflowAgent`, `outerLoop`) come in the body or the

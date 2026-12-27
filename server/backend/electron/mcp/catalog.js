@@ -13,6 +13,7 @@ import { childChatTools } from "./tools/childchats.js";
 import { dynWorkflowTools } from "./tools/dynworkflows.js";
 import { graphWorkflowTools } from "./tools/graphworkflows.js";
 import { loginTools } from "./tools/login.js";
+import { machineTools } from "./tools/machine.js";
 import { outerLoopTools } from "./tools/outerloop.js";
 import { projectTools } from "./tools/projects.js";
 import { questionTools } from "./tools/questions.js";
@@ -65,6 +66,9 @@ export const TOOLS = [
   ...loginTools,
   // The board of a tree of chats: only the main agent of a coding chat (visibility.js); last again, for the same reason.
   ...boardTools,
+  // The connected machines of the human: only the main agent of a coding chat with the marker CBASE_MACHINES (offering.js); last again, for
+  // the same reason.
+  ...machineTools,
 ];
 
 export const CATALOG_NAMES = Object.freeze(TOOLS.map((t) => t.name));

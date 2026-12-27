@@ -78,6 +78,7 @@ if [ -z "$CBASE_GITWRAP_IN" ]; then
 ARG	$a"; done
   printf '%s\\n' "$r" >> '${log}'
 fi
+if [ "$1" = lfs ] && [ -e '${bin}/without-lfs' ]; then echo "git: 'lfs' is not a git command. See 'git --help'." >&2; exit 1; fi
 exec '${REAL_GIT}' "$@"
 `, { mode: 0o755 });
   const env = {
@@ -86,6 +87,12 @@ exec '${REAL_GIT}' "$@"
   };
   const containerEnv = { IN_CONTAINER: "container", GIT_CONFIG_GLOBAL: path.join(location, "c.gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
   return { location, bin, log, env, containerEnv };
+}
+
+/** From now on there is no git-lfs beside this git, also where the computer under the test has one of its own. */
+export function withoutLfs(bin) {
+  fs.rmSync(path.join(bin, "git-lfs"), { force: true });
+  fs.writeFileSync(path.join(bin, "without-lfs"), "");
 }
 
 /** The real git WITHOUT log (building the repos). `env` as from gitLocation. */

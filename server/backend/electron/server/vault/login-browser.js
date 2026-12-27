@@ -36,7 +36,7 @@ async function reopened({ chatId, agentId = "", profile = "", instance = "", pro
   const chat = store.getChat(chatId);
   if (!chat) return null;
   if (!agentId) {
-    const row = chat.projectId ? instanceOfChat(chat, locationForChat(chat)) : null;
+    const row = instanceOfChat(chat, locationForChat(chat));
     if (instance && (instanceIdentifierOf(row) || "") !== instance) return null; // the chat has moved, its browser is another one
     return getBrowser((await ensureUserBrowser({ ...chatBrowserTarget(chat, { instance: row }), replace: false })).id);
   }

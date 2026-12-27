@@ -68,7 +68,8 @@ import { projectRepos } from "../git.js";
 import { T } from "../i18n.js";
 import { commandRun, gitRun } from "../runtime/git-run.js";
 import { worktreeWork } from "../runtime/worktree-work.js";
-import { instanceFromIdentifier, instanceForProject } from "../runs/instance.js";
+import { instanceFromIdentifier, instanceForProject, placeOf } from "../runs/instance.js";
+import { noFromMachine } from "../runtime/onMachine.js";
 import { lfsInWorktree, worktreeTeardown } from "../runs/git-post-work.js";
 import { createWorktreeRoot } from "../runs/runtime-location.js";
 
@@ -119,15 +120,15 @@ async function gitInB(cwd, args) {
   }
 }
 
-// `kind`: "graph" (a graph workflow run, startId = its row) or "child" (an agent's child chat, startId = the chat id —
-// chats/child-chats.js); folder `<kind>-<startId>`, branch `cbase/<kind>-<first 8>`.
-const WORKTREE_KINDS = Object.freeze(["graph", "child"]);
+// `kind`: "graph" (a graph workflow run, startId = its row), "child" (an agent's child chat, startId = the chat id —
+// chats/child-chats.js) or "machine" (a chat back from a connected machine, startId = the chat id — machines/home.js); folder `<kind>-<startId>`, branch `cbase/<kind>-<first 8>`.
+const WORKTREE_KINDS = Object.freeze(["graph", "child", "machine"]);
 const branchFor = (startId, kind = "graph") => `cbase/${kind}-${String(startId).slice(0, 8)}`;
 
 // Does HEAD carry not a single entry? Only a yes that was actually read counts — if the question fails, creation
 // proceeds as usual (the error then shows up there).
-export async function emptyTree(root, inst = null) {
-  const r = await git(root, ["ls-tree", "--name-only", "HEAD"], inst);
+export async function emptyTree(root, inst = null, commit = "HEAD") {
+  const r = await git(root, ["ls-tree", "--name-only", commit], inst);
   return Boolean(r.ok) && !String(r.out || "").trim();
 }
 
@@ -255,6 +256,8 @@ const EXCLUDE_HEADER = "# cbase: linked dependencies of the graph worktrees (wor
  * repo cbase keeps in the project folder (guard: graph-worktree.test.js).
  */
 export async function graphWorktreeRepos(project, inst = instanceOf(project?.id)) {
+  // The folder of a run lies on this server; a chat on a machine has a folder of its own there anyway.
+  if (placeOf(inst) === "machine") throw noFromMachine("MACHINE_PLACE", T("A chat on a connected machine cannot get a worktree of its own. Start without one."));
   const candidates = project?.path ? await projectRepos(project.path, { instance: inst }) : [];
   if (!candidates.length) {
     const name = String(project?.name || project?.path || "");
@@ -268,9 +271,9 @@ export async function graphWorktreeRepos(project, inst = instanceOf(project?.id)
 /**
  * Creates the worktree of a run. `project` = `{ name, path }` (focusedProject), `root` = the location of the run
  * folders (required; the caller takes the worktree root of the runtime folder, runs/runtime-location.js — the same as
- * for the subagents' worktrees).
+ * for the subagents' worktrees). `bases`: relative path of a repo → the commit its worktree begins at instead of HEAD.
  */
-export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph", plan = null } = {}) {
+export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph", plan = null, bases = null } = {}) {
   if (!startId) throw new Error("createGraphWorktree: startId missing");
   if (!WORKTREE_KINDS.includes(kind)) throw new Error(`createGraphWorktree: kind ${JSON.stringify(kind)} — allowed: ${WORKTREE_KINDS.join(", ")}`);
   const baseValue = root || "";
@@ -287,13 +290,14 @@ export async function createGraphWorktree({ startId, project, root, instance = u
   try {
     for (const k of candidates) {
       const target = k.relPath ? path.join(dir, k.relPath) : dir;
-      const base = await git(k.root, ["rev-parse", "HEAD"], inst);
+      const begins = bases?.get(k.relPath || "") || "HEAD";
+      const base = await git(k.root, ["rev-parse", begins], inst);
       if (!base.ok) throw new Error(T`The repo "${k.name}" has no commit (${k.root}): ${base.err}`);
       // A code repo without a committed file (the init of a new project only creates an EMPTY commit) gets no checkout
       // of its own — it would be an empty folder, and the untracked files of the main folder would be missing in it.
       // The folder stays readable in the main folder; the prompt names it (runs/system-prompt.js worktreePrompt). An
       // empty root tree means an empty tree (git stores no empty subtree), hence without `-r`.
-      if (await emptyTree(k.root, inst)) {
+      if (await emptyTree(k.root, inst, begins)) {
         info.skipped = [...(info.skipped || []), { name: k.name, relPath: k.relPath, root: k.root }];
         continue;
       }
@@ -302,7 +306,7 @@ export async function createGraphWorktree({ startId, project, root, instance = u
       if (already.ok) throw new Error(T`In the repo "${k.name}" the branch ${info.branch} already exists.`);
       const entry = { name: k.name, relPath: k.relPath, root: k.root, target, base: base.out.trim() };
       plan?.({ ...info, repos: [...info.repos, entry], half: true });
-      const add = await git(k.root, ["worktree", "add", "-b", info.branch, target, "HEAD"], inst);
+      const add = await git(k.root, ["worktree", "add", "-b", info.branch, target, begins], inst);
       if (!add.ok) {
         // `-b` creates the branch before the checkout — if the checkout fails, it would otherwise be left behind.
         await git(k.root, ["branch", "-D", info.branch], inst);
@@ -340,6 +344,16 @@ export async function createGraphWorktree({ startId, project, root, instance = u
     throw e;
   }
   return info;
+}
+
+/** Where each repository of such a folder stands now: relative path → commit, for `bases` of one that begins there. What it does not have begins as ever. */
+export async function headsOf(info, inst) {
+  const heads = new Map();
+  for (const r of info.repos || []) {
+    const head = await git(r.target, ["rev-parse", "-q", "--verify", "HEAD^{commit}"], inst);
+    if (head.ok) heads.set(r.relPath || "", head.out.trim());
+  }
+  return heads;
 }
 
 /** Does a repo of the worktree carry work a removal would destroy? The own copies and links do not count. */

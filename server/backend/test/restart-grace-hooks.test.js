@@ -15,6 +15,7 @@
 // runs filter out the restartGrace kinds (golden-harness.mjs: the 2.5 s timer is wall clock).
 //
 // This file imports NO other test file.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

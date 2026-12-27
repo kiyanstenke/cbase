@@ -17,7 +17,7 @@ import { requestInProject } from "../runtime/target.js";
 import { areaInB, rootsOfTheInstance } from "../runs/runtime-limit.js";
 // In a copy the project folder exists only IN the copy container (overlay view); the backend would see the main
 // instance. A path below it therefore goes through the file access (runtime/fileAccess.js), never through the backend.
-import { instanceIsCopy } from "../runs/instance.js";
+import { placeOf } from "../runs/instance.js";
 import { withLfsEnvironment } from "../runs/lfs-environment.js";
 import * as access from "../runtime/fileAccess.js";
 import { globToRegExp } from "../runtime/fileAccess.js";
@@ -31,6 +31,8 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
+import { MAX_OUTPUT, bashThere, clip, filesThere, mostOf, onMachine, placeThere } from "./tools-there.js";
+import { pathOf } from "../runtime/machine-paths.js";
 import { pdfImages, pdfPageCount } from "../doctext.js";
 import { imageType } from "../runtime/image-dimensions.js";
 import { MAX_IMAGE_BYTES } from "./vision-blocks.js";
@@ -39,7 +41,6 @@ const MAX_READ_BYTES = 400_000;
 const MAX_PDF_BYTES = 8_000_000;     // a PDF costs text AND image per page
 const MAX_PDF_PAGES = 30;           // a manual as a whole bursts every context window
 const MAX_NOTEBOOK_OUTPUT = 2_000;   // cell output per cell
-const MAX_OUTPUT = 60_000;
 const MAX_GREP_MATCHES = 300;
 const MAX_GLOB_HITS = 400;
 const MAX_WALK_FILES = 20_000;     // files a tree walk (Glob, Grep) looks at at most (walkFiles)
@@ -79,7 +80,11 @@ function sandboxRoots(ctx) {
 // (runs/runtime-limit.js areaInB): the project folder does not count as a root in the backend (it would see the main
 // instance there), and no real place below it lies in the area. What belongs to the copy below its project folder goes
 // literally through its container (below), never through the backend.
+//
+// ON A CONNECTED MACHINE no path is one of this server: every operation goes there (`filesOf`, providers/tools-there.js), and the program there judges
+// the place, by the folders of this run. Nothing is decided here by looking at this server's own disk.
 function areaOf(ctx) {
+  if (onMachine(ctx)) return null;
   if (ctx.instance) return areaInB(ctx.instance, sandboxRoots(ctx));
   return opsMarker() ? realRoots(sandboxRoots(ctx)) : null;
 }
@@ -87,8 +92,10 @@ function areaOf(ctx) {
 // file access reads and writes in the container; the runtime folder (outputs, attachments, worktrees) stays in the
 // backend. Without a copy instance always `false`. If the copy's project folder cannot be determined, it THROWS: no
 // silent "then in the backend".
+const filesOf = (ctx) => (onMachine(ctx) ? filesThere(ctx) : access);
 function overCopy(abs, ctx) {
-  if (!instanceIsCopy(ctx?.instance)) return false;
+  if (onMachine(ctx)) return true;
+  if (placeOf(ctx?.instance) === "main") return false;
   const roots = rootsOfTheInstance(ctx.instance);
   if (!roots.project) {
     throw new Error(`The project folder of the copy ${ctx.instance.identifier || ctx.instance.projectId} cannot be determined — nothing read or written, not in main either.`);
@@ -96,6 +103,7 @@ function overCopy(abs, ctx) {
   return access.fileWay(ctx.instance, abs, roots) === "copy";
 }
 function resolveInSandbox(filePath, ctx, area = areaOf(ctx)) {
+  if (onMachine(ctx)) return placeThere(filePath, ctx);
   if (!filePath || typeof filePath !== "string") throw new Error("file_path is missing");
   const abs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(ctx.cwd, filePath);
   const roots = sandboxRoots(ctx);
@@ -124,7 +132,6 @@ function resolveInSandbox(filePath, ctx, area = areaOf(ctx)) {
   if (!ok) throw new Error(`Path outside the allowed area: ${abs}`);
   return abs;
 }
-const clip = (s, n = MAX_OUTPUT) => (s.length > n ? s.slice(0, n) + `\n… [${s.length - n} characters truncated]` : s);
 
 // ── glob → RegExp (supports **, *, ?, character classes): ONE version with the program in the copy container
 // (runtime/fileAccess.js globToRegExp), so that the backend and the copy read the same patterns the same way ──────
@@ -350,12 +357,14 @@ async function readFileTool(a, ctx) {
       }
       const raw = area ? readInArea(abs, area) : fs.readFileSync(abs); return { raw, size: raw.length };
     }
-    const r = await access.read(ctx.instance, abs, { maxBytes: maxBytes ?? access.READ_MAX });
+    const r = await filesOf(ctx).read(ctx.instance, abs, { maxBytes: maxBytes ?? access.READ_MAX });
     if (r.kind === "folder") throw Object.assign(new Error("EISDIR: illegal operation on a directory, read"), { code: "EISDIR" });
     if (r.kind !== "file") throw new Error(`Not a regular file: ${abs}`);
+    if (r.data?.length > (maxBytes ?? access.READ_MAX)) return { raw: null, size: r.data.length }; // whatever it said of its size
     return { raw: r.tooBig ? null : r.data, size: r.size };
   };
-  const ext = path.extname(abs).toLowerCase();
+  const { extname, basename } = pathOf(ctx.instance);
+  const ext = extname(abs).toLowerCase();
 
   if (IMAGE_ENDINGS.has(ext)) {
     const { raw, size } = await read(MAX_IMAGE_BYTES);
@@ -391,7 +400,7 @@ async function readFileTool(a, ctx) {
     }
     return [
       { type: "text", text: typeof header === "string" ? header : String(header) },
-      { type: "document", name: path.basename(abs), source: { type: "base64", media_type: "application/pdf", data: raw.toString("base64") } },
+      { type: "document", name: basename(abs), source: { type: "base64", media_type: "application/pdf", data: raw.toString("base64") } },
     ];
   }
 
@@ -415,7 +424,7 @@ async function writeFileTool(a, ctx) {
   const abs = resolveInSandbox(a.file_path, ctx, area);
   const data = Buffer.from(String(a.content ?? ""));
   // Not over a file that is not UTF-8: the model knows its content only with replacement characters (readFileTool says so).
-  if (overCopy(abs, ctx)) await access.write(ctx.instance, abs, data, { onlyOverText: true }); // in the copy's container
+  if (overCopy(abs, ctx)) await filesOf(ctx).write(ctx.instance, abs, data, { onlyOverText: true }); // in the copy's container
   else replaceTextFile(abs, area, data, onlyOverText(abs), { create: true });
   return `File written: ${abs} (${data.length} bytes)`;
 }
@@ -434,7 +443,7 @@ async function editTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.file_path, ctx, area);
   // In the copy: read, change and write back with a comparison (conflict instead of silent overwriting).
-  if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, (text) => applyEdit(text, a));
+  if (overCopy(abs, ctx)) await filesOf(ctx).edit(ctx.instance, abs, (text) => applyEdit(text, a));
   else editTextFile(abs, area, (text) => applyEdit(text, a));
   return `File edited: ${abs}`;
 }
@@ -442,7 +451,7 @@ async function multiEditTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.file_path, ctx, area);
   const all = (text) => { for (const e of a.edits || []) text = applyEdit(text, e); return text; };
-  if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, all);
+  if (overCopy(abs, ctx)) await filesOf(ctx).edit(ctx.instance, abs, all);
   else editTextFile(abs, area, all);
   return `File edited (${(a.edits || []).length} changes): ${abs}`;
 }
@@ -458,9 +467,9 @@ function globOutput(list, total, walk) {
 }
 async function globTool(a, ctx) {
   const area = areaOf(ctx);
-  const root = a.path ? resolveInSandbox(a.path, ctx, area) : path.resolve(ctx.cwd);
+  const root = a.path ? resolveInSandbox(a.path, ctx, area) : onMachine(ctx) ? ctx.cwd : path.resolve(ctx.cwd);
   if (overCopy(root, ctx)) { // the tree walk in the copy's container — only the hits come back
-    const r = await access.glob(ctx.instance, root, { pattern: a.pattern, skip: [...SKIP_DIRS], maxFiles: MAX_WALK_FILES, maxHits: MAX_GLOB_HITS });
+    const r = await filesOf(ctx).glob(ctx.instance, root, { pattern: a.pattern, skip: [...SKIP_DIRS], maxFiles: MAX_WALK_FILES, maxHits: MAX_GLOB_HITS });
     return globOutput(r.hits.map((h) => h.p), r.total, r);
   }
   // With an area the start folder is opened checked — also the cwd (a root that became a link does not count).
@@ -536,7 +545,7 @@ function grepExtensions(type) {
 
 async function grepTool(a, ctx) {
   const area = areaOf(ctx);
-  const target = a.path ? resolveInSandbox(a.path, ctx, area) : path.resolve(ctx.cwd);
+  const target = a.path ? resolveInSandbox(a.path, ctx, area) : onMachine(ctx) ? ctx.cwd : path.resolve(ctx.cwd);
   const copy = overCopy(target, ctx); // then the tree walk goes through the copy's container (below), the backend touches nothing
   // With an area: the target opened checked (a place outside throws), every file read through a checked descriptor.
   const singleFile = copy ? false : area ? Boolean(targetInArea(target, area)?.isFile()) : (() => { try { return fs.statSync(target).isFile(); } catch { return false; } })();
@@ -599,7 +608,7 @@ async function grepTool(a, ctx) {
 
   if (copy) {
     // The same rules in the container (runtime/fileAccess.js); the hits come back with finished lines.
-    const r = await access.grep(ctx.instance, target, {
+    const r = await filesOf(ctx).grep(ctx.instance, target, {
       pattern: a.pattern, ci: Boolean(ci), multiline, glob: a.glob || null, exts: typeExts || null, mode, numbers: showLineNo,
       prior: ctxBefore, after: ctxAfter, maxHits: MAX_GREP_MATCHES, skip: [...SKIP_DIRS], maxFiles: MAX_WALK_FILES,
     }, { signal }).catch((e) => { throw e?.code === "ABORTED" ? abortedError() : e; });
@@ -651,6 +660,8 @@ export function endGroup(child, signal = "SIGKILL") {
 // background Bash beyond a turn). id → { child, buf, readOffset, ... }.
 const bgShells = new Map();
 
+/** How long a call of Bash may take. */
+export const timeoutOf = (a) => Math.min(Math.max(Number(a.timeout) || 120_000, 1000), 600_000);
 function bashTool(a, ctx) {
   // Detaching is rejected at the call (mcp/detach-rule.js) — the branch `run_in_background` below is thus no longer
   // reachable from a model call. `ctx.detachAllowed` is the test seam of this branch (tool-runtime.test.js) — the
@@ -658,6 +669,8 @@ function bashTool(a, ctx) {
   const refusal = ctx.detachAllowed === true ? null : detachReason(a, { monitor: ctx.monitor !== false });
   if (refusal) return Promise.resolve({ content: refusal.text, isError: true });
   const command = String(a.command || "");
+  // It waits for no processor here: the one of this server says nothing about that machine, where a saving agent runs under `nice` all the same.
+  if (onMachine(ctx) && !a.run_in_background) return bashThere(command, { timeoutMs: timeoutOf(a), saver: ctx.saver === true }, ctx);
   const shell = shellBin();
   if (a.run_in_background) {
     const id = "bash_" + crypto.randomUUID().slice(0, 8);
@@ -686,7 +699,7 @@ function bashTool(a, ctx) {
   // the mark it is exactly the plain start.
   const saver = ctx.saver === true;
   const foreground = () => new Promise((resolve) => {
-    const timeoutMs = Math.min(Math.max(a.timeout || 120_000, 1000), 600_000);
+    const timeoutMs = timeoutOf(a);
     const [program, argv] = withNice(shell, ["-c", command], saver);
     const child = inProject(ctx.instance || null, program, argv, withLfsEnvironment(ctx.instance || null, { cwd: ctx.cwd, env: ctx.env || process.env, detached: OWN_GROUP }));
     let out = "";
@@ -954,7 +967,7 @@ async function notebookEditTool(a, ctx) {
   const abs = resolveInSandbox(a.notebook_path, ctx, area);
   let idx = 0; let mode = "";
   const change = (text) => { const r = notebookChange(JSON.parse(text), a); idx = r.idx; mode = r.mode; return JSON.stringify(r.nb, null, 1); };
-  if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, change); // in the copy's container, with a comparison
+  if (overCopy(abs, ctx)) await filesOf(ctx).edit(ctx.instance, abs, change); // in the copy's container, with a comparison
   else editTextFile(abs, area, change);
   return `Notebook edited (${mode}, cell ${idx}): ${abs}`;
 }
@@ -985,6 +998,10 @@ function notebookChange(nb, a) {
  *      on localhost into the instance; null/missing = no instance.
  */
 export async function runBuiltinTool(name, args, ctx) {
+  const r = await builtinTool(name, args, ctx);
+  return onMachine(ctx) ? { ...r, content: mostOf(r.content) } : r;
+}
+async function builtinTool(name, args, ctx) {
   const a = args || {};
   // First yield to the event loop: the tools here run largely synchronously in the backend (tree walk, reading,
   // RegExp), and the calls of a round would follow one another as microtasks — gateway probes, SSE and other chats

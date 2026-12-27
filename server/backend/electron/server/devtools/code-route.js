@@ -10,6 +10,8 @@ import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, git
 import { copyEntry, createEntry, deleteEntry, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
 import { abortOf, lspEditorResponse } from "../lsp/routes.js";
 import { folderTouched } from "../lsp/actions.js";
+import { rememberRefused } from "../lsp/sessions.js";
+import { relativeUnder, resolved, under } from "../lsp/text.js";
 import { codemapResponse } from "../codemap/index.js";
 import { createTerminal } from "../terminal.js";
 import { withAccounts } from "../providers/account-environment.js";
@@ -23,11 +25,12 @@ import { BODY_MAX, downloadHeader, readBody, readBodyOrEmpty, readRawBody, send,
 // The file routes of a COPY go through its container (files-in-copy.js), never through the backend (= main).
 import * as filesCopy from "../files-in-copy.js";
 import { baseFromBody, changedBody, readingOrMissing, withSha } from "../files.js";
-import { instanceForProject, instanceIsCopy } from "../runs/instance.js";
+import { instanceForProject, placeOf } from "../runs/instance.js";
 import { startLock } from "../runs/project-lock.js";
 import { CONTAINER_PAUSED, CONTAINER_STANDS } from "../runtime/git-run.js";
 import { areaOfTheInstance } from "../runs/runtime-limit.js";
 import { realPath, inArea } from "../runtime/real-path.js";
+import { noFromMachine, refusalThere, refusedThere } from "../runtime/onMachine.js";
 
 // ── What codeRoute answers ──────────────────────────────────────────────────────────────────────
 // ONE list of the prefixes of all branches below: devtools/routes.js codeProjectRoutes computes the target instance
@@ -176,7 +179,8 @@ const againReadable = (raw, req) => Object.assign(Readable.from(raw.length ? [ra
 // per repo on the workspace level (`opts.gitInstanceSource`, workspaces/routes.js: the factory
 // projectbox/git-assignment.js gitInstanceForWorkspace — a repo under the folder of a converted project runs in its
 // instance). The factory is asked ONLY for a /git route that calls git (it reads the instance rows) — not for
-// /git/creds. Terminal and debugger of the workspace level stay in the backend: the source is NOT an `instance`. Without
+// /git/creds. Terminal and debugger of the workspace level stay in the backend: the source is NOT an `instance`; only the
+// terminal of a chat on a connected machine starts there (`opts.instanceForChat`). Without
 // both `gitOptions` is empty and every call unchanged. With an instance it carries the situation
 // (`situation: gitSituation`): every action asks it in ../git.js BEFORE its first docker call.
 // With `?chat=<id>` the git view works in the instance of THIS chat (`opts.instanceForChat`, devtools/routes.js): if it
@@ -247,6 +251,7 @@ const projectStarts = () => T("Project is starting — the Git view loads once t
 const waitingForStorage = () => T("Instance stopped, its start is waiting for free memory — the Git view loads once it runs.");
 // Exported for the fetch of the Git overview (gitView/fetch.js): the same situation as every git action here.
 export function gitSituation(inst) {
+  if (there(inst)) return refusalThere(inst)?.situation || null; // no container, no lock of one
   // The lock of a COPY judges by its identifier (runs/project-lock.js); main asks only the project.
   const copy = inst.instance && inst.instance !== "main";
   const u = startLock(`git-view:${inst.projectId}`, "view", { projectId: inst.projectId, ...(copy ? { identifier: inst.identifier || `${inst.projectId}/${inst.instance}` } : {}) });
@@ -309,7 +314,7 @@ async function withOverview(tree, ctx) {
 // the top as `instance: "copy-<name>"`, in every situation (tree, starts, error). The chat rail shows "copy k1" from it
 // and knows that this chat's browser runs in the copy; the name comes from the instance git just ran in — not from a
 // second question. Main and the workspace level carry no such field.
-const copyTheRequest = (g) => (instanceIsCopy(g?.instance) ? { instance: String(g.instance.instance) } : null);
+const copyTheRequest = (g) => (placeOf(g?.instance) !== "main" ? { instance: String(g.instance.instance) } : null);
 function gitResponse(tree, opts, g = {}) {
   const copy = copyTheRequest(g);
   if (!tree.projects) return copy ? { ...tree, ...copy } : tree;
@@ -346,12 +351,21 @@ function gitResponse(tree, opts, g = {}) {
 // blame, show, the GET lists) stays open. Otherwise a copy being cleared away would accept every write (200), and what
 // came after the backup of its repo would be silently deleted with the container. Main never asks the lock.
 //
+// ON A CONNECTED MACHINE (`opts.instance` is one; `root` is then ITS folder, never read here): the same paths as for a copy, each through the
+// machine. Is it not connected, or does the connection break in between, every path answers 409 with its code (MACHINE_OFFLINE …), also the
+// reading ones that would otherwise answer empty: an empty tree would be a statement about the folder. What does not exist there answers 409
+// MACHINE_PLACE (`notThere`). The terminal of the chat rail names its chat itself, so it may lie there while the route does not.
+export const notThere = (what) => noFromMachine("MACHINE_PLACE", what);
+const there = (inst) => placeOf(inst) === "machine";
+const noCodemapThere = () => T("The code map is not available on a connected machine yet.");
+//
 // The target of a file of the language service (see the header of lsp/limit.js). Project level (`opts.projectId`): the
 // project of the route in its instance (`opts.instance` — main, copy or null). Workspace level: the project of the
 // workspace under whose folder the file lies (the longest path), in its main — else `{ reason: "no_project" }`. `file`
 // is relative to the root as with /files/*; a path that leads outside is 400. Only an instance that is not a copy gets
-// the area (runs/runtime-limit.js) — in a copy the backend reads nothing from disk (lsp/limit.js readDisk).
+// the area (runs/runtime-limit.js) — in a copy, and on a connected machine, whose folder is the root of everything — the backend reads nothing from disk (lsp/limit.js readDisk).
 export function lspTargetFor(root, opts, file) {
+  if (there(opts.instance)) return targetThere(opts.instance, file);
   const base = path.resolve(root);
   let abs = null;
   if (file !== null && file !== undefined) {
@@ -367,20 +381,35 @@ export function lspTargetFor(root, opts, file) {
     projectId = String(proj.id); rootDir = path.resolve(proj.path); inst = instanceForProject(proj.id);
   }
   let area = null;
-  if (inst && !instanceIsCopy(inst)) {
+  if (inst && placeOf(inst) === "main") {
     try { area = areaOfTheInstance(inst); }
     catch (e) { throw Object.assign(new Error(T`The instance's area cannot be determined (${e?.message || e})`), { status: 409 }); }
   }
   return { projectId, instance: inst, root: rootDir, base, ...(area ? { area } : {}), ...(abs !== null ? { abs } : {}) };
 }
 
+/** The target of a file in a folder on a machine: absolute names of that machine, compared by its rules (lsp/text.js). */
+function targetThere(inst, file) {
+  const target = { projectId: inst.projectId ? String(inst.projectId) : null, instance: inst, root: inst.root, base: inst.root };
+  if (file === null || file === undefined) return target;
+  const abs = resolved(under(inst.root, String(file).replace(/^[/\\]+/, "") || ".", inst), inst, inst.root);
+  if (abs !== inst.root && relativeUnder(inst.root, abs, inst) === null) throw Object.assign(new Error(T("Path outside the root")), { status: 400 });
+  return { ...target, abs };
+}
+
 async function codeRoute(root, sub, m, req, res, url, opts = {}) {
   // cbase writes itself: whatever came of it, the running language servers look at the disk afterwards (lsp/actions.js folderTouched).
   if (!copyWritePath(m, sub)) return codeRouteStamped(root, sub, m, req, res, url, opts);
-  try { return await codeRouteStamped(root, sub, m, req, res, url, opts); } finally { folderTouched(root); }
+  try { return await codeRouteStamped(root, sub, m, req, res, url, opts); } finally { folderTouched(root, there(opts.instance) ? opts.instance : null); }
 }
 
 async function codeRouteStamped(root, sub, m, req, res, url, opts) {
+  if (there(opts.instance) && !sub.startsWith("/git/creds")) {
+    const no = sub.startsWith("/lsp/codemap/") ? notThere(noCodemapThere())
+      : sub.startsWith("/debug/") ? notThere(T("The debugger does not work on a connected machine.")) : refusalThere(opts.instance);
+    if (no && sub.startsWith("/lsp/")) rememberRefused({ projectId: opts.instance.projectId, instance: opts.instance });
+    if (no) { send(res, no.status, { code: no.code, error: no.message }); return true; }
+  }
   // The upload stamp at the START of the request (header "The setup of a new project").
   if (sub === "/upload" && m === "POST" && typeof opts.uploadBegins === "function") {
     const begin = Date.now();
@@ -390,9 +419,10 @@ async function codeRouteStamped(root, sub, m, req, res, url, opts) {
     try { return await codeRouteInBody(root, sub, m, req, res, url, opts, { end, begin }); } finally { end(); }
   }
   // A writing git action may outlive its request (git-long-action.js).
-  if (sub === "/git/action" && m === "GET") { await gitActionAnswer({ root, id: url.searchParams.get("id"), res }); return true; }
+  const place = there(opts.instance) ? opts.instance.identifier : root; // two machines may have the same path
+  if (sub === "/git/action" && m === "GET") { await gitActionAnswer({ root: place, id: url.searchParams.get("id"), res }); return true; }
   if (underPrefix(sub, "/git") && m !== "GET" && copyWritePath(m, sub)) {
-    return runGitAction({ root, sub, res }, (answer, work) => codeRouteInBody(root, sub, m, req, res, url, opts, null, answer, work));
+    return runGitAction({ root: place, sub, res }, (answer, work) => codeRouteInBody(root, sub, m, req, res, url, opts, null, answer, work));
   }
   return codeRouteInBody(root, sub, m, req, res, url, opts);
 }
@@ -409,8 +439,8 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   const withSource = gError !== null || Object.keys(g).length > 0;
   // `actionRepo` = the repo of an action that just ran and moves refs (`b.repo`) — the small view starts its reading
   // anew (withOverview); stage/unstage/discard/apply/stash call `tree()`.
-  const tree = async (actionRepo = null) => withOverview(gitResponse(await readGitTree(root, { ...g, situation: gitSituation }), opts, g),
-    { root, g, projectId: opts.projectId ?? null, workspaceId: opts.workspaceId ?? null, freshRepo: actionRepo === null ? null : String(actionRepo || "") });
+  const tree = async (actionRepo = null) => (there(g.instance) ? gitResponse(await readGitTree(root, g), opts, g) : withOverview(gitResponse(await readGitTree(root, { ...g, situation: gitSituation }), opts, g),
+    { root, g, projectId: opts.projectId ?? null, workspaceId: opts.workspaceId ?? null, freshRepo: actionRepo === null ? null : String(actionRepo || "") }));
   const notFound = () => opts.notFound || T("Path not found");
   // The error path of every git action: not ready or stopped ⇒ 409 (see notReady), else the ordinary 400.
   const failed = (e, otherwise) => {
@@ -428,14 +458,14 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // `{ repos: [], error }` — web and iOS show `error`. Without a source `{ repos: [] }`.
   if (sub === "/git" && m === "GET") {
     if (gError !== null) return done(200, { repos: [], error: gError });
-    try { return done(200, await tree()); } catch (e) { return done(200, withSource ? { repos: [], error: String(e?.message || e), ...copyTheRequest(g) } : { repos: [] }); }
+    try { return done(200, await tree()); } catch (e) { return refusedThere(e) ? failed(e) : done(200, withSource ? { repos: [], error: String(e?.message || e), ...copyTheRequest(g) } : { repos: [] }); }
   }
   if (gError !== null && sub.startsWith("/git/") && !sub.startsWith("/git/creds")) return done(409, { error: gError });
   // A copy that is not ready accepts no write path (header of COPY_READING) — before reading the body and before any
   // access. The instance is the one the path would work in: git that of its chat (gitOptions), files that of the route.
   if (typeof opts.writeLock === "function" && copyWritePath(m, sub)) {
     const inst = underPrefix(sub, "/git") ? g.instance : opts.instance;
-    const s = instanceIsCopy(inst) ? opts.writeLock(inst) : null;
+    const s = placeOf(inst) === "copy" ? opts.writeLock(inst) : null;
     if (s) return done(409, copyNotReady(s));
   }
   // Chunks WITH an operation go only into the staging (opts.chunks) — before the write lock of the setup, and an
@@ -470,7 +500,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // their situation, before their first docker call.
   // Where a git action works (runtime/git-work.js) is known before it asks a lock: whoever locks the project and then asks whether it is
   // quiet sees it, and the action sees the lock. Workspace level: the projects its paths touch, so there too the body comes first.
-  if (work && opts.projectId) work.at([{ projectId: String(opts.projectId), instance: String(g.instance?.instance || "main") }]);
+  if (work && opts.projectId && !there(g.instance)) work.at([{ projectId: String(opts.projectId), instance: String(g.instance?.instance || "main") }]);
   const workPerPath = work !== null && typeof opts.projectsAt === "function";
   if ((typeof opts.setupLock === "function" || workPerPath) && copyWritePath(m, sub)) {
     let raw;
@@ -572,17 +602,19 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // targetInstance), the project folder lies only in its container (overlay view): the same routes, the same responses,
   // but every access through the file access. No fallback: if the container is stopped, the route answers 409 — it never
   // reads or writes in the backend.
-  if (instanceIsCopy(opts.instance) && (sub === "/files" || sub.startsWith("/files/") || sub === "/upload")) {
+  if (placeOf(opts.instance) !== "main" && (sub === "/files" || sub.startsWith("/files/") || sub === "/upload")) {
     const inst = opts.instance;
     // An existing target when copying is 409 with `code` (as in the backend) — otherwise the ordinary responses.
     const copyError = (e) => (e?.code === "TARGET_EXISTS" || e?.code === "COPY_TOO_LARGE"
       ? done(e.code === "TARGET_EXISTS" ? 409 : 400, { code: e.code, error: String(e?.message || e) })
+      : refusedThere(e) ? done(409, { code: e.code, error: e.message })
       : done(e?.code === "PROGRAM" || e?.code === "CAP" ? 409 : 400, { ...(e?.code === "NOT_UTF8" ? { code: e.code } : {}), error: String(e?.message || e) }));
     try {
-      if (sub === "/files/tree" && m === "GET") { if (!fs.existsSync(root)) return done(400, { error: notFound() }); return done(200, await filesCopy.listDir(inst, root, url.searchParams.get("path") || "")); }
+      if (sub === "/files/tree" && m === "GET") { if (!there(inst) && !fs.existsSync(root)) return done(400, { error: notFound() }); return done(200, await filesCopy.listDir(inst, root, url.searchParams.get("path") || "")); }
       if (sub === "/files/read" && m === "GET") return done(200, withSha(await filesCopy.readFile(inst, root, url.searchParams.get("path") || "")));
       if (sub === "/files/download" && m === "GET") {
         const z = await filesCopy.downloadCopy(inst, root, url.searchParams.get("path") || "");
+        if (z.dir && there(inst)) return done(400, { error: T("A folder on a connected machine cannot be downloaded as ZIP. Pack it in the terminal there.") });
         if (z.dir) return done(400, { error: T("A folder cannot be downloaded as ZIP from a copy — pack it in the copy's terminal or fetch the copy.") });
         handled = true;
         supplyBytes(res, z.data, downloadHeader(z.name, url.searchParams.get("inline") === "1"));
@@ -695,13 +727,16 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
     catch (e) { const text = String(e?.message || e); return done(Number(e?.status) || 409, { error: text, ...(e?.code ? { code: e.code } : {}) }); }
     const lock = typeof opts.sessionLock === "function" ? opts.sessionLock(inst) : null;
     if (lock) return done(409, locked(lock, T("a terminal")));
-    if (!fs.existsSync(root)) return done(400, { error: notFound() });
+    const no = refusalThere(inst);
+    if (no) return done(no.status, { code: no.code, error: no.message });
+    const start = there(inst) ? inst.root : root;
+    if (!there(inst) && !fs.existsSync(root)) return done(400, { error: notFound() });
     if (chatFromTag && store.getChat(chatFromTag)?.archivedAt) return done(409, { error: T("The chat is archived — restore it before opening a terminal."), archived: true });
     const session = !chatFromTag && typeof opts.sessionTag === "function" ? opts.sessionTag(inst) : tag;
     // "Open in integrated terminal": `cwd` relative to the root — checked where the shell runs
     // (devtools/terminal-folder.js); without `cwd` the root.
     let cwd;
-    try { cwd = await terminalFolder(root, b.cwd, inst); }
+    try { cwd = await terminalFolder(start, b.cwd, inst); }
     catch (e) { const text = String(e?.message || e); return done(Number(e?.status) || 400, { error: text, ...(e?.code ? { code: e.code } : {}) }); }
     // `claude` and `codex` typed here use the accounts of the workspace, like its chats — those it has now: an open shell keeps its own.
     const whose = (chatFromTag && store.getChat(chatFromTag)?.workspaceId) || opts.workspaceId || null;

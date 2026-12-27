@@ -56,6 +56,11 @@
 // setNetworkSeam({ lookup, interfaces })
 //                          tests ONLY: replaces the watch's `dns.lookup` / `os.networkInterfaces`; returns the undo.
 //
+// ON A CONNECTED MACHINE (`inst.kind === "machine"`) "localhost" is that machine, and this server has no way there: a local host is refused with a word
+// for the agent, which has `curl` there. The same for an address of a private network, as a literal, by a name for local use or by what a name resolves to: the
+// person means the network of the machine, and this server would answer from its own. The watch holds as for a container: no address of B and no project network,
+// by whatever name or redirect.
+//
 // Callers: providers/tool-runtime.js (WebFetch), providers/monitor-runtime.js (WebSocket) — each ONLY with an instance; without one they
 // make the plain call (`fetch`, `new WebSocket(url, protocols)`) —, and providers/mcp-client.js (HTTP MCP: loading the tools, the loop
 // engine) and toolchain/airlock-routes.js (HTTP MCP of a run) with and without.
@@ -95,11 +100,27 @@ export function localHost(hostname) {
   return Boolean(point) && LOCAL_V4.test(point[1]);
 }
 
+const PRIVATE = new net.BlockList();
+for (const [network, bits] of [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["169.254.0.0", 16], ["100.64.0.0", 10]]) PRIVATE.addSubnet(network, bits, "ipv4");
+for (const [network, bits] of [["fc00::", 7], ["fe80::", 10]]) PRIVATE.addSubnet(network, bits, "ipv6");
+/** An address that means another computer in every network. */
+export function privateAddress(address) {
+  const a = canonical(address);
+  return Boolean(a) && PRIVATE.check(a, net.isIPv4(a) ? "ipv4" : "ipv6");
+}
+/** A name nobody outside one network can answer: without a dot, or below a suffix kept for local use. */
+const localName = (h) => !net.isIP(h) && (!h.replace(/\.$/, "").includes(".") || /\.(local|internal|home\.arpa)\.?$/i.test(h));
+const ofItsNetwork = (host, inst) => Object.assign(new Error(`${host} belongs to the network of ${inst.run?.name || "the connected machine"}, which the server does not reach; use Bash with curl.`), { code: "ECBASETARGET" });
+
 export function targetFor(url, inst) {
   if (!inst) return null;
   const u = url instanceof URL ? url : new URL(String(url));
   const hostname = withoutBrackets(u.hostname);
-  if (!localHost(hostname)) return null;
+  if (!localHost(hostname)) {
+    if (inst.kind === "machine" && (localName(hostname) || (privateAddress(hostname) && !addressOfB(hostname) && !foreignProjectNetwork(hostname, inst)))) throw ofItsNetwork(hostname, inst);
+    return null;
+  }
+  if (inst.kind === "machine") throw Object.assign(new Error(`${hostname} is ${inst.run?.name || "the connected machine"} here; use Bash with curl.`), { code: "ECBASETARGET" });
   const ip = withoutBrackets(String(inst.ip || "").trim());
   if (!net.isIP(ip)) {
     throw new Error(`Instance ${inst.identifier || inst.projectId || "?"} has no IP — ${u.host} is not connected in B`);
@@ -157,9 +178,9 @@ export function addressOfB(address, interfaces = (seam.interfaces || os.networkI
   return false;
 }
 
-function denied(host, address) {
-  const e = new Error(`"${host}" points to ${address}, an address of B — for a project in a container it is not connected; `
-    + "you reach the project's service via localhost");
+function denied(host, address, there = false) {
+  const e = new Error(there ? `"${host}" points to ${address}, an address of the server and not of the connected machine: it is not fetched.`
+    : `"${host}" points to ${address}, an address of B — for a project in a container it is not connected; you reach the project's service via localhost`);
   e.code = "ECBASETARGET";
   return e;
 }
@@ -177,9 +198,9 @@ export function foreignProjectNetwork(address, inst) {
   if (!a || !net.isIPv4(a) || !a.startsWith(PROJECT_NETWORK_PREFIX)) return false;
   return a !== canonical(String(inst?.ip || ""));
 }
-function foreignDenied(host, address) {
-  const e = new Error(`"${host}" points to ${address}, the project network of another project — for a project in a container it is not `
-    + "connected; you reach the project's service via localhost");
+function foreignDenied(host, address, there = false) {
+  const e = new Error(there ? `"${host}" points to ${address}, the network of a project on the server: it is not fetched for a chat on a connected machine.`
+    : `"${host}" points to ${address}, the project network of another project — for a project in a container it is not connected; you reach the project's service via localhost`);
   e.code = "ECBASETARGET";
   return e;
 }
@@ -193,9 +214,11 @@ function watch(inst, hostname, options, callback) {
     const list = Array.isArray(address) ? address : [{ address, family }];
     const interfaces = (seam.interfaces || os.networkInterfaces)();
     const hits = list.find((e) => addressOfB(e?.address, interfaces));
-    if (hits) { callback(denied(hostname, hits.address)); return; }
+    if (hits) { callback(denied(hostname, hits.address, inst?.kind === "machine")); return; }
     const neighbor = inst ? list.find((e) => foreignProjectNetwork(e?.address, inst)) : null;
-    if (neighbor) { callback(foreignDenied(hostname, neighbor.address)); return; }
+    if (neighbor) { callback(foreignDenied(hostname, neighbor.address, inst.kind === "machine")); return; }
+    const near = inst?.kind === "machine" ? list.find((e) => privateAddress(e?.address)) : null;
+    if (near) { callback(ofItsNetwork(`${hostname} (${near.address})`, inst)); return; }
     callback(null, address, family);
   });
 }
@@ -232,8 +255,8 @@ export function networkOptions(url, inst) {
   const target = targetFor(u, inst);
   if (target) return { createConnection: connectionTo(target) };
   const host = withoutBrackets(u.hostname);
-  if (net.isIP(host) && addressOfB(host)) throw denied(host, host);
-  if (net.isIP(host) && foreignProjectNetwork(host, inst)) throw foreignDenied(host, host);
+  if (net.isIP(host) && addressOfB(host)) throw denied(host, host, inst.kind === "machine");
+  if (net.isIP(host) && foreignProjectNetwork(host, inst)) throw foreignDenied(host, host, inst.kind === "machine");
   return { lookup: watchOf(inst).lookup };
 }
 

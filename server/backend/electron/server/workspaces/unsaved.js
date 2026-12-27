@@ -8,7 +8,9 @@
 //   repos     [{ path, branch, remote, commits, changes, stashes, ignored }] — EVERY `.git` in the folder is asked by itself, however deep and
 //             whatever the repo around it says about it: of a submodule or an embedded repo that one knows no more than a pointer, of a clone
 //             in an ignored folder nothing, and cbase's own project repo excludes the code repos
-//     commits   reachable from a branch, a tag or the HEAD of a worktree, and from no remote-tracking branch; without a remote every commit
+//     commits   reachable from a branch, a tag or the HEAD of a worktree, and from no remote-tracking branch; without a remote every commit. What came back
+//               from a connected machine counts like it: its branches are branches, its stashes and the states nobody has a branch for lie in hidden refs
+//               (machines/code-back.js), which no other list of git names
 //     changes   files `git status` names, over every worktree of the repo; of a new folder every file. Also a changed file git was told not to
 //               look at (skip-worktree, assume-unchanged)
 //     remote    whether the repo has one outside the workspace's folder: one inside goes with it
@@ -76,6 +78,18 @@ async function lookedAway(dir, git) {
   return changed;
 }
 
+/** What came back from a connected machine without a branch. `sent` and `base` are only marks of what both sides had. */
+function machineRefs(text) {
+  const commits = new Set(), stashes = [];
+  for (const line of rows(text)) {
+    const [, type, oid, ofTag, tagged, kind] = /^(\S+) (\S+) (\S*) (\S*) refs\/cbase\/machine\/[^/]+\/([a-z]+)/.exec(line) || [];
+    const commit = type === "commit" ? oid : ofTag === "commit" ? tagged : null;
+    if (!commit || kind === "sent" || kind === "base") continue;
+    if (kind === "stash") stashes.push(commit); else commits.add(commit);
+  }
+  return { commits: [...commits], stashes };
+}
+
 /** The remotes that lie elsewhere: `null` for all of them. */
 function remotesOutside(text, root, top) {
   const urls = new Map([...text.matchAll(/^(\S+)\t(.*) \((?:fetch|push)\)/gm)].map((m) => [m[1], m[2]]));
@@ -105,8 +119,10 @@ async function repoWork(root, rel, { inst, top, found, isNew }) {
   }).filter((w) => w.path);
   const heads = (trees || []).map((w) => w.head).filter((h) => h && !/^0+$/.test(h));
   const tips = await orNull(git("rev-parse", "--branches", "--tags"));
+  const fromMachines = await orNull(git("for-each-ref", "--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname) %(refname)", "refs/cbase/machine"));
+  const kept = fromMachines === null ? null : machineRefs(fromMachines);
   const pushed = !remote ? [] : ["--not", ...(elsewhere === null ? ["--remotes"] : elsewhere.map((name) => `--remotes=${name}`))];
-  const commits = remote === null || trees === null ? null : await orNull(git("rev-list", "--count", "--branches", "--tags", ...heads, ...pushed));
+  const commits = remote === null || trees === null || kept === null ? null : await orNull(git("rev-list", "--count", "--branches", "--tags", ...heads, ...kept.commits, ...pushed));
   // Its worktrees are this repo and not one more. (The first entry of a submodule is no worktree but the place it keeps itself.)
   const own = [...new Set((trees || []).filter((w) => !w.gone && !w.bare && hasGit(w.path)).map((w) => real(w.path)))];
   for (const w of own) isNew(w);
@@ -126,7 +142,8 @@ async function repoWork(root, rel, { inst, top, found, isNew }) {
   }
   const stash = await orNull(git("for-each-ref", "--format=%(objectname)", "refs/stash"));
   // (`stash list` needs a worktree. The signature: checking it would run a program of the repo's configuration.)
-  const stashes = stash === null || !stash.trim() ? stash : await orNull(git("log", "-g", "--no-show-signature", "--format=%H", "refs/stash", "--"));
+  const mine = stash === null || !stash.trim() ? stash : await orNull(git("log", "-g", "--no-show-signature", "--format=%H", "refs/stash", "--"));
+  const stashes = mine === null || kept === null ? null : [...rows(mine), ...kept.stashes].join("\n");
   // The keys first: only a few names are shown.
   const env = (p) => (path.basename(p).startsWith(".env") ? 0 : 1);
   ignored?.sort((a, b) => env(a) - env(b) || (a < b ? -1 : 1));
@@ -135,7 +152,7 @@ async function repoWork(root, rel, { inst, top, found, isNew }) {
     commits: commits !== null && /^\d+$/.test(commits.trim()) ? Number(commits.trim()) : null,
     changes: files && files.length, stashes: stashes === null ? null : rows(stashes).length,
     ignored: ignored && ignored.map((p) => path.relative(root, p)),
-    mark: { tips: tips === null ? null : [...new Set([...rows(tips), ...heads])].sort(), files: files && files.sort(), stashes: stashes === null ? null : rows(stashes) },
+    mark: { tips: tips === null || kept === null ? null : [...new Set([...rows(tips), ...heads, ...kept.commits])].sort(), files: files && files.sort(), stashes: stashes === null ? null : rows(stashes) },
   } };
 }
 

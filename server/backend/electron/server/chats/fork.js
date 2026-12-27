@@ -10,7 +10,7 @@ import * as store from "../store.js";
 import * as artifactStore from "../artifacts.js";
 import { T } from "../i18n.js";
 import { PROVIDERS, providerForChat } from "../providers/index.js";
-import { instanceNameForChat } from "../runs/instance.js";
+import { instanceNameForChat, machineCopyOf } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
 import { summaryBefore } from "../runs/fork-history.js";
 import { deleteChatPermanently } from "./erase.js";
@@ -87,8 +87,9 @@ export function forkChat(chat, { child = null } = {}) {
   // the fork works, and how it switches (cbase_switch_instance; the human via the instance choice in the chat).
   // A copy belongs to no chat — the fork agent must not take it for foreign property.
   try {
-    const copy = chat.projectId ? instanceNameForChat(id, chat.projectId) : "main";
-    if (copy !== "main") {
+    const copy = instanceNameForChat(id, chat.projectId);
+    if (machineCopyOf(copy)) depositHint(forked.id, () => T("This chat is a fork of a chat that works on a connected machine of the person. This fork works on the server: files, commits and open changes of the original's folder there are not here."));
+    else if (copy !== "main") {
       const name = copy.replace(/^copy-/, "");
       depositHint(forked.id, () => T`This chat is a fork of a chat that works in ${copy} (the project's copy "${name}"). This fork works in main; what is in the copy shows up there only after fetching (copy/${name}/… in the main instance). Switching into the copy works with cbase_switch_instance (instance "${copy}").`, { source: "stack-copy" });
     }

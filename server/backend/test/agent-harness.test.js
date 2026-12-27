@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { endChildren, fakeClaude, fakeCodex, json, alive, withAgentsServer } from "./agent-harness.mjs";
+import { endChildren, fakeClaude, fakeCodex, json, alive, waitForTruthy, withAgentsServer } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
 import { RIPCORD_MS } from "./ripcord.mjs";
 
@@ -41,6 +41,25 @@ const twoProvider = fakeClaude({
     text: "Codex: " + (reports[0].includes("Codex-Befund 42") ? "yes" : "no") + " | Engine: " + (reports[1].includes("Engine-Befund 42") ? "yes" : "no") }] } });
   finished();
   say({ type: "result", result: "finished", session_id: "main-session" });`,
+});
+
+// SABOTAGE: a harness without `import "./no-real-cli.mjs"` => red ("leads nowhere"): the CLI of whoever runs the tests answered in place of the fake.
+test("a server without a fake CLI starts none of this machine: the turn fails", async () => {
+  const env = { ...process.env };
+  for (const k of ["CLAUDE_BIN", "CODEX_BIN", "NODE_TEST_CONTEXT"]) delete env[k];
+  for (const harness of ["agent-harness", "server-harness", "quiet"]) {
+    const said = execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(new URL(`./${harness}.mjs`, import.meta.url).href)}); console.log("BINS " + JSON.stringify([process.env.CLAUDE_BIN, process.env.CODEX_BIN]))`], { env, encoding: "utf8" });
+    const bins = JSON.parse(/^BINS (.*)$/m.exec(said)[1]);
+    assert.deepEqual(bins.map((b) => Boolean(b) && !fs.existsSync(b)), [true, true], `${harness}: leads nowhere`);
+  }
+  const before = process.env.CODEX_BIN;
+  await withAgentsServer(async ({ base, ws, waitForLog }) => {
+    const chat = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "codex", model: "gpt-5.6-sol" }) });
+    await send(base, chat.id, "Hello");
+    const log = await waitForLog(chat.id, (l) => l.some((m) => m.role === "hint"));
+    assert.equal(log.filter((m) => m.role === "assistant").length, 0);
+  });
+  assert.equal(process.env.CODEX_BIN, before, "what stood there is given back");
 });
 
 test("A Claude chat starts a Codex and an engine subagent in ONE server", async () => {
@@ -262,4 +281,26 @@ test("restart({ instancesReady: true }): a converted instance is ready after the
   } finally {
     fd.cleanUp();
   }
+});
+
+// ── A server process ends with its test ────────────────────────────────────────────────────────────────────────────────────
+// An aborted test never reaches the finally of the harness, and the server process is the head of its own group (`detached`): it stayed behind,
+// with its fakes. Counter-test: agent-server-child.mjs without its `disconnect` hangs here (the pid stays alive), and the gate names it.
+test("childProcess: a test that is killed takes its server process and the fakes along", async () => {
+  const body = `
+    import { withAgentsServer, fakeClaude, json } from ${JSON.stringify(new URL("./agent-harness.mjs", import.meta.url).href)};
+    import fs from "node:fs"; import path from "node:path";
+    await withAgentsServer(async (ctx) => {
+      await json(ctx.base + "/api/chats/" + ctx.chat.id + "/message", { method: "POST", body: JSON.stringify({ text: "Build it" }) });
+      await ctx.gate.reached("g");
+      process.stdout.write(JSON.stringify(fs.readdirSync(path.join(ctx.root, "pids"))) + "\\n");
+      await new Promise(() => {});
+    }, { childProcess: true, claude: fakeClaude({ main: 'await gate("g"); finished();' }) });`;
+  const aborted = spawn(process.execPath, ["--input-type=module", "-e", body], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  for await (const d of aborted.stdout) { out += d; if (out.includes("\n")) break; }
+  const pids = JSON.parse(out).map((e) => Number(e.replace(/^g/, "")));
+  assert.ok(pids.length >= 2, `the server and its fake: ${out}`);
+  aborted.kill("SIGKILL");
+  await waitForTruthy(() => !pids.some(alive), "the server and its fake have ended");
 });

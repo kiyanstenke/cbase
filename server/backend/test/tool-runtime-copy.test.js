@@ -60,7 +60,7 @@ import test from "node:test";
 
 import { runBuiltinTool } from "../electron/server/providers/tool-runtime.js";
 import { locationFor } from "../electron/server/runs/runtime-location.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import * as dz from "../electron/server/runtime/fileAccess.js";
 import { json } from "./agent-harness.mjs";
 import { buildCopy, situationDefault, withCopy } from "./stacks-copy-harness.mjs";
@@ -96,7 +96,7 @@ async function copyWithChat(ctx, b) {
   await json(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: pid }) });
   await buildCopy(b, { chatId: ctx.chat.id });
   const inst = instanceForProject(pid, "copy-k1");
-  assert.ok(inst && instanceIsCopy(inst), "the instance of the copy must resolve");
+  assert.ok(inst && placeOf(inst) === "copy", "the instance of the copy must resolve");
   return inst;
 }
 // The context of a tool: copy chat (`instance` = copy) or "as in B" (no instance).

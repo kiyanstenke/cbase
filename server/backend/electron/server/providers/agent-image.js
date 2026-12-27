@@ -3,6 +3,7 @@
 import { createUsageTally } from "../usage-tally.js";
 import { effortSavable } from "../workflows.js";
 import { isFirstAccount } from "./accounts.js";
+import { consumptionPlus } from "./connectors/consumption.js";
 import { mcpOfTheType } from "./contract.js";
 
 /** `parkReason` of an agent that waits for a sign-in: parked without a date (agent-runtime.js park). */
@@ -38,6 +39,8 @@ export const pasteboardImage = (rec) => ({
   // otherwise a crash would lose it. Only then; every other image stays byte-equal. If its core closes with the
   // server, the owner books it and takes it out of the stored image in ONE write (runs/agents.js bookConsumption).
   ...(rec.status === "parked" && rec.open ? { open: rec.open } : {}),
+  // … and of one of the loop engine in the middle of its turn, with every round (agent-runtime.js `onUsage`): no session file has it.
+  ...(rec.soFar ? { open: consumptionPlus(rec.open, rec.soFar), billing: "metered" } : {}),
 });
 // What a PARKED one still gets supplied later — only the answer to its sign-in (`login`, vault/) and the messages to workflow agents
 // (with `messageId`, dynworkflows/message.js): a message promised for after its turn lived only in memory and was lost by a restart

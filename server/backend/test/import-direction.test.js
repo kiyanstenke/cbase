@@ -659,8 +659,8 @@ test("counter-test 10: a direct import of store/<topic>.js fails - from the doma
 // below could not be built.
 const CYCLES_ALLOWED = [
   {
-    files: ["runs/auto-continue.js", "runs/do-run.js", "runs/limit-gate.js", "runs/post-run.js", "runs/queue.js"],
-    reason: "DURATION-EXCEPTION: the mutually recursive turn machine. `do-run` calls `post-run`, `post-run` the follow-up run, `queue` enqueues, `limit-gate` parks, `auto-continue` wakes - 16 edges in both directions. Resolving it would mean rebuilding the turn, not tidying up.",
+    files: ["runs/auto-continue.js", "runs/do-run.js", "runs/limit-gate.js", "runs/post-run.js", "runs/queue.js", "runs/work-end.js"],
+    reason: "DURATION-EXCEPTION: the mutually recursive turn machine (`work-end` is the end of `do-run` in a file of its own: no new edge). `do-run` calls `post-run`, `post-run` the follow-up run, `queue` enqueues, `limit-gate` parks, `auto-continue` wakes - 16 edges in both directions. Resolving it would mean rebuilding the turn, not tidying up.",
     followUpJob: "- (stays; given and undisputed)",
   },
 ];

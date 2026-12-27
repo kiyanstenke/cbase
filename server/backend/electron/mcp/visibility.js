@@ -43,6 +43,8 @@ export const VIEW_BY_DEPTH = Object.freeze({
     "cbase_child_chat",
     // The board belongs to the chats of a tree: a subagent neither reads nor writes it (server: board/routes.js, 403).
     "cbase_board",
+    // Where a chat works is chosen by its main agent (server: machines/move.js, 403).
+    "cbase_machine",
   ]),
   onlyAtTheLimit: Object.freeze([
     "cbase_agent",
@@ -65,7 +67,7 @@ export const WORKFLOW_AGENT_FAMILIES = Object.freeze(["cbase_agent", "cbase_dyna
 // one: an inset in the middle of a workflow would split its agents across two instances). Likewise cbase_switch_instance — switching
 // the chat's instance mid-workflow would split its agents across two instances just the same.
 // The agenda: a workflow agent reads the agenda of its chat (cbase_agenda), the main agent writes it.
-export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board"]);
+export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board", "cbase_machine"]);
 
 /** Is `name` locked for a workflow agent? Independent of any depth. */
 export function lockedForWorkflowAgent(name) {
@@ -112,6 +114,26 @@ export function lockedForInstance(name, instanceIdentifier) {
   const identifier = String(instanceIdentifier || "");
   if (!identifier) return true;
   return name === COPY_CREATE && /\/copy-/.test(identifier);
+}
+
+// A run on a connected machine of the person (marker CBASE_MACHINE, server/machines/run.js). What is not offered there means something of this
+// server and nothing on the machine: its browser and the captures of it, the ports of a project container, the containers of the copies, the
+// code map and another project for the chat (its folder there belongs to this one; the person chooses the place).
+// Behind each name stands a route that would refuse, or answer about the
+// wrong computer. What a run is told names none of them either (server/runs/system-prompt.js `machine`, detach-rule.js); guard:
+// server/backend/test/machine-prompt.test.js.
+export const MACHINE_LOCKED = Object.freeze([
+  "cbase_login", "cbase_screenshot", "cbase_recording_start", "cbase_recording_stop",
+  "cbase_ports_running", "cbase_ports_free", "cbase_instance_http",
+  ...COPY_TOOLS,
+  "cbase_codemap",
+  "cbase_chat_set_project",
+]);
+const NOT_ON_A_MACHINE = new Set(MACHINE_LOCKED);
+
+/** Is `name` locked for a run on a connected machine (marker `CBASE_MACHINE`)? */
+export function lockedForMachine(name, onMachine) {
+  return Boolean(onMachine) && NOT_ON_A_MACHINE.has(name);
 }
 
 // The fence cut. Tools whose route the API fence (server/projectbox/fence-table.js) ALWAYS rejects are not offered by the MCP
@@ -189,6 +211,8 @@ export const OUTER_LOOP_LOCKED = Object.freeze([
   "cbase_child_chat",
   // The board is the chats' own; the outer loop belongs to none of them.
   "cbase_board",
+  // It chooses no place for the chat it watches.
+  "cbase_machine",
   // It only watches, and it has no browser a person could sign in to.
   "cbase_login",
 ]);
@@ -210,7 +234,7 @@ export const OUTER_LOOP_REJECTION = "Rejected without a question: you are an out
 // know the name. What remains are the special runs with the FULL catalog at depth 0: the app-agent chats — their chat is no coding
 // chat, the route answered 409. Recognised by the same marker with which cbase_agent_send restricts them to their own subagents
 // (CBASE_ONLY_SUBAGENTS, toolchain/mcp-config.js from communication/sender.js: role "special"). Description side = execution side.
-export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board"]);
+export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write", "cbase_child_chat", "cbase_board", "cbase_machine"]);
 
 // Writing skills: the tool additionally depends on the marker CBASE_SKILL_WRITE (offering.js) — toolchain/mcp-config.js writes it
 // only for the main run of a coding chat with the switch on.
@@ -223,6 +247,10 @@ export const LOGIN_TOOL = "cbase_login";
 // The board: a chat whose tree cannot have one (server/chats/genus.js canHaveBoard — the chat of a workflow running in the background) carries
 // the marker CBASE_NO_BOARD (offering.js). It FORBIDS, so that every other run keeps its MCP file byte for byte.
 export const BOARD_TOOL = "cbase_board";
+
+// The connected machines: the tool additionally depends on the marker CBASE_MACHINES (offering.js) — toolchain/mcp-config.js writes it only for the main
+// run of a coding chat, once the human has connected a machine.
+export const MACHINE_TOOL = "cbase_machine";
 
 /** Is `name` locked for a special run (marker `CBASE_ONLY_SUBAGENTS`) because only the main run of a coding chat has it? */
 export function lockedForSpecialRun(name, onlySubagents) {

@@ -49,7 +49,7 @@ const SETUP_MAIN = "Setup of a new project: it belongs to the PROJECT, not to a 
 
 export const TABLE = [
   { file: "server/devtools/routes.js", call: "store.projectInstance", count: 1, reason: "writeLockCopy: the row of THIS copy — the instance is already resolved (route, choice or chat); only its state is read (not `ready` => no write path, 409 COPY_NOT_READY), no instance is looked for" },
-  { file: "server/devtools/routes.js", call: "instanceForProject", count: 4, reason: "targetInstance without token and without ?chat (UI, client, iOS): main as before — with a token the instance of the token applies (ctx.fence.instance), with ?chat the binding of the chat (instanceOfChat). Plus the two calls in selectedInstance: the EXPLICIT choice `?instance=<project>/<instance>` of the code tab, which belongs to no chat — the identifier is checked (this project), a copy without a row is 404 instead of falling back to main, with a token the token decides. Plus lspAgentTarget: /api/lsp WITHOUT token for a file under a project that names neither a token nor the runtime folder of an instance (B itself, the MCP server of a run in B) — main, as the in-process service did; with a token the token applies" },
+  { file: "server/devtools/routes.js", call: "instanceForProject", count: 3, reason: "targetInstance without token and without ?chat (UI, client, iOS): main as before — with a token the instance of the token applies (ctx.fence.instance), with ?chat the binding of the chat (instanceOfChat). Plus the one for `main` in selectedInstance (a copy or a folder on a machine goes by its identifier): the EXPLICIT choice `?instance=<project>/<instance>` of the code tab, which belongs to no chat — the identifier is checked (this project), a copy without a row is 404 instead of falling back to main, with a token the token decides. Plus lspAgentTarget: /api/lsp WITHOUT token for a file under a project that names neither a token nor the runtime folder of an instance (B itself, the MCP server of a run in B) — main, as the in-process service did; with a token the token applies" },
   // Language service: the caller computes the instance (lsp/ does not know runs/).
   { file: "server/devtools/code-route.js", call: "instanceForProject", count: 1, reason: "lspTargetFor on the workspace level: a file under a project goes to the language server of ITS main — the code view of the workspace belongs to no chat, and a copy never lies under the project folder of B; the project level takes opts.instance (token, choice or chat)" },
   { file: "server/lsp/sessions.js", call: "store.projectInstance", count: 1, reason: "situationBefore: the row of THE instance that the target of the session names (computed by the caller) — only its state is read (stopped => `stopped`, not ready => `starting`), no instance is looked for" },
@@ -64,6 +64,10 @@ export const TABLE = [
   { file: "server/gitView/repos.js", call: "runInstance", count: 2, reason: "`repos` of the project lists: whether the project is converted (then the file system counts the project folder) — the number belongs to the project, not to a chat; plus repoChoice: the code repos of main over the file system, against which fetch, detail and diff check their `repo` — no chat" },
   { file: "server/timeline/references.js", call: "runInstance", count: 1, reason: "Links of the timeline: the origin remotes of the code repos of main over the file system (repos.js, without waking) — the timeline belongs to the project, not to a chat, and the remote address is the same in main and copy" },
   { file: "server/gitView/cache.js", call: "store.projectInstance", count: 1, reason: "Mark of a cached reading: creation and change time of the row of the instance that was read — a state change discards the entry, like the instances tree" },
+  { file: "server/machines/copies.js", call: "instanceForProject", count: 4, reason: "The code of a copy on a machine comes back to where it was taken from: the copy names that instance (`fromInstance`), without it or when it is gone main; and the files outside Git that go along are listed from the project folder of main, for a project and no chat" },
+  { file: "server/machines/tools.js", call: "instanceForProject", count: 4, reason: "The MCP servers of a run on a machine run on this server; the chat has no instance here, so they run where those of the project do, in main" },
+  { file: "server/projectbox/fence.js", call: "instanceForProject", count: 1, reason: "The token of a machine is judged with its project: which containers it may name depends on the subnet of main, the only one that is known for a chat that works elsewhere" },
+  { file: "server/toolchain/airlock-routes.js", call: "instanceForProject", count: 1, reason: "An MCP server of the person called from a machine runs with the project here, in main (machines/tools.js); the call names the project, not a chat" },
   { file: "server/workspaces/unsaved.js", call: "runInstance", count: 1, reason: "What a deleted workspace would lose: the repos of every project of it, read in main — a copy is cleared away before and nothing of a chat is asked" },
   { file: "server/projects/scans.js", call: "instanceForProject", count: 1, reason: "Service detection: it belongs to the PROJECT, not to a chat, and reads the project folder in main — a copy has no service detection of its own (its services are those of main)" },
   { file: "server/projects/routes.js", call: "store.projectInstance", count: 2, reason: "Relocation display of an instance of the project (state `relocation`): the instance stands as an argument; plus the lock of the service start in a copy that is not `ready` (COPY_NOT_READY) — the instance is the explicitly chosen `?instance=` (serviceInstance, checked), none of a chat" },
@@ -242,7 +246,7 @@ test("(A) every call of the instance resolution without a chat is in the table w
 
 // ── (B) The connections ──────────────────────────────────────────────────────────────────────────────────────────────────
 export const CONNECTIONS = [
-  { file: "server/runs/do-run.js", pattern: "const instance = instanceOfChat(chat, runLocation);", purpose: "the instance of the turn: the copy of the chat" },
+  { file: "server/runs/do-run.js", pattern: "const instance = adopt?.place || instanceOfChat(chat, runLocation);", purpose: "the instance of the turn: the copy of the chat" },
   { file: "server/runs/do-run.js", pattern: "instanceOfChat(chat, location)", purpose: "runAddDirs without an argument" },
   { file: "server/runs/do-run.js", pattern: "instance = instanceOfChat(chat, runLocation);", purpose: "the core without a turn (agentContextWithoutTurn)" },
   { file: "server/runs/agents.js", pattern: "instanceOfChat(chat, runLocation)", purpose: "the instance of the core when no turn passes it along" },
@@ -256,7 +260,7 @@ export const CONNECTIONS = [
   { file: "server/projectbox/fence.js", pattern: "chatReason: (chatId) => PARAMETER.chatInstance(s, chatId),", purpose: "a ?chat must lie in the instance of the token" },
   { file: "server/devtools/routes.js", pattern: "return ctx.fence.instance;", purpose: "the target instance of a token route is the one of the token" },
   { file: "server/devtools/routes.js", pattern: "ctx.fence.chatReason(String(chatId))", purpose: "a ?chat is checked against the instance of the token" },
-  { file: "server/devtools/routes.js", pattern: "if (ctx.fence && instanceIsCopy(ctx.fence.instance))", purpose: "the language service gives the token of a copy nothing from main" },
+  { file: "server/devtools/routes.js", pattern: 'if (ctx.fence && placeOf(ctx.fence.instance) !== "main")', purpose: "the language service gives the token of a copy nothing from main" },
   // The pin of a background start is first the instance of the STARTING TURN, only without it (or with a turn in another project)
   // the binding of the chat — and the repo check asks the same one.
   { file: "server/workflows/graph-start.js", pattern: "const inTurn = turnIdentifier(chat.id);", purpose: "the background start pins first the instance of the starting turn" },
@@ -457,7 +461,7 @@ test("(D) built-in counter-test: a place back, a new one without an entry, an en
   assert.deepEqual(checkConnections(real), []);
 
   // do-run.js resolves the instance of the turn through the project again: new place AND missing connection.
-  const back = withReplacement(real, "server/runs/do-run.js", "const instance = instanceOfChat(chat, runLocation);", "const instance = instanceForProject(runLocation.projectId);");
+  const back = withReplacement(real, "server/runs/do-run.js", "const instance = adopt?.place || instanceOfChat(chat, runLocation);", "const instance = instanceForProject(runLocation.projectId);");
   assert.ok(checkTable(back).some((b) => b.startsWith("server/runs/do-run.js|instanceForProject") && b.includes("not in the table")), checkTable(back).join("\n"));
   assert.ok(checkConnections(back).some((b) => b.startsWith("server/runs/do-run.js")));
 

@@ -9,6 +9,11 @@
 // /usr/local/lib/node_modules. If the package is missing the state is `missing` (the local server without the global packages) —
 // never a silent fallback to another program.
 //
+// ON A CONNECTED MACHINE (lsp/there.js) its service brings the same five packages in the same versions (machine/lists/lsp, guard
+// tools/deploy/machine-package.test.mjs). The command names package and script behind the word `lsp`; the folder is known there alone, so no path of
+// this server goes along: TypeScript is found beside its server (no `fallbackPath`), and the texts of CSS, JSON and Markdown are laid
+// down there before the start (`messages`, lsp/there.js layMessages).
+//
 // MEASURED: TS/JS takes 680–865 MB per server including tsserver AND its syntax server ⇒ `tsserver.useSyntaxServer: "never"`;
 // JSON formats only with `provideFormatter: true`; basedpyright does not format. Also (not measured, chosen): no automatic type
 // acquisition from npm (`disableAutomaticTypingAcquisition`) — a project container does not always have network, and a server
@@ -30,6 +35,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SUFFIXES, LANGUAGES } from "./contract.js";
+import { aboutThere, isThere } from "./there.js";
 
 /** The five packages of the image — name → the start scripts in the package (empty: library only). Bound to the Dockerfile (every
  *  script with `test -f`, test/lsp-core.test.js). `vscode-langservers-extracted` carries three servers: JSON, CSS (also SCSS/Less)
@@ -148,6 +154,7 @@ export function l10nBundle(language, locale, { inContainer = false } = {}) {
   return null;
 }
 const l10nEnvironment = (language, ctx) => {
+  if (ctx?.onMachine) return ctx.messages ? { VSCODE_L10N_BUNDLE_LOCATION: ctx.messages } : {};
   const b = l10nBundle(language, ctx?.locale, { inContainer: Boolean(ctx?.inContainer) });
   return b ? { VSCODE_L10N_BUNDLE_LOCATION: b } : {};
 };
@@ -158,7 +165,7 @@ const l10nEnvironment = (language, ctx) => {
 const BUILTIN = Object.freeze({
   ts: {
     init: (ctx = {}) => {
-      const ts = packageLocation("typescript");
+      const ts = ctx.onMachine ? null : packageLocation("typescript");
       return {
         hostInfo: "cbase",
         ...(ctx.locale ? { locale: ctx.locale } : {}), // VS Code `typescript.locale` "auto" = the display language
@@ -171,8 +178,9 @@ const BUILTIN = Object.freeze({
   },
   python: {
     init: () => ({}),
-    settings: ({ interpreter } = {}) => ({
-      python: interpreter ? { pythonPath: interpreter } : {},
+    // On a machine cbase has looked for a Python itself. Found none, the server gets a name nobody has, or it would start whatever `python3` is in the PATH.
+    settings: ({ interpreter, onMachine } = {}) => ({
+      python: interpreter || onMachine ? { pythonPath: interpreter || "no-python-found-by-cbase" } : {},
       basedpyright: { analysis: { typeCheckingMode: "standard", diagnosticMode: "openFilesOnly", autoSearchPaths: true, useLibraryCodeForTypes: true } },
     }),
   },
@@ -210,8 +218,9 @@ export function setLspTable(t) { fallback = t && typeof t === "object" ? t : nul
  * response(section, ctx), settings(ctx) }`.
  * `command` is null if the package is missing (state `missing`).
  */
-export function entryFor(language) {
+export function entryFor(language, inst = null) {
   if (!LANGUAGES.includes(language)) return null;
+  if (isThere(inst)) return entryThere(language, inst);
   const wrong = process.env.CBASE_LSP_FAKE;
   if (fallback || wrong) {
     let command = null;
@@ -239,5 +248,20 @@ export function entryFor(language) {
     environment: (ctx) => (b.environment ? b.environment(ctx) : {}),
     settings: (ctx) => b.settings(ctx),
     response: (name, ctx) => section(b.settings(ctx), name),
+  };
+}
+
+function entryThere(language, inst) {
+  const pack = SERVER_PACKAGE[language];
+  const b = BUILTIN[language];
+  const there = (ctx) => ({ ...ctx, onMachine: true });
+  return {
+    command: aboutThere(inst).installed ? ["lsp", `${pack}/${SERVER_SCRIPT[language]}`, "--stdio"] : null,
+    pack, version: null, // it says so itself once it runs
+    init: (ctx) => b.init(there(ctx)),
+    environment: (ctx) => (b.environment ? b.environment(there(ctx)) : {}),
+    messages: (locale) => { const url = l10nBundle(language, locale); return url && fileURLToPath(url); },
+    settings: (ctx) => b.settings(there(ctx)),
+    response: (name, ctx) => section(b.settings(there(ctx)), name),
   };
 }

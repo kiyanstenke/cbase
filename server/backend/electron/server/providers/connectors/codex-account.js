@@ -39,12 +39,13 @@ export function codexAccountMark(file = loginFile()) {
   try { auth = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return e?.code === "ENOENT" ? "" : null; }
   return markOf(auth);
 }
-/** What the login of an account says about its owner: `{ address, plan }`, "" for what it does not say (an API key says nothing). */
+/** What the login of an account says about its owner: `{ address, plan, who }`, "" for what it does not say (an API key says nothing). `who` stands for this
+ *  person in this workspace, and only where the login names both. */
 export function codexIdentity(account = FIRST) {
   let auth = null;
   try { auth = account === FIRST ? JSON.parse(fs.readFileSync(loginFile(), "utf8")) : readLogin(account); } catch { /* signed out */ }
   const says = claimsOf(auth?.tokens?.id_token);
-  return { address: String(says.email || ""), plan: String(says["https://api.openai.com/auth"]?.chatgpt_plan_type || "") };
+  return { address: String(says.email || ""), plan: String(says["https://api.openai.com/auth"]?.chatgpt_plan_type || ""), who: auth?.tokens?.account_id && says.sub ? markOf(auth) : "" };
 }
 /** The mark of a further account. */
 function furtherMark(account) {

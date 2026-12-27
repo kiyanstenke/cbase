@@ -2,13 +2,14 @@
 // Auth via the keychain login (`claude auth login`); a CLAUDE_CODE_OAUTH_TOKEN / API key that may be set is
 // deliberately NOT passed through.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { materialMessage } from "../contract.js";
 // Every write to a child's stdin goes through this helper — it registers the error handler BEFORE writing (a dead
 // process otherwise throws EPIPE as an unhandled exception and takes the server process down).
-import { closeStdin, writeStdin } from "../kind-stdin.js";
+import { closeStdin, stdinOpen, writeStdin } from "../kind-stdin.js";
 import { droppedByTheCli, refusalIn } from "../input-refused.js";
 import { anthropicConsumption, reportConsumption } from "./consumption.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
@@ -40,8 +41,9 @@ const BASH_GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..",
 // CLI honors `timeout`, an expired hook still lets the command run). Without `cpuWait` the line is byte-identical to
 // the plain one (guard cpu-saver.test.js).
 // `monitor: false`: the run has no cbase_monitor (a subagent, a workflow agent) — the refusal must not send it there.
-export function bashGuardSettings({ cpuWait = false, monitor = true } = {}) {
-  const guard = `"${process.execPath}" "${BASH_GUARD}"${monitor ? "" : " --no-monitor"}`;
+// `at`: the program where the CLI runs, if that is not this server (machines/run.js).
+export function bashGuardSettings({ cpuWait = false, monitor = true, at = { node: process.execPath, file: BASH_GUARD } } = {}) {
+  const guard = `"${at.node}" "${at.file}"${monitor ? "" : " --no-monitor"}`;
   const hook = cpuWait
     ? { type: "command", command: `${guard} --cpu-wait`, timeout: HOOK_DEADLINE_S }
     : { type: "command", command: guard };
@@ -458,7 +460,8 @@ export function buildClaudeChatArgs(spec) {
   // input-format stream-json: stdin stays open → the orchestrator (doRun) can inject further user messages while a
   // monitor is waiting and ends the run explicitly (cbaseEndInput) as soon as a result without open monitors comes.
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--append-system-prompt", spec.systemPrompt,
+    // On a connected machine from a file there (machines/run.js) — byte-equal for the model (measured at 2.1.354); a start frame is small.
+    ...(spec.systemPromptFile ? ["--append-system-prompt-file", spec.systemPromptFile] : ["--append-system-prompt", spec.systemPrompt]),
     // Since CLI 2.1.267 the default freezes the system prompt at the FIRST turn of a session and sends it verbatim on
     // every --resume, even if a later start passes different text — until the compaction, which cbase does itself
     // (session reset, no CLI /compact). The appended prompt changes between turns on purpose (/goal, project focus,
@@ -488,7 +491,7 @@ export function buildClaudeChatArgs(spec) {
   // "default"/"acceptEdits"). If it is missing after all, it is `default` — never an empty flag and never the CLI
   // default: since 2.1.285 that is `auto` without the flag (see buildClaudeOnceArgs).
   args.push("--permission-mode", spec.permissionMode || "default");
-  args.push("--settings", bashGuardSettings({ cpuWait: spec.saver === true, monitor: runOffers(spec, "cbase_monitor") }));
+  if (spec.bashGuard !== false) args.push("--settings", bashGuardSettings({ cpuWait: spec.saver === true, monitor: runOffers(spec, "cbase_monitor"), at: spec.bashGuardAt }));
   // CPU saver: the hook events in the stream — agent-runtime.js reads "waiting for CPU" from them (system/hook_progress with the mark).
   if (spec.saver === true) args.push("--include-hook-events");
   args.push("--mcp-config", spec.mcpConfigPath, "--strict-mcp-config");
@@ -582,13 +585,22 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     // middle of a turn as the user's own words where it fetches no feature flags; marked ones reach the model as a
     // system message at the same tool boundary, and at the end of a turn as a turn of their own like before (measured
     // at 2.1.332 with t35-tool-limit.mjs and a marked copy: delivery unchanged in all three cases).
-    const userMsg = (text, synthetic = false) => JSON.stringify({ type: "user", ...(synthetic ? { isSynthetic: true } : {}), message: { role: "user", content: [{ type: "text", text: String(text) }] } }) + "\n";
+    const userMsg = (text, synthetic = false, id = "") => JSON.stringify({ type: "user", ...(id ? { uuid: id } : {}), ...(synthetic ? { isSynthetic: true } : {}), message: { role: "user", content: [{ type: "text", text: String(text) }] } }) + "\n";
     // Whether the input is still open the helper knows (ended, destroyed or EPIPE seen) — no second mark next to it.
     // `writeStdin` returns `false` as soon as the process accepts nothing anymore — exactly the answer `cbaseInject`
     // owes its caller. Also as soon as the end is DECIDED (`endDecided`): between the stop_task requests and the
     // closing stdin is still open, a message there would begin a turn that the closing would cut off.
     let endDecided = false;
-    child.cbaseInject = (text, { synthetic = false } = {}) => !endDecided && writeStdin(child, userMsg(text, synthetic));
+    // Neither while its machine is away: the message would only wait in this server run, in the queue it survives a restart.
+    const open = () => !endDecided && !spec.instance?.run?.away;
+    // `first` (runs/active-turn.js handOver) writes the message down, before the process gets any of it and only if it will: what the write itself
+    // says afterwards changes nothing any more, a process that is gone ends the turn.
+    child.cbaseInject = (text, { synthetic = false, first = null, id = "" } = {}) => {
+      if (!open() || !stdinOpen(child)) return false;
+      const line = userMsg(text, synthetic, id);
+      first?.({ bytes: Buffer.byteLength(line) });
+      return writeStdin(child, line);
+    };
     // The end: up to 2.1.291 the CLI itself ended every background command 5 s after stdin closed. Since 2.1.292 it
     // WAITS for it — a dev server holds the process until the command's time limit — and afterwards runs an ADDITIONAL
     // turn with a model call (measured against an API mock: 20.4 s instead of 5.4 s, three instead of two requests). A
@@ -627,9 +639,9 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     //    If it only arrives during the LAST model request, the turn ends without it, and the CLI runs it afterwards as
     //    its own turn — even if stdin closes at the first result (measured at 2.1.280 and 2.1.296).
     //    Always synthetic: what arrives here is another agent's message or a grandchild's report, never the human.
-    child.controlCbase = (text) => !endDecided && writeStdin(child, userMsg(text, true));
+    child.controlCbase = (text) => open() && writeStdin(child, userMsg(text, true));
     onSpawn?.(child); // hand the process to the caller (for abort/injection)
-    writeStdin(child, userMsg(spec.input));
+    if (!child.attached) writeStdin(child, userMsg(spec.input, false, spec.onLine ? randomUUID() : "")); // a process a new server found again has its order (machines/process.js)
     let buf = "";
     let sessionId = null;
     let resultText = null;
@@ -641,6 +653,7 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     let missing = false; // the CLI does not know the session to resume (claudeSessionMissing)
     let providerError = false; // the last turn failed on a request to the provider (claudeProviderError)
     let tooLong = false; // … or on one that does not fit into the context window
+    let connectionLost = false; // … because the provider could not be reached (measured at 2.1.354)
     let refusal = {}; // … or on an input the provider refused (../input-refused.js)
     let inputDropped = false; // … which the CLI itself takes out of its session
     child.stdout.on("data", (d) => {
@@ -661,15 +674,20 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
           if (rid && pending.delete(rid) && !pending.size) close();
           continue;
         }
+        // What became of a line with an id of its own (measured at 2.1.323 and 2.1.335): "queued", "started" when a turn takes it up, at a tool boundary or
+        // as its beginning, "completed" with that turn. Protocol as well: only whoever gave the lines asks (runs/active-turn.js).
+        if (evt.type === "command_lifecycle") { spec.onLine?.(evt.command_uuid, evt.state); continue; }
         // BEFORE onEvent: a consumer calls cbaseEndInput synchronously from within this event (agent-runtime at the result).
         tasks.observe(evt);
         if (evt.session_id) sessionId = evt.session_id;
+        if (!evt.parent_tool_use_id && (evt.type === "assistant" || (evt.type === "system" && evt.subtype === "init"))) spec.instance?.run?.turnBegan();
         if (evt.type === "result") {
           resultText = typeof evt.result === "string" ? evt.result : null;
           const error = resultError(evt);
           errorText = error ? error.message : "";
           providerError = claudeProviderError(evt);
           tooLong = claudeTooLong(evt);
+          connectionLost = evt.is_error === true && evt.api_error === "connection_failed";
           refusal = error ? { ...(OWN_REQUEST.has(String(evt.terminal_reason || "")) ? { inputRefused: true } : {}), ...refusalIn([...(Array.isArray(evt.errors) ? evt.errors : []), evt.result].filter((x) => typeof x === "string").join("\n")), ...(droppedByTheCli(evt) ? { inputRefused: true, refusalStated: true } : {}) } : {};
           inputDropped = Boolean(refusal.inputRefused) && droppedByTheCli(evt);
           missing ||= claudeSessionMissing(spec.sessionId, evt);
@@ -679,6 +697,6 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("error", (e) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code: -1, sessionId, resultText, errorText, stderr: String(e) }); });
-    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(providerError ? { providerError: true } : {}), ...(tooLong ? { tooLong: true } : {}), ...refusal, ...(inputDropped ? { inputDropped: true } : {}), ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
+    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(providerError ? { providerError: true } : {}), ...(tooLong ? { tooLong: true } : {}), ...(connectionLost ? { connectionLost: true } : {}), ...refusal, ...(inputDropped ? { inputDropped: true } : {}), ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
   });
 }

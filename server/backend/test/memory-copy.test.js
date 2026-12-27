@@ -57,7 +57,7 @@ import { readInRuntimeFolder, anchorOfTheInstance, readInTheInstance } from "../
 import { workflowScripts } from "../electron/server/runs/outputs.js";
 import { locationFor } from "../electron/server/runs/runtime-location.js";
 import { copyInstance } from "../electron/server/projectbox/creation.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import { setCreationOptions } from "../electron/server/projectbox/recreate.js";
 import { copyRequests, setCopyState } from "../electron/server/stacks/state.js";
 import { projectMemoryPrompt, projectMemoryPromptIn } from "../electron/server/runs/system-prompt.js";
@@ -83,7 +83,7 @@ async function copyWithChat(ctx, b) {
   await json(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: pid }) });
   await buildCopy(b, { chatId: ctx.chat.id });
   const inst = instanceForProject(pid, "copy-k1");
-  assert.ok(inst && instanceIsCopy(inst), "the instance of the copy can be resolved");
+  assert.ok(inst && placeOf(inst) === "copy", "the instance of the copy can be resolved");
   return inst;
 }
 // What was READ from the files of the copy: the background asks its git for the overview whenever it likes (a slow machine: in the middle of a test).

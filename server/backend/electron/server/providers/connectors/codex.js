@@ -23,7 +23,7 @@ import { healOwnCodexLogin } from "./codex-login.js";
 import { prepareCodexHome } from "./codex-home.js";
 import { accountEnvironment, withAccounts } from "../account-environment.js";
 import { usableLoginFolder } from "../account-folders.js";
-import { severalOf } from "../accounts.js";
+import { ledOnMachine, severalOf } from "../accounts.js";
 import { codexAccountNow } from "./codex-account.js";
 import { successorOf } from "../retired.js";
 import { isPromptTooLong } from "../too-long.js";
@@ -732,8 +732,10 @@ function limitWithoutWindowOver(lines, at, mtime, now = Date.now()) {
 
 // `account`: whose limits. A rollout names no account, and all of them write into one folder: with SEVERAL Codex accounts it says
 // nothing about any of them — not known, never another's; only the live answer counts (codex-limits.js). When one of them is removed
-// again, what was written up to then still does not count (`since`), nor do the lines of that time in a thread that goes on.
+// again, what was written up to then still does not count (`since`), nor do the lines of that time in a thread that goes on. The same with a
+// thread that last answered on a connected machine: the limits in it are those of the sign-in there (`ofMachine`).
 const ofAnother = (line, since) => Date.parse(String(line?.timestamp || "")) < since;
+const ofMachine = ({ name }) => ledOnMachine(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.jsonl$)/.exec(name)?.[0] || "");
 export function codexUsage(codexHome = "", { projectHomes = true, account = "codex" } = {}) {
   if (account !== "codex" || severalOf("codex")) return { connected: false };
   try {
@@ -741,7 +743,7 @@ export function codexUsage(codexHome = "", { projectHomes = true, account = "cod
     if (!roots.length) return { connected: false };
     // A rollout written before the last change of account shows the limits of the account that was signed in then.
     const { since } = codexAccountNow();
-    const files = rolloutFiles(roots, () => true).filter((f) => f.m >= since);
+    const files = rolloutFiles(roots, () => true).filter((f) => f.m >= since && !ofMachine(f));
     if (!files.length) return { connected: false };
     files.sort((a, b) => b.m - a.m);
     const norm = codexWindowOf;
@@ -826,7 +828,7 @@ export function codexRateLimitSnapshot({ threadId = "", codexHome = "", account 
     const { since } = codexAccountNow(); // the newest of ALL only from the account signed in now (as in codexUsage)
     const files = rolloutFiles(codexSessionRoots(codexHome), () => true, own)
       .map((f) => ({ ...f, mine: threadId ? f.name.includes(threadId) : false }))
-      .filter((f) => f.mine || (!f.project && f.m >= since));
+      .filter((f) => (f.mine || (!f.project && f.m >= since)) && !ofMachine(f));
     if (!files.length) return null;
     // own thread first, then by modification time
     files.sort((a, b) => (b.mine - a.mine) || (b.m - a.m));
@@ -850,10 +852,11 @@ export function codexRateLimitSnapshot({ threadId = "", codexHome = "", account 
 // compaction, a conversation that comes along as text, a long paste —, and the CLI reads one that begins with a dash as an option
 // ("unexpected argument '- '"). Measured at 0.179.0 for `exec` and `exec resume`: over stdin 420 KB arrive verbatim, in the request
 // and in the rollout, blanks at the end included.
+// On a connected machine it always goes over stdin: the start of a process there is small (machines/protocol.js LIMITS.start).
 const ARGUMENT_MAX = 128 * 1024 - 1;
-export function codexInputOf(text) {
+export function codexInputOf(text, { overStdin = false } = {}) {
   const t = String(text ?? "");
-  return t.startsWith("-") || Buffer.byteLength(t, "utf8") > ARGUMENT_MAX ? { argument: "-", stdin: t } : { argument: t, stdin: null };
+  return overStdin || t.startsWith("-") || Buffer.byteLength(t, "utf8") > ARGUMENT_MAX ? { argument: "-", stdin: t } : { argument: t, stdin: null };
 }
 /** Hands the child what did not go as its argument, and closes its stdin either way. */
 function handOver(child, { stdin }) {
@@ -1039,13 +1042,13 @@ function pushMcpConfig(args, mcpServers, { inB = true, accounts = [] } = {}) {
       args.push("-c", `mcp_servers.${name}.args=[${(s.args || []).map((a) => JSON.stringify(String(a))).join(",")}]`);
       const env = { ...(s.env || {}) };
       // GUI apps have a minimal PATH; MCP servers (node via execPath, npx) need it.
-      const filePath = env.PATH || process.env.PATH;
+      const filePath = env.PATH || (s.inherits ? "" : process.env.PATH); // `inherits`: on a connected machine, which has its own
       if (filePath) env.PATH = inB ? withGitWrapperFront({ env: { PATH: filePath } }).env.PATH : filePath;
       const secret = secretNames(name, env);
       for (const k of secret) delete env[k];
       for (const [k, v] of Object.entries(env)) args.push("-c", `mcp_servers.${name}.env.${k}=${JSON.stringify(String(v))}`);
       const caches = inB ? bOwnInOps().filter((k) => !(k in env)) : [];
-      const further = [...secret, ...caches, ...accounts.filter((k) => !(k in env))];
+      const further = [...secret, ...caches, ...accounts.filter((k) => !(k in env)), ...(s.inherits || [])];
       if (further.length) args.push("-c", `mcp_servers.${name}.env_vars=[${further.map((k) => JSON.stringify(k)).join(",")}]`);
     }
     // Time limit of a tool call (Claude config field `timeout` in ms → Codex `tool_timeout_sec`). Without it a longer
@@ -1094,7 +1097,7 @@ export function buildCodexChatArgs(spec) {
   // The clamp needs the RESOLVED id (mapEffort only knows the catalog, not the aliases).
   const eff = mapEffort(spec.effort, model);
   if (eff) args.push("-c", `model_reasoning_effort=${JSON.stringify(eff)}`);
-  pushMcpConfig(args, spec.mcpServers, { inB: !spec.instance, accounts: spec.accountNames });
+  pushMcpConfig(args, spec.mcpThere || spec.mcpServers, { inB: !spec.instance, accounts: spec.accountNames }); // `mcpThere`: the relays on a connected machine (machines/mcp-host.js)
   // Resume only without fork_pending (Codex cannot fork a session → fork = fresh thread).
   if (resuming) args.push("resume", spec.sessionId);
   return args;
@@ -1118,6 +1121,7 @@ export function codexInputRoom(spec) {
 // nothing for this run. runs/session-location.js:sessionForStart fetches the session into this home before the spawn.
 // Without the source of the project home: no proof.
 function codexHomeOfTheRun(instance) {
+  if (instance?.run) return { base: path.join(instance.run.codexHome, "sessions"), project: false };
   if (instance) {
     let home = null;
     try { home = codexHomeOfProject && instance.projectId ? codexHomeOfProject(String(instance.projectId)) : null; } catch { home = null; }
@@ -1207,7 +1211,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     // environment is cleaned. Plus the secret values of the cbase server: Codex passes them on via `env_vars`
     // (pushMcpConfig). The accounts are read ONCE here: a run of several processes stays on the one it began with.
     const accounts = accountEnvironment(spec.workspaceId, spec.instance || null, { provider: "codex", account: spec.account });
-    const cenv = { ...cleanCodexEnv(), ...accounts, ...mcpSecretEnvironment(spec.mcpServers) };
+    const cenv = { ...cleanCodexEnv(), ...accounts, ...(spec.mcpThere ? {} : mcpSecretEnvironment(spec.mcpServers)) };
 
     let stderr = "";
     let sessionId = spec.sessionId || null;
@@ -1226,8 +1230,11 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     let withoutBlockResumed = null; // the thread this process was meant to resume WITHOUT the block (see startTurn)
     let missing = false; // the CLI does not know the thread the first process was to resume (codexThreadMissing)
     let turnCompleted = false; // did the last turn process report turn.completed?
+    let tookUp = false; // did it say a word of the turn at all?
     let turnFailed = false; // … or turn.failed/error — what the CLI reports when the stream from the provider failed for good
     let tooLong = false; // … because the thread does not fit into the context window
+    let connectionLost = false; // … because the provider could not be reached (measured at 0.179.0: after about 25 s)
+    const codexHome = spec.instance?.run?.codexHome || ""; // where the rollouts of a connected machine are brought (machines/sessions.js)
     let failedWith = ""; // … and what it said about it (../input-refused.js)
     let rolloutPrior = { thread: null, size: 0 }; // the rollout before this turn process (codexCompactedFrom)
 
@@ -1241,6 +1248,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // `turnOpen`: every turn process ends with a `result` event below, also one that was killed.
       resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}),
         ...(code !== 0 && turnFailed && !turnCompleted && !aborted ? (tooLong ? { tooLong: true } : { providerError: true }) : {}),
+        ...(connectionLost ? { connectionLost: true } : {}),
         // Without turn.failed the CLI itself turned the input away, before anything was sent — or it died.
         ...(code !== 0 && !turnCompleted && !aborted && (failedWith || isPromptTooLong(stderr)) ? refusalIn(failedWith || stderr) : {}) });
     };
@@ -1256,10 +1264,11 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         try { currentChild?.kill(signal); } catch {}
         if (!busy) finish(finalCode);
       },
-      cbaseInject: (text) => {
-        if (!inputOpen || busy || settled) return false;
+      cbaseInject: (text, { first = null } = {}) => {
+        if (!inputOpen || busy || settled || spec.instance?.run?.away) return false; // away: the queue keeps it
         const prompt = String(text || "").trim();
         if (!prompt) return false;
+        first?.({ next: true }); // written down before the process starts (runs/active-turn.js handOver)
         startTurn(prompt, false);
         return true;
       },
@@ -1301,12 +1310,14 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         // know yet, take the last state from the rollout file (prevents a one-time overcount after a server restart
         // for existing threads).
         if (sessionId && !codexCum.has(sessionId)) {
-          const seed = readCodexCumulative(sessionId);
+          const seed = readCodexCumulative(sessionId, codexHome);
           if (seed) codexCum.set(sessionId, seed);
         }
         onEvent({ type: "system", subtype: "init", session_id: sessionId });
         return;
       }
+      if (evt.type === "error" || /^(turn|item)\./.test(evt.type)) tookUp = true;
+      if (evt.type === "turn.started") spec.instance?.run?.turnBegan(); // before it the thread is there, but not the order
       if (evt.type === "turn.completed") {
         // Evaluate only at process end: then the token_count snapshot is certainly written completely to the rollout
         // file.
@@ -1318,6 +1329,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       if (evt.type === "turn.failed") {
         const msg = evt.error?.message || (typeof evt.error === "string" ? evt.error : JSON.stringify(evt.error || evt));
         tooLong = isPromptTooLong(msg);
+        // The CLI puts the same words in front of whatever the provider answers. Lost is only what broke on the way (measured at 0.179.0: not
+        // reachable, ended without the end, cut, silent); an error of the provider is one.
+        connectionLost = /stream disconnected before completion: (error sending request|stream closed before response\.completed|Transport error: network error|idle timeout waiting for SSE)/i.test(String(msg));
         failedWith = String(msg);
         stderr += String(msg) + "\n";
         return;
@@ -1376,7 +1390,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       currentTurnTexts = [];
       pendingUsage = null;
       turnCompleted = false;
+      tookUp = false;
       tooLong = false;
+      connectionLost = false;
       failedWith = "";
       let buf = "";
       let turnSettled = false;
@@ -1397,7 +1413,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // carries them — the revision is missing in the new thread). Only reported; a replacement would be a second
       // model call.
       withoutBlockResumed = inputValue.prefix && !inputValue.sent ? resumed : null;
-      const handed = codexInputOf(inputValue.text);
+      const handed = codexInputOf(inputValue.text, { overStdin: Boolean(spec.instance?.run) });
       args.push(handed.argument);
       let child;
       // `spec.instance`: every turn process of this run in the same instance; without it a plain start. With it the
@@ -1407,6 +1423,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       const [program, argv] = withNice(codexBin(), args, spec.saver === true);
       try { child = inProject(spec.instance || null, program, argv, withLfsEnvironment(spec.instance || null, { cwd: spec.cwd, env: cenv })); }
       catch (e) {
+        if (firstTurn && e?.code === "MACHINE_OFFLINE") throw e; // nothing has begun: the turn waits for its machine (runs/do-run.js), as with Claude
         busy = false;
         inputOpen = false;
         finalCode = -1;
@@ -1415,7 +1432,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         return;
       }
       currentChild = child;
-      handOver(child, handed);
+      // A process a new server found again has its order already (machines/process.js).
+      if (child.attached) closeStdin(child); else handOver(child, handed);
       child.stdout.on("data", (d) => {
         buf += d.toString();
         let idx;
@@ -1439,6 +1457,10 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         finish(finalCode);
       });
       child.on("close", (code) => {
+        // On a connected machine its rollout comes here first: consumption and compaction are read from it.
+        if (spec.instance?.run) void spec.instance.run.bringBack(sessionId).then(() => turnOver(code)); else turnOver(code);
+      });
+      const turnOver = (code) => {
         if (turnSettled) return;
         turnSettled = true;
         currentChild = null;
@@ -1446,6 +1468,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         finalCode = aborted ? 130 : (code ?? 1);
         const resultText = currentTurnTexts.join("\n\n").trim() || null;
         lastResultText = resultText;
+        // Ended without a word of the turn: nobody has read the message, and that is no result, whatever the exit code says.
+        const unread = !tookUp && !aborted && (finalCode === 0 || !firstTurn);
+        if (unread && finalCode === 0) { finalCode = 1; stderr += "Codex ended without taking up the message\n"; }
         if (finalCode !== 0) inputOpen = false;
         // Only the first process resumes the chat's thread — a later one the thread this run itself opened or proved.
         if (firstTurn && resumed && finalCode !== 0) missing = codexThreadMissing(resumed, stderr);
@@ -1453,7 +1478,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         if (pendingUsage) {
           // Without a thread id no baseline: otherwise all chats of this process would share `"_"`.
           const prev = (sessionId && codexCum.get(sessionId)) || { input: 0, output: 0, cached: 0 };
-          const snapshot = readCodexTokenSnapshot(sessionId);
+          const snapshot = readCodexTokenSnapshot(sessionId, codexHome);
           const usage = resolveCodexTurnUsage(pendingUsage, snapshot, prev);
           if (sessionId) codexCum.set(sessionId, usage.current);
           // input MINUS cached as "fresh", cached separately → the frontend sum yields input again (no double count).
@@ -1466,7 +1491,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
           pendingUsage = null;
         } else if (sessionId && finalCode !== 0) {
           // Without turn.completed (stopped, died): the turn still consumed — from the rollout file from its beginning.
-          const v = codexConsumptionSince(sessionId, turnBegin);
+          const v = codexConsumptionSince(sessionId, turnBegin, codexHome);
           if (v) onEvent({ type: "stream_event", event: { type: "consumption", usage: { input_tokens: v.input - v.cached, cache_read_input_tokens: v.cached, cache_creation_input_tokens: 0, output_tokens: v.output } } });
         }
 
@@ -1477,9 +1502,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         }
         // As with Claude this is a TURN end, not necessarily the end of the cbase run. runs/do-run.js sets run_waiting
         // with open monitors; otherwise it ends the handle.
-        onEvent({ type: "result", result: resultText ?? "", session_id: sessionId });
+        if (!unread) onEvent({ type: "result", result: resultText ?? "", session_id: sessionId });
         if (!inputOpen) finish(finalCode);
-      });
+      };
     }
 
     startTurn(spec.input, true);

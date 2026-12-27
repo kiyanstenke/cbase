@@ -7,6 +7,8 @@ import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { recordNotice, resolveNotices } from "../services.js";
+import { sse } from "../runtime/sse.js";
+import { rowOfFailure } from "../runs/turn-session.js";
 import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, firstLines, runStillOur, lastOutput as lastOutputValue, logRunStep, nextGeneration, workflowGraph, workflowIntent, workflowNote } from "./run-state.js";
 import { cancelAutoContinue, emitAutoContinue, isLimitError, clearAwayJudgeRow, limitLine, parkJudge, drainQueue, verdictOutdated } from "../runs/auto-continue.js";
 import { clearAutoContinueTimer } from "../runs/limit-gate.js";
@@ -16,7 +18,7 @@ import { observeWakeup } from "../runs/wakeup.js";
 import { stepWork, stepWorkLost, stopStep } from "./step-work.js";
 import { doRun } from "../runs/do-run.js";
 import { doneJudgeModel, driveWorkflow, finishStepGone, finishWorkflow, giveUpStep, jsonObject, judgeNodeDone, limitEndNote, providerDue, repeatStep, verdictOneshot } from "./driver.js";
-import { compacting, pendingRunInputs, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
+import { compacting, pendingRunInputs, running, stopRun, turnEnds, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { changeAgenda } from "../agenda/change.js";
 import { AgendaError } from "../agenda/operations.js";
 import { openCard } from "../dynworkflows/approval.js";
@@ -25,6 +27,12 @@ import { openCard } from "../dynworkflows/approval.js";
 import { withEarmarked, messageFromQueue, putBackInput } from "./graph-message.js";
 
 
+/** One more turn of the step the chat stands at, behind the end of the one before should that still wait to be written down (runs/turn-rows.js). */
+async function turnOfStep(chat, text) {
+  const end = turnEnds.get(chat.id);
+  if (end) await end;
+  return doRun(chat, withEarmarked(chat, text));
+}
 // ONE gate per run state at a time. The entry check in `gateAfterRunWithoutClaim`
 // (`run.status !== "running"`) is synchronous, the completion verdict behind it takes seconds,
 // and `runStillOur` only applies AFTER the verdict — two callers side by side would both get
@@ -275,7 +283,7 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
           note ? `Missing: ${note}` : "",
           "Finish the step — not an announcement, but the work itself. Only end your turn when you are done.",
         ].filter(Boolean).join("\n");
-        doRun(chat, withEarmarked(chat, again))
+        turnOfStep(chat, again)
           .catch((e) => console.error("[workflow] completion gate: continuation failed:", e?.message || e));
         return;
       }
@@ -702,7 +710,7 @@ async function answerWorkflow(chat, text) {
         .catch((e) => console.error("[workflow] continuing after stop failed:", e?.message || e));
       return true;
     }
-    doRun(chat, withEarmarked(chat, wf.clipWithAnnouncement(text, 4000)))
+    turnOfStep(chat, wf.clipWithAnnouncement(text, 4000))
       .catch((e) => console.error("[workflow] job after stop failed:", e?.message || e));
     return true;
   }
@@ -729,7 +737,7 @@ async function answerWorkflow(chat, text) {
       status: "running", cursor: wf.withDoneRound(cleared, pending.node, 0), question: "", note: "",
     });
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
-    doRun(chat, withEarmarked(chat, wf.clipWithAnnouncement(text, 4000)))
+    turnOfStep(chat, wf.clipWithAnnouncement(text, 4000))
       .catch((e) => console.error("[workflow] completion gate: continuation failed:", e?.message || e));
     return true;
   }
@@ -747,7 +755,7 @@ async function answerWorkflow(chat, text) {
       detail: { question: run.question, answer: answer.slice(0, 2000), requestId: pending.requestId || "", dynApproval: true, interjection: true },
     });
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
-    doRun(chat, withEarmarked(chat, wf.clipWithAnnouncement(text, 4000)))
+    turnOfStep(chat, wf.clipWithAnnouncement(text, 4000))
       .catch((e) => console.error("[workflow] continuing at the approval card failed:", e?.message || e));
     return true;
   }
@@ -769,7 +777,7 @@ async function answerWorkflow(chat, text) {
       },
     });
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
-    doRun(chat, withEarmarked(chat, wf.clipWithAnnouncement(text, 4000)))
+    turnOfStep(chat, wf.clipWithAnnouncement(text, 4000))
       .catch((e) => console.error("[workflow] continuing after agent question failed:", e?.message || e));
     return true;
   }
@@ -782,6 +790,16 @@ async function answerWorkflow(chat, text) {
   emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
   driveWorkflow(chat.id).catch((e) => console.error("[workflow] continuing failed:", e?.message || e));
   return true;
+}
+
+/** The human's answer, wherever it comes from. → settles once it is read, and never fails: until then it stands in the table of the queue (runs/queue.js
+ *  answerIsRead), so a server that dies while a model reads it reads it again. What goes wrong is said in the chat; the workflow still waits. */
+function takeAnswer(chat, text) {
+  return answerWorkflow(chat, text).catch((e) => {
+    const reason = String(e?.message || e).replace(/\s+/g, " ").slice(0, 300);
+    console.error(`[workflow] ${chat.id}: answer not read:`, reason);
+    if (store.getChat(chat.id)) sse(chat.id, { type: "harness", subtype: "run_error", code: null, stderr: reason, ...rowOfFailure(chat.id, T`The turn failed: ${reason}`) });
+  });
 }
 
 // `waitForRunEnd` (if a turn is running, it has to end first) lives in runs/state.js; here it is only imported
@@ -1016,8 +1034,8 @@ function workflowFailedHook({ chat, code, aborted }) {
   workflowRunFailed(chat, code, { aborted });
 }
 // Switch "followUpRun"/"workflow-response": if a workflow run is waiting in this chat, the human's queued message is its
-// ANSWER — just like a message via /message; as a turn of its own it would bypass the run. Answer `true` = taken (the
-// answer itself continues as fire and forget), `undefined` = no waiting workflow.
+// ANSWER — just like a message via /message; as a turn of its own it would bypass the run. Answer: a promise = taken, and it settles
+// once the answer is read (nobody waits for it), `true` = taken, `undefined` = no waiting workflow.
 // Only the human answers. A message, a schedule, an event or a completion notice goes back to the head of the queue
 // (`true`, no turn next to the waiting run — runs/queue.js startableEntries keeps them there as a rule; this is the
 // workflow that began to wait after the entry had left the queue); it goes along with the next turn of the run or after
@@ -1031,9 +1049,7 @@ function followUpRunSwitch({ chat, next }) {
     putBackInput(chat.id, next);
     return true;
   }
-  answerWorkflow(chat, next.prompt)
-    .catch((e) => console.error("[workflow] queued answer failed:", e?.message || e));
-  return true;
+  return takeAnswer(chat, next.prompt);
 }
 // Switch "hold"/"graph-workflow" (asked in do-run.js during preparation, only where the run kind does not hold): if
 // a graph workflow is OPEN in this chat — the one notion archive and wait row use too (running OR waiting; asking
@@ -1141,4 +1157,4 @@ function workflowAbandonedHook({ chat, attempts }) {
   } catch (e) { console.error("[resume] closing workflow run:", e?.message || e); }
 }
 
-export { answerCap, answerReview, answerWorkflow, cancelWorkflow, dynApprovalDecided, followUpRunSwitch, gateRunning, graphHoldSwitch, haltStep, holdWorkflow, loginAnswered, skipWorkflowStep, stepWithoutTurn, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateAfterRun, workflowGateHook, workflowRunsHook, workflowRunFailed, workflowLocksHook };
+export { answerCap, answerReview, answerWorkflow, takeAnswer, cancelWorkflow, dynApprovalDecided, followUpRunSwitch, gateRunning, graphHoldSwitch, haltStep, holdWorkflow, loginAnswered, skipWorkflowStep, stepWithoutTurn, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateAfterRun, workflowGateHook, workflowRunsHook, workflowRunFailed, workflowLocksHook };

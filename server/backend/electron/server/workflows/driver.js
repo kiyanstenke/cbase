@@ -21,7 +21,8 @@ import { doRun } from "../runs/do-run.js";
 import { isLimitError, clearAwayJudgeRow, parkJudge, drainQueue } from "../runs/auto-continue.js";
 import { sandboxed } from "../runs/sandboxing.js";
 import { stepTurnInterrupted } from "../runs/background.js";
-import { MAX_RESUME_ATTEMPTS, compacting, running, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
+import { owedTurn } from "../runs/next-turn.js";
+import { MAX_RESUME_ATTEMPTS, compacting, running, turnEnds, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { onceBooking } from "../runs/booking.js";
 // The job of every node turn carries what is earmarked for the graph run.
@@ -344,8 +345,10 @@ async function driveWorkflow(chatId, lastOutput = null, opts = {}) {
 }
 async function driveWorkflowIntern(chatId, given = null, { overruled = false, change = null } = {}) {
   // The gate calls from inside doRun — let its finally block pass first, otherwise the next
-  // turn would stand in the `running` set of the one just ending.
+  // turn would stand in the `running` set of the one just ending. It takes longer only while that end cannot be written down.
   await Promise.resolve();
+  const end = turnEnds.get(chatId);
+  if (end) await end;
   // The workflow names another provider than the chat's (providerDue): over with the summary, then the first step. If that is not
   // possible, the workflow ends with the reason — its steps would run without the conversation or with a provider it did not choose.
   if (change) {
@@ -359,7 +362,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
     const chat = store.getChat(chatId);
     const run = store.getWorkflowRun(chatId);
     if (!chat || !run || run.status !== "running") return;
-    if (running.has(chatId)) return; // a turn is already running (e.g. resume) — the gate will report
+    if (running.has(chatId) || owedTurn(chatId)) return; // a turn is already running or about to be repeated (e.g. resume) — the gate will report
     // A human is steering right now (skip/cancel) and is only waiting for the running turn to
     // end. They set the cursor themselves afterwards. Without this line the driver would keep
     // going in exactly this window — up to the END node, and the cancel would write its "end"

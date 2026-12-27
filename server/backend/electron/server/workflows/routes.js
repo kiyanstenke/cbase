@@ -20,6 +20,7 @@ import { focusedProject } from "../runs/system-prompt.js";
 import { lockSituation, withoutControlCharacters, runHistoryView, workflowRunView, countCalculator } from "./run-state.js";
 import { withLosses, saveError, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "./definitions.js";
 import { withShortNames } from "./shortName.js";
+import { owedTurn } from "../runs/next-turn.js";
 import { running } from "../runs/state.js";
 
 // "Skip" and "Cancel" act on what the human SAW: the client names it as `seen` (fields of workflowRunView). If the run stands
@@ -43,7 +44,7 @@ export async function workflowChatRoutes(ctx) {
             ? store.effectiveWorkflows(chat.workspaceId, focusedProject(chat)?.id ?? null).some((w) => w.id === flow?.id)
             : false;
           if (!flow || !visible) return send(res, 404, { error: T("workflow not found") });
-          if (running.has(id)) return send(res, 409, { error: T("The chat is already running.") });
+          if (running.has(id) || owedTurn(id)) return send(res, 409, { error: T("The chat is already running.") });
           // Parked is like running: the workflow's first step would clear the wait row, and the message in it would never run.
           if (store.getPendingResume(id)?.kind === "run") return send(res, 409, { error: T("A message of this chat waits for the usage limit — start the workflow after it, or cancel the waiting first.") });
           const existing = store.getWorkflowRun(id);

@@ -7,6 +7,7 @@
 //
 // Counter-tests: runs/queue.js startableEntries returns the free entries unfiltered  => first two red (the run is answered)
 //                workflows/gates.js followUpRunSwitch without the line "only the human"  => third red
+//                runs/auto-continue.js startFollowUpRun without its drain behind the answer      => second hangs (the machine entry stays)
 //                runs/routes.js openWork counts with freeEntries again               => first red (open.queue 1)
 import assert from "node:assert/strict";
 import crypto from "node:crypto";

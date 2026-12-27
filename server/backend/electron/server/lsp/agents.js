@@ -28,6 +28,7 @@
 // Errors: `LspNot` (200 `{ supported: false, reason }`), `LspError` (status + body), server errors as in the editor (lsp/routes.js
 // responseFromError).
 import { T } from "../i18n.js";
+import { refusedThere } from "../runtime/onMachine.js";
 import { AGENT_CHANGE, AGENT_READ } from "./contract.js";
 import { LspError, diagnosticsOf, documentReconcile } from "./documents.js";
 import { checkClosed, checkEdit, readDiskAgent, renamedText, stale, writeForAgent } from "./limit.js";
@@ -104,7 +105,7 @@ async function diskState(s, target) {
 // is checked against what the server meant (lsp/limit.js checkClosed, `oldName` for a rename) — never written blindly.
 async function writeEdit(s, target, edit, texts, { oldName = null } = {}) {
   const plan = checkEdit(s, target, edit).map((x) => {
-    const uri = [x.abs, x.lex].map(uriOfPath).find((u) => texts.has(u) || s.documents.has(u));
+    const uri = [x.abs, x.lex].map((p) => uriOfPath(p, s.instance)).find((u) => texts.has(u) || s.documents.has(u));
     const doc = s.documents.get(uri);
     const text = texts.get(uri) ?? doc?.text;
     if (doc && doc.text !== text) throw stale(x.lex);
@@ -211,12 +212,12 @@ const CHANGE = {
     const asked = { uri: d.uri, abs: d.abs, text: texts.get(d.uri) ?? d.text };
     const ask = async () => {
       try { return await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
-      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
+      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND" || refusedThere(e)) throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     };
-    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, position) ?? wordAt(asked.text, position)?.text ?? null, { ...asked, position });
+    const r = await askEverywhere(s, ask, (edit) => renamedText(s, asked, edit, position) ?? wordAt(asked.text, position)?.text ?? null, { ...asked, position });
     try {
       if (!r.edit) throw new LspError(400, { error: T("No renameable symbol at this position") });
-      const w = await writeEdit(s, target, r.edit, texts, { oldName: renamedText(asked, r.edit, position) });
+      const w = await writeEdit(s, target, r.edit, texts, { oldName: renamedText(s, asked, r.edit, position) });
       return w.locked ? w : { ...w, ...reachOf(r) };
     } finally { r.release(); }
   },

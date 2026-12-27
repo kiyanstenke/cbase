@@ -175,8 +175,8 @@
   "argv": [
    "--literal-pathspecs",
    "add",
-   "--",
-   "a.txt"
+   "--pathspec-from-file=-",
+   "--pathspec-file-nul"
   ]
  },
  {
@@ -235,8 +235,8 @@
    "--literal-pathspecs",
    "restore",
    "--staged",
-   "--",
-   "a.txt"
+   "--pathspec-from-file=-",
+   "--pathspec-file-nul"
   ]
  },
  {
@@ -1588,8 +1588,8 @@
   "argv": [
    "--literal-pathspecs",
    "add",
-   "--",
-   "d.txt"
+   "--pathspec-from-file=-",
+   "--pathspec-file-nul"
   ]
  },
  {
@@ -2204,8 +2204,8 @@
   "argv": [
    "--literal-pathspecs",
    "add",
-   "--",
-   "a.txt"
+   "--pathspec-from-file=-",
+   "--pathspec-file-nul"
   ]
  },
  {

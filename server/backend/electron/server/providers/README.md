@@ -17,7 +17,7 @@ contract (`contract.js`), not a byte proof.
   `spec.account` (runs, agents) or `account` (`runOnce`), fixed until that process or engine turn ends. Beside it: the accounts of a
   provider (`accountsOf`, `severalOf`), whether one can work now (`accountUsable`: true, false, null = unknown = start), which others could be chosen (`otherAccounts`), the ONE name
   on every screen (`accountLabel`; two accounts of a provider never share it: plan, else organisation, else a number is added) and what was last read of it (`seenOf`, `noteSeen` — display only, never a reason to refuse). An
-  account is NEVER named in a prompt. A leaf over the store (`../store/accounts.js`).
+  account is NEVER named in a prompt. A CLI on a connected machine has an account of its own, `<provider>@<machine>` (`machineAccount`): no row, no folder, no choice; `../runs/place-account.js` says when it is the one. A leaf over the store (`../store/accounts.js`).
 - `account-folders.js` — the two folders of a further Claude or Codex account: `loginFolder` (the login file, in the folder every
   project container mounts — a container can write there) and `configFolder` (what the CLI obeys in the backend, where none
   reaches). Its head says which rules follow; no other file builds these paths.
@@ -282,7 +282,8 @@ then read or write via the fd — a path part that turns into a link between che
 hop mapped anew); every other host goes through the guard (never an address of the backend); the WebFetch cache
 separates by instance. Without an instance every place has the plain call. In a COPY `areaOf(ctx)` is
 `runtime-limit.js:areaInB`: its project folder does not count as a root in the backend (the backend would see the
-main instance there). Guards `tool-runtime.test.js`, `tool-runtime-copy.test.js`, `network-target.test.js`,
+main instance there). On a CONNECTED MACHINE the same tools, Bash and the hooks run there (`tools-there.js`, `../machines/README.md`
+"A model that works on this server"). Guards `tool-runtime.test.js`, `tool-runtime-copy.test.js`, `network-target.test.js`,
 `engine-in-project.test.js`.
 
 **Codex rollouts in the project homes (`connectors/codex.js`):** `codexSessionRoots` — the roots of all three rollout

@@ -1,3 +1,4 @@
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

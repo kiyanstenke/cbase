@@ -54,7 +54,7 @@
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { digestForgotten, digestSeen, hasDigest, reportsAsMessages, treeDigest } from "../chats/tree.js";
+import { digestForgotten, digestMark, digestMarkBack, digestSeen, hasDigest, reportsAsMessages, treeDigest } from "../chats/tree.js";
 import { treeRoot } from "../chats/genus.js";
 import { breakSystemForms } from "../communication/foreign-text.js";
 import { HUMAN, SYSTEM, effective, entryId, entryKey, versionOf } from "./rules.js";
@@ -422,6 +422,19 @@ export function turnDigestSeen(chatId, { accepted = true, refused = false } = {}
   if (!chat) return;
   if (accepted || refused) rememberRefusal(chat, had, refused);
   if (mark && accepted) store.setBoardSeen(chatId, mark);
+}
+
+/** What the running turn was told, of the board and of the tree, as JSON, and back in another server (runs/tree.js digestKept, digestTaken); null = nothing. */
+export function turnDigestKept(chatId) {
+  const kept = { tree: digestMark(chatId), board: carried.get(chatId), quotes: quotes.get(chatId) };
+  return kept.tree || kept.board || kept.quotes ? kept : null;
+}
+export function turnDigestTaken(chatId, { tree, board, quotes: had }) {
+  if (tree) digestMarkBack(chatId, tree);
+  const seen = store.boardSeen(chatId);
+  // What the turn did on the board since then (boardUsed).
+  if (board) carried.set(chatId, { ...board, own: [...new Set([...board.own, ...(seen?.rootId === board.rootId ? seen.own || [] : [])])] });
+  if (had) quotes.set(chatId, had);
 }
 
 /**

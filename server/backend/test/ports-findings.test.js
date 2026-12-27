@@ -339,6 +339,29 @@ test("a re-scan keeps the ids, the running portless service and the hand-registe
   }
 });
 
+// COUNTER-TEST: projects/scans.js without `copiesWithService` => red at "it runs there".
+test("a re-scan keeps a service it no longer names while it runs on a connected machine, and drops it afterwards", () => withAgentsServer(async (ctx) => {
+  const filePath = path.join(ctx.root, "workspace", "elsewhere");
+  fs.mkdirSync(filePath, { recursive: true });
+  const proj = (await json(`${ctx.base}/api/workspaces/${ctx.ws.id}/projects`, { method: "POST", body: JSON.stringify({ name: "Elsewhere", path: filePath }) })).body;
+  const base = `${ctx.base}/api/projects/${proj.id}`;
+  const scan = async (findings) => {
+    fs.writeFileSync(path.join(ctx.root, "scan.json"), JSON.stringify(findings));
+    assert.equal((await json(`${base}/services/scan`, { method: "POST" })).status, 202);
+    const d = await ctx.waitForTruthy(async () => { const x = (await json(`${base}/services`)).body; return x.scan && x.scan.status !== "running" && x; }, "scan done");
+    return d.services.map((x) => x.name).sort();
+  };
+  const web = { name: "Web", kind: "frontend", port: 31877, startCommand: "npm run dev" };
+  assert.deepEqual(await scan([web, { name: "Worker", kind: "worker", port: null, startCommand: "node worker.js" }]), ["Web", "Worker"]);
+  const worker = store.listProjectServices(proj.id).find((x) => x.name === "Worker");
+  store.saveMachine("m1", { name: "Workbench", platform: { os: "linux", arch: "x64", name: "Linux" } });
+  const copy = store.createMachineCopy({ machineId: "m1", kind: "copy", projectId: proj.id, workspaceId: ctx.ws.id, state: "ready", root: "/work/elsewhere" });
+  store.saveMachineService(copy.id, worker.id, { state: "running", runKey: "service:1" });
+  assert.deepEqual(await scan([web]), ["Web", "Worker"], "it runs there");
+  store.saveMachineService(copy.id, worker.id, { state: "stopped", runKey: null });
+  assert.deepEqual(await scan([web]), ["Web"]);
+}, { claude: SCANNER }));
+
 // ── the reconciliation piles up no duplicates, and "by hand" holds for the content ──────────────────────────────────────
 // A first repair kept EVERY service the scan did not name. The scanner is a model call and names the same portless service
 // differently on the next run ("Web-Frontend" -> "Frontend" -> "Web") with a slightly different command: none of the four keys

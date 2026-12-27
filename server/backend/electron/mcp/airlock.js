@@ -152,7 +152,7 @@ async function callStdio(n) {
   const ac = new AbortController();
   open.set(k, ac);
   try {
-    const r = await backend("call", { name: String(n.params?.name || ""), arguments: n.params?.arguments || {} }, ac.signal);
+    const r = await backend("call", { id: n.id, name: String(n.params?.name || ""), arguments: n.params?.arguments || {} }, ac.signal);
     if (ac.signal.aborted || end2) return;
     if (r.free) toKind({ ...n, params: { ...n.params, arguments: r.arguments } });
     else write(denial(n.id, r.text));

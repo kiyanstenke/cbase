@@ -118,7 +118,7 @@ function wordAt(text, pos) {
   return a === b ? null : { word: z.slice(a, b), range: { start: { line: pos.line, character: a }, end: { line: pos.line, character: b } } };
 }
 const NULL = { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
-const uriOf = (path) => pathToFileURL(path).href;
+const uriOf = (path) => (path.startsWith("file:") ? path : pathToFileURL(path).href); // an address: of a server that is dressed as one on Windows
 
 function diagnosticsText(text) {
   const word = scenario().diagnosticWord || "FAILED";
@@ -312,7 +312,7 @@ function noteReceived(method, p) {
 
 function distribute(n) {
   if (n.id !== undefined && !n.method) { const r = open.get(n.id); if (r) { open.delete(n.id); r(n.result ?? n.error ?? null); } return; }
-  const short = n.params && JSON.stringify(n.params).length > 400 ? { uri: n.params?.textDocument?.uri, ...(n.params.context ? { context: n.params.context } : {}) } : n.params;
+  const short = n.params && JSON.stringify(n.params).length > 400 ? { uri: n.params?.textDocument?.uri, ...(n.params.context ? { context: n.params.context } : {}), ...(n.params.initializationOptions ? { initializationOptions: n.params.initializationOptions } : {}) } : n.params;
   log({ m: n.method, p: short });
   if (scenario().crashAt === n.method) { process.stderr.write(`crash at ${n.method}\n`); process.exit(3); }
   if (n.id === undefined) { noteReceived(n.method, n.params); return; }

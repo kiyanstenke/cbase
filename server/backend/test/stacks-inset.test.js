@@ -1282,7 +1282,7 @@ test("(18) error at server end -> back into the queue -> error in the next attem
       // Red instead of a hang: otherwise the queued message would lie there forever (the harness's quiet waited for it), and a
       // system message is not discarded by the route (409) — the chat's queue is emptied here.
       pendingRunInputs.delete(ctx.chat.id);
-      store.clearRunInputs(ctx.chat.id);
+      store.replaceRunInputs(ctx.chat.id, []);
     }
   });
 });
@@ -1312,7 +1312,7 @@ test("(19) if the copy stays error at server end (dismantling incomplete), the e
     } finally {
       store.deleteProjectInstance(o.pid, inst);
       pendingRunInputs.delete(ctx.chat.id);
-      store.clearRunInputs(ctx.chat.id);
+      store.replaceRunInputs(ctx.chat.id, []);
     }
   });
 });

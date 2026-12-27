@@ -26,11 +26,10 @@
 //
 // ONLY FOR SERVERS THAT READ OTHER FILES of the project themselves: TypeScript and Python. The Markdown server reads through B
 // (lsp/markdown.js, with its own freshness); JSON, YAML and CSS answer from the open document.
-import path from "node:path";
 import { boundedWork } from "../runtime/bounded-work.js";
 import * as access from "../runtime/fileAccess.js";
 import { SUFFIXES } from "./contract.js";
-import { relativeUnder, uriOfPath } from "./text.js";
+import { relativeUnder, under, uriOfPath } from "./text.js";
 
 const WATCHED = Object.freeze(["ts", "python"]);
 export const watchesDisk = (language) => WATCHED.includes(language);
@@ -66,7 +65,7 @@ export async function takeBaseline(s) {
 
 export function tell(s, changes) {
   if (!s.v?.alive) return;
-  s.v.note("workspace/didChangeWatchedFiles", { changes: changes.map((c) => ({ uri: uriOfPath(c.abs), type: c.type })) });
+  s.v.note("workspace/didChangeWatchedFiles", { changes: changes.map((c) => ({ uri: uriOfPath(c.abs, s.instance), type: c.type })) });
   if (s.language !== "python" || !changes.some((c) => c.type === 1)) return;
   const n = ++s.scan.told;
   const heard = () => { s.scan.heard = n; };
@@ -105,7 +104,7 @@ async function compare(s) {
   const before = s.disk;
   const out = [];
   const add = (rel, type) => {
-    const abs = path.join(s.root, ...rel.split("/"));
+    const abs = under(s.root, rel, s.instance);
     out.push({ abs, type });
     if (type === 3) s.fresh.delete(abs); else if (type === 1 || !before) s.fresh.add(abs);
   };
@@ -131,6 +130,6 @@ export function reportDisk(s) {
 
 export function toldStamp(s, abs) {
   if (s.language === "markdown") return s.mdRead?.get(abs) ?? undefined;
-  const rel = relativeUnder(s.root, abs);
+  const rel = relativeUnder(s.root, abs, s.instance);
   return rel === null ? undefined : s.disk?.files.get(rel);
 }

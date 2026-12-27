@@ -400,13 +400,22 @@ function gate(name) {
   });
 }
 
+// A line with an id is named by the real CLI (measured at 2.1.323 and 2.1.335): "queued" when it arrives, "started" when a turn takes it up, at a tool
+// boundary or as its beginning, "completed" with the end of that turn. A file \`names-no-line\` in <LOCATION>: a CLI that does not.
+let taken = [];
+const lineOf = (line) => { if (fs.existsSync(path.join(LOCATION, "names-no-line"))) return ""; try { return JSON.parse(line).uuid || ""; } catch { return ""; } };
+const lifecycle = (id, state) => { if (id) console.log(JSON.stringify({ type: "command_lifecycle", command_uuid: id, state, session_id: lastSession })); };
+const takesUp = (line) => { const id = lineOf(line); if (id) { taken.push(id); lifecycle(id, "started"); } };
 let turn = 0;
-readline.createInterface({ input: process.stdin }).on("line", (line) => { if (control(line)) return; inlet.push(line); pump(); });
+readline.createInterface({ input: process.stdin }).on("line", (line) => { if (control(line)) return; lifecycle(lineOf(line), "queued"); inlet.push(line); pump(); });
 async function pump() {
   if (running) return;
   running = true;
   while (inlet.length) {
-    try { await row(inlet.shift()); } catch (e) { console.error(e); }
+    const line = inlet.shift();
+    takesUp(line);
+    try { await row(line); } catch (e) { console.error(e); }
+    for (const id of taken.splice(0)) lifecycle(id, "completed");
     if (ausstehendeNotices.length) noticeTurn();
   }
   running = false;
@@ -414,6 +423,7 @@ async function pump() {
 }
 function anTheLimit() {
   return inlet.splice(0).map((l) => {
+    takesUp(l);
     try { const m = JSON.parse(l); return m.type === "user" ? String((m.message && m.message.content && m.message.content[0] && m.message.content[0].text) || "") : null; }
     catch { return null; }
   }).filter((t) => t !== null);
@@ -777,12 +787,12 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
   // It is ready when it answers on HTTP - waited for without a deadline, but a dead process throws.
   let kindCounter = 0;
   let tokenCounter = 0;
-  const startChild = async (port, extraEnv = {}) => {
+  const startChild = async (port, extraEnv = {}, execArgv = []) => {
     const log = fs.openSync(path.join(root, `server-${++kindCounter}.log`), "a");
     // The fourth channel is IPC: through it the server process writes the marker of the stream barrier (ctx.barrier) — a way
     // of this test entry only, in the product it opens nothing. `unref` so that an open channel does not keep the test
     // process alive.
-    const child = spawn(process.execPath, [CHILD_SCRIPT, String(port), dataRoot, webDir], {
+    const child = spawn(process.execPath, [...execArgv, CHILD_SCRIPT, String(port), dataRoot, webDir], {
       env: { ...process.env, ...extraEnv }, stdio: ["ignore", log, log, "ipc"], detached: true,
     });
     child.channel?.unref?.();
@@ -874,12 +884,13 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
           }
         }
       },
-      async crash() {
+      // `orderly`: SIGTERM instead, as a deploy ends the container — a turn may run, `restart` would wait for it.
+      async crash({ orderly = false, env = {}, execArgv = [] } = {}) {
         if (!childProcess) throw new Error("crash() needs withAgentsServer(…, { childProcess: true })");
-        try { process.kill(-server.serverProcess.pid, "SIGKILL"); } catch { /* already gone */ }
+        try { process.kill(orderly ? server.serverProcess.pid : -server.serverProcess.pid, orderly ? "SIGTERM" : "SIGKILL"); } catch { /* already gone */ }
         await server.ended;
         killEntered(root);
-        server = await startChild(port, { CBASE_RESTART_GRACE_MS: "0" });
+        server = await startChild(port, { CBASE_RESTART_GRACE_MS: "0", ...env }, execArgv);
       },
       // ONLY with opts.childProcess: a signal to the server process (not to the group) — SIGTERM runs the server end there as in the
       // user container. Returns: `ended` (promise on { code, signal }) and `alive()`. The server stays gone afterwards; the
@@ -942,6 +953,22 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
           };
           k.on("message", response);
           k.send({ kind: "project", id, workspaceId, name, path: filePath });
+        });
+      },
+      // ONLY with opts.childProcess: a question to the server process (agent-server-child.mjs) that answers `{ kind, id, answer | error }`.
+      ask(kind, fields) {
+        const k = server.serverProcess;
+        const id = `a${++tokenCounter}`;
+        return new Promise((resolve, reject) => {
+          k.channel.ref();
+          const response = (m) => {
+            if (m?.kind !== kind || m.id !== id) return;
+            k.off("message", response);
+            k.channel?.unref?.();
+            if (m.error) reject(new Error(m.error)); else resolve(m.answer);
+          };
+          k.on("message", response);
+          k.send({ kind, id, ...fields });
         });
       },
       get childPid() { return childProcess ? server?.serverProcess?.pid ?? null : null; },

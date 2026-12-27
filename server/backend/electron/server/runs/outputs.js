@@ -48,15 +48,16 @@ export const workflowFileToRead = (chatId, rel) => outputFile(chatId, path.join(
  * The fixed paragraph in the system prompt of a Coding chat's main run: where reports and screenshots for the human belong and where
  * he sees them. Fixed per chat — the path changes only with the project (like the project focus), so it costs the cache nothing.
  * The path is THE SAME the run gets as `--add-dir` (do-run.js runAddDirs: `createOutputLocation(chat.id, location)` at the turn's
- * location) — description = execution. Browser captures are shown by the turn end by itself (chats/captures-show.js).
+ * location) — description = execution. `browser: false`: a run without a browser (on a connected machine; there it is the folder on the machine,
+ * and its files come here at the end of the turn, machines/belongings.js). Browser captures are shown by the turn end by itself (chats/captures-show.js).
  */
-export const outputsSentence = (filePath) => "# Outputs\n"
+export const outputsSentence = (filePath, { browser = true } = {}) => "# Outputs\n"
   + `Reports, screenshots and other files the human should see go into this chat's output location: \`${filePath}\` (subfolders such as \`screens/\` are fine). `
   + "The human sees this folder in cbase under Artifacts → Outputs — what cbase can show opens right there (images, text, code, tables, PDF, Office files), the rest as a download —, "
   + "and he can click an absolute path to it in your reply. When you give a subagent a task that produces reports or "
-  + `screenshots, you name this location in the assignment. cbase manages the subfolders \`agents/\`, \`${WORKFLOWS}/\` and \`monitors/\` itself — you put nothing there. `
-  + "You show the human a screenshot or a video from your browser with cbase_screenshot or cbase_recording_start/_stop: "
-  + "cbase attaches them as a card to the chat at the end of your turn. browser_take_screenshot serves only your own checking.";
+  + `screenshots, you name this location in the assignment. cbase manages the subfolders \`agents/\`, \`${WORKFLOWS}/\` and \`monitors/\` itself — you put nothing there.`
+  + (browser ? " You show the human a screenshot or a video from your browser with cbase_screenshot or cbase_recording_start/_stop: "
+    + "cbase attaches them as a card to the chat at the end of your turn. browser_take_screenshot serves only your own checking." : "");
 
 /**
  * Create the location and return it. BEFORE the first run: a directory that only comes into being when the first agent

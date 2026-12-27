@@ -5,6 +5,7 @@
 
 import { compactConversation, runOnce } from "../claude.js";
 import { accountFor } from "../providers/accounts.js";
+import { accountAt } from "./place-account.js";
 import { PROVIDERS, providerForChat, resolveModelFor, resolveModelRef } from "../providers/index.js";
 import * as store from "../store.js";
 import { T, getUiLang } from "../i18n.js";
@@ -30,7 +31,7 @@ import { doRun } from "./do-run.js";
 import { turnWaitsForPerson, withdrawLogins } from "./logins.js";
 import { lostBefore } from "./fork-history.js";
 import { historyBoundary } from "./history-boundary.js";
-import { COMPACTION_SOURCE, CONVERSATION_SOURCES, withdrawHints } from "./hints.js";
+import { COMPACTION_SOURCE, CONVERSATION_SOURCES, UNREAD_SOURCE, withdrawHints } from "./hints.js";
 import { treeForgotten } from "./tree.js";
 import { turnEvent, turnWithoutHuman } from "./human-input.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
@@ -281,7 +282,7 @@ const spoken = (x) => SPOKEN.includes(x.role);
 // in the HTTP handler — a workflow runs on the server and has no client that could intercept `/clear` or `/compact` for it.
 function clearChatContext(chat) {
   const id = chat.id;
-  withdrawHints(id, CONVERSATION_SOURCES); // the fresh session would read about work and a summary it does not know
+  withdrawHints(id, [...CONVERSATION_SOURCES, UNREAD_SOURCE]); // the fresh session would read about work and a summary it does not know
   // Already empty? Then there is nothing to clear. Two `/clear` in a row (two nodes, no turn in between) would otherwise
   // leave two dividers in the history and claim twice an effect that happened once.
   {
@@ -516,7 +517,7 @@ const modelOf = (chat, provider) => defaultModelFor(provider, accountFor({ works
 // the context bar. 0 = unknown ⇒ never due.
 function contextWindowForChat(chat) {
   const providerId = providerForChat(chat);
-  const account = accountFor({ workspaceId: chat.workspaceId, provider: providerId });
+  const account = accountAt({ chatId: chat.id, workspaceId: chat.workspaceId, provider: providerId }); // where its turns run
   const model = resolveModelFor(providerId, chat.model || defaultModelFor(providerId, account), account);
   return (PROVIDERS[providerId]?.models || []).find((m) => m.id === model)?.context || 0;
 }

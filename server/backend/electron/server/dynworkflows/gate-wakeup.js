@@ -8,13 +8,13 @@
 // ask the gate again themselves (dynworkflows/run.js), so none parks again on the same measurement. One measurement wakes
 // at most once.
 //
-// A measurement is about ONE account: it wakes those whose workspace uses it, nobody else.
+// A measurement is about ONE account: it wakes those whose workspace uses it, nobody else, and nobody who works on a connected machine with another one.
 import { gateWaitingOwners, wakeGateWaiting } from "./parking.js";
-import { accountFor } from "../providers/accounts.js";
 import { gateFreeForAllByMeasurement } from "../runs/limit-gate.js";
+import { accountAt } from "../runs/place-account.js";
 
 const wokenMeasurement = new Map(); // account → the measurement that last woke somebody
-const accountOf = (owner) => accountFor({ chatId: owner?.chatId, provider: owner?.provider || "claude" });
+const accountOf = (owner) => accountAt({ chatId: owner?.chatId, identifier: owner?.identifier, provider: owner?.provider || "claude" });
 
 /** → how many workflow agents waiting at the gate were woken (0: none waiting, no newer measurement, or the gate holds). */
 export function wakeGateWaitingIfFree() {

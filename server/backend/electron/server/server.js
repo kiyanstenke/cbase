@@ -80,7 +80,7 @@ import { outerLoopTurnStart, setOuterLoopAborter } from "./outerloop/abort.js";
 import { OUTER_LOOP_TICK_MS, outerLoopAborter, outerLoopAtServerEnd, outerLoopAtStart, outerLoopChatClosed, outerLoopEndHook, outerLoopRestartGrace, outerLoopTick } from "./outerloop/trigger.js";
 import { dropCodingServer, dropRemovedTools, migrateToolLists } from "./toolchain/agent-tools.js";
 import { migrateToolNames } from "./communication/migration-tool-names.js";
-import { resumeInterruptedWork } from "./runs/resume.js";
+import { resumeInterruptedWork, takeUpLeft } from "./runs/resume.js";
 import { loadRunInputs, running } from "./runs/state.js";
 import { runInputsRestartGrace, sweepAutoContinues } from "./runs/auto-continue.js";
 import { lateBookingRestartGrace } from "./runs/lateBooking.js";
@@ -90,7 +90,8 @@ import { monitorsAtServerEnd, monitorsRestartGrace, closeMonitors, setMonitorDel
 import { closeWakeup, setWakeupDelivery, wakeupAtServerEnd, loadWakeup, wakeupRestartGrace } from "./runs/wakeup.js";
 import { observeBackgroundOfAll, setGraphSource, setBackgroundSource } from "./runs/background.js";
 import { dynWorkflowSituation, dynWorkflowsAtServerEnd, dynWorkflowsAtStart, dynWorkflowsChatClosed, dynWorkflowsRestartGrace, dynWorkflowsOpen, stopDynWorkflow } from "./dynworkflows/run.js";
-import { coreWithoutTurn, setTurnCompletion, setTurnPreamble, catchUpVerdict } from "./runs/do-run.js";
+import { coreWithoutTurn, setTurnCompletion, setTurnPreamble } from "./runs/do-run.js";
+import { catchUpVerdict } from "./runs/work-end.js";
 import { graphCandidates, graphRunsOpen, graphLimitCancelHook, graphStartsRestartGrace, graphTickMs, graphTurnCompletion, setGraphRowsObserver } from "./workflows/graph-start.js";
 // The shared arbiter of storage waiting (graph starts and copies), the copy queue and the heavy-load wake timer.
 import { setStorageQueueSource, storageQueueSoon, wakeStorageQueue } from "./workflows/storage-queue.js";
@@ -107,6 +108,7 @@ import { helperRestartGrace } from "./projectbox/helper.js";
 import { projectNamesRestartGrace } from "./projectbox/names.js";
 import { afterOccupancy, projectLocked, projectLock, wakeProject, setErrorAttempt, setStoppedStart, setInstanceForChat, setLanguageServiceEnd, setLanguageServiceGroups } from "./projectbox/idle.js";
 import { endAllSessions as endAllLanguageServer, endSessions as endLanguageServer, groupsInB as languageServerGroupsInB, setInterpreterSupplier, setStartLock as setLanguageServiceStartLock } from "./lsp/sessions.js";
+import { setLanguageServersThere } from "./lsp/there.js";
 import { setFormatter, setInterpreterMachine, setStatusAddition } from "./lsp/actions.js";
 import { setCodemapBusy } from "./codemap/index.js";
 import { projectFormatter, statusAddition as languageServiceStatusAddition } from "./lsp/formatter.js";
@@ -152,8 +154,29 @@ import { containerOf, runInstance } from "./projectbox/run-instance.js";
 import { writeGitProjects, gitProjectsIncomplete, createGitAccessKey, setGitLocksAddition } from "./projectbox/git-assignment.js";
 import { dockerKind, dockerProgram } from "./projectbox/docker.js";
 import { thawRestartGrace, dockerChildAfterThaw, isFrozen } from "./projectbox/docker.js";
-import { setInstanceSource } from "./runs/instance.js";
-import { bClaudeDir, bCodexDir, projectCodexDir, projectCodexHomes } from "./runs/session-location.js";
+import { setInstanceSource, setMachineSource } from "./runs/instance.js";
+import { machineSource } from "./machines/instance.js";
+import { attachMachines, machineRoots, onArrival, onDeparture, refusalOf, setWanted, startOnMachine } from "./machines/channel.js";
+import { dropWaiting, holdAll, holdForMachine, holdNone, machineArrived, machineLeft, released, stopHeld, turnsAway, wantedKey } from "./machines/adopt.js";
+import { containerReady } from "./machines/mcp-host.js";
+import { hostsThere, prepareRun } from "./machines/run.js";
+import { prepareAgent } from "./machines/agent.js";
+import { wakeProjectWaiting } from "./dynworkflows/parking.js";
+import { toolsOf } from "./machines/tools.js";
+import { elsewhere, folderAgain, machineBack, openFolder, outputRootsThere } from "./machines/belongings.js";
+import { accountHere, machinesExpected, wakeAtRunEnds, withMachines } from "./machines/gate.js";
+import { watchUpdates } from "./machines/update.js";
+import { watchServices } from "./machines/services.js";
+import { languageThere, watchLanguageServers } from "./machines/language.js";
+import { watchSetUps } from "./machines/setup.js";
+import { trashOn } from "./machines/trash.js";
+import { announceMachines, machineRoutes, machineRunNow } from "./machines/routes.js";
+import { inCopy } from "./machines/docker-there.js";
+import { copiesIdle, onFetched, turnBegan as machineTurnBegan, turnEnded as machineTurnEnded, workOf } from "./machines/copies.js";
+import { PROGRAMS } from "./machines/protocol.js";
+import { holdMachineTurns, setMachineRuns } from "./runs/machine-run.js";
+import { setMachineSeam } from "./runtime/onMachine.js";
+import { machinesSeen, bClaudeDir, bCodexDir, projectCodexDir, projectCodexHomes } from "./runs/session-location.js";
 import { setCodexHomeSource } from "./providers/connectors/codex.js";
 import { healOwnCodexLogin } from "./providers/connectors/codex-login.js";
 import { setInProjectSeam } from "./runtime/inProject.js";
@@ -208,7 +231,7 @@ import { loginBrowserHalf } from "./vault/login-browser.js";
 import { loginBrowser, setLoginBrowser } from "./vault/seam.js";
 import { endLogins, loginsChatClosed, observeLogins, resumeLogins, setLoginWake, settleLogins, tellLogins } from "./vault/requests.js";
 import { setBoardDelivery } from "./board/change.js";
-import { boardAgain, turnDigest, turnDigestForgotten, turnDigestSeen } from "./board/digest.js";
+import { boardAgain, turnDigest, turnDigestForgotten, turnDigestKept, turnDigestSeen, turnDigestTaken } from "./board/digest.js";
 import { boardChanged, parkedOver, reportsAtServerStart, reportsRestartGrace, runEnded, runOver, settleSoon, turnEvents } from "./chats/child-reports.js";
 import { familyPrompt, reportsToParent } from "./chats/tree.js";
 import { setTreeSource } from "./runs/tree.js";
@@ -233,6 +256,7 @@ export { headerBundle } from "./runs/queue.js";
 // entry server/backend/test/agent-server-child.mjs.
 export { endServer } from "./runs/server-end.js";
 import { trackUpgradeSocket } from "./runs/server-end.js";
+import { machineNameOf, senderRefusal, turnStopped } from "./machines/place.js";
 
 
 // The hook registry's registration list (in startServer, behind setStartGate) runs once per process — see the comment there.
@@ -370,13 +394,14 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   setServicesDetection((pid, o) => { const p = store.getProject(pid); if (p) runServicesScan(p, o); });
   // The lock on the turn (doRun, composer, wait row) asks the same domain side — a setter like the others, runs/ does not import
   // projectbox/. A transition of an instance to `ready`/`error` wakes what waits.
-  setProjectLock(projectLock);
+  setProjectLock(withMachines(projectLock));
   // When a main becomes `ready` that a copy waits for, it also wakes the queue (stacks/queue.js) — likewise a copy serving as
   // template for a waiting copy. It also catches up the traces of deleted chats that the root fallback could not remove while the
   // container stood (runs/runtime-location.js catchUpLanes).
   setStateWakeup((pid, z) => {
     wakeProject(pid, z);
     wakeMainReady(pid, z);
+    if (z?.state === "ready" && (z.instance || "main") === "main") containerReady(pid); // MCP servers of a turn on a machine that wait for it
     if (z?.state === "ready" && (z.instance || "main") === "main") catchUpLanes(pid, { rootFallback: removeAsRoot });
   });
   // BEFORE listening, every relocated instance in ready/error/start goes to `start` — the restart grace (restoration) fires
@@ -395,9 +420,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // The end of a turn also wakes the queued copies (stacks/remove.js) — after the recreate attempt, in the same observer
   // (runs/instance.js knows ONE).
   setTurnObserver({
-    beginning: recreateTurnObserver.beginning,
+    beginning: (a) => { machineTurnBegan(a); return recreateTurnObserver.beginning(a); },
     // a waiting layout job of the project re-checks its quiet
-    end: (a) => { try { recreateTurnObserver.end(a); } finally { try { copiesRemoveTurnEnd(a); } finally { layoutAfterChat(a?.chatId); } } },
+    end: (a) => { try { machineTurnEnded(a); } finally { try { recreateTurnObserver.end(a); } finally { try { copiesRemoveTurnEnd(a); } finally { layoutAfterChat(a?.chatId); } } } },
   });
   // A turn or agent of a relocated project whose instance has been in `error` for longer than the look-again tick triggers ONE new
   // restoration attempt at the lock and waits as with `start` (projectbox/idle.js, recreate.js recreateErrorAttempt). Without the
@@ -478,6 +503,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // The project's formatter before the server's, the choice of the Python interpreter per project (action `interpreter`; the
   // supplier gives `python.pythonPath` at the start of a Python session) and the fields `formatter`, `interpreter` and `format` in
   // the status `features` — lsp/ does not know the domain side, which registers here.
+  setLanguageServersThere(languageThere); // a folder on a connected machine: may one work there, and are the packages there
   setFormatter(projectFormatter);
   setInterpreterMachine(interpreterAction);
   setInterpreterSupplier(interpreterFor);
@@ -510,7 +536,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // Trees of chats: what a run carries of its family (runs/tree.js), and the turns inside a run, whose end no hook reports
   // (chats/child-reports.js).
   setBoardDelivery(boardChanged);
-  setTreeSource({ prompt: familyPrompt, reports: reportsToParent, digest: turnDigest, seen: turnDigestSeen, forgotten: turnDigestForgotten, again: boardAgain });
+  setTreeSource({ prompt: familyPrompt, reports: reportsToParent, digest: turnDigest, seen: turnDigestSeen, forgotten: turnDigestForgotten, again: boardAgain, kept: turnDigestKept, taken: turnDigestTaken });
   setTurnStepObserver((e) => { originAtTurn(e); turnEvents(e); if (e.event === "compacted") stepWithoutTurn(e.chatId); });
   // A chat's wakeup delivers its continuation through the ONE wake path — cause "wakeup", silent (no user row). runs/wakeup.js does
   // not import queue.js (cycle guard), hence this connector.
@@ -589,6 +615,12 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // the container name). The same pattern: runs/ and runtime/ do not import projectbox/. Without an instance row nobody asks the
   // seam and every start stays `spawn` — inProject.test.js pins it, the golden proof the byte equality.
   setInstanceSource(runInstance);
+  setMachineSource(machineSource); // chats bound to a folder on a connected machine — asked before every project
+  setMachineSeam({ start: (inst, frame, o) => startOnMachine(inst.machineId, inCopy(inst, frame), o), programs: PROGRAMS, tmp: (inst) => machineRoots(inst.machineId).tmp, refusal: (inst) => refusalOf(inst.machineId) });
+  setMachineRuns({ prepare: prepareRun, prepareAgent, openFolder, folderAgain, elsewhere, outputRoots: outputRootsThere, tools: toolsOf, hosts: hostsThere, accountHere, name: machineNameOf, sender: senderRefusal, hold: holdForMachine, holdAll, holdNone, stopHeld, stopped: turnStopped, away: turnsAway, runNow: machineRunNow, work: workOf });
+  store.setMachineReleaseObserver(released);
+  store.setMachineCopyIdleObserver(copiesIdle);
+  setWanted(wantedKey);
   healOwnCodexLogin(); // B's ~/.codex/auth.json becomes the link to ~/.codex-login (codex-login.js) — before any project container is created
   setCodexHomeSource(projectCodexHomes, projectCodexDir); // the rollout readers (codexSessionRoots) also see the projects' Codex homes; plus the home of ONE project (prefix proof)
   // Address and token of an instance for the MCP configuration of its runs (runs/backend-access.js; without an instance nobody
@@ -948,6 +980,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     chatListRoute,
     scheduleNextRoute, // the scheduled jobs' wake-up (scheduled/routes.js)
     chatCreateRoute,
+    machineRoutes, // /api/machines…, /api/projects/:id/machine, /api/chats/:id/place (machines/routes.js) — before chatRoutes
     loginRoutes, // /api/login-gate…, /api/chats/:id/login, /api/chats/:id/logins… (vault/routes.js) — before chatRoutes
     importRoutes, // /api/logins/import…, /api/logins/imports (logins/routes.js)
     chatRoutes,
@@ -1029,7 +1062,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     }
   });
 
-  // Every upgrade socket is remembered by runs/server-end.js, BEFORE the two upgrade paths — endServer destroys the open ones
+  // Every upgrade socket is remembered by runs/server-end.js, BEFORE the three upgrade paths — endServer destroys the open ones
   // before `server.close`, otherwise `close` would wait for an open tunnel and the serverEnd acceptors would never run.
   trackUpgradeSocket(server);
   // Port tunnel (WS→TCP) for client port forwarding — answers upgrades on /api/tunnel.
@@ -1046,6 +1079,11 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   };
   attachTunnel(server, { fence: upgradeGate, targets: { forIdentifier: instanceTarget, all: instanceTargets } });
   attachBrowserUpgrades(server, { fence: upgradeGate });
+  const machinesGo = attachMachines(server, { fence: upgradeGate });
+  const arrivals = [onArrival(machineArrived), onArrival((id) => { void machineBack(id); }), onArrival(trashOn), onArrival(() => { wakeProjectWaiting(); }), watchUpdates(), wakeAtRunEnds(), watchServices(), watchSetUps(), watchLanguageServers()];
+  const departuresOff = onDeparture(machineLeft);
+  const announcementsOff = announceMachines();
+  const fetchedOff = onFetched(settleSoon); // a report that names what a child chat made on a machine waited for it
   // VS Code Remote Tunnel: starts again if it was on last time (only in the container, CBASE_VSCODE_TUNNEL=1). Best effort — the
   // state is measurable via GET /api/vscode-tunnel.
   tunnelAutostart(store).catch((e) => console.error("[vscode-tunnel] Start:", e?.message || e));
@@ -1069,7 +1107,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // in operation; here the close without endServer (test bench, measuring bench).
   const atClose = cleanersAtClose(server);
   atClose(() => stopTunnel(null), cleanUpRecreate, copiesRemoveCleanUp, () => stopResumption("server closed"), stopVscodeUpfront, stopCatalog,
-    () => watchStop?.(), () => { void closeAllBrowsers(); });
+    () => watchStop?.(), () => { void closeAllBrowsers(); }, ...arrivals, departuresOff, announcementsOff, fetchedOff, machinesGo, dropWaiting);
 
   // Listen only after the provider migration (it waits at most 10 s for the catalog and never throws).
   // Before it, synchronously, the late booking after a crash (runs/lateBooking.js): what interrupted main turns and running
@@ -1081,6 +1119,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   return providerMigration.then(() => {
     try { settleLogins(); } catch (e) { console.error("[vault] forms of the last run:", e?.message || e); } // before anybody can deliver a value
     try { lateBookingRestartGrace(); } catch (e) { console.error("[consumption] late booking:", e?.message || e); }
+    machinesSeen();
+    machinesExpected();
+    try { holdMachineTurns(); } catch (e) { console.error("[machine] turns of the last run:", e?.message || e); } // behind the late booking: it passes running chats over
     // Load the wakeups of the last server run into memory (runs/wakeup.js) — BEFORE `listen`: a wakeup set in the first seconds
     // would otherwise write the stock without the rows not yet loaded. The restart grace sets the clocks.
     try { reportsAtServerStart(); } catch (e) { console.error("[child-reports] start:", e?.message || e); }
@@ -1096,6 +1137,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // server, not cleared, ran 2.5 s after its start against the DB of the NEXT one — saw a running workflow whose chat was
       // compacting (in `compacting`, not `running`), took it for interrupted and drove it: a step ran behind an abort that never
       // existed in this server life. In operation it is one server per process.
+      let resumed = false;
       const restartGrace = setTimeout(() => {
         try { resumeInterruptedWork(); } catch (e) { console.error("[resume] error:", e?.message || e); }
         // THEN the queue: resumeInterruptedWork has already started the interrupted runs (`running` stands), and their run end
@@ -1117,6 +1159,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         // Last, when everything that goes on runs again: what the child chats still owe their parents (chats/child-reports.js).
         try { reportsRestartGrace(); } catch (e) { console.error("[child-reports] restart grace:", e?.message || e); }
         restartGraces += 1;
+        resumed = true;
       }, restartGraceMs());
       restartGrace.unref?.();
       atClose(() => clearTimeout(restartGrace));
@@ -1129,6 +1172,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // a usage limit that a newer measurement shows free (runs/park-early.js).
       const sweeper = setInterval(() => {
         try { sweepAutoContinues(); } catch (e) { console.error("[limit] Sweep:", e?.message || e); }
+        if (resumed) { try { takeUpLeft(); } catch (e) { console.error("[resume] left behind:", e?.message || e); } }
         // A child chat that came to rest without an event (a goal check, a wakeup taken back).
         settleSoon();
         try { wakeGateWaitingIfFree(); } catch (e) { console.error("[limit] gate wake-up (workflows):", e?.message || e); }

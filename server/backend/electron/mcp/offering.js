@@ -8,16 +8,16 @@
 //   BASE    outer-loop run (CBASE_OUTER_LOOP): explicit list + outside, without a list ONLY the analysis tool;
 //           otherwise explicit list (CBASE_TOOLS, unreadable = EMPTY) + ALWAYS + outside > named set
 //           (CBASE_TOOLSET, unknown = none) + outside > full catalog.
-//   then    skillGate (cbase_skill only with skills), the markers of cbase_skill_write, cbase_login and cbase_board, messengerGate (StructuredOutput only with a schema), depth resp. marker of the
+//   then    skillGate (cbase_skill only with skills), the markers of cbase_skill_write, cbase_login, cbase_board and cbase_machine, messengerGate (StructuredOutput only with a schema), depth resp. marker of the
 //           workflow agent (the messenger survives both, an outer-loop run has no depth), outer-loop cut,
-//           instance cut (copy tools), fence cut (with token), special run, and the run binding
+//           instance cut (copy tools), machine cut, fence cut (with token), special run, and the run binding
 //           (permission prompt — visibility.js ONLY_WITH_RUN_BINDING), the toolset binding (HTTP tool of a question thread).
 // The reading of every environment variable is that of lib.js/toolsets.js (STRUCTURE_SCHEMA, TOOL_LIST, TOOLSET, AGENT_DEPTH) —
 // guard server/backend/test/codex-prefix.test.js starts the real server with the environment of real runs and holds `tools/list`
 // against this computation.
 
 import { CATALOG_NAMES } from "./catalog.js";
-import { BOARD_TOOL, LOGIN_TOOL, ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence, lockedForToolset } from "./visibility.js";
+import { BOARD_TOOL, LOGIN_TOOL, MACHINE_TOOL, ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForMachine, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence, lockedForToolset } from "./visibility.js";
 import { ALWAYS, TOOLSETS } from "./toolsets.js";
 
 const jsonList = (raw, unreadable) => {
@@ -42,6 +42,8 @@ export function offeringEnvironment(env = {}) {
     outerLoop: String(e.CBASE_OUTER_LOOP || ""),
     instance: e.CBASE_INSTANCE,
     token: e.CBASE_TOKEN,
+    // The agent works on a connected machine of the person (server/toolchain/mcp-config.js `machine`).
+    machine: e.CBASE_MACHINE === "1",
     // A special run (role "special", toolchain/mcp-config.js): without the tools that only the main run of a coding chat has.
     onlySubagents: e.CBASE_ONLY_SUBAGENTS === "1",
     // The main run of a coding chat with the switch on (toolchain/mcp-config.js): only then cbase_skill_write.
@@ -50,6 +52,8 @@ export function offeringEnvironment(env = {}) {
     login: e.CBASE_LOGIN === "1",
     // A coding chat whose tree cannot have a board (server/toolchain/mcp-config.js): then no cbase_board.
     noBoard: e.CBASE_NO_BOARD === "1",
+    // The main run of a coding chat whose human has connected a machine (server/toolchain/mcp-config.js): only then cbase_machine.
+    machines: e.CBASE_MACHINES === "1",
     // The run binding (visibility.js lockedForRunBinding): a run whose CLI asks for approvals via
     // cbase_permission_prompt.
     runBinding: {
@@ -83,6 +87,8 @@ export function offeringNames(env = {}, catalog = CATALOG_NAMES) {
     // Signing in through a person: likewise only by the marker.
     .filter((n) => n !== LOGIN_TOOL || u.login)
     .filter((n) => n !== BOARD_TOOL || !u.noBoard)
+    // The connected machines: only by the marker.
+    .filter((n) => n !== MACHINE_TOOL || u.machines)
     .filter((n) => n !== STRUCTURE_TOOL || u.schema !== null)
     // The depth table (visibility.js): locked for every subagent what is never its own; the cbase_agent family only at the limit. A
     // workflow agent carries its OWN marker: it replaces the depth table — the set of the chat 1:1 minus delegation, workflows,
@@ -95,6 +101,8 @@ export function offeringNames(env = {}, catalog = CATALOG_NAMES) {
     // The copy tools only in a relocated project (marker CBASE_INSTANCE), in a copy without the creating one — for EVERY run, also
     // with an explicit list and as a subagent.
     .filter((n) => !lockedForInstance(n, u.instance))
+    // On a connected machine: without what only means something on this server.
+    .filter((n) => !lockedForMachine(n, u.machine))
     // The fence cut: what the API fence of a project container ALWAYS rejects is not offered by a run with a token — not with an
     // explicit list or as a subagent either (FENCE_LOCKED; guard server/backend/test/fence-tools.test.js).
     .filter((n) => !lockedForFence(n, u.token))

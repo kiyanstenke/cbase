@@ -26,7 +26,7 @@ import { isOuterLoopProfile, profileKeyValue } from "../runs/agent-traces.js";
 import { FOREIGN_INSTANCE } from "../communication/target-subagent.js";
 import { turnIdentifier as currentTurn } from "../runs/human-input.js";
 import { abortedRuns, running } from "../runs/state.js";
-import { turnIdentifier } from "../runs/instance.js";
+import { instanceFromIdentifier, turnIdentifier } from "../runs/instance.js";
 import { humanGate, personAt } from "./human.js";
 import { askLogin, loginAnew, loginDone, loginGate, openCards } from "./requests.js";
 import { loginOffered } from "./seam.js";
@@ -108,6 +108,8 @@ async function chatLogin(ctx, chatRoute) {
   if (!loginOffered()) return send(res, 404, { error: "Signing in through a person is not available on this server. Say what you need and go on without it." });
   const who = whoCalls(id, b.ofProfile);
   if (!who) return send(res, 409, { error: "No active run — a sign-in is asked for by an agent that is working." });
+  // The browser it is typed into runs here, and the agent on the person's machine: it would never see that page.
+  if (instanceFromIdentifier(who.instance)?.kind === "machine") return send(res, 409, { error: "This chat works on a connected machine and has no browser here. Say what you need and go on without it.", code: "MACHINE_PLACE" });
   // From a project network only an agent that lives in the token's own instance (communication/target-subagent.js, the same rule).
   if (ctx.fence && (who.instance || null) !== (ctx.fence.identifier ?? null)) return send(res, 403, { error: FOREIGN_INSTANCE });
   const turn = turnOf(id, who.agentId);

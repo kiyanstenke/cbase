@@ -22,6 +22,7 @@
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { sse } from "../runtime/sse.js";
+import { senderRefusal } from "../runs/machine-run.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
 import { isChildChat } from "../chats/genus.js";
@@ -36,6 +37,11 @@ import { lastExchange } from "./chat-status.js";
 import { deliveryAnswer } from "./delivery-answer.js";
 
 const denied = (status, text) => ({ status, body: { ok: false, state: "denied", error: text, text } });
+/** A chat on a machine of the person takes a word only from where the person allowed it (machines/place.js). → the answer, or null */
+export function deniedThere(from, target) {
+  const text = senderRefusal(from, target);
+  return text ? { status: 403, body: { ...denied(403, text).body, code: "MACHINE_SENDER" } } : null;
+}
 const sent = (state, text) => ({ status: 200, body: { ok: true, state, text } });
 
 /** The sender's card in its own history and live. */
@@ -72,6 +78,8 @@ export async function sendToChat({ from, role, chatId, text, files }) {
     if (ended) return denied(409, runningNotMore(ended.workflowName));
     const row = graphChildRun(target.id);
     if (row) {
+      const no = deniedThere(from, target);
+      if (no) return no;
       const state = messageToNode(target, row, { prompt, display: block, source: "agent", ofChatId: from.id });
       writeSentCard(from, target, content);
       return sent(state, graphResponseText(state));
@@ -80,6 +88,8 @@ export async function sendToChat({ from, role, chatId, text, files }) {
   const reason = readableReason(from, target);
   if (reason) return denied(403, `rejected: ${reason}`);
   if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
+  const no = deniedThere(from, target);
+  if (no) return no;
 
   // Between two chats of one tree the delivery is counted, and a long back and forth carries a sentence (chats/tree-notice.js).
   const wake = sameTree(from.id, target.id) ? nextWake(target.id) : null;

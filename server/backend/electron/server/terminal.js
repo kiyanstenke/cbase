@@ -8,10 +8,11 @@ import path from "node:path";
 import process from "node:process";
 // The ONE start function: with an instance the pty runs as `docker exec -it ... cbase-wrapper ...` in the project container.
 import { inProjectCall, inProjectKill } from "./runtime/inProject.js";
+import { terminalThere } from "./machines/terminal.js";
 import { HEARTBEAT_MS } from "./runtime/heartbeat.js";
 import { beat, writeStream } from "./runtime/stream-write.js";
 import { dataRow, truncateBuffer, catchUpTerminal } from "./terminal-stream.js";
-import { followWork } from "./runtime/work-ends.js";
+import { endHard, followWork, workGone } from "./runtime/work-ends.js";
 import { T } from "./i18n.js";
 
 const require = createRequire(import.meta.url);
@@ -88,9 +89,11 @@ export function terminalLang(opts = {}) {
 // the chat is deleted; the sessions otherwise know nothing about their origin.
 // `instance`: the project's instance (runs/instance.js). If set, the pty starts `docker exec -it` in its container; the
 // environment goes along as an allow list (runtime/inProject.js), `kill` ends the group in the container (SIGHUP like a
-// closed pty) and then the pty. Without an instance everything is as before.
-export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args, env: envOverride, tag = "", instance = null } = {}) {
-  if (!loadPty()) throw new Error(T`Terminal not available: ${ptyError || T("node-pty is missing")}`);
+// closed pty) and then the pty. `ended({ well })`: this one session is over, `well`: by itself and
+// without an error (a closed one can say 0 too). On a connected machine: machines/terminal.js. Without an instance everything is as before.
+export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args, env: envOverride, tag = "", instance = null, ended = null } = {}) {
+  const there = instance?.kind === "machine"; // its shell, its locale, its pseudo-terminal: nothing of this server is needed
+  if (!there && !loadPty()) throw new Error(T`Terminal not available: ${ptyError || T("node-pty is missing")}`);
   const id = crypto.randomUUID();
   // SHELL_SESSIONS_DISABLE=1: disable macOS shell session restore. Otherwise /etc/zshrc_Apple_Terminal would change into a
   // previously saved directory at login shell start and overwrite the passed `cwd` (e.g. the project folder).
@@ -100,8 +103,9 @@ export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args
   let proc;
   let group = null;
   // The pty's program: its name goes to the client (the terminal title like VS Code `${process}`: "zsh").
-  const program = command || shell || process.env.SHELL || "/bin/zsh";
-  if (instance) {
+  const program = command || (there ? "shell" : shell || process.env.SHELL || "/bin/zsh");
+  if (there) proc = terminalThere(instance, { command, args, cwd, cols, rows, env: command ? envOverride || {} : { ...(envOverride || process.env), SHELL_SESSIONS_DISABLE: "1" } });
+  else if (instance) {
     const call = inProjectCall(instance, program, command ? args || [] : ["-l"],
       { cwd: cwd || process.env.HOME, env, tty: true });
     group = inProjectKill(call);
@@ -111,7 +115,7 @@ export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args
       ? pty.spawn(command, args || [], { name: "xterm-256color", cwd: cwd || process.env.HOME, cols, rows, env })
       : pty.spawn(program, ["-l"], { name: "xterm-256color", cwd: cwd || process.env.HOME, cols, rows, env });
   }
-  const sess = { proc, buffer: "", end: 0, subs: new Set(), tag: typeof tag === "string" ? tag : "", group, identifier: instance?.identifier || null };
+  const sess = { proc, buffer: "", end: 0, subs: new Set(), tag: typeof tag === "string" ? tag : "", group, there, identifier: instance?.identifier || null };
   proc.onData((d) => {
     sess.buffer += d;
     sess.end += d.length;
@@ -119,14 +123,15 @@ export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args
     const row = dataRow(d, sess.end);
     for (const res of sess.subs) pieceTo(sess, res, row, sess.end - d.length);
   });
-  proc.onExit(({ exitCode }) => {
+  proc.onExit(({ exitCode, signal }) => {
     group?.closed();
     for (const res of sess.subs) { catchUpViewer(sess, res); writeStream(res, `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`); try { res.end(); } catch { /* ignore */ } }
     sessions.delete(id);
+    if (ended) { try { ended({ well: exitCode === 0 && !signal && !sess.closed }); } catch (e) { console.error("[terminal] end of a session:", e?.message || e); } }
     if (endObserver) { try { endObserver({ id, tag: sess.tag, identifier: sess.identifier }); } catch (e) { console.error("[terminal] end observer:", e?.message || e); } }
   });
   sessions.set(id, sess);
-  followWork(sess.tag, new Promise((resolve) => proc.onExit(resolve)), { kill: () => { group?.kill("SIGKILL"); proc.kill("SIGKILL"); } });
+  followWork(sess.tag, new Promise((resolve) => proc.onExit(resolve)), { kill: () => { group?.kill("SIGKILL"); endHard(proc); }, away: () => proc.unreachable === true });
   return { id, shell: path.basename(program) };
 }
 // `ab`: the client's resume point (terminal-stream.js catchUpTerminal). The first line ALWAYS goes out, even empty: it sets the
@@ -148,7 +153,15 @@ export function subscribeTerminal(id, res, from = null) {
 export function terminalExists(id) { return sessions.has(id); }
 export function writeTerminal(id, data) { const s = sessions.get(id); if (!s) return false; try { s.proc.write(data); } catch { /* ignore */ } return true; }
 export function resizeTerminal(id, cols, rows) { const s = sessions.get(id); if (!s) return false; try { s.proc.resize(Math.max(1, cols | 0), Math.max(1, rows | 0)); } catch { /* ignore */ } return true; }
-export function killTerminal(id) { const s = sessions.get(id); if (!s) return false; try { s.group?.kill("SIGHUP"); } catch { /* ignore */ } try { s.proc.kill(); } catch { /* ignore */ } sessions.delete(id); return true; }
+export function killTerminal(id) { const s = sessions.get(id); if (!s) return false; s.closed = true; try { s.group?.kill("SIGHUP"); } catch { /* ignore */ } try { s.proc.kill(); } catch { /* ignore */ } sessions.delete(id); return true; }
+/** Ends ONE session and waits until its process is gone: hard where it does not listen. */
+export function endTerminal(id) {
+  const s = sessions.get(id);
+  if (!s) return Promise.resolve();
+  const done = new Promise((resolve) => { s.proc.onExit(resolve); });
+  killTerminal(id);
+  return workGone([{ done, kill: () => endHard(s.proc), away: () => false }]);
+}
 // End all sessions with this tag (chat deleted => its PTYs). Empty tag => nothing: sessions without a tag (the page's terminal
 // tab, login consoles) belong to nobody here.
 export function killTerminalsByTag(tag) {
@@ -193,12 +206,16 @@ export function countTerminalsByTag(tag) {
   for (const s of sessions.values()) if (s.tag === tag) n++;
   return n;
 }
+/** Those of them whose shell runs on a connected machine. */
+export const countTerminalsThere = (tag) => [...sessions.values()].filter((s) => tag && s.tag === tag && s.there).length;
 // The open sessions, read-only: `{ id, tag, pid, identifier, inContainer, pgid }`. `pid` is the pty child's in B (without an
 // instance the shell itself, its group and session), `pgid` for a session in the project container the shell's group IN the
-// container (from the wrapper's pgid file, runtime/inProject.js) or null while it is not there.
+// container (from the wrapper's pgid file, runtime/inProject.js) or null while it is not there. A shell on a connected machine is none of
+// the project's processes here: it holds nothing on this server and is not named.
 export function terminalSessions() {
   const out = [];
   for (const [id, s] of sessions) {
+    if (s.there) continue;
     const pid = Number.isInteger(s.proc?.pid) && s.proc.pid > 1 ? s.proc.pid : null;
     let pgid = null;
     if (s.group) { try { pgid = s.group.pgid?.() || null; } catch { pgid = null; } }

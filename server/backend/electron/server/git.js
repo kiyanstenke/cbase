@@ -31,11 +31,16 @@ import path from "node:path";
 import { gitRun, commandRun, lfsFetch, networkHosts, accessAsEnvironment, readingArgs, gitDeadline, GIT_RUN_CAP_MS, CONTAINER_STANDS, CONTAINER_PAUSED, HOST_WITH_PORT } from "./runtime/git-run.js";
 import { silenceEnv } from "./runtime/git-silence.js";
 import { realRoots, openFileWithoutReference } from "./runtime/real-path.js";
+import * as fileAccess from "./runtime/fileAccess.js";
+import { absIn, pathOf } from "./runtime/machine-paths.js";
+import { refusedThere, tmpThere } from "./runtime/onMachine.js";
 import {
   CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockError, blockInIndex, indexChanged, needsFilter, normalizedToLf, parseAttribute, set, stageAttributeArgs, stageBlockBody, withoutPoint,
 } from "./git-stage-block.js";
 import { OPERATION_SCRIPT, abortOperation, askAboutMarkers, operationInB, parseOperation, refuseWhileOpen, runOperation, stoppedOr } from "./git-operation.js";
+import { COMMIT_DIFF_MAX, COMMIT_MESSAGE_MAX, commitCountsArgs, commitFileDiffArgs, commitFilesArgs, commitInfoArgs, commitPath, parseCommitInfo, parseNameStatus, parseNumstat } from "./git-commit-read.js";
 import { T } from "./i18n.js";
+export { COMMIT_DIFF_MAX, COMMIT_FILES_MAX, COMMIT_INFO_FIELDS, COMMIT_INFO_FORMAT, COMMIT_MESSAGE_MAX, COMMIT_STATUS, commitCountsArgs, commitFileDiffArgs, commitFilesArgs, commitInfoArgs, commitPath, parseCommitInfo, parseNameStatus, parseNumstat } from "./git-commit-read.js";
 export { CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockInIndex, indexChecksum, needsFilter, normalizedToLf, parseAttribute, stageAttributeArgs, stageBlockBody } from "./git-stage-block.js";
 
 const pexec = promisify(execFile);
@@ -93,6 +98,30 @@ function withStatus(err, inst, r) {
 let copyRepoSource = null;
 export function setCopyRepoSource(fn) { copyRepoSource = typeof fn === "function" ? fn : null; }
 const copyNameOf = (inst) => (inst && inst.instance && inst.instance !== "main" ? String(inst.instance) : null);
+
+// ── The repos on a connected machine ──────────────────────────────────────────────────────────
+// Paths are calculated with the machine's rules (runtime/machine-paths.js), and the search runs there: no look at this server's disk, and
+// a machine that does not answer THROWS (never "no repo").
+const isThere = (inst) => inst?.kind === "machine";
+const marksProjectRepo = (config) => { const value = configValue(config || "", PROJECT_REPO_SECTION, PROJECT_REPO_KEY); return value !== undefined && gitTrue(value); };
+async function reposThere(inst, folder) {
+  const found = await fileAccess.repos(inst, folder, { maxDepth: SCAN_MAX_DEPTH, maxRepos: SCAN_MAX_REPOS, skip: [...SCAN_SKIP], mark: PROJECT_REPO_KEY.toLowerCase() });
+  const own = found.filter((r) => !marksProjectRepo(r.config)).map((r) => r.rel);
+  return own.filter((rel) => !own.some((above) => above !== rel && (above === "" || rel.startsWith(`${above}/`)))); // none within another
+}
+async function projectReposThere(inst, folder) {
+  const p = pathOf(inst);
+  let top = null;
+  try { top = p.normalize((await git(folder, ["rev-parse", "--show-toplevel"], { instance: inst })).trim()); } catch (e) { if (refusedThere(e)) throw e; }
+  // A folder somewhere in a repo shows that repo, as on the server.
+  if (top && !(await isProjectRepoThere(inst, top))) return [{ name: p.basename(top) || top, relPath: "", root: top }];
+  return (await reposThere(inst, folder)).map((rel) => ({ name: rel || p.basename(folder) || folder, relPath: rel, root: rel ? absIn(inst, folder, rel) : folder }))
+    .sort((a, b) => a.relPath.localeCompare(b.relPath) || a.name.localeCompare(b.name));
+}
+async function isProjectRepoThere(inst, root) {
+  const [at] = await fileAccess.repos(inst, root, { maxDepth: 0, maxRepos: 1, skip: [], mark: PROJECT_REPO_KEY.toLowerCase() });
+  return marksProjectRepo(at?.config);
+}
 
 function copyRepos(projectPath, inst) {
   if (!copyRepoSource) throw new Error(`The repos of copy ${inst.identifier || inst.instance} cannot be read — no source (never the main's)`);
@@ -533,6 +562,7 @@ async function readRepoInfo(root, run = (args) => (args === READ_OPERATION ? ope
 // frontend/, backend/). Returns: [{ name, relPath, root }] in git-tree order; no repo/git → []. ONE resolution for the git
 // tree (readGitTree) and a subagent's worktree (runs/agents.js repoCandidates, also for the worktree in a workflow).
 export async function projectRepos(projectPath, opts = {}) {
+  if (projectPath && isThere(opts.instance)) return projectReposThere(opts.instance, projectPath);
   if (!projectPath || !fs.existsSync(projectPath)) return [];
   let selfRoot = null;
   // The question "is the folder inside a repo?" runs in the project container when there is an instance. The instance BEFORE the
@@ -664,7 +694,7 @@ export async function readGitTree(projectPath, opts = {}) {
     if (situation) { projects.push({ projectId: inst.projectId, ...copyField(inst), ...situation }); continue; }
     parts.push(readBundle(inst, entries.map((e) => e.root)).then(
       (runs) => read(entries, (root) => runs.get(root)),
-      (e) => { projects.push({ projectId: inst.projectId, ...copyField(inst), error: String(e?.message || e) }); return []; }));
+      (e) => { if (refusedThere(e)) throw e; projects.push({ projectId: inst.projectId, ...copyField(inst), error: String(e?.message || e) }); return []; }));
   }
   const repos = (await Promise.all(parts)).flat().filter(Boolean);
 
@@ -723,14 +753,15 @@ export async function gitIgnored(projectPath, opts = {}) {
       const folder = list.ignored.filter((x) => x.endsWith("/"));
       if (folder.length) {
         let confirmed = new Set();
-        try { confirmed = new Set((await git(location, ["check-ignore", "--", ...folder], { instance: ignoredInstance, maxBuffer: GIT_OUTPUT })).split("\n").filter(Boolean)); } catch (e) {
-          if (e?.containerStands || e?.containerPaused) throw e;
+        try { confirmed = new Set((await gitStdin(location, ["check-ignore", "-z", "--stdin"], namesFor(folder), { instance: ignoredInstance })).split("\0").filter(Boolean)); } catch (e) {
+          if (e?.containerStands || e?.containerPaused || refusedThere(e)) throw e;
           confirmed = new Set(); // exit 1: none is ignored; another error: unconfirmed — no folder counts as ignored
         }
         list.ignored = list.ignored.filter((x) => !x.endsWith("/") || confirmed.has(x));
       }
       return { relPath, ...list };
     } catch (e) {
+      if (refusedThere(e)) throw e;
       if (e?.containerStands || e?.containerPaused) {
         projects.push({ projectId: ignoredInstance?.projectId, ...copyField(ignoredInstance), error: String(e?.message || e) });
         return null;
@@ -746,6 +777,7 @@ export async function gitIgnored(projectPath, opts = {}) {
 // Resolve the repo root from project path + relPath. relPath is the path relative to the project that readGitTree delivers
 // ("" = the project folder itself). Prevents path escape (no "..", not absolute, must lie inside the project).
 async function resolveRepoRoot(projectPath, relPath, opts = {}) {
+  const path = pathOf(opts.instance);
   const rel = String(relPath || "");
   if (rel.includes("..") || path.isAbsolute(rel)) throw new Error(T("Invalid repo path"));
   const candidate = rel ? path.join(projectPath, rel) : projectPath;
@@ -759,10 +791,15 @@ async function resolveRepoRoot(projectPath, relPath, opts = {}) {
   const inst = instanceFrom(opts, candidate);
   checkSituation(inst, opts);
   try { root = (await git(candidate, ["rev-parse", "--show-toplevel"], { instance: inst })).trim(); }
-  catch (e) { if (e?.containerStands || e?.containerPaused) throw e; throw new Error(T("No git repository at this path")); }
+  catch (e) { if (e?.containerStands || e?.containerPaused || refusedThere(e)) throw e; throw new Error(T("No git repository at this path")); }
   if (!root) throw new Error(T("No git repository at this path"));
   // The project repo is no target of the git actions: `relPath ""` (or a folder next to the code repos) would hit it as soon
   // as the project folder is its root — the git view does not show it, so it does not act in it either.
+  if (isThere(inst)) {
+    root = path.normalize(root);
+    if (await isProjectRepoThere(inst, root)) throw new Error(T("No git repository at this path (cbase keeps the project repository itself; it is not a code repository)"));
+    return root;
+  }
   const safe = Boolean(inst) || safeOn(opts, root); // for a relocated project read without following links
   if (isProjectRepo(root, safe ? { safe: true, anchor: projectPath } : undefined)) throw new Error(T("No git repository at this path (cbase keeps the project repository itself; it is not a code repository)"));
   return root;
@@ -779,7 +816,7 @@ const accessList = (auth) => (auth?.username && auth?.host ? [{ host: auth.host,
 async function repoAt(projectPath, relPath, opts = {}) {
   const root = await resolveRepoRoot(projectPath, relPath, opts);
   const instance = instanceFrom(opts, root);
-  const access = (auth) => (instance ? accessAsEnvironment(accessList(auth)) : authEnv(auth));
+  const access = (auth) => (instance ? accessAsEnvironment(accessList(auth), { markersLocation: tmpThere(instance) }) : authEnv(auth));
   if (!instance) return { root, instance, access, git, raw, gitStdin, pushRepo, operation: operationInB };
   const including = (o) => ({ ...(o || {}), instance });
   const g = (cwd, args, o) => git(cwd, args, including(o));
@@ -841,18 +878,21 @@ export async function gitCommit(projectPath, relPath, message, opts = {}) {
 // A file a client names is a NAME, never a pattern: without this "app/[id]/page.tsx" also hits "app/i/page.tsx".
 // Guard: server/backend/test/git-file-actions.test.js.
 const LITERAL = "--literal-pathspecs";
+// Many names go over stdin: a start takes only so many arguments (on a connected machine LIMITS.start). Guard: machine-files.test.js.
+const FROM_STDIN = Object.freeze(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+const namesFor = (list) => list.map(String).join("\0");
 export async function gitStage(projectPath, relPath, files, opts = {}) {
-  const { root, git } = await repoAt(projectPath, relPath, opts);
+  const { root, git, gitStdin } = await repoAt(projectPath, relPath, opts);
   const list = files === "all" ? null : (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list || !list.length) await git(root, ["add", "-A"]);
-  else await git(root, [LITERAL, "add", "--", ...list]);
+  else await gitStdin(root, [LITERAL, "add", ...FROM_STDIN], namesFor(list));
   return { ok: true };
 }
 export async function gitUnstage(projectPath, relPath, files, opts = {}) {
-  const { root, git } = await repoAt(projectPath, relPath, opts);
+  const { root, git, gitStdin } = await repoAt(projectPath, relPath, opts);
   const list = files === "all" ? null : (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list || !list.length) await git(root, ["reset", "-q"]); // take everything out of the index
-  else await git(root, [LITERAL, "restore", "--staged", "--", ...list]).catch(ifRefused(() => git(root, [LITERAL, "reset", "-q", "HEAD", "--", ...list])));
+  else await gitStdin(root, [LITERAL, "restore", "--staged", ...FROM_STDIN], namesFor(list)).catch(ifRefused(() => gitStdin(root, [LITERAL, "reset", "-q", "HEAD", ...FROM_STDIN], namesFor(list))));
   return { ok: true };
 }
 // Discard the UNSTAGED changes of a file (back to the index, what is staged stays); untracked → delete the file.
@@ -873,11 +913,13 @@ export async function gitDiscard(projectPath, relPath, file, opts = {}) {
   const f = String(file || "");
   if (!f) throw new Error(T("No file given"));
   if (opts.untracked) {
-    const abs = path.resolve(root, f);
-    if (abs !== path.resolve(root) && !abs.startsWith(path.resolve(root) + path.sep)) throw new Error(T("Path outside the repo"));
+    const p = pathOf(instance);
+    const abs = p.resolve(root, f);
+    if (abs !== p.resolve(root) && !abs.startsWith(p.resolve(root) + p.sep)) throw new Error(T("Path outside the repo"));
     // With an instance the project container deletes (same semantics as rmSync: recursive, missing is no error) — the check
     // above is only lexical, and the deletion follows a symlink as an intermediate. Without an instance as before.
-    if (instance) {
+    if (isThere(instance)) await fileAccess.erase(instance, abs).catch((e) => { if (e?.code !== "ENOENT") throw e; });
+    else if (instance) {
       const r = await commandRun(instance, root, "rm", ["-rf", "--", abs]);
       if (r.code !== 0) throw withStatus(new Error(String(r.stderr || "").trim() || `rm: exit ${r.code}`), instance, r);
     } else {
@@ -919,9 +961,9 @@ export async function gitDiff(projectPath, relPath, file, opts = {}) {
 // remote's host as before. push stays with the remote's host (gitPush).
 async function networkAccess(instance, root, auth, opts, kind) {
   const list = accessList(auth);
-  if (!instance || typeof opts?.accessesFor !== "function") return accessAsEnvironment(list);
+  if (!instance || typeof opts?.accessesFor !== "function") return accessAsEnvironment(list, { markersLocation: tmpThere(instance) });
   const hosts = await networkHosts(instance, root, kind);
-  return accessAsEnvironment([...list, ...(opts.accessesFor(hosts) || [])]);
+  return accessAsEnvironment([...list, ...(opts.accessesFor(hosts) || [])], { markersLocation: tmpThere(instance) });
 }
 // A dead line ends every network command by itself (runtime/git-silence.js) — what the user has configured for that stays. B's own
 // environment counts only for a git in B; into a project container it does not go.
@@ -1067,15 +1109,16 @@ export async function commitInProject(projectPath, sha, { branch = null, ...opts
   return { found, onBranch: found && branch ? false : null };
 }
 
-// git with stdin (for `git apply` in hunk staging). With an instance in the project container (same error shape), otherwise
+// git with stdin (a patch, or the names of many files). With an instance in the project container (same error shape), otherwise
 // the plain starter `gitStdinInB` unchanged.
 async function gitStdin(cwd, args, input, opts = {}) {
+  args = readingArgs(args);
   opts = { ...opts, timeout: opts.timeout || gitDeadline(args).timeout };
   const inst = opts.instance || null;
   if (!inst) return gitRun(null, cwd, args, { fallback: () => gitStdinInB(cwd, args, input, opts) });
   const r = await gitRun(inst, cwd, args, { stdin: input, timeout: opts.timeout });
   if (r.code === 0) return r.stdout;
-  const text = String(r.stderr || "").trim() || `git apply exit ${r.code}`;
+  const text = String(r.stderr || "").trim() || `git ${gitDeadline(args).name} exit ${r.code}`;
   throw withStatus(Object.assign(new Error(r.cap === "deadline" ? endedText(args, opts.timeout, text) : text), r.cap ? { cap: r.cap } : {}), inst, r);
 }
 function gitStdinInB(cwd, args, input, opts = {}) {
@@ -1083,13 +1126,14 @@ function gitStdinInB(cwd, args, input, opts = {}) {
     const p = spawn("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
     let out = "", err = "", ended = false;
     const to = setTimeout(() => { ended = true; try { p.kill(); } catch { /* ignore */ } }, opts.timeout);
+    for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8"); // a character may lie across two pieces
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("error", (e) => { clearTimeout(to); reject(e); });
     p.on("close", (code) => {
       clearTimeout(to);
       if (code === 0) { resolve(out); return; }
-      const text = err.trim() || `git apply exit ${code}`;
+      const text = err.trim() || `git ${gitDeadline(args).name} exit ${code}`;
       reject(ended ? Object.assign(new Error(endedText(args, opts.timeout, text)), { cap: "deadline" }) : new Error(text));
     });
     // Through the ONE path (providers/kind-stdin.js): if git dies before it has read the patch, the EPIPE would otherwise be
@@ -1419,65 +1463,9 @@ export async function gitShow(projectPath, relPath, hash, opts = {}) {
 // Reading, via `repoAt` — with an instance in the project container or in the copy, no new starter.
 // Guards: server/backend/test/git-commit-files.test.js; the options run in the scenario (projectbox-git-scenario.mjs, "show-files",
 // "show-file") with and without an instance.
-export const COMMIT_STATUS = Object.freeze(["M", "A", "D", "R", "C", "T", "U"]);
-export const COMMIT_FILES_MAX = 1000;
-export const COMMIT_DIFF_MAX = 2 * 1024 * 1024;
 const COMMIT_DEADLINE_MS = 15_000; // `-M` over a large commit (renames) needs more than the 6 s of a read command
 const COMMIT_LIST_OUTPUT = 16 * 1024 * 1024;
 const COMMIT_HASH = /^[0-9a-f]{5,64}$/;
-
-/** A path in the repo from the body → the path (unchanged) or a throw. Relative to the repo root; a leading `./` is allowed. */
-export function commitPath(value, what = "file") {
-  const s = typeof value === "string" ? value : "";
-  if (!s || s.length > 4096 || s.includes("\0")) {
-    throw new Error(T`${what} is missing (a path relative to the repository)`);
-  }
-  if (s.startsWith("-")) {
-    throw new Error(T`Invalid path "${s.slice(0, 80)}" — it must not start with "-" (send a file of that name as "./${s.slice(0, 40)}").`);
-  }
-  const parts = (s.startsWith("./") ? s.slice(2) : s).split("/");
-  // `git status` shows an untracked folder (often an embedded repository) as ONE entry with a trailing "/": say what it is, not "invalid".
-  if (parts.length > 1 && s.endsWith("/") && !s.startsWith("/") && parts.slice(0, -1).every((t) => t !== "" && t !== "." && t !== "..")) {
-    throw new Error(T`"${s.slice(0, 80)}" is a folder (untracked, or an embedded repository) — Git shows it as one entry and has no diff for it. Open the files inside it, or the embedded repository on its own.`);
-  }
-  if (s.startsWith("/") || parts.some((t) => t === "" || t === "." || t === "..")) {
-    throw new Error(T`Invalid path "${s.slice(0, 80)}" — only a path inside the repository (not absolute, no "..", "." or empty segments).`);
-  }
-  return s;
-}
-
-/** The argv of the file list (pure, exported for the guard). `parent1` null = root commit. */
-export function commitFilesArgs(parent1, hash) {
-  return ["diff-tree", "-r", "-M", "--no-commit-id", "--name-status", "-z", "--no-ext-diff", "--no-textconv", ...(parent1 ? [parent1, hash] : ["--root", hash])];
-}
-/** The argv of a file's diff (pure, exported for the guard). */
-export function commitFileDiffArgs(parent1, hash, filePath, old = null) {
-  return [
-    "-c", "core.quotePath=false", "--literal-pathspecs", "diff-tree", "-p", "-M", "--no-commit-id", "--no-color", "--no-ext-diff", "--no-textconv",
-    ...(parent1 ? [parent1, hash] : ["--root", hash]), "--", filePath, ...(old && old !== filePath ? [old] : []),
-  ];
-}
-
-/** The output of `diff-tree --name-status -z` → `{ files, total }` (at most `max` in `files`). `cutOff`: the output ended at the cap
- *  — the last entry may be half and drops out. An unknown letter (X, B — only on an error in git or with `-B`, which never stands
- *  here) skips its path. */
-export function parseNameStatus(out, { max = COMMIT_FILES_MAX, cutOff = false } = {}) {
-  const parts = String(out || "").split("\0");
-  const all = [];
-  for (let i = 0; i < parts.length;) {
-    const header = parts[i];
-    if (!header) { i += 1; continue; }
-    const s = header[0];
-    const two = s === "R" || s === "C";
-    const paths = parts.slice(i + 1, i + (two ? 3 : 2));
-    i += two ? 3 : 2;
-    if (paths.length < (two ? 2 : 1) || paths.some((p) => !p)) break; // the end of the output in the middle of an entry
-    if (!COMMIT_STATUS.includes(s)) continue;
-    all.push(two ? { path: paths[1], old: paths[0], status: s } : { path: paths[0], old: null, status: s });
-  }
-  if (cutOff) all.pop();
-  return { files: all.slice(0, max), total: all.length };
-}
 
 // Throws with a flag (the route's way stays 400, the message says it) — a stopped container passes through unchanged.
 const notFound = (h) => new Error(T`Commit ${h} not found (or ambiguous)`);
@@ -1727,83 +1715,6 @@ export async function gitStageBlock(projectPath, relPath, file, body, opts = {})
   return { ok: true };
 }
 
-// ── One commit, hovered ─────────────────────────────────────────────────────────────────────────────────────────────────
-// The third option of `POST …/git/show` — the hover card in the graph of the git bar (web/src/components/git-bar/CommitCard.tsx,
-// like VS Code's card: author, time, the whole message, "n files changed, n insertions(+), n deletions(−)", hash):
-//   { hash, info: true } → { hash, parent, author, email, time, message, messageClipped, files, plus, minus, binary, countsClipped }
-//   `author`/`email` are %an/%ae (the same name as in the graph's row), `time` the AUTHOR time in ms (%at — like VS Code, which shows
-//   `authorDate`; the graph's row carries the commit time %ct, a rewritten commit tells them apart), `message` the whole message (%B:
-//   subject and body, line breaks kept, only trailing whitespace drops), at most COMMIT_MESSAGE_MAX bytes at a character boundary
-//   (`messageClipped`). The counts against the FIRST parent — the same base as the files of the expanded commit (`--root` for a
-//   root): `files` counts every changed file, binary ones too; `plus`/`minus` are lines of the text files; `binary` says how many of
-//   the files are binary — they have no lines, and "0 insertions" alone would hide them. If the output cap hits, all four are `null`
-//   and `countsClipped` is true: unknown, not "this many".
-// DECIDED: three calls one after the other (rev-list to resolve as above, `log -1` for header and message, `diff-tree --numstat` for
-// the counts), not side by side — the argv anchor (projectbox-git-scenario.mjs, "show-info") fixes the order, and with an instance
-// every call is a `docker exec` of the same shell. `log -1 --no-show-signature` (no gpg from `log.showSignature`), `--encoding=UTF-8`
-// (a Latin-1 message arrives re-encoded), `--no-color`; the fields are separated by NUL (%x00) — `git commit` accepts no message with
-// NUL, a name cannot carry one (an object built by hand with NUL in the message loses it, `parseCommitInfo`). `diff-tree --numstat -z`
-// with `-M` (a rename is ONE file, as in the file list and as `git show --shortstat`), `--no-ext-diff --no-textconv` (no program from
-// the configuration counts lines).
-// Guard: server/backend/test/git-commit-files.test.js (part "info"), in the scenario as step "show-info" with and without an instance.
-export const COMMIT_MESSAGE_MAX = 16 * 1024;
-export const COMMIT_INFO_FORMAT = "%an%x00%ae%x00%at%x00%B";
-// The fields of the answer, in their order — ONE list: server/backend/test/git-commit-files.test.js holds that the route sends exactly
-// these; web/test/git-card.test.mjs reads them here (by path, as a literal) and holds that `normGitCommitInfo` (lib/api/git.ts) reads
-// exactly these.
-export const COMMIT_INFO_FIELDS = ["hash", "parent", "author", "email", "time", "message", "messageClipped", "files", "plus", "minus", "binary", "countsClipped"];
-
-/** The argv of header and message (pure, exported for the guard). */
-export function commitInfoArgs(hash) {
-  return ["log", "-1", "--no-show-signature", "--no-color", "--encoding=UTF-8", `--format=${COMMIT_INFO_FORMAT}`, hash, "--"];
-}
-/** The argv of the counts (pure, exported for the guard). `parent1` null = root commit. */
-export function commitCountsArgs(parent1, hash) {
-  return ["diff-tree", "-r", "-M", "--no-commit-id", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...(parent1 ? [parent1, hash] : ["--root", hash])];
-}
-
-// At most `max` bytes of UTF-8, never in the middle of a character (a continuation byte 10xxxxxx at the cut moves it to the start of its character).
-function kappeUtf8(s, max) {
-  const b = Buffer.from(s, "utf8");
-  if (b.length <= max) return s;
-  let end = max;
-  while (end > 0 && (b[end] & 0xc0) === 0x80) end -= 1;
-  return b.subarray(0, end).toString("utf8");
-}
-
-/** The output of `log -1 --format=COMMIT_INFO_FORMAT` → `{ author, email, time, message, messageClipped }`. `cutOff`: the output cap
- *  hit (the message is then clipped in any case). Without the three separators it is no answer — a throw. */
-export function parseCommitInfo(out, { cutOff = false, max = COMMIT_MESSAGE_MAX } = {}) {
-  const parts = String(out ?? "").split("\0");
-  if (parts.length < 4) throw new Error(T("git log returned no header for the commit"));
-  const [author, email, at] = parts;
-  const sec = /^\d+$/.test(at) ? Number(at) : 0;
-  const rawText = parts.slice(3).join("").trimEnd(); // trimEnd, not /\s+$/: that expression would run quadratically over long runs of whitespace
-  const message = kappeUtf8(rawText, max);
-  return { author, email, time: sec > 0 ? sec * 1000 : null, message, messageClipped: cutOff || message.length < rawText.length };
-}
-
-/** The output of `diff-tree --numstat -z` → `{ files, plus, minus, binary }` or `null` if it does not have the shape (then the counts are
- *  unknown — never half-counted). A rename (`a\tb\t` with an empty path) carries the old and the new path after it; a binary file stands
- *  as `-\t-`: it counts as a file, not as lines. */
-export function parseNumstat(out) {
-  const parts = String(out ?? "").split("\0");
-  let files = 0, plus = 0, minus = 0, binary = 0;
-  for (let i = 0; i < parts.length;) {
-    if (!parts[i]) { i += 1; continue; }
-    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(parts[i]);
-    if (!m) return null;
-    if (m[3] === "") {
-      if (!parts[i + 1] || !parts[i + 2]) return null;
-      i += 3;
-    } else i += 1;
-    files += 1;
-    if (m[1] === "-" || m[2] === "-") binary += 1;
-    else { plus += Number(m[1]); minus += Number(m[2]); }
-  }
-  return { files, plus, minus, binary };
-}
-
 async function commitInfo(git, root, full, parent) {
   let header;
   let cutOff = false;
@@ -1885,7 +1796,7 @@ export async function gitSubmoduleUpdate(projectPath, relPath, opts = {}) {
     return { ok: true };
   }
   const hosts = await networkHosts(instance, root, { submodule: true });
-  const env = { ...quiet, ...accessAsEnvironment(typeof opts.accessesFor === "function" ? opts.accessesFor(hosts) : []) };
+  const env = { ...quiet, ...accessAsEnvironment(typeof opts.accessesFor === "function" ? opts.accessesFor(hosts) : [], { markersLocation: tmpThere(instance) }) };
   await git(root, ["submodule", "update", "--init", "--recursive"], { withoutDeadline: true, env });
   return { ok: true };
 }

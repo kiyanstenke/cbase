@@ -10,12 +10,14 @@
 //
 // G2. Without an instance of this run AND without any instance row, `sessionForStart` is a no-op without file access: the local
 // server and every unconverted operation behave byte-equal to before (golden). With rows somewhere but no instance of this run, the
-// target is B — this is how the session of a chat taken out of a converted project comes back.
+// target is B — this is how the session of a chat taken out of a converted project comes back, and that of one that worked on a machine.
 //
 // THE OLD COPY falls only once the first turn at the new location is confirmed (`sessionConfirmed`, same session id in the
 // result — a fork gets a new id and therefore never removes its parent chat's session).
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DIRS } from "../app-state.js";
 import * as store from "../store.js";
 import { providerForChat } from "../providers/index.js";
 import { T } from "../i18n.js";
@@ -40,9 +42,23 @@ function projectsWithRow() {
 }
 /** The Codex homes of all projects with an instance row — the source codexSessionRoots adds (server.js). */
 export const projectCodexHomes = () => projectsWithRow().map(projectCodexDir);
-const allClaudeDirs = () => [bClaudeDir(), ...projectsWithRow().map(projectClaudeDir)];
-const allCodexDirs = () => [bCodexDir(), ...projectCodexHomes()];
-/** All homes where session files can lie (B and every project with an instance row) — for the late booking (lateBooking.js). */
+// The mirrors of the connected machines (machines/sessions.js): one home per machine and provider, below `<data>/machines`.
+let seen = { root: "", ids: new Set() };
+/** Every machine a chat has ever worked on, also one that is removed. The folder is read once per server run (server.js, at the start); who writes
+ *  below a machine's folder asks machineMirror first. */
+export function machinesSeen() {
+  const root = path.join(DIRS.data, "machines");
+  if (seen.root !== root) {
+    seen = { root, ids: new Set() };
+    try { for (const id of fs.readdirSync(root)) seen.ids.add(id); } catch { /* none yet */ }
+  }
+  return seen.ids;
+}
+export const machineMirror = (machineId, provider) => { machinesSeen().add(machineId); return path.join(DIRS.data, "machines", machineId, provider); };
+export const machineMirrors = (provider) => [...machinesSeen()].map((id) => machineMirror(id, provider));
+const allClaudeDirs = () => [bClaudeDir(), ...projectsWithRow().map(projectClaudeDir), ...machineMirrors("claude")];
+const allCodexDirs = () => [bCodexDir(), ...projectCodexHomes(), ...machineMirrors("codex")];
+/** All homes where session files can lie (B, every project with an instance row, the mirrors of the machines) — for the late booking (lateBooking.js). */
 export const sessionHomes = () => ({ claude: allClaudeDirs(), codex: allCodexDirs() });
 
 const PROVIDER = new Set(["claude", "codex"]);
@@ -55,8 +71,8 @@ const PROVIDER = new Set(["claude", "codex"]);
  */
 export function sessionForStart({ sid, provider, instance = null, cwd }) {
   if (!sid || !PROVIDER.has(provider)) return null;
-  const projects = instance ? null : projectsWithRow();
-  if (!instance && !projects.length) return null; // G2: no project converted — no file access
+  // G2: no project converted and no machine ever connected — no session is looked for
+  if (!instance && !projectsWithRow().length && !machineMirrors(provider).length) return null;
   try {
     const turn = provider === "claude"
       ? pullClaudeSession({ sid, destination: instance ? projectClaudeDir(instance.projectId) : bClaudeDir(), cwd, sources: allClaudeDirs() })

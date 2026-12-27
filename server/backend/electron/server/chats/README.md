@@ -36,7 +36,7 @@
 - **Child chats an agent starts** (`child-chats.js`, routes `child-routes.js` → `childChatRoutes` in the sub-table): MCP
   `cbase_child_chat` — `POST /api/chats/:id/child-chats` (start: same place as the parent, and its run values unless `model`/`effort`
   name others — `../providers/model-choice.js`, the rule of `cbase_agent`; the task as a `<cbase-message>` from
-  `chat:<parent>`, optional `fork`/`worktree`/`wake`/`role`; `entry` = put on that task of the board, whose title and text it reads), `GET …/child-chats` (the direct children with state, report,
+  `chat:<parent>`, optional `fork`/`worktree`/`machine` (it begins on a connected machine, `../machines/README.md`)/`wake`/`role`; `entry` = put on that task of the board, whose title and text it reads), `GET …/child-chats` (the direct children with state, report,
   model and `owes`), `POST …/child-chats/:child/stop`, `POST …/child-chats/report` (`:id` is the child); only the role "coding"
   (`../communication/sender.js`). `childWorktreeClosed` (hook "chatClosed") removes an unchanged own worktree. The link is `chats.parent_chat_id` (`../store/child-chats.js`: archive triggers, descendants); a
   graph run's child chat shares the column but stays `isChildChat` and is never handled here. Archive (`archive.js`

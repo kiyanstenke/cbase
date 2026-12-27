@@ -345,7 +345,9 @@ export function buildTranscript(rows, { contextWindow = 0, budgetChars = 0, keep
       .map((b) => ({ type: "tool_result", tool_use_id: b.id, ...(it === branchedAt
         ? { content: "(No result here: the call was still running where this history ends.)", is_error: false }
         : { content: "(The run ended before the result)", is_error: true }) }));
-    const blocks = [...(it.results || []), ...missing];
+    // In the order of the calls, whichever was through first: so the next request begins like the last one of the run.
+    const asked = it.blocks.map((b) => (b.type === "tool_use" ? b.id : ""));
+    const blocks = [...(it.results || []), ...missing].sort((a, b) => asked.indexOf(a.tool_use_id) - asked.indexOf(b.tool_use_id));
     return blocks.length ? [it, { role: "user", blocks, chars: blocks.reduce((n, b) => n + b.content.length + 64, 0) }] : [it];
   });
 

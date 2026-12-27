@@ -25,12 +25,12 @@
 // the model is compact (`under` instead of depth, `progress` "done/total" only on items with sub-items) — the full shape goes to web and iOS.
 
 import process from "node:process";
-import { AGENDA_TITLE_RULE } from "../agenda-title-rule.js"; // the ONE rule, verbatim in the system prompt
+import { AGENDA_CLOSE_RULE, AGENDA_TITLE_RULE, OLD_ITEMS_RULE } from "../agenda-title-rule.js"; // the same rules, verbatim in the system prompt
 import { WORKFLOW_AGENT, OUTER_LOOP, api, enc, int, needChat, obj, qs, str, timeText } from "../lib.js";
 
 const STATUS = ["open", "in_work", "done"];
 const OPS = ["fresh", "change", "move", "erase", "arrange", "archive", "restore"];
-const UPKEEP_OPS = ["fresh", "status"];
+const UPKEEP_OPS = ["fresh", "status", "verdict"];
 
 // The sender's markers (like cbase_agent_send): AFTER the model's arguments — it cannot pass itself off as the main agent.
 const depth = () => Number(process.env.CBASE_AGENT_DEPTH) || 0;
@@ -43,11 +43,14 @@ const markers = () => ({
 // The items in the wall time of this run, in pre-order: `under` only below the top level, `progress` (done/total of the leaves) only on
 // items with sub-items — their `status` is computed —, the project only on top-level items; without empty notes and without the
 // timestamps that say nothing.
+const DAY = 24 * 60 * 60 * 1000;
+const untouched = (s) => { const n = s.status !== "done" && !s.subitems && s.changedAt ? Math.floor((Date.now() - s.changedAt) / DAY) : 0; return n > 0 ? { untouched: `${n} d` } : {}; };
 const stepView = (s) => ({
   id: s.id,
   ...(s.parent ? { under: s.parent } : {}),
   status: s.status,
   ...(s.subitems ? { progress: `${s.done}/${s.total}` } : {}),
+  ...untouched(s), // whole days since an open leaf was touched last
   text: s.text,
   ...(s.project ? { project: s.project } : {}),
   ...(s.note ? { note: s.note } : {}),
@@ -66,7 +69,8 @@ const agendaView = (a) => (a && typeof a === "object" ? {
 const readView = (a) => {
   const view = agendaView(a);
   if (!view || typeof view !== "object") return view;
-  return { ...view, ...(Number.isInteger(a.archived) ? { inArchive: a.archived } : {}), ...(Number.isInteger(a.version) ? { version: a.version } : {}) };
+  // Before the items: what a cut answer loses is its end.
+  return { ...(Number.isInteger(a.version) ? { version: a.version } : {}), ...(Number.isInteger(a.archived) ? { inArchive: a.archived } : {}), ...view };
 };
 // The write answer: only the items this call touched (new, changed, moved, restored) — not the whole tree again; what is next
 // and the counter say where the agenda stands. The model reads more with cbase_agenda.
@@ -113,20 +117,27 @@ const agendaTools = [
         const entries = (Array.isArray(z.entries) ? z.entries : []).map((e) => ({ entry: e.id, id: e.rootId, text: e.text, leaves: e.leaves, archived: timeText(e.archivedAt), by: e.by }));
         return { ...z, entries: a.archive ? entries : undefined, ...(a.archive && z.more ? { hint: `More entries: archive: true with before: ${entries.at(-1)?.entry}` } : {}), timeZone };
       }
-      const view = a.list ? { list: 1 } : a.id ? { chatId: a.chatId, point: a.id } : { chatId: a.chatId, project: a.project, ...(a.done ? {} : { open: 1 }) };
+      const view = a.list ? { list: 1 } : a.id ? { chatId: a.chatId, point: a.id } : { chatId: a.chatId, project: a.project, short: 1, ...(a.done ? {} : { open: 1 }) };
       const r = await api("GET", `/api/chats/${enc(chatId)}/agenda${qs(view)}`);
       if (!r || typeof r !== "object" || Array.isArray(r)) return r;
       if (Array.isArray(r.agendas)) {
         return { ...r, agendas: r.agendas.map((z) => ({ ...z, changed: timeText(z.changedAt), changedAt: undefined })), timeZone: process.env.CBASE_TIME_ZONE || "UTC" };
       }
-      const out = { ...r, agenda: readView(r.agenda), timeZone };
+      const { untouched: old, notesCut, keeper: _k, agenda, ...rest } = r;
+      const own = (!a.chatId || a.chatId === chatId) && !Object.keys(markers()).length;
+      const out = {
+        // The oldest open items first, with what to do about them — only for the one that may close them: the main agent, in its own agenda.
+        ...(old && own ? { oldestFirst: `${OLD_ITEMS_RULE} ${old.oldest.map((s) => `${s.id} (${s.days} d) ${s.text}`).join(" · ")}${old.count > old.oldest.length ? ` · and ${old.count - old.oldest.length} more` : ""}` } : {}),
+        ...(notesCut ? { notesCut: `${notesCut} notes are cut (they end with "…") — read a whole one with id` } : {}),
+        ...rest, agenda: readView(agenda), timeZone,
+      };
       if (r.keepsAgenda === false) out.hint = "This chat keeps no agenda — only coding chats have one. Read others with chatId or list: true.";
       return out;
     },
   },
   {
     name: "cbase_agenda_write",
-    description: "Keeps the agenda of THIS chat: title, description and the tree of items — in ONE call, all or nothing. An item is a heading (at most 80 characters); details belong in its note (Markdown). If the chat takes on several undertakings (issues, features, projects), each gets a top-level item with its steps below it; a single undertaking stays flat. The leaves are checked off: in_work when you begin a step, done as soon as it is finished — an item with sub-items computes its status from them. Create it early for multi-step work; you check off what is done instead of deleting it, and archive a finished subtree you no longer need in view (top-level items finished for a week go to the archive by themselves; restore brings one back). The user sees only the headings in the right rail, other chats read it. The answer names only the items this call touched, what is next and the counter; an error (unknown id, wrong status, a cap) changes nothing and names the reason." + " " + AGENDA_TITLE_RULE,
+    description: "Keeps the agenda of THIS chat: title, description and the tree of items — in ONE call, all or nothing. An item is a heading (at most 80 characters); details belong in its note (Markdown). If the chat takes on several undertakings (issues, features, projects), each gets a top-level item with its steps below it; a single undertaking stays flat. The leaves are checked off: in_work when you begin a step, done as soon as it is finished — an item with sub-items computes its status from them. Create it early for multi-step work; you check off what is done instead of deleting it, and archive a finished subtree you no longer need in view (top-level items finished for a week go to the archive by themselves; restore brings one back). " + AGENDA_CLOSE_RULE + " The user sees only the headings in the right rail, other chats read it. The answer names only the items this call touched, what is next and the counter; an error (unknown id, wrong status, a cap) changes nothing and names the reason." + " " + AGENDA_TITLE_RULE,
     inputSchema: obj({
       title: str("Short title (at most 120 characters, one line) — replaces the previous one; \"\" clears it"),
       description: str("Goal, plan, context as Markdown (at most 8,000 characters) — REPLACES the whole description; \"\" clears it. Send only if it changes"),
@@ -171,14 +182,14 @@ const agendaTools = [
       description: str("Goal and plan as Markdown (at most 8,000 characters) — only while the agenda has none (otherwise 400 NOT_EMPTY)"),
       steps: {
         type: "array",
-        description: "Operations, applied in this order. fresh: text (required), note?, status?, under?, after?, project?, ref? — as in cbase_agenda_write; the new id is in the answer. status: id, status — only on an item without sub-items that was already there when reading, and only forward (open → in_work → done, also open → done). Deleting, moving, arranging and changing the text or note of existing items do not exist here.",
+        description: "Operations, applied in this order. fresh: text (required), note?, status?, under?, after?, project?, ref? — as in cbase_agenda_write; the new id is in the answer. status: id, status — only on an item without sub-items that was already there when reading, and only forward (open → in_work → done, also open → done). verdict: id, is, row?, quote?, why? — ONLY in a run whose input carries <old-items>, and there the only operation: is this item probably settled or moot, or open? It changes nothing, the main agent reads it. Deleting, moving, arranging and changing the text or note of existing items do not exist here.",
         items: {
           type: "object",
           additionalProperties: false,
           required: ["op"],
           properties: {
-            op: { type: "string", enum: UPKEEP_OPS, description: "fresh | status" },
-            id: str("status: the id of the item (s1, s2, …)"),
+            op: { type: "string", enum: UPKEEP_OPS, description: "fresh | status | verdict" },
+            id: str("status, verdict: the id of the item (s1, s2, …)"),
             text: str("fresh (required): the heading of the item, one line — at most 80 characters"),
             note: str("fresh: details as Markdown (at most 2,000 characters) — by what you recognized in the history that the item is due"),
             status: { type: "string", enum: STATUS, description: "fresh: default open — a new item must not reopen a done parent item (400 BACKWARD); status (required): the new level — only forward" },
@@ -186,6 +197,10 @@ const agendaTools = [
             after: str("fresh: id of the sibling the item goes behind, or \"beginning\"; without it at the end of its siblings"),
             project: str("fresh: a project of this workspace (id or name) — only on top-level items"),
             ref: str("fresh: a name of your own (e.g. \"a\") under which later operations of THIS call find the new item — in under, after"),
+            is: { type: "string", enum: ["settled", "moot", "open"], description: "verdict (required there): settled, moot or open" },
+            row: int("verdict, with settled and moot: the row of the passage that proves it"),
+            quote: str("verdict, with settled and moot: the words of that passage that say it, copied exactly — at least 12 characters"),
+            why: str("verdict, with settled and moot: one sentence — what settled the item or made it moot"),
           },
         },
       },

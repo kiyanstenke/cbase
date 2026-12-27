@@ -35,7 +35,7 @@ import { shortBase } from "../electron/server/workflows/shortName.js";
 import { MESSAGE_MARKER, buildMessage, isMessage, readMessage } from "../electron/server/runs/message-marker.js";
 import { inputOf, humanFrom } from "../electron/server/runs/human-input.js";
 import { agentTools } from "../electron/mcp/tools/agents.js";
-import { pendingRunInputs, persistRunInputs } from "../electron/server/runs/state.js";
+import { changeRunInputs, pendingRunInputs } from "../electron/server/runs/state.js";
 import { runOverruled } from "../electron/server/runs/limit-gate.js";
 import { openAskOf } from "../electron/server/runs/ask.js";
 import { buildSystemPrompt } from "../electron/server/runs/system-prompt.js";
@@ -461,8 +461,7 @@ test("foreground workflow waits: an entry \"message\" starts no turn beside the 
     assert.equal(header?.cause, "message", JSON.stringify(pendingRunInputs.get(chat.id)));
     assert.equal(header.prompt, n);
     // Clean up: empty the queue, answer the review.
-    pendingRunInputs.delete(chat.id);
-    persistRunInputs(chat.id);
+    changeRunInputs(chat.id, { queue: [] });
     assert.equal(await answerWorkflow(store.getChat(chat.id), "approved"), true);
     await runFinished(run.id);
   }, { claude });

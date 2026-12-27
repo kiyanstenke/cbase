@@ -17,6 +17,7 @@ import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { CAUSES, compacting, pendingRunInputs, running, targetCheck } from "./state.js";
 import { waitsForPerson } from "./logins.js";
+import { owedTurn } from "./next-turn.js";
 import { pendingPermissions } from "./approvals.js";
 import { backgroundWork } from "./background.js";
 
@@ -133,7 +134,7 @@ function openWork(chatId, { only = null } = {}) {
   if (copy) add("copy", copy);
   // In the 2.5 s until resumeInterruptedWork an interrupted turn exists only in active_runs. A row without
   // `running` is exactly that turn (the table has one row per running chat).
-  if (wanted("interrupted") && !isRunning && store.listActiveRuns().some((r) => r.chatId === chatId)) add("interrupted");
+  if (wanted("interrupted") && owedTurn(chatId)) add("interrupted");
   if (wanted("compacted") && compacting.has(chatId)) add("compacted");
   const queue = wanted("queue") ? (pendingRunInputs.get(chatId) || []).length : 0;
   if (queue) add("queue", queue);

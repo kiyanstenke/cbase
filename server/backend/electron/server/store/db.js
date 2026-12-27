@@ -37,24 +37,39 @@ const DB_BUSY_MS = () => {
 // transaction would otherwise stay open and every later statement of the connection would silently run inside it
 // without ever being committed; ROLLBACK TO + RELEASE then closes it empty.
 // Whoever needs a transaction uses this one — no own BEGIN/COMMIT wrapper in a topic file.
+// What stands outside the database goes along: `onRollback(undo)` takes back what was changed in memory (the queue of a chat, runs/state.js),
+// `afterCommit(fn)` tells others only what really stands (an event to the clients). Both belong to the transaction they are called in, a nested
+// one hands them on to its outer one; outside of any there is nothing to take back, and `fn` runs at once.
 let transactionDepth = 0;
+const along = []; // per open transaction: { undo, after }
 function inOneTransaction(fn) {
   const name = `transaction_${++transactionDepth}`;
+  const mine = { undo: [], after: [] };
+  along.push(mine);
   try {
     db.exec(`SAVEPOINT ${name}`);
     try {
       const r = fn();
       if (r && typeof r.then === "function") throw new Error("inOneTransaction: synchronous only — an await would tear the transaction apart");
       db.exec(`RELEASE ${name}`);
+      along.pop();
+      const outer = along.at(-1);
+      if (outer) { outer.undo.push(...mine.undo); outer.after.push(...mine.after); } else for (const told of mine.after) tell(told);
       return r;
     } catch (e) {
       try { db.exec(`ROLLBACK TO ${name}`); db.exec(`RELEASE ${name}`); } catch { /* SQLite has already rolled back */ }
+      for (const undo of mine.undo.reverse()) undo();
       throw e;
     }
   } finally {
+    if (along.at(-1) === mine) along.pop();
     transactionDepth -= 1;
   }
 }
+const onRollback = (undo) => { along.at(-1)?.undo.push(undo); };
+const afterCommit = (fn) => { if (along.length) along.at(-1).after.push(fn); else fn(); };
+// It is written: whatever goes wrong in telling does not undo that.
+const tell = (fn) => { try { fn(); } catch (e) { console.error("[store] told after the commit:", e?.message || e); } };
 
 // A column and its backfill in ONE transaction, decided by the column itself. With ALTER and UPDATE in the same
 // swallowing try, a process death in between made the next start's ALTER throw ("duplicate column"), the catch
@@ -1097,4 +1112,4 @@ export function initStore(dataDir) {
 export const isUniqueViolation = (err) => String(err && err.message).includes("UNIQUE constraint failed");
 
 // `columnWithBackfill` is also used by the topic files (store/chats.js initArchiveSchema).
-export { db, skillResRoot, inOneTransaction, columnWithBackfill };
+export { db, skillResRoot, inOneTransaction, onRollback, afterCommit, columnWithBackfill };

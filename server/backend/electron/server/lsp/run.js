@@ -4,12 +4,16 @@
 // secret-free environment (lsp/sessions.js environmentInB) and as leader of its own process group. The text goes in through
 // stdin (providers/kind-stdin.js — never bypassing the watchdog), the answer comes back on stdout.
 //
+// ON A CONNECTED MACHINE it runs for the language service (`purpose: "lsp"`): it does not keep the machine awake, and it ends with the connection and
+// with the permission. Nothing starts where the folder may not be worked in or is not trusted, whoever asks. When the connection breaks the answer is that of the machine (409), at once and not after the deadline.
+//
 // CAPS are reported: deadline (`deadlineMs`, default RUN_DEADLINE_MS) and output (`maxBytes`, default RUN_MAX_BYTES) — when one
 // hits, the process is killed (with an instance the group in the container, runtime/inProject.js; without, its own group in B)
 // and the result says so (`cap: "deadline" | "output"`), never a silent truncation.
 import { inProject } from "../runtime/inProject.js";
 import { closeStdin, writeStdin } from "../providers/kind-stdin.js";
 import { environmentInB } from "./sessions.js";
+import { aboutThere, isThere } from "./there.js";
 
 export const RUN_DEADLINE_MS = 20_000;
 export const RUN_MAX_BYTES = 8 * 1024 * 1024;
@@ -22,7 +26,9 @@ export function runInProject(inst, program, args, { cwd, stdin = null, deadlineM
   return new Promise((resolve, reject) => {
     let kind;
     try {
-      kind = inProject(inst, program, args, { cwd, stdio: ["pipe", "pipe", "pipe"], ...(inst ? {} : { env: environmentInB(), detached: true }) });
+      const no = isThere(inst) ? aboutThere(inst).refusal : null;
+      if (no) throw no;
+      kind = inProject(inst, program, args, { cwd, stdio: ["pipe", "pipe", "pipe"], ...(isThere(inst) ? { purpose: "lsp", deadlineMs } : inst ? {} : { env: environmentInB(), detached: true }) });
     } catch (e) { reject(e); return; }
     const out = [];
     let length = 0;
@@ -41,6 +47,7 @@ export function runInProject(inst, program, args, { cwd, stdin = null, deadlineM
       out.push(c);
     });
     kind.stderr.on("data", (c) => { error = (error + String(c)).slice(-4000); });
+    kind.on("away", (errorOf) => { if (finished) return; finished = true; clearTimeout(tick); reject(errorOf(kind.withdraw({ input: true }))); });
     kind.on("error", (e) => { if (finished) return; finished = true; clearTimeout(tick); reject(e); });
     kind.on("close", (code, signal) => {
       if (finished) return;

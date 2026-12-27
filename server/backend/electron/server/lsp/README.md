@@ -23,6 +23,8 @@ absolute paths, kinds as a word; MCP `cbase_lsp` reading, `cbase_lsp_edit` writi
 | `formatter.js` | the project's formatter: Prettier from `node_modules/.bin` upward, ruff before black from the interpreter's bin/ and the venvs of the file — run IN the instance; `statusAddition` (`formatter`, `interpreter`, `format` in `features` only if there is one) | `server.js` (setter) |
 | `interpreter.js` | the Python interpreter per project: the choice in `lsp.python.<projectId>`, otherwise the shallowest `.venv`/`venv` down to depth 3 (synchronous in B, remembered for 60 s, with caps per folder and overall); action `interpreter` (candidates checked in the container, `set` only on the project level, a change ends the Python sessions) | `server.js` (setter), `formatter.js` |
 | `run.js` | a short process in the instance (`inProject`, stdin through `kind-stdin.js`, deadline/output caps that are reported) | `formatter.js`, `interpreter.js` |
+| `there.js` | what is different in a folder on a connected machine: the seam to `machines/language.js` (may a server work there now, are the packages there), the unused time after which one ends, the message bundles laid down there | `sessions.js`, `table.js`, `run.js`, `server.js` (setter) |
+| `look-there.js` | what such a folder has for Python and for formatting: one small program started there, remembered for 60 s; it only looks, except for the versions of the action `interpreter` | `interpreter.js`, `formatter.js` |
 | `routes.js` | `lspEditorResponse(action, body, resolve)` → `{ status, body }` and `responseFromError(e)` — NOT a route in the registry: the route lives in `devtools/code-route.js` (`/lsp/*`, both levels) and `devtools/routes.js` (`/api/lsp`) | `devtools/` |
 | `l10n/` | the German message bundles of the CSS, JSON and Markdown servers, verbatim from microsoft/vscode-loc; `provenance.json` holds their origin markers and sha256 | `table.js` (`l10nBundle`), the image |
 
@@ -31,6 +33,17 @@ absolute paths, kinds as a word; MCP `cbase_lsp` reading, `cbase_lsp_edit` writi
 `test/import-direction.test.js`). *Base* — what `file` is relative to (editor: the root of the level; agent: `null`, absolute
 paths). *Area* — the mount-point anchor of an instance where reading and writing happen (`runs/runtime-limit.js`). *External* — a
 location outside the root, readable in the editor only through a token (`read`), never writable.
+
+**On a connected machine** the core stays here and the language server runs there (`purpose: "lsp"`): the paths are those of the machine and are
+never read here (`text.js`, every function with an instance), an edit through several files is ONE process there, all or nothing
+(`runtime/fileAccess.js:writeSeveral`), and a link that leads out of the folder is outside. Whatever looks at many files asks for all of
+them at once (`readAll`, `stamp`: lists on stdin), because the machine is behind a network. Where its disk does not tell upper and lower case apart, a file a server names
+in another case is the one that lies there (`text.js:nameOnDisk`). The server ends after ten minutes without a question,
+with the connection, with the permission and with the last chat of the folder; whoever waits gets the refusal of the machine (409 with its code), and
+the next question starts a new one. What of the folder runs is what runs in a copy on the server: its own TypeScript (`node_modules/typescript`) and the Python of its `.venv`, once a server for
+the language starts, and its Prettier, ruff or black when somebody formats. Being shown (the state, the search for a formatter or a Python) runs nothing.
+And none of it before a person has called the folder trusted (`MACHINE_UNTRUSTED`, asked in the editor once per folder; `../store/machines.js` `machine_trust`):
+`run.js` and `sessions.js` start nothing there until then, whoever asks.
 
 **Five typical questions.**
 1. *Why does no server start?* `sessions.js:situationBefore` (stopped instance ⇒ `stopped`; lock, relocation, setup, layout ⇒
@@ -55,4 +68,4 @@ file and is whole or not begun), `test/lsp-copy.test.js` (look, search and write
 on links, CSS table), `test/lsp-vu.test.js` (`link`, `colors`, language of the messages — `locale`, the German bundles in `l10n/`
 with `provenance.json`), `test/lsp-vv.test.js` (Markdown in a copy, color notations), `test/lsp-vx.test.js` (the language switch
 restarts the sessions at once — `shutdown`/`exit`, documents carried over, `lsp/diagnostic_refresh`),
-`test/language-service-fifo.test.js`, `test/fence.test.js`, `test/fence-instance.test.js`, `test/files-in-copy.test.js`.
+`test/machine-lsp.test.js`, `test/machine-lsp-edits.test.js`, `test/machine-lsp-setup.test.js`, `test/machine-lsp-trust.test.js`, `test/machine-lsp-many.test.js` (a connected machine), `test/language-service-fifo.test.js`, `test/fence.test.js`, `test/fence-instance.test.js`, `test/files-in-copy.test.js`.

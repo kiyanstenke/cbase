@@ -28,6 +28,8 @@
 //   stands in the inventory BEFORE the start, so a backend that dies with the start counts too (a crash loop of B); a
 //   monitor that ran stable for the period starts over at 0. While its instance's project is locked (relocation,
 //   restore after the swap) the attempt waits uncounted (CBASE_MONITOR_RESUME_POLL_MS, default 15 s).
+// Pause (`pauseMonitors`): a connected machine takes a new version of cbase only while nothing works there, and a persistent monitor never ends
+//   (machines/update.js). It is ended silently, waits like one after a restart and starts again the same way when it may.
 //   Between the attempts the monitor stands in `waiting` — named in `liveMonitors` (`resuming: true`), so it stays open
 //   work (archive, gateway reaper) and the human can stop it.
 //
@@ -48,7 +50,7 @@ import { createFolderInRuntimeFolder, openForAppendInRuntimeFolder } from "./run
 import { MONITOR_FOLDER, monitorNotice, monitorEndText } from "./monitor-notice.js";
 import { instanceFromIdentifier, instanceIdentifierOf, projectFromIdentifier } from "./instance.js";
 import { startLock } from "./project-lock.js";
-import { followWork } from "../runtime/work-ends.js";
+import { endHard, followWork } from "../runtime/work-ends.js";
 
 /** At most this many monitors live per chat (knob CBASE_MONITOR_CAP) — a start beyond it fails with a message. */
 export const MONITOR_CAP_DEFAULT = 10;
@@ -233,7 +235,7 @@ export function startMonitor(chatId, args, { cwd, env = process.env, instance = 
         // The same file continued: its cap counts what already stands there.
         try { if (e.fd !== null) e.written = fs.fstatSync(e.fd).size; } catch { /* the log is a convenience */ }
         e.clipped = e.written >= logMax();
-        logWrite(e, `\n# Resumed after a server restart (attempt ${e.attempts}) · ${new Date().toISOString()}\n\n`);
+        logWrite(e, `\n# Resumed ${resume.row.again || AFTER_RESTART} (attempt ${e.attempts}) · ${new Date().toISOString()}\n\n`);
         // Stable for the period: the count of attempts starts over (a later restart gets its full attempts again), and
         // the events held until then go out as ONE notice.
         e.stableTimer = setTimeout(() => {
@@ -259,7 +261,7 @@ export function startMonitor(chatId, args, { cwd, env = process.env, instance = 
       refreshInventory();
       report(chatId, "start");
     },
-    onProcess: (done, kill) => followWork(`chat:${chatId}`, done, { kill }),
+    onProcess: (done, kill, child) => followWork(`chat:${chatId}`, done, { kill: () => { kill(); endHard(child); }, away: () => child.unreachable === true }),
     onOutput: (_t, text) => {
       if (!e) return;
       logWrite(e, text);
@@ -414,14 +416,19 @@ export function monitorsAtServerEnd() {
 export const orphanedText = (z) => T`The monitor "${z.description}" (${z.taskId}, report: ${z.report}) was running when the server restarted — it has ended and no longer reports. Its output so far is in the output folder at ${z.logPath}. Restart with cbase_monitor whatever still needs watching.`;
 /** The silent hint after a persistent monitor started again. Pure, exported for the guard. */
 // Only for the model (silent hint, no history row) — English, not through T().
-export const resumedText = (z) => `The persistent monitor "${z.description}" (${z.taskId}) was started again after a server restart — same id, its log ${z.logPath} continues. Output during the restart was not observed.`;
+const AFTER_RESTART = "after a server restart";
+export const resumedText = (z) => `The persistent monitor "${z.description}" (${z.taskId}) was started again ${z.again || AFTER_RESTART} — same id, its log ${z.logPath} continues. Output ${z.again ? "in between" : "during the restart"} was not observed.`;
 
 /**
  * Restart hook: per monitor of the last run — a persistent one starts again (see the file head), every other gets ONE
- * note to its chat. → { resumed, reported }.
+ * note to its chat. A turn on a connected machine goes on in its process and takes nothing new with it: its chat is told by a notice instead, like of
+ * a monitor that ends by itself — it may be about to wait for this one. → { resumed, reported }.
  */
 export function monitorsRestartGrace() {
   const rows = carriedRows().splice(0);
+  const goOn = new Set(store.listActiveRuns().filter((r) => r.machineKey).map((r) => r.chatId));
+  const told = (z) => goOn.has(z.chatId)
+    && delivery?.(z.chatId, monitorNotice({ task: z, event: { status: "failed", output: orphanedText(z), end: T("the server restarted") }, logFile: z.logFile, end: true }))?.ok === true;
   let reported = 0, resumed = 0;
   for (const z of rows) {
     let chat = null;
@@ -432,6 +439,7 @@ export function monitorsRestartGrace() {
       waiting.set(z.taskId, { row: { ...z, attempts: Number(z.attempts) || 0 }, timer: null });
       continue;
     }
+    if (told(z)) { reported++; continue; }
     const text = orphanedText(z);
     try { store.addMessage(z.chatId, "hint", text); } catch (err) { console.error("[monitor] note:", err?.message || err); }
     depositHint(z.chatId, () => orphanedText(z), { source: "monitor-orphaned" });
@@ -474,10 +482,35 @@ function attemptResume(row) {
     failedAttempt(row, String(err?.message || err), "");
     return;
   }
-  if (!resumeHinted.has(row.taskId)) {
+  if (row.again || !resumeHinted.has(row.taskId)) {
     resumeHinted.add(row.taskId);
     depositHint(row.chatId, resumedText(row), { source: "monitor-resumed" });
   }
+}
+
+/** The live persistent monitors that watch a command and that `which(row)` names; `row.instance`: the identifier of the place it runs at. */
+export const persistentMonitors = (which) => [...allEntries()].filter((e) => e.task.persistent && e.task.kind === "command").map(inventoryRow).filter(which);
+
+/**
+ * Those of them stand still for a moment: their processes end, silently, and they wait for their resume. `why` stands in their log, `again` ("after …")
+ * in the hint to the chat when they work again. → () => they start again. One that is stopped meanwhile stays stopped, and a restart of the
+ * server in between takes them up like every persistent one.
+ */
+export function pauseMonitors(which, { why, again }) {
+  const rows = persistentMonitors(which).map((z) => ({ ...z, attempts: 0, again }));
+  for (const row of rows) {
+    const e = perChat.get(row.chatId).get(row.taskId);
+    e.rt.handOut(); // what it has seen reaches the chat first
+    if (e.held.length) wake(e, monitorNotice({ task: e.task, event: { status: "running", output: e.held.splice(0).join("\n") }, logFile: e.logFile }));
+    perChat.get(row.chatId).delete(row.taskId);
+    if (!perChat.get(row.chatId).size) perChat.delete(row.chatId);
+    if (e.stableTimer) { clearTimeout(e.stableTimer); e.stableTimer = null; }
+    logClose(e, `\n# Paused: ${why}. It starts again by itself.\n`);
+    waiting.set(row.taskId, { row, timer: null });
+    e.rt.close();
+  }
+  refreshInventory();
+  return () => { for (const row of rows) if (waiting.get(row.taskId)?.row === row) attemptResume(row); };
 }
 
 function park(row, ms) {

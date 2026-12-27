@@ -192,7 +192,10 @@ export function copyViewPart(h) {
     const dir = viewFolder(ctx.root, c.name);
     const s = readState(dir);
     const local = String(cmd[0]).startsWith("/") ? (ctx.config.programs || {})[cmd[0]] : null;
-    return { argv: [local || copyViewPath(s, dir, cmd[0]), ...cmd.slice(1).map((a) => copyViewPath(s, dir, a))], env: {} };
+    // The file program (runtime/fileAccess.js) takes a list of paths on stdin: translated like the arguments.
+    const list = cmd.some((a, i) => a === "--" && ["readAll", "stamp", "leadOut"].includes(cmd[i + 1]));
+    return { argv: [local || copyViewPath(s, dir, cmd[0]), ...cmd.slice(1).map((a) => copyViewPath(s, dir, a))], env: {},
+      ...(list ? { input: (text) => JSON.stringify(JSON.parse(text).map((p) => copyViewPath(s, dir, p))) } : {}) };
   }
   function copyUp(z, r) {
     const mp = path.join(z.m, r);

@@ -22,7 +22,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { endAllSessions, setStatusReporter } from "../electron/server/lsp/sessions.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
@@ -82,19 +82,18 @@ const q = (file, extra = {}) => ({ file, buffer: "p1", version: 1, text: file.en
 const AREA = { start: { line: 0, character: 11 }, end: { line: 0, character: 14 } };
 
 // ── (2)/(3) the access into the copy: the same cores as in the container, against a folder ──
-const core = (op, o, paths) => dz.CORES.programCore(fs, path, crypto, op, o, paths, () => Buffer.alloc(0));
+const core = (op, o, paths, list = null) => dz.CORES.programCore(fs, path, crypto, op, o, paths, () => Buffer.from(JSON.stringify(list)));
 const fakeAccess = () => {
   const calls = [];
   return {
     calls,
-    async stamp(_inst, paths) { calls.push(["stamp", paths.length]); return core("stamp", {}, paths).stamp; },
+    async stamp(_inst, paths) { calls.push(["stamp", paths.length]); return core("stamp", {}, [], paths).stamp; },
     async glob(_inst, rootDir, o) {
       calls.push(["glob", o]);
       const r = core("glob", { ...o, anchor: rootDir }, [rootDir]);
       return { total: r.total, hits: r.hits.map((t) => ({ p: path.join(rootDir, t.rel), m: t.m })) };
     },
-    async stat(_inst, p) { calls.push(["stat", p]); try { return core("stat", {}, [p]); } catch (e) { if (e.code === "ENOENT") return null; throw e; } },
-    async read(_inst, p) { calls.push(["read", p]); const r = core("read", { maxBytes: 1 << 20 }, [p]); return { ...r, data: r.data == null ? null : Buffer.from(r.data, "base64") }; },
+    async readAll(_inst, paths) { calls.push(["readAll", paths.length]); return core("readAll", { maxBytes: 1 << 20, total: 1 << 24 }, [], paths).files.map((r) => ({ ...r, data: r.data == null ? null : Buffer.from(r.data, "base64") })); },
     async list(_inst, p) { calls.push(["list", p]); return core("list", {}, [p]).entries; },
   };
 };
@@ -162,7 +161,13 @@ test("(2) markdown in a copy: all 13 suffixes in ONE pass, freshness with ONE ca
 
     const b = path.join(project, "docs", "file.md"), fresh = path.join(project, "fresh.md");
     await REQUESTS["markdown/fs/readFile"](s, { uri: uri(b) });
-    assert.equal(s.mdRead.get(b), "?", "read in the copy: the stamp comes at the next look");
+    const { size, mtimeMs } = fs.statSync(b);
+    assert.equal(s.mdRead.get(b), `f:${size}:${mtimeMs}`, "read in the copy: with the stamp of the text the server got");
+    z.calls.length = 0;
+    await Promise.all(all.map((u) => REQUESTS["markdown/fs/readFile"](s, { uri: u })));
+    await Promise.all(all.map((u) => REQUESTS["markdown/fs/stat"](s, { uri: u })));
+    assert.deepEqual(z.calls, [["readAll", 13], ["stamp", 13]], "what the server asks at once is one process each");
+    for (const u of all) if (u !== uri(b)) s.mdRead.delete(fileURLToPath(u));
     REQUESTS["markdown/fs/watcher/create"](s, { id: 7, uri: uri(fresh), options: {} });
     REQUESTS["markdown/fs/watcher/create"](s, { id: 8, uri: uri(b), options: { ignoreChange: true } });
     z.calls.length = 0;
@@ -218,26 +223,26 @@ test("(3) links out of the project: stat knows files and folders outside (in the
     const k = session({ instance: COPY });
     assert.deepEqual(await REQUESTS["markdown/fs/stat"](k, { uri: uri(path.join(outside, "reference")) }), { isDirectory: true }, "copy: link as target");
     assert.deepEqual(await REQUESTS["markdown/fs/stat"](k, { uri: uri(path.join(outside, "secret.md")) }), { isDirectory: false });
-    assert.ok(z.calls.every((a) => a[0] === "stat"), "in the copy via the container");
+    assert.deepEqual(z.calls, [["stamp", 1], ["stamp", 1]], "in the copy via the container");
     await assert.rejects(REQUESTS["markdown/fs/readFile"](k, { uri: uri(path.join(outside, "secret.md")) }));
-    assert.ok(!z.calls.some((a) => a[0] === "read"), "never read outside");
+    assert.ok(!z.calls.some((a) => a[0] === "readAll"), "never read outside");
   } finally { setMarkdownAccess(null); }
 });
 
 test("(4) the program in the container: stamp and glob with suffixes (node -e PROGRAM)", () => {
-  const run = (op, o, ...paths) => JSON.parse(execFileSync(process.execPath, ["-e", dz.PROGRAM, "--", op, JSON.stringify(o), ...paths], { encoding: "utf8" }).trim());
+  const run = (op, o, paths, list = []) => JSON.parse(execFileSync(process.execPath, ["-e", dz.PROGRAM, "--", op, JSON.stringify(o), ...paths], { encoding: "utf8", input: JSON.stringify(list) }).trim());
   fs.writeFileSync(path.join(project, "docs", "x.mdown"), "x\n");
   fs.writeFileSync(path.join(project, "docs", "y.MD"), "y\n");
   try {
-    const st = run("stamp", {}, path.join(project, "docs"), path.join(project, "docs", "x.mdown"), path.join(project, "missing.md"));
+    const st = run("stamp", {}, [], [path.join(project, "docs"), path.join(project, "docs", "x.mdown"), path.join(project, "missing.md")]);
     assert.equal(st.ok, true);
     assert.equal(st.stamp.length, 3);
     assert.match(st.stamp[0], /^d:/);
     assert.match(st.stamp[1], /^f:2:/);
     assert.equal(st.stamp[2], null);
-    const g = run("glob", { suffixes: ["md", "mdown"], skip: ["node_modules"], maxFiles: 1000, maxHits: 100, anchor: project }, project);
+    const g = run("glob", { suffixes: ["md", "mdown"], skip: ["node_modules"], maxFiles: 1000, maxHits: 100, anchor: project }, [project]);
     assert.deepEqual(g.hits.map((t) => t.rel).sort(), ["docs/x.mdown", "docs/y.MD"], "suffixes case-insensitive, node_modules skipped");
-    const old = run("glob", { pattern: "*.css", skip: ["node_modules"], maxFiles: 1000, maxHits: 100, anchor: project }, project);
+    const old = run("glob", { pattern: "*.css", skip: ["node_modules"], maxFiles: 1000, maxHits: 100, anchor: project }, [project]);
     assert.deepEqual(old.hits.map((t) => t.rel), ["a.css"], "without suffixes the pattern applies as before");
   } finally {
     fs.rmSync(path.join(project, "docs", "x.mdown"), { force: true });

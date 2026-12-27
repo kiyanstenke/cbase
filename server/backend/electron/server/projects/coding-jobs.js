@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
+import { turnComes } from "../runs/active-turn.js";
 import { startRun } from "../runs/do-run.js";
 
 // Working directory of a service: project path + optional subfolder of the service.
@@ -61,7 +62,12 @@ function serviceJob(proj, service, instructions = "") {
 function startServiceChat(proj, service, instructions = "") {
   const chat = jobChat({ workspaceId: proj.workspaceId, projectId: proj.id, title: T`Start service · ${service.name}` });
   const text = serviceJob(proj, service, instructions);
-  startRun(chat, text, { inputFrom: store.addMessage(chat.id, "user", text) });
+  const turn = store.inOneTransaction(() => {
+    const next = { inputFrom: store.addMessage(chat.id, "user", text) };
+    turnComes(chat.id, { prompt: text, ...next });
+    return next;
+  });
+  startRun(chat, text, turn);
   return chat.id;
 }
 

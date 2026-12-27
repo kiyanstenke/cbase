@@ -42,8 +42,11 @@ import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawB
 import { servingHeader } from "../runtime/serving.js";
 import { RUN_STREAM_MAX, compacting, runBackground, runContext, runStreamText, runTokens, runWaiting, running } from "../runs/state.js";
 import { liveRows } from "../runs/agents.js";
-import { copyProjectSwitched, turnProjectSwitched } from "../runs/instance.js";
-import { InstanceChoiceError, chatInstanceSet, instanceAfterProjectSwitch, instanceChoice, instanceSwitchWakeText } from "../runs/instance-switch.js";
+import { copyProjectSwitched, machineCopyOf, turnProjectSwitched } from "../runs/instance.js";
+import { machineCodeRoutes } from "../machines/files.js";
+import { pathOf } from "../runtime/machine-paths.js";
+import { refusedThere } from "../runtime/onMachine.js";
+import { InstanceChoiceError, chatInstanceSet, instanceAfterProjectSwitch, instanceChoice, instanceSwitchWakeText, placePinned } from "../runs/instance-switch.js";
 import { TARGET_MAX, focusedProject } from "../runs/system-prompt.js";
 import { artifactSiblings, artifactSource, folderContextChanged } from "./helpers.js";
 import { autoContinueChatRoutes, messageChatRoutes, runChatRoutes } from "../runs/routes.js";
@@ -67,6 +70,7 @@ import { withShortNames } from "../workflows/shortName.js";
 import { archivePage, archivePageError, reportArchive } from "../runs/archive.js";
 import { deleteObstacles, deleteLock } from "../runs/archive.js"; // ONE truth about open work
 import { onlyReadable, onlyReadableLock } from "../runs/only-readable.js";
+import { machineRunNow } from "../runs/machine-run.js";
 import { managerAllowed, managerLocked, managerLock } from "../runs/manager-lock.js";
 import { closeChats, deleteChatPermanently } from "./erase.js";
 import { archivable, chatKind, isChildChat } from "./genus.js";
@@ -370,6 +374,7 @@ export async function chatRoutes(ctx) {
           archiveChatRoutes, // archive, before all others
           coreChatRoutes,
           instanceChatRoutes, // switch the instance (tool cbase_switch_instance)
+          machineCodeRoutes, // files, git and terminal of a chat on a connected machine (/code/*)
           contextChatRoutes,
           runChatRoutes,
           itemChatRoutes,
@@ -727,13 +732,19 @@ export async function coreChatRoutes(ctx) {
           // the project the chat is in AFTER this PATCH (runs/instance-switch.js instanceChoice — 409 with a code). Checked
           // BEFORE the write: a no changes nothing, not even another field sent along. It takes effect from the next turn
           // (below). The child chat of a graph run never switches: 409 via `chatId`.
-          const instanceAsked = b.instance !== undefined;
+          // A chat on a connected machine changes neither here (409 MACHINE_PLACE); its own values sent along change nothing.
+          const onMachineNow = machineCopyOf(chat.instance) !== null;
+          const projectAsked = "projectId" in fields && (fields.projectId || null) !== (chat.projectId || null);
+          const instanceAsked = b.instance !== undefined && !(onMachineNow && b.instance === chat.instance);
           let instanceNew = null;
           if (instanceAsked) {
             // A person is only who did not come through the fence (`ctx.fence` — an agent with a token from its project
             // network); a job chat does not switch otherwise (runs/instance-switch.js).
             try { instanceNew = instanceChoice("projectId" in fields ? fields.projectId : chat.projectId, b.instance, { chatId: id, ofHuman: !ctx.fence }); }
             catch (e) { if (e instanceof InstanceChoiceError) return send(res, e.status, { error: e.message, code: e.code }); throw e; }
+          }
+          if (projectAsked) {
+            try { placePinned(id); } catch (e) { if (e instanceof InstanceChoiceError) return send(res, e.status, { error: e.message, code: e.code }); throw e; }
           }
           // Child chats and folders (store/child-chats.js): a child that is MOVED on its own (a `folderId` in the body that
           // changes its folder) leaves its parent — it becomes a top-level chat in its new place. Its own descendants stay
@@ -963,12 +974,13 @@ export async function itemChatRoutes(ctx) {
 // O_NONBLOCK, at most IMAGE_FILE_MAX. `filePath` absolute (the tool resolves a relative one against the agent's folder).
 async function readImageForChat(chat, filePath) {
   const fail = (status, why) => Object.assign(new Error(`The image “${filePath}” cannot be read: ${why}`), { status });
-  if (!path.isAbsolute(filePath)) throw fail(400, "the path must be absolute.");
   let inst;
   try { inst = instanceOfTheChat(chat); } catch (e) { throw fail(409, e.message); }
+  if (!pathOf(inst).isAbsolute(filePath)) throw fail(400, "the path must be absolute.");
   if (inst) {
     try { return await readInTheInstance(filePath, { instance: inst }); } catch (e) {
       const code = e.code || "";
+      if (refusedThere(e)) throw fail(409, e.message);
       const status = code === "TOO_LARGE" || code === "ETOOLARGE" ? 413
         : ["ENOENT", "ENOFILE", "EOUTSIDE", "ENOTDIR", "EISDIR", "ELOOP"].includes(code) ? 404 : 503; // else: the container did not answer
       throw fail(status, code || e.message);
@@ -1240,6 +1252,8 @@ export async function fileChatRoutes(ctx) {
             openAsk: openAskOf(id)?.requestId ?? "",
           };
           writeStream(res, `data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);
+          const there = machineRunNow(id);
+          if (there) writeStream(res, `data: ${JSON.stringify(there)}\n\n`);
           if (!streams.has(id)) streams.set(id, new Set());
           streams.get(id).add(res);
           req.on("close", () => streams.get(id)?.delete(res));

@@ -25,6 +25,8 @@
 //                                      first relocation) nothing is probed. Only a LIVE instance is probed (ports.js
 //                                      instanceAlive): the address of a container that is not running does not answer, and
 //                                      every probe there would run into the deadline and retries.
+// NEVER THE BACKEND ITSELF. The port this server listens on is refused in B (403): what the gateway keeps to itself — the channel of a
+// connected machine, whose name is a header only the gateway may set, the list of machines, the login gate — would be open over raw TCP.
 // The instances come via `attachTunnel(server, { targets: { forIdentifier(identifier), all() } })` from server.js
 // (projectbox/network-targets.js) — this leaf does not import the store. The gateway passes the query through.
 import net from "node:net";
@@ -87,11 +89,11 @@ export function attachTunnel(server, { fence = null, targets = null } = {}) {
     if (socket.destroyed) return; // another upgrade path has already rejected it
     let url;
     try { url = new URL(req.url, "http://x"); } catch { socket.destroy(); return; }
-    // The browser's two ways ("stream", "cdp") belong to browsers.js — otherwise this listener (it is attached first) would destroy
+    // The browser's two ways ("stream", "cdp") belong to browsers.js, "machine" to machines/channel.js — otherwise this listener (it is attached first) would destroy
     // them. Every other path except exactly /api/tunnel is unknown (runtime/upgrade-way.js): first the fence (401/403 from a
     // project network), then end — otherwise it would return silently and `/api/tunnelx` would hang open.
     const way = upgradeWay(req.url);
-    if (way === "stream" || way === "cdp") return;
+    if (way === "stream" || way === "cdp" || way === "machine") return;
     const verdict = fence ? fence(req) : null;
     if (verdict && !verdict.ok) { deny(socket, verdict); return; }
     if (way !== "tunnel") { try { socket.destroy(); } catch {} return; }
@@ -107,6 +109,7 @@ export function attachTunnel(server, { fence = null, targets = null } = {}) {
     tunnelTarget({ port, identifier: url.searchParams.get("instance"), targets }).then((target) => {
       socket.off("error", beforeHandshake);
       if (target.status) deny(socket, target);
+      else if (target.identifier === null && port === server.address()?.port) deny(socket, { status: 403, reason: `Port ${port} is cbase itself` });
       else routeThrough(req, socket, head, { host: target.host, port });
     }, (e) => {
       socket.off("error", beforeHandshake);

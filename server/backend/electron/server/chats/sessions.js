@@ -39,7 +39,7 @@
 import path from "node:path";
 import * as store from "../store.js";
 import { allLocations } from "../runs/runtime-location.js";
-import { bClaudeDir, bCodexDir } from "../runs/session-location.js";
+import { bClaudeDir, bCodexDir, machineMirrors } from "../runs/session-location.js";
 import { removeEmptyWorktreeSlug, removeSessionTraces, validSession, sessionTraces } from "../runs/session-transfer.js";
 
 const warnSafe = (warn, w) => { try { warn(w); } catch { /* the warning must not topple the path */ } };
@@ -113,12 +113,13 @@ export function collectSubagents(collection, chatId, { warn = console.warn } = {
   }
 }
 
-/** Every CLI home: the backend's and `home/.claude` / `home/.codex` of every project runtime folder (with or without a row). */
+/** Every CLI home: the backend's, `home/.claude` / `home/.codex` of every project runtime folder (with or without a row), and what is kept
+ *  here of the sessions on connected machines. */
 export function cliHomes() {
   const projects = allLocations().map((o) => o.home).filter(Boolean);
   return {
-    claude: [bClaudeDir(), ...projects.map((h) => path.join(h, ".claude"))],
-    codex: [bCodexDir(), ...projects.map((h) => path.join(h, ".codex"))],
+    claude: [bClaudeDir(), ...projects.map((h) => path.join(h, ".claude")), ...machineMirrors("claude")],
+    codex: [bCodexDir(), ...projects.map((h) => path.join(h, ".codex")), ...machineMirrors("codex")],
   };
 }
 

@@ -17,7 +17,7 @@
 import { abandonWorkflowRuns, workflowOpenSql, CHAT_DELETED_NOTE } from "./workflows.js";
 import { chatSearchCauseBelongsIn, exemptChatSearch } from "./chat-search.js";
 import { copyRowMarks, rowUnattended } from "./person-rows.js";
-import { db, inOneTransaction, columnWithBackfill } from "./db.js";
+import { db, inOneTransaction, onRollback, afterCommit, columnWithBackfill } from "./db.js";
 import { getSetting, setSetting } from "./workspaces.js";
 import { parseJson } from "./_util.js";
 import { archivedAncestorIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack } from "./child-chats.js";
@@ -77,7 +77,7 @@ const mapChat = (r) => r && {
 // `idx_messages_chat(chat_id)` or the primary key `(chat_id, seq)` of `run_inputs` and stops at the first hit.
 // The queue: a queued message writes its row to `messages` only at START (runs/queue.js deliverUserPrompt — e.g.
 // under the project lock); until then it only lives in `run_inputs`, the image of `pendingRunInputs`
-// (runs/state.js persistRunInputs). Without the second part a chat whose FIRST message waits was in no list.
+// (runs/state.js changeRunInputs). Without the second part a chat whose FIRST message waits was in no list.
 // The auto-archive candidate (autoArchiveCandidates below) stays at "≥ 1 message": a queued chat has open work
 // anyway.
 // A chat with a scheduled job is in it too, even empty: it is created with the job and first written at the first
@@ -265,6 +265,7 @@ export function updateChat(id, fields) {
 export function deleteChat(id) {
   return inOneTransaction(() => {
     db.prepare("DELETE FROM messages WHERE chat_id = ?").run(id);
+    afterCommit(() => heldRows.delete(id));
     // A run of this chat waiting at the limit has nothing left to continue — and what was queued behind it has no
     // recipient any more.
     db.prepare("DELETE FROM pending_resumes WHERE chat_id = ?").run(id);
@@ -298,7 +299,28 @@ export function clearSessionsForProvider(providerId) {
 // `cause`: the cause of the turn this user row opens (runs/queue.js). A cause outside the full-text search (event,
 // message, agent, …) takes the row out of the index in the same transaction (store/chat-search.js
 // exemptChatSearch) — otherwise a system text would be there as if the human had written it.
-export function addMessage(chatId, role, text, ts = Date.now(), attachments = null, cause = undefined) {
+export function addMessage(...row) {
+  return heldRows.has(row[0]) ? inOneTransaction(() => { writeHeldRows(row[0]); return insertMessage(...row); }) : insertMessage(...row);
+}
+// ── Rows the database did not take ───────────────────────────────────────────────
+// What a running turn says comes once: a row that is refused (a full disk, a lock held too long) waits here, and whatever is written for this chat next —
+// a row, the turn's end, another turn (store/runs.js) — writes it first, in the same commit. So the history keeps its order, and the row of a turn never
+// goes before the answer it is for stands. Who tries again: runs/turn-rows.js. In memory alone: a server that ends before that finds the turn unanswered.
+const heldRows = new Map(); // chatId → [{ row, written }]
+/** `written(id)`: once it stands. */
+const holdRow = (chatId, row, written = () => {}) => { heldRows.set(chatId, [...(heldRows.get(chatId) || []), { row, written }]); };
+const rowsHeld = (chatId) => heldRows.has(chatId);
+function writeHeldRows(chatId) {
+  const rows = heldRows.get(chatId);
+  if (!rows) return;
+  inOneTransaction(() => {
+    heldRows.delete(chatId);
+    onRollback(() => heldRows.set(chatId, [...rows, ...(heldRows.get(chatId) || [])]));
+    if (!getChat(chatId)) return; // deleted meanwhile
+    for (const { row, written } of rows) { const id = insertMessage(chatId, ...row); afterCommit(() => written(id)); }
+  });
+}
+function insertMessage(chatId, role, text, ts = Date.now(), attachments = null, cause = undefined) {
   const write = () => db.prepare("INSERT INTO messages (chat_id, role, text, created_at, attachments) VALUES (?, ?, ?, ?, ?)")
     .run(chatId, role, text, ts, attachments?.length ? JSON.stringify(attachments) : null);
   if (role === "user" && cause && cause !== "user" && chatSearchCauseBelongsIn(cause)) { // found by the search, but nobody typed it now
@@ -320,8 +342,10 @@ export function addMessage(chatId, role, text, ts = Date.now(), attachments = nu
 const ROWS_IN_STREAM = new Set(["hint"]);
 let rowsObserver = null;
 /** A row of such a role whose own event the caller sends (it names the row): not reported here a second time. */
-const addUnreportedRow = (chatId, role, text) =>
-  Number(db.prepare("INSERT INTO messages (chat_id, role, text, created_at) VALUES (?, ?, ?, ?)").run(chatId, role, text, Date.now()).lastInsertRowid);
+const addUnreportedRow = (chatId, role, text) => {
+  writeHeldRows(chatId);
+  return Number(db.prepare("INSERT INTO messages (chat_id, role, text, created_at) VALUES (?, ?, ?, ?)").run(chatId, role, text, Date.now()).lastInsertRowid);
+};
 function setRowsObserver(fn) { rowsObserver = typeof fn === "function" ? fn : null; }
 function reportRow(chatId, row) {
   if (!rowsObserver) return;
@@ -474,19 +498,17 @@ export const listOpenAsks = () =>
 // message is stored BEFORE doRun with a smaller ts and stays. EXCLUDED are rows that are not output: the step row
 // of a workflow is written right before the turn and would fall with it on the same millisecond — the history
 // then showed an answer without its step header. Nor what the turn goes on without (`settled`, store/runs.js settleActiveRun) — but the
-// wording of its input is, for it is sent again.
-export const deleteMessagesFrom = (chatId, ts, { settled = 0 } = {}) =>
-  db.prepare(`DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user','login')
-              AND (id > ? OR (role = 'input' AND text LIKE '{"text":%'))`)
-    .run(chatId, ts, Number(settled) || 0).changes;
+// wording of its input is, for it is sent again. `upTo`: only rows up to this one.
+const PARTIAL = `id <= ? AND role NOT IN ('workflow','user','login') AND (id > ? OR (role = 'input' AND text LIKE '{"text":%'))`;
+export const deleteMessagesFrom = (chatId, ts, { settled = 0, upTo = Number.MAX_SAFE_INTEGER } = {}) =>
+  db.prepare(`DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND ${PARTIAL}`).run(chatId, ts, upTo, Number(settled) || 0).changes;
 // A compaction in ONE transaction: the chat's fields (summary, session gone, for a provider switch provider and model) and its mark
 // in the history. A crash between them would leave a boundary without its summary, or the reverse.
 const recordCompaction = (chatId, fields, mark) => inOneTransaction(() => { updateChat(chatId, fields); addMessage(chatId, "meta", JSON.stringify(mark)); });
 // The same for a LATER turn of a process (store/runs.js setActiveRunTurn): everything behind the row the turn began after — by id,
 // because the answer of the turn before may carry the same millisecond.
-const deleteMessagesAfter = (chatId, afterId) =>
-  db.prepare("DELETE FROM messages WHERE chat_id = ? AND id > ? AND role NOT IN ('workflow','user','login')")
-    .run(chatId, afterId).changes;
+const deleteMessagesAfter = (chatId, afterId, { settled = 0, upTo = Number.MAX_SAFE_INTEGER } = {}) =>
+  db.prepare(`DELETE FROM messages WHERE chat_id = ? AND id > ? AND ${PARTIAL}`).run(chatId, afterId, upTo, Number(settled) || 0).changes;
 
 // ── Archive ──────────────────────────────────────────────────────────────────
 // `archived_at` (ms, NULL = active) on chat and folder is the only truth about "archived". The lists above filter
@@ -834,4 +856,7 @@ export { listMessagesWithInputs, deleteInputs, deleteAnswers, openRefusals, clos
 // The window of the history (chats/log-window.js — the rule is there, the queries here).
 export { listMessagesBefore, listMessagesArea, lastLimitUntil, hasMessagesBefore, getMessageRow };
 // Some rows of a history instead of all of them (see messagesOf).
+/** At a start the table is the truth. */
+const forgetHeldRows = () => heldRows.clear();
+export { holdRow, rowsHeld, writeHeldRows, forgetHeldRows };
 export { messagesOf, messagePart, countMessages, newestMessage, newestRowId, messagesSince };

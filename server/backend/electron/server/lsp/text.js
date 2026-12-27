@@ -1,8 +1,9 @@
-// Text, positions and paths of the language service — a leaf with no imports except node:*. As in LSP and in the contract
+// Text, positions and paths of the language service — a leaf over node:* and runtime/machine-paths.js. As in LSP and in the contract
 // (lsp/contract.js), positions are 0-based and `character` is in UTF-16 units — the same units as the indices of a JS string,
 // so nothing is converted here. Line endings: `\n`, `\r\n` and `\r` (LSP 3.17 "Text Documents"); `character` never counts the ending.
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { absIn, fileUrlOf, pathOf, pathOfFileUrl, relIn } from "../runtime/machine-paths.js";
 
 /** The start offsets of all lines — `\r\n` is ONE line ending. */
 export function lineBeginnings(text) {
@@ -75,18 +76,60 @@ export function applyEdits(text, edits) {
   return out;
 }
 
-/** file:// URI ↔ absolute path. Any other kind of URI (untitled:, …) ⇒ null. */
-export function pathOfUri(uri) {
-  if (typeof uri !== "string" || !uri.startsWith("file:")) return null;
-  try { return fileURLToPath(uri); } catch { return null; }
+// ── Paths ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// `inst` everywhere: the instance the path belongs to. A path of a connected machine follows the rules of ITS system and is never read or
+// resolved here (runtime/machine-paths.js); every other one is a path of this server.
+const there = (inst) => inst?.kind === "machine";
+/** The path rules of the instance (join, dirname, basename, extname, isAbsolute). */
+export const rulesOf = pathOf;
+/** An absolute path in the one spelling this service uses; on a machine the names below `root` stand behind the root as the machine names it. */
+export function resolved(abs, inst = null, root = null) {
+  if (!there(inst)) return path.resolve(String(abs));
+  const p = pathOf(inst);
+  const n = p.normalize(String(abs));
+  const rel = root === null || !p.isAbsolute(n) ? null : relIn(inst, root, n);
+  return rel === null ? n : absIn(inst, root, rel);
 }
-export const uriOfPath = (abs) => pathToFileURL(path.resolve(String(abs))).href;
+/** file:// URI ↔ absolute path. Any other kind of URI (untitled:, …) ⇒ null. */
+export function pathOfUri(uri, inst = null) {
+  if (typeof uri !== "string" || !uri.startsWith("file:")) return null;
+  try { return there(inst) ? pathOfFileUrl(inst, uri) : fileURLToPath(uri); } catch { return null; }
+}
+export const uriOfPath = (abs, inst = null) => (there(inst) ? fileUrlOf(inst, String(abs)) : pathToFileURL(path.resolve(String(abs))).href);
+/** The address under which the session `s` keeps a file the server named: servers on Windows write a drive as `c%3A`, we as `C:`. */
+export function keptUri(s, uri) {
+  if (!there(s.instance)) return uri;
+  const abs = pathOfUri(uri, s.instance);
+  return abs ? uriOfPath(nameOnDisk(s, resolved(abs, s.instance, s.root)), s.instance) : uri;
+}
+
+const folded = (rel) => rel.normalize("NFC").toLowerCase();
+const byFold = new WeakMap(); // a listing of the session → folded name → name
+/** Where the folder does not tell upper and lower case apart (measured on the machine, `caseSensitive` of the instance) a server names a file the way an
+ *  import writes it. → the path under which the file lies there: as the session last listed it (lsp/disk.js, lsp/markdown.js), else as an open document
+ *  has it. A file nobody knows keeps its name. */
+export function nameOnDisk(s, abs) {
+  if (!there(s.instance) || s.instance.caseSensitive !== false) return abs;
+  const rel = relativeUnder(s.root, abs, s.instance);
+  if (rel === null) return abs;
+  const listed = s.disk?.files ?? s.mdListed;
+  if (listed?.has(rel)) return abs;
+  if (listed && !byFold.has(listed)) byFold.set(listed, new Map([...listed.keys()].map((r) => [folded(r), r])));
+  const name = listed && byFold.get(listed).get(folded(rel));
+  if (name) return under(s.root, name, s.instance);
+  if (s.documents?.has(uriOfPath(abs, s.instance))) return abs;
+  for (const d of s.documents?.values() ?? []) if (folded(relativeUnder(s.root, d.abs, s.instance) ?? "") === folded(rel)) return d.abs;
+  return abs;
+}
 
 /** Is `abs` below `root` (lexically)? → the relative path (posix) or null. The root itself does not count. */
-export function relativeUnder(root, abs) {
+export function relativeUnder(root, abs, inst = null) {
   if (!root || !abs) return null;
+  if (there(inst)) return relIn(inst, root, abs) || null;
   const rel = path.relative(path.resolve(root), path.resolve(abs));
   // `..foo` is a name, only `..` as a whole part leads out.
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   return rel.split(path.sep).join("/");
 }
+/** The absolute path of a relative name ("/") below `root`. */
+export const under = (root, rel, inst = null) => pathOf(inst).join(root, ...String(rel).split("/"));

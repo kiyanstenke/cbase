@@ -9,26 +9,22 @@
 //      the common sessions folder (connectors/codex-account.js);
 //   3. the CLI's own logout, in the account's own folders — it revokes the login;
 //   4. the folders (account-folders.js), the Codex homes in the projects, what was measured of it.
-// A step after the first that fails is named in the log with its folder; the account is gone all the same, and nothing clears such a
-// folder by itself.
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-
-import { DIRS } from "../app-state.js";
+// 3 and 4 are removal.js, which a refused sign-in uses too. A step after the first that fails is named in the log with its folder; the account
+// is gone all the same, and nothing clears such a folder by itself.
+//
+// THE SAME ACCOUNT TWICE is refused, with the name it is connected under: a key here, a sign-in in sign-in.js. What is there twice already stays.
 import { T } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import * as store from "../store.js";
-import { createAccountFolders, readLogin, removeAccountFolders, usableLoginFolder } from "../providers/account-folders.js";
-import { accountProvider, accountsOf, isFirstAccount, newAccountId, openRouterKey, severalOf } from "../providers/accounts.js";
-import { isProviderId, runningWith } from "../providers/index.js";
-import { cleanCodexEnv, codexBin } from "../providers/connectors/codex.js";
-import { codexAccountBegins, forgetCodexAccount } from "../providers/connectors/codex-account.js";
-import { removeCodexHomes, removeCodexLogin } from "../providers/connectors/codex-home.js";
-import { forgetCodexLimits } from "../providers/connectors/codex-limits.js";
+import { createAccountFolders, removeAccountFolders } from "../providers/account-folders.js";
+import { accountLabel, accountProvider, accountsOf, isFirstAccount, newAccountId, openRouterKey, severalOf } from "../providers/accounts.js";
+import { PROVIDERS, isProviderId, runningWith } from "../providers/index.js";
+import { codexAccountBegins } from "../providers/connectors/codex-account.js";
 import { ACCOUNT_CODES, ACCOUNT_NAME_MAX } from "./accounts-contract.js";
 import { accountView, accountsChanged, readAccount } from "./account-status.js";
-import { claudeAuth, forgetUsage, marksOf, rememberRemoved, usageInMemory } from "./usage.js";
+import { clearAway } from "./removal.js";
+import { refusedSignIns } from "./sign-in.js";
+import { forgetUsage, marksOf, rememberRemoved, usageInMemory } from "./usage.js";
 import { OPENROUTER_ID, PROVIDER } from "./usage-contract.js";
 import { forgetCredit } from "./usage-report.js";
 
@@ -46,15 +42,6 @@ export function accountOfRequest(res, provider, value) {
   return null;
 }
 
-/** `codex logout` for a further account; `{ ok, output }`. */
-export const signOutCodex = (account) => new Promise((resolve) => {
-  if (!usableLoginFolder(account)) return resolve({ ok: true, output: "" });
-  execFile(codexBin(), ["logout"], { timeout: 15_000, env: cleanCodexEnv(account) }, (err, stdout, stderr) => {
-    const output = `${stdout || ""}${stderr || ""}`.trim();
-    try { removeCodexLogin(account); resolve({ ok: !err, output }); } catch (e) { resolve({ ok: false, output: `${output}\n${e?.message || e}`.trim() }); }
-  });
-});
-
 const nameOf = (value) => (typeof value === "string" ? value.trim() : null);
 /** Why a name cannot be stored, "" when it can. */
 function nameRefusal(name, { needed = false } = {}) {
@@ -63,8 +50,14 @@ function nameRefusal(name, { needed = false } = {}) {
   return name.length > ACCOUNT_NAME_MAX ? T`The name of an account has at most ${String(ACCOUNT_NAME_MAX)} characters.` : "";
 }
 const keyOf = (value) => (typeof value === "string" ? value.trim() : "");
-const keyTaken = (key, but = "") => accountsOf(OPENROUTER_ID).some((a) => a !== but && openRouterKey(a) === key);
-const known = (res) => refuse(res, 409, T("This key is already connected."), { code: ACCOUNT_CODES.known });
+/** Does another account than `but` have this key? Then the request is answered (409), with the name it is connected under, never with the key. */
+export function keyTaken(res, key, but = "") {
+  const id = accountsOf(OPENROUTER_ID).find((a) => a !== but && openRouterKey(a) === key);
+  if (id === undefined) return false;
+  const name = severalOf(OPENROUTER_ID) ? accountLabel(id) : PROVIDERS[OPENROUTER_ID].label;
+  refuse(res, 409, T`This key is already connected as “${name}”.`, { code: ACCOUNT_CODES.known });
+  return true;
+}
 
 async function add(req, res) {
   const b = await readBody(req);
@@ -74,14 +67,14 @@ async function add(req, res) {
   if (why) return refuse(res, 400, why);
   if (!withKey && b.apiKey !== undefined) return refuse(res, 400, T("Accounts of this provider sign in; they take no key."));
   if (withKey && !apiKey) return refuse(res, 400, T("The key is empty."));
-  if (withKey && keyTaken(apiKey)) return known(res);
+  if (withKey && keyTaken(res, apiKey)) return undefined;
   // What the first one says of itself, while the file all Claude runs share still names it — afterwards it names whoever ran last.
   let firstSeen = {};
   if (!severalOf(provider)) {
     firstSeen = await readAccount(provider);
     if (provider === "claude") { try { usageInMemory(); } catch { /* only its name is noted with it */ } }
   }
-  if (withKey && keyTaken(apiKey)) return known(res); // asked again: another request may have been here meanwhile
+  if (withKey && keyTaken(res, apiKey)) return undefined; // asked again: another request may have been here meanwhile
   const id = newAccountId(provider);
   if (!withKey) createAccountFolders(id);
   try { store.addProviderAccount({ id, name, apiKey, seen: { connected: withKey }, firstSeen }); }
@@ -105,7 +98,7 @@ async function change(req, res, id) {
     if (isFirstAccount(id)) return refuse(res, 400, T("The key of the first account is changed in the provider's own settings."));
     change.apiKey = keyOf(b.apiKey);
     if (!change.apiKey) return refuse(res, 400, T("The key is empty."));
-    if (keyTaken(change.apiKey, id)) return known(res);
+    if (keyTaken(res, change.apiKey, id)) return undefined;
   }
   if (!accountsOf(provider).includes(id)) return unknown(res); // removed while the body was read
   if (!store.changeProviderAccount(id, change)) return refuse(res, 400, T("The only account of a provider needs no name."));
@@ -126,20 +119,7 @@ async function remove(res, id) {
   if (!deleted) return unknown(res);
   rememberRemoved(marks);
   if (provider === "codex") codexAccountBegins();
-  const step = async (what, fn) => { try { await fn(); } catch (e) { console.error(`[accounts] ${id} is removed, but ${what} is left: ${e?.message || e}`); } };
-  if (provider === "claude" && (readLogin(id) || (process.platform === "darwin" && usableLoginFolder(id)))) await step("its login may still be valid", async () => { const { err } = await claudeAuth(["auth", "logout"], id); if (err) throw err; });
-  if (provider === "codex") {
-    await step("its login may still be valid", async () => { const { ok, output } = await signOutCodex(id); if (!ok) throw new Error(output); });
-    await step("a Codex home in a project", () => {
-      let projects = [];
-      try { projects = fs.readdirSync(path.join(DIRS.data, "projects")); } catch { /* none */ }
-      const failed = removeCodexHomes(id, projects);
-      if (failed.length) throw new Error(failed.join("; "));
-    });
-    forgetCodexAccount(id);
-    forgetCodexLimits(id);
-  }
-  await step("a folder of its login", () => removeAccountFolders(id));
+  await clearAway(id);
   if (provider === "claude") forgetUsage(id);
   if (provider === OPENROUTER_ID) forgetCredit(id);
   accountsChanged();
@@ -151,7 +131,7 @@ export async function accountsRoutes({ req, res, p, m }) {
     const ids = PROVIDER.flatMap((provider) => accountsOf(provider));
     const now = await Promise.all(ids.map((id) => readAccount(id)));
     // One that was removed while its login was read is not listed.
-    return send(res, 200, { accounts: ids.map((id, i) => [id, now[i]]).filter(([id]) => accountsOf(accountProvider(id)).includes(id)).map(([id, seen]) => accountView(id, seen)) });
+    return send(res, 200, { accounts: ids.map((id, i) => [id, now[i]]).filter(([id]) => accountsOf(accountProvider(id)).includes(id)).map(([id, seen]) => accountView(id, seen)), refused: refusedSignIns() });
   }
   if (p === "/api/accounts" && m === "POST") return add(req, res);
   const one = /^\/api\/accounts\/([^/]+)$/.exec(p);

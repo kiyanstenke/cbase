@@ -104,7 +104,7 @@ function normalizeArgs(args = {}) {
  * @param {string} options.cwd
  * @param {Object} [options.env]
  * @param {(task:Object)=>void} [options.onStart]
- * @param {(done:Promise<void>, kill:()=>void)=>void} [options.onProcess]  the process of a command was started; `done`: it has ended
+ * @param {(done:Promise<void>, kill:()=>void)=>void} [options.onProcess]  (…, child) the process of a command was started; `done`: it has ended
  * @param {(task:Object,event:Object)=>void} [options.onNotification]
  * @param {(task:Object,status:string,detail:string,info:Object)=>void} [options.onDone]  info: { exitCode, signal, wsCode }
  * @param {(task:Object,text:string)=>void} [options.onOutput]  raw output (both report kinds), unthrottled
@@ -224,8 +224,17 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
     if (!rec.flushTimer) rec.flushTimer = setTimeout(() => flush(rec), FLUSH_DELAY_MS);
   }
 
+  // On a connected machine the clock stands while nobody can hear the command (`stands`): what it says there meanwhile comes at the next contact, and a
+  // limit that struck before would end it unheard, its result lost.
+  function stands(rec) {
+    if (!rec.timer) return;
+    clearTimeout(rec.timer);
+    rec.timer = null;
+    rec.timeLeft = Math.max(0, rec.timeLeft - (Date.now() - rec.clockFrom));
+  }
   function armTimeout(rec) {
-    if (!rec.timeoutMs) return;
+    if (!rec.timeoutMs || rec.done || rec.timer) return;
+    rec.clockFrom = Date.now();
     rec.timer = setTimeout(() => {
       if (rec.kind === "command") killProcessTree(rec.child, "SIGTERM");
       else {
@@ -233,7 +242,7 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
       }
       if (!rec.hadEvent) notify(rec, `Monitor timed out after ${rec.timeoutMs} ms.`, "timed_out");
       finish(rec, "timed_out", "", { info: { reason: "timeout" } });
-    }, rec.timeoutMs);
+    }, rec.timeLeft);
     rec.timer.unref?.();
   }
 
@@ -249,6 +258,8 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
       taskId,
       description: cfg.description,
       timeoutMs: cfg.timeoutMs,
+      timeLeft: cfg.timeoutMs,
+      clockFrom: 0,
       persistent: cfg.persistent,
       kind: cfg.command ? "command" : "websocket",
       report: cfg.report,
@@ -274,7 +285,9 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
 
     if (cfg.command) {
       // A monitor is a shell of the agent — with an instance the LFS environment (runs/lfs-environment.js).
-      const [program, argv] = withNice(shellBin(), ["-c", cfg.command], saver() === true);
+      // On a connected machine it is the person's shell there, which only the machine knows.
+      const shell = instance?.kind === "machine" ? ["shell", [cfg.command]] : [shellBin(), ["-c", cfg.command]];
+      const [program, argv] = withNice(...shell, saver() === true);
       const child = inProject(instance, program, argv, withLfsEnvironment(instance, {
         cwd,
         env,
@@ -282,9 +295,10 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
         stdio: ["ignore", "pipe", "pipe"],
       }));
       rec.child = child;
-      onProcess?.(new Promise((resolve) => { child.once("close", resolve); child.once("error", resolve); }), () => killProcessTree(child, "SIGKILL"));
+      onProcess?.(new Promise((resolve) => { child.once("close", resolve); child.once("error", resolve); }), () => killProcessTree(child, "SIGKILL"), child);
       child.stdout.on("data", (d) => append(rec, d));
       child.stderr.on("data", (d) => append(rec, d));
+      if (instance?.kind === "machine") { child.on("away", () => stands(rec)); child.on("there", () => armTimeout(rec)); }
       child.on("error", (e) => {
         notify(rec, `Monitor error: ${e.message || e}`, "failed");
         finish(rec, "failed", String(e?.message || e), { info: { reason: "error" } });
@@ -360,6 +374,11 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
     return true;
   }
 
+  /** What is collected but not reported yet goes out now. */
+  function handOut() {
+    for (const rec of tasks.values()) { if (rec.pending) flush(rec); flushHeld(rec); }
+  }
+
   function close() {
     if (closed) return;
     closed = true;
@@ -379,6 +398,7 @@ export function createMonitorRuntime({ cwd, env = process.env, instance = null, 
   return {
     start,
     stop,
+    handOut,
     close,
     list: () => [...tasks.values()].map(publicTask),
     has: (taskId) => tasks.has(String(taskId || "")),

@@ -29,14 +29,13 @@
 //                                   last report for this state counts, and if none came the answer is empty. If the session ends
 //                                   during the wait (language switch, stop) it throws `EEND` at once — never sit out the deadline,
 //                                   never diagnostics of a dead server.
-import path from "node:path";
 import { T } from "../i18n.js";
 import { DIAGNOSTICS_WAIT_MS, BUFFER_LEASE_MS } from "./contract.js";
 import { tell } from "./disk.js";
-import { uriOfPath } from "./text.js";
+import { keptUri, nameOnDisk, resolved, uriOfPath } from "./text.js";
 
 const LINGER_MS = 150;
-const ended = () => Object.assign(new Error(T("The language server was shut down (restart) — repeat the request")), { code: "EEND" });
+const ended = (s) => s.lost || Object.assign(new Error(T("The language server was shut down (restart) — repeat the request")), { code: "EEND" });
 
 export class LspError extends Error {
   constructor(status, body) { super(String(body?.error || body?.code || "language service")); this.status = status; this.body = body; }
@@ -58,8 +57,9 @@ function set(s, d, uri, abs, text, kind) {
   return d;
 }
 
-export function documentReconcile(s, { abs, buffer, version, text, languageId }) {
-  const uri = uriOfPath(abs);
+export function documentReconcile(s, { abs: named, buffer, version, text, languageId }) {
+  const abs = nameOnDisk(s, named);
+  const uri = uriOfPath(abs, s.instance);
   const d = s.documents.get(uri) || null;
   if (buffer) {
     const matches = d && d.source === "buffer" && d.buffer === buffer && d.bufVersion === version;
@@ -72,21 +72,22 @@ export function documentReconcile(s, { abs, buffer, version, text, languageId })
   return set(s, d, uri, abs, text, { source: "disk", languageId });
 }
 
-export function closeDocument(s, abs, buffer) {
-  const uri = uriOfPath(abs);
+export function closeDocument(s, named, buffer) {
+  const abs = nameOnDisk(s, named);
+  const uri = uriOfPath(abs, s.instance);
   const d = s.documents.get(uri);
   if (!d || (buffer && !(d.source === "buffer" && d.buffer === buffer))) return false;
   s.documents.delete(uri);
   s.diagnostics.delete(uri);
   s.v?.note("textDocument/didClose", { textDocument: { uri } });
-  if (s.fresh?.has(path.resolve(abs))) tell(s, [{ abs, type: 1 }]);
+  if (s.fresh?.has(resolved(abs, s.instance))) tell(s, [{ abs, type: 1 }]);
   return true;
 }
 
 export function openGuests(s, files) {
   const mine = [];
   for (const f of files) {
-    const there = s.documents.get(uriOfPath(f.abs));
+    const there = s.documents.get(uriOfPath(nameOnDisk(s, f.abs), s.instance));
     if (there && !there.guests) continue; // somebody holds it
     const n = there?.guests || 0;
     const d = documentReconcile(s, f);
@@ -117,8 +118,9 @@ export function cleanExpired(s, now = Date.now(), lease = BUFFER_LEASE_MS) {
 }
 
 export function receiveDiagnostic(s, p) {
-  if (!p || typeof p.uri !== "string" || !s.documents.has(p.uri)) return;
-  s.diagnostics.set(p.uri, { items: Array.isArray(p.diagnostics) ? p.diagnostics : [], seq: s.seq, version: Number.isInteger(p.version) ? p.version : null, at: Date.now() });
+  const uri = typeof p?.uri === "string" ? keptUri(s, p.uri) : null;
+  if (!uri || !s.documents.has(uri)) return;
+  s.diagnostics.set(uri, { items: Array.isArray(p.diagnostics) ? p.diagnostics : [], seq: s.seq, version: Number.isInteger(p.version) ? p.version : null, at: Date.now() });
   for (const w of [...s.diagWaiters]) w();
 }
 
@@ -150,7 +152,7 @@ export async function diagnosticsOf(s, d) {
       }
       if (r?.kind === "unchanged") return s.diagnostics.get(uri)?.items || [];
     } catch { /* ⇒ the pushed ones */ }
-    if (s.intentional) throw ended();
+    if (s.intentional) throw ended(s);
   }
   // A report matches if it carries EXACTLY this state (with `version`) or — without `version` — arrived after the change while
   // the document is still at this state. Checked at the moment of arrival (receiveDiagnostic calls the waiters synchronously).
@@ -165,7 +167,7 @@ export async function diagnosticsOf(s, d) {
   };
   const until = Date.now() + DIAGNOSTICS_WAIT_MS;
   const found = await wait(s, matches, until);
-  if (s.intentional) throw ended();
+  if (s.intentional) throw ended(s);
   if (found) {
     for (;;) {
       const prior = s.diagnostics.get(uri);

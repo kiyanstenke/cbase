@@ -98,7 +98,9 @@ function rememberSubagent(chatId, image, { at = Date.now() } = {}) {
   db.prepare(`INSERT INTO subagents (chat_id, agent_id, provider, model, session, state, name, data, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (chat_id, agent_id) DO UPDATE SET provider = excluded.provider, model = excluded.model,
-      session = excluded.session, state = excluded.state, name = excluded.name, data = excluded.data,
+      session = excluded.session, state = excluded.state, name = excluded.name,
+      data = CASE WHEN excluded.state = 'finished' AND json_type(subagents.data, '$.owed') = 'object' AND json_type(excluded.data, '$.owed') IS NULL
+        THEN json_set(excluded.data, '$.owed', json_extract(subagents.data, '$.owed')) ELSE excluded.data END, -- told is told only by subagentTold
       updated_at = excluded.updated_at`)
     .run(String(chatId), String(agentId), String(provider || ""), String(model || ""), String(sessionId || ""), state,
       String(name || ""), JSON.stringify(data), at);
@@ -144,14 +146,23 @@ function readSubagent(chatId, idOrName) {
   return image;
 }
 
+/** The report that stands with a finished subagent (`owed`, agent-runtime.js) has reached whoever waits for it: in the transaction that writes it there. */
+const subagentTold = (chatId, agentId) => db.prepare("UPDATE subagents SET data = json_remove(data, '$.owed') WHERE chat_id = ? AND agent_id = ? AND json_valid(data)").run(String(chatId), String(agentId));
+const OWED = "state IN ('finished', 'orphaned') AND json_valid(data) AND json_type(data, '$.owed') = 'object'";
+/** Those whose report nobody has yet, oldest first: all, or of one chat. */
+const subagentsOwed = (chatId = null) => db.prepare(`SELECT * FROM subagents WHERE ${OWED} AND chat_id = coalesce(?, chat_id) ORDER BY updated_at, rowid`).all(chatId).map(asImage);
+/** … of the children of one agent: their ids. */
+const childrenOwed = (chatId, agentId) =>
+  db.prepare(`SELECT agent_id AS id FROM subagents WHERE chat_id = ? AND ${OWED} AND json_extract(data, '$.parentAgent') = ?`).all(String(chatId), String(agentId)).map((r) => r.id);
+
 /** All subagents still kept as running or parked — across all chats (restart). */
 const runningSubagents = () =>
   db.prepare("SELECT * FROM subagents WHERE state IN ('running', 'parked') ORDER BY rowid").all().map(asImage);
 
-/** Mark one still kept as running as orphaned. Returns whether it was (never twice). */
-const orphanSubagent = (chatId, agentId, { at = Date.now() } = {}) =>
-  db.prepare("UPDATE subagents SET state = 'orphaned', updated_at = ? WHERE chat_id = ? AND agent_id = ? AND state IN ('running', 'parked')")
-    .run(at, String(chatId), String(agentId)).changes > 0;
+/** Mark one still kept as running as orphaned. `owed`: what its turn is to be told of it, in the same write. Returns whether it was (never twice). */
+const orphanSubagent = (chatId, agentId, { at = Date.now(), owed = null } = {}) =>
+  db.prepare("UPDATE subagents SET state = 'orphaned', updated_at = ?, data = CASE WHEN ? IS NOT NULL AND json_valid(data) THEN json_set(data, '$.owed', json(?)) ELSE data END WHERE chat_id = ? AND agent_id = ? AND state IN ('running', 'parked')")
+    .run(at, owed && JSON.stringify(owed), owed && JSON.stringify(owed), String(chatId), String(agentId)).changes > 0;
 
 /** The subagents of a chat (without history), oldest first — for guards and information. */
 const subagentsOf = (chatId) =>
@@ -192,7 +203,7 @@ const dismissVerdict = (chatId) => db.prepare("DELETE FROM deferred_verdicts WHE
 /** Is a verdict pending for this chat? (Guard, restart.) */
 const verdictStands = (chatId) => Boolean(db.prepare("SELECT 1 FROM deferred_verdicts WHERE chat_id = ?").get(String(chatId)));
 
-export { initSubagentsSchema, subagentBooked, rememberSubagent, subagentRow, readSubagent, subagentHeader, runningSubagents, orphanSubagent, subagentsOf, subagentsWithIds, deleteSubagents, deferVerdict, takeVerdict, dismissVerdict, verdictStands };
+export { initSubagentsSchema, subagentTold, subagentsOwed, childrenOwed, subagentBooked, rememberSubagent, subagentRow, readSubagent, subagentHeader, runningSubagents, orphanSubagent, subagentsOf, subagentsWithIds, deleteSubagents, deferVerdict, takeVerdict, dismissVerdict, verdictStands };
 
 // ── The relocation (projectbox/relocation/data.js) ────────────────────────────────────────────────────────────────────
 // It moves worktrees into the runtime folder of the project and rewrites `cwd`/`worktree` (and `instance`) in the

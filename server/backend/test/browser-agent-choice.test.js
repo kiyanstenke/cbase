@@ -24,6 +24,7 @@
 //
 // Run:  CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_EMBED_OFFLINE=1 \
 //             node --test --test-reporter=tap server/backend/test/browser-agent-choice.test.js
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";

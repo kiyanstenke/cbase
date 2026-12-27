@@ -30,7 +30,7 @@ import * as store from "../store.js";
 import { DIRS } from "../app-state.js";
 import { T } from "../i18n.js";
 import { depositHint } from "./hints.js";
-import { NATIVE_WAKEUP_MAX_S } from "./state.js";
+import { NATIVE_WAKEUP_MAX_S, againMs } from "./state.js";
 import { WAKEUP_AFTER_SETTING } from "../../mcp/wakeup-rule.js";
 
 const perChat = new Map(); // chatId -> { chatId, at, prompt, reason, providedAt, timer, daten }
@@ -102,31 +102,35 @@ export function wakeText({ prompt = "", at = 0 } = {}, now = Date.now()) {
   return core;
 }
 
-function placeClock(e) {
+function placeClock(e, ms = Math.max(0, e.at - Date.now())) {
   if (e.timer) clearTimeout(e.timer);
-  e.timer = setTimeout(() => { e.timer = null; fire(e); }, Math.min(Math.max(0, e.at - Date.now()), 2 ** 31 - 1));
+  e.timer = setTimeout(() => { e.timer = null; fire(e); }, Math.min(ms, 2 ** 31 - 1));
   e.timer.unref?.();
 }
 
-function remove(e) {
+function remove(e, { delivers = false } = {}) {
   if (perChat.get(e.chatId) !== e) return false;
   if (e.timer) { clearTimeout(e.timer); e.timer = null; }
   perChat.delete(e.chatId);
-  refreshInventory();
+  if (!delivers) refreshInventory();
   return true;
 }
 
-// The wake time has come: remove the entry (the display disappears BEFORE the turn), then deliver via the wake path.
+// The wake time has come: remove the entry (the display disappears BEFORE the turn), then deliver via the wake path. The inventory loses it only
+// behind the delivery: a server that dies in between wakes the chat once more, which says no more than that time has passed — the other way round it
+// would never wake. One that could not be delivered (the database refuses it) stays set, and is tried again; one its chat does not take is over.
 function fire(e) {
-  if (!remove(e)) return false;
+  if (!remove(e, { delivers: true })) return false;
   report(e.chatId);
-  if (!delivery) { console.error(`[wakeup] ${e.chatId}: no delivery attached — the wakeup is lost`); return false; }
+  if (!delivery) { console.error(`[wakeup] ${e.chatId}: no delivery attached — the wakeup is lost`); refreshInventory(); return false; }
   try {
     const r = delivery(e.chatId, wakeText(e));
     if (r && r.ok === false) console.warn(`[wakeup] ${e.chatId}: not delivered — ${r.error || JSON.stringify(r)}`);
+    refreshInventory();
     return Boolean(r?.ok);
   } catch (err) {
-    console.error("[wakeup] delivery:", e.chatId, err?.message || err);
+    console.error("[wakeup] delivery, tried again:", e.chatId, err?.message || err);
+    if (!perChat.has(e.chatId)) { perChat.set(e.chatId, e); placeClock(e, againMs()); report(e.chatId); }
     return false;
   }
 }

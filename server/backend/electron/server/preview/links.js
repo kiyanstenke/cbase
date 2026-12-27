@@ -43,6 +43,8 @@ import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { hostPort } from "../projectbox/address.js";
 import { instanceTarget } from "../projectbox/network-targets.js";
+import { machineCopyOf } from "../runs/instance.js";
+import { onlyInContainer } from "../runtime/onMachine.js";
 import * as session from "./ngrok-session.js";
 import * as api from "./ngrok-api.js";
 import { NAMES_ATTEMPTS, domainFor } from "./names.js";
@@ -151,6 +153,7 @@ export function targetFor({ projectId, instance, port }, { target = instanceTarg
     }
     return `http://${hostPort("127.0.0.1", port)}`;
   }
+  if (machineCopyOf(instance) !== null) { const no = onlyInContainer(); throw new PreviewError(no.status, no.message, no.code); }
   const z = target(`${projectId}/${instance}`);
   if (!z) throw new PreviewError(404, T`Instance “${instance}” of this project is unknown.`, "INSTANCE");
   if (!z.ip) throw new PreviewError(409, T`Instance “${instance}” has no address in the project network — it is not running or not ready yet.`, "WITHOUT_IP");

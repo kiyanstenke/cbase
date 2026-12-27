@@ -14,6 +14,8 @@ const LSP_KINDS = Object.freeze(["quickfix", "refactor", "source"]);
 // in test/codemap-query.test.js).
 const CODEMAP_ACTIONS = Object.freeze(["search", "callers", "callees", "entries", "file", "notes"]);
 const CODEMAP_DEPTH_MAX = 5;
+// A run on a connected machine of the human names its chat: the paths are those of that machine, in the folder the chat works in.
+const folderThere = () => (process.env.CBASE_MACHINE === "1" ? { chatId: process.env.CBASE_CHAT_ID } : {});
 
 const workspaceTools = [
   {
@@ -90,7 +92,7 @@ const workspaceTools = [
       const action = a.action || "diagnostics";
       if (!LSP_READ.includes(action)) throw new Error(`cbase_lsp only reads (${LSP_READ.join(", ")}); ${action} belongs to cbase_lsp_edit if it changes something.`);
       return api("POST", "/api/lsp", {
-        file: a.file, action, line: a.line, column: a.column, endLine: a.endLine, endColumn: a.endColumn,
+        ...folderThere(), file: a.file, action, line: a.line, column: a.column, endLine: a.endLine, endColumn: a.endColumn,
         query: a.query, direction: a.direction, kinds: a.kinds,
       });
     },
@@ -113,7 +115,7 @@ const workspaceTools = [
     handler: (a) => {
       if (!LSP_CHANGE.includes(a.action)) throw new Error(`cbase_lsp_edit knows ${LSP_CHANGE.join(", ")}; reading goes through cbase_lsp.`);
       return api("POST", "/api/lsp", {
-        file: a.file, action: a.action, line: a.line, column: a.column, endLine: a.endLine, endColumn: a.endColumn,
+        ...folderThere(), file: a.file, action: a.action, line: a.line, column: a.column, endLine: a.endLine, endColumn: a.endColumn,
         newName: a.newName, index: a.index, kinds: a.kinds,
       });
     },

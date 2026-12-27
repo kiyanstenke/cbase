@@ -25,6 +25,7 @@
 // => the main test red at "wf-or-old-prefix" (`or-old::…` stayed — the reference pointed to a provider that no longer exists).
 // providers/index.js setAccountKind: the kind of a further account in a setting `account_kind_<id>` => "further accounts …" red (the
 // migration takes the account for a removed provider and deletes what it finds).
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";

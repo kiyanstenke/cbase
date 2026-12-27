@@ -8,22 +8,22 @@
 // SEVERAL ACCOUNTS (accounts-contract.js, accounts-routes.js): the routes here mean the FIRST account of a provider unless the request
 // names another one — in the body (`account`), the query (`?account=`) or by its workspace (`/api/providers?workspace=`). In codexRoutes, /api/account/:provider ↔ /api/account/codex is defused by acm[1] !== "codex".
 
-import { execFile } from "node:child_process";
 import http from "node:http";
 import { cleanClaudeEnv } from "../claude.js";
 import { usableLoginFolder } from "../providers/account-folders.js";
 import { accountLabel, accountsOf, isFirstAccount, openRouterKey, severalOf, workspaceAccounts } from "../providers/accounts.js";
 import { cleanCodexEnv } from "../providers/connectors/codex.js";
-import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexLiveLimits, codexUsage, defaultModelFor, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
+import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexLiveLimits, codexUsage, defaultModelFor, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid } from "../providers/index.js";
 import { createTerminal } from "../terminal.js";
-import { healOwnCodexLogin } from "../providers/connectors/codex-login.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { effortSavable } from "../workflows.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { claudeStatus, codexStatus, firstKeyChanged } from "./account-status.js";
-import { accountOfRequest, signOutCodex } from "./accounts-routes.js";
+import { accountOfRequest, keyTaken } from "./accounts-routes.js";
+import { signOutCodex } from "./removal.js";
+import { signInBegins } from "./sign-in.js";
 import { claudeAuth, fetchUsageLimits, forgetMarks, forgetUsage, rememberMark } from "./usage.js";
 import * as usage from "./usage-report.js";
 import { OPENROUTER_ID, OPENROUTER_PUT_REQUIRED } from "./usage-contract.js";
@@ -185,7 +185,7 @@ export async function accountRoutes(ctx) {
         // Whoever signs in now may be somebody else than before (usage.js otherMarks).
         if (!isFirstAccount(account)) rememberMark(account); else if (severalOf("claude") && !(await claudeStatus()).connected) forgetMarks();
         try {
-          const sess = createTerminal({ command: process.env.CLAUDE_BIN || "claude", args: ["auth", "login"], cwd: process.env.HOME, env: cleanClaudeEnv(account) });
+          const sess = signInBegins(account, (ended) => createTerminal({ command: process.env.CLAUDE_BIN || "claude", args: ["auth", "login"], cwd: process.env.HOME, env: cleanClaudeEnv(account), ended }));
           return send(res, 201, { ...sess, available: true });
         } catch (e) {
           return send(res, 200, { available: false, error: String(e.message || e) });
@@ -308,6 +308,7 @@ export async function accountRoutes(ctx) {
         if (b.apiKey !== undefined) {
           if (typeof b.apiKey !== "string" || !b.apiKey.trim()) return send(res, 400, { error: T("The key is empty — use DELETE /api/openrouter to remove it.") });
           apiKey = b.apiKey.trim();
+          if (keyTaken(res, apiKey, OPENROUTER_ID)) return;
         }
         const old = store.openRouterAccess().extraBody;
         const provider = { ...(old.provider && typeof old.provider === "object" && !Array.isArray(old.provider) ? old.provider : {}) };
@@ -392,7 +393,7 @@ export async function codexRoutes(ctx) {
           // `device`: the person has no desktop client that catches the callback (a browser, the iPhone) and enters a code on the provider's
           // page instead. Escape hatch: CBASE_CODEX_DEVICE_AUTH=1 forces the device code flow.
           const codexArgs = b.device === true || process.env.CBASE_CODEX_DEVICE_AUTH === "1" ? ["login", "--device-auth"] : ["login"];
-          const sess = createTerminal({ command: process.env.CODEX_BIN || "codex", args: codexArgs, cwd: process.env.HOME, env: cenv });
+          const sess = signInBegins(account, (ended) => createTerminal({ command: process.env.CODEX_BIN || "codex", args: codexArgs, cwd: process.env.HOME, env: cenv, ended }));
           return send(res, 201, { ...sess, available: true });
         } catch (e) {
           return send(res, 200, { available: false, error: String(e.message || e) });
@@ -401,22 +402,9 @@ export async function codexRoutes(ctx) {
       if (p === "/api/account/codex/logout" && m === "POST") {
         const account = accountOfRequest(res, "codex", (await readBody(req)).account);
         if (!account) return;
-        if (!isFirstAccount(account)) {
-          const said = await signOutCodex(account);
-          forgetAccountKind("codex", account);
-          await codexStatus(account);
-          return send(res, 200, said);
-        }
-        const out = await new Promise((resolve) => {
-          execFile(process.env.CODEX_BIN || "codex", ["logout"], { timeout: 15_000 }, (err, stdout, stderr) => resolve({ ok: !err, output: `${stdout || ""}${stderr || ""}`.trim() }));
-        });
-        // The remembered account kind belongs to the logged-out account. It is stored in the settings and
-        // thus survives a restart — left in place it would take two models away from the next (maybe
-        // key) account for no reason. Unknown means show everything.
-        forgetAccountKind("codex");
-        healOwnCodexLogin(); // `codex logout` deleted only the LINK — the shared login goes too, every project is logged out
-        if (severalOf("codex")) await codexStatus();
-        return send(res, 200, out);
+        const said = await signOutCodex(account);
+        if (!isFirstAccount(account) || severalOf("codex")) await codexStatus(account);
+        return send(res, 200, said);
       }
   return NEXT;
 }

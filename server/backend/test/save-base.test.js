@@ -10,6 +10,7 @@
 // the count check dropped => (3).
 //
 // Run:  node --test server/backend/test/save-base.test.js
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

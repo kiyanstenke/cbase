@@ -13,26 +13,43 @@ import { fireHooks } from "./hooks.js";
 import { clearChatPermissions, pendingPermissions, resolvePermission } from "./approvals.js";
 import { running } from "./state.js";
 import { sse } from "../runtime/sse.js";
+import { machineOfChat } from "./instance.js";
+import { machineNameOf, runsThere } from "./machine-run.js";
 
 
 
 // Durable approvals ("don't ask again"). Spelled as in Claude Code's settings.json: "Bash(git status:*)",
 // "Read(src/**)" or simply "WebFetch".
-function loadPermissionRules() {
+// WHERE A RULE HOLDS: on this server, unless it ends with "@machine:<id>" — then on that connected machine and nowhere else. A person who let a command
+// run in a container of the server has not said that it may run on their own computer, nor the other way round. Both kinds stand in the one list
+// of the settings. `instance`: where the call is to run (null or one of the server: here); without the argument the list as it stands.
+const OF_MACHINE = / @machine:([A-Za-z0-9_-]+)$/;
+function loadPermissionRules(instance) {
+  let all;
   try {
     const arr = JSON.parse(store.getSetting("permission_rules", "[]"));
-    return Array.isArray(arr) ? arr.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim()) : [];
-  } catch { return []; }
+    all = Array.isArray(arr) ? arr.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim()) : [];
+  } catch { all = []; }
+  if (instance === undefined) return all;
+  const machine = instance?.kind === "machine" ? instance.machineId : undefined;
+  return all.filter((r) => OF_MACHINE.exec(r)?.[1] === machine).map((r) => r.replace(OF_MACHINE, ""));
 }
 function savePermissionRules(rules) {
   const clean = [...new Set(rules.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim()))].slice(0, 500);
   store.setSetting("permission_rules", JSON.stringify(clean));
   return clean;
 }
-function rememberPermissionRule(rule) {
+function rememberPermissionRule(rule, instance = null) {
   const r = String(rule || "").trim();
   if (!r) return;
-  savePermissionRules([...loadPermissionRules(), r]);
+  savePermissionRules([...loadPermissionRules(), instance?.kind === "machine" ? `${r} @machine:${instance.machineId}` : r]);
+}
+/** Where a call of this chat is to run: its running turn stays where it began, whatever place the chat has by now. */
+function placeOfCall(chatId) {
+  const there = runsThere.get(chatId)?.inst;
+  if (there) return there;
+  if (running.has(chatId)) return null; // its turn works on this server
+  try { return machineOfChat(chatId); } catch { return { kind: "machine", machineId: "-" }; } // no rule holds at a place nobody knows
 }
 
 // Web search of our own harness. Without configuration it stays with keyless DuckDuckGo scraping — that works but
@@ -67,6 +84,8 @@ const toolsearchThreshold = () => Number(process.env.CBASE_TOOLSEARCH_THRESHOLD 
 
 // What a client shows of an open request — the same fields in the event `permission_request` and in `connected`.
 const requestView = (p) => ({
+  // Where it would be done, if not on this server: the person approves something on their own machine.
+  ...(p.machine ? { machine: p.machine } : {}),
   requestId: p.requestId, toolName: p.toolName || "", input: p.input ?? {}, toolUseId: p.toolUseId || null,
   // Suggestion for "don't ask again" — the user should see WHAT they allow permanently. An airlock card carries
   // none: without suggestedRule no client shows "remember".
@@ -123,7 +142,8 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   const requestId = crypto.randomUUID();
   const at = Date.now();
   return new Promise((resolve) => {
-    const entry = { resolve, chatId, requestId, at, input: input ?? {}, timer: null, toolName: String(toolName || ""), toolUseId: toolUseId || null, approval: null, agent: agent && agent.id ? { id: String(agent.id), background: agent.background === true } : null, ...(airlock ? { airlock: true } : {}) };
+    const machine = machineNameOf(chatId);
+    const entry = { resolve, ...(machine ? { machine } : {}), chatId, requestId, at, input: input ?? {}, timer: null, toolName: String(toolName || ""), toolUseId: toolUseId || null, approval: null, agent: agent && agent.id ? { id: String(agent.id), background: agent.background === true } : null, ...(airlock ? { airlock: true } : {}) };
     pendingPermissions.set(requestId, entry);
     // Hook "beforePermission" (subscribers: graph run and scheduled turn): fired for EVERY request, after the entry in
     // pendingPermissions and BEFORE the event to the clients. The coding card is internal to runs and stays here.
@@ -133,8 +153,8 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
     // `coding` tells the view that it only SHOWS the card while the live approval row at the composer decides.
     try {
       store.addMessage(chatId, "approval", JSON.stringify(airlock
-        ? { requestId, toolName: String(toolName || ""), server: String(airlock.server || ""), tool: String(airlock.tool || ""), description: String(airlock.description || ""), writing: airlock.writing === true, input: input ?? {}, at, coding: true, airlock: true }
-        : { requestId, toolName: String(toolName || ""), server: "", tool: String(toolName || ""), description: "", writing: false, input: input ?? {}, at, coding: true, suggestedRule: suggestRule(String(toolName || ""), input ?? {}) }), at);
+        ? { requestId, ...(machine ? { machine } : {}), toolName: String(toolName || ""), server: String(airlock.server || ""), tool: String(airlock.tool || ""), description: String(airlock.description || ""), writing: airlock.writing === true, input: input ?? {}, at, coding: true, airlock: true }
+        : { requestId, ...(machine ? { machine } : {}), toolName: String(toolName || ""), server: "", tool: String(toolName || ""), description: "", writing: false, input: input ?? {}, at, coding: true, suggestedRule: suggestRule(String(toolName || ""), input ?? {}) }), at);
     } catch (e) { console.error("[approval] coding card:", e?.message || e); }
     sse(chatId, { type: "harness", subtype: "permission_request", ...requestView(entry) });
     if (signal) {
@@ -150,4 +170,4 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   });
 }
 
-export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearch, loadWebSearchConfig, saveWebSearch, openRequest, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };
+export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearch, loadWebSearchConfig, saveWebSearch, openRequest, openRequests, pendingPermissions, placeOfCall, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };

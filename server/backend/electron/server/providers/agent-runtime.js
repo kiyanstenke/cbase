@@ -345,9 +345,10 @@ export function createAgentRuntime({
   let closed = false;
 
   // ── Store ─────────────────────────────────────────────────────────────────────
-  function create(rec) {
+  /** `owed`: its report, in the same write as its end, until the owner says that somebody has it (`deposit.owes`): a server that ends in between makes up for it. */
+  function create(rec, owed = null) {
     if (!deposit?.remember) return;
-    try { deposit.remember(pasteboardImage(rec)); } catch (e) { console.error("[agent] store:", e?.message || e); }
+    try { deposit.remember({ ...pasteboardImage(rec), ...(owed && deposit.owes ? { owed } : {}) }); } catch (e) { console.error("[agent] store:", e?.message || e); }
   }
   // Every row of the history goes through here: into the core's memory AND into the store.
   function rowValue(rec, row) {
@@ -844,8 +845,16 @@ export function createAgentRuntime({
   // What report and list name as the output file: the path only if the file was written.
   function outputFile(rec) { return rec.outputMissing ? "" : rec.outputFile; }
 
-  // Drive one turn of this subagent (first task OR resumption via send).
-  async function drive(rec, input) {
+  // Drive one turn of this subagent (first task OR resumption via send). What its spec holds open (the tools of a run on a connected machine,
+  // machines/agent.js) is let go with it, however it ends.
+  function drive(rec, input) {
+    const held = { spec: null, release(sessionId = "") { const { spec } = held; held.spec = null; Promise.resolve(spec).then((s) => s?.release?.(sessionId), () => {}); } };
+    const turn = driveTurn(rec, input, held);
+    const over = () => held.release(rec.sessionId);
+    turn.then(over, over); // beside it: the turn takes not a tick longer for it
+    return turn;
+  }
+  async function driveTurn(rec, input, held) {
     // The ONE way out of parking: its process starts from here, so store and display learn it HERE. Reported in `further`
     // (still "parked") nobody learned it before the turn end — a workflow kept its provider's new agents waiting that long.
     const parkedBefore = rec.status === "parked";
@@ -888,7 +897,7 @@ export function createAgentRuntime({
     // session), the resumption (further) takes `lastInput`; the messages are already out of `beforeStart`.
     if (inputValue !== input) rec.lastInput = inputValue;
     let account = ""; // a turn ends on the account it began with, also in an attempt that is built anew
-    const buildSpecValue = () => buildSpec({
+    const build = () => buildSpec({
       account,
       agentId: rec.agentId,
       systemPrompt: rec.systemPrompt,
@@ -910,6 +919,7 @@ export function createAgentRuntime({
       structure: rec.structure || null,
       transcript: history,
     });
+    const buildSpecValue = () => { held.release(); return held.spec = build(); };
     // Asynchronous: the project memory of a copy is read by its container. In that time a message can arrive before
     // the first process (control → `beforeStart`, `inTurn` is not set yet) — it belongs in THIS input like the ones
     // before (above); otherwise it would lie until the agent ends and go back as undelivered.
@@ -951,14 +961,21 @@ export function createAgentRuntime({
     rec.inTurn = true;
     try {
       for (;;) {
+        // While a connected machine is away nobody hears the agent: its clock stands, as behind an open call.
+        const there = spec?.instance?.run;
+        there?.clocks({ stands: () => rec.watchdog.toolOn("machine"), goes: () => rec.watchdog.toolTo("machine") });
+        const before = attempts;
+        spec.onUsage = (usage) => { if (rec.settled) return; rec.soFar = consumptionPlus(before, usage); create(rec); }; // a server that ends in the middle has paid for it
         res = await runChat({
           providerId: rec.provider,
           spec,
           onEvent: rec.forward,
           // A process that already finds a restart signal at the spawn does not count as the first (see control: "earmark").
-          onSpawn: (child) => { rec.child = child; if (rec.killRequested || rec.restart) { try { child.kill?.("SIGTERM"); } catch {} } else rec.firstProcess = true; },
+          onSpawn: (child) => { there?.translates(child); rec.child = child; if (rec.killRequested || rec.restart) { try { child.kill?.("SIGTERM"); } catch {} } else rec.firstProcess = true; },
         });
         attempts = consumptionPlus(attempts, res?.usage);
+        const lostThere = there?.lossOf(res);
+        if (lostThere) res.stderr = [res.stderr, lostThere].filter(Boolean).join("\n");
         // The CLI itself says that it no longer has the session (contract.js `sessionMissing`): the same turn once more without it, with
         // the agent's own history as text — as in the chat (runs/do-run.js).
         // The same if the provider refuses the session because another account led it.
@@ -1062,6 +1079,7 @@ export function createAgentRuntime({
   // A turn whose process is gone: fold it (agent-consumption.js). Ended before its process ⇒ book the rest late; one
   // resumed since is no longer settled — its next booking carries it.
   function turnGone(rec, attempts) {
+    rec.soFar = null;
     turnFold(rec, attempts);
     if (!rec.settled) return;
     const increase = takeOpen(rec);
@@ -1106,7 +1124,7 @@ export function createAgentRuntime({
     try { const w = releaseWorktree(rec); if (w) extra = extra ? `${extra}\n${w}` : w; } catch { /* worktree clean-up must never throw */ }
     if (extra) rec.notes = rec.notes ? `${rec.notes}\n${extra}` : extra;
     writeOutputFile(rec);
-    create(rec);
+    create(rec, rec.waiters.length || (rec.killRequested && rec.status === "stopped") ? null : report(rec));
     // Its living FOREGROUND children lose the call that waited for them: the same transition as at the turn end, one
     // notice per child (onSwitch) — BEFORE its own end, so that the bar never shows the children with the mark of a
     // call that no longer exists. Not when the core closes: there all end.
@@ -1204,7 +1222,7 @@ export function createAgentRuntime({
       if (how?.early) rec.earlyReset = rec.resetsAt;
       if (how?.account) limitAnew(rec); // another account was chosen
       if (rec.supplyLater.some((e) => e.login)) void furtherAfterLogin(rec); else further(rec);
-    }, early ? { provider: rec.provider, account: rec.account || rec.provider, model: rec.model, measured: rec.parkMeasured } : null, { chatId, provider: rec.provider });
+    }, early ? { provider: rec.provider, account: rec.account || "", model: rec.model, measured: rec.parkMeasured } : null, { chatId, provider: rec.provider, identifier: rec.instance || null });
   }
   // Attempts and the early wake belong to the limit of one account.
   function limitAnew(rec) { rec.parkAttempts = 0; rec.earlyReset = 0; }

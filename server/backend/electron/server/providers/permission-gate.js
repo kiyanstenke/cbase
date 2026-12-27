@@ -40,6 +40,8 @@ export const CBASE_NEVER_ASKS = Object.freeze([
   "cbase_agent", "cbase_agent_send", "cbase_agent_output", "cbase_agent_stop", "cbase_agents_list", "cbase_child_chat", "cbase_board",
   "cbase_dynamic_workflow", "cbase_dynamic_workflow_stop", "cbase_dynamic_workflow_list", "cbase_dynamic_workflow_save",
   "cbase_workflow_start", "cbase_workflow_status", "cbase_workflow_stop",
+  // The person has allowed the machine for this project; a folder of theirs has a card of its own in every mode (machines/move.js).
+  "cbase_machine",
   // The result object of an agent(prompt, { schema }) — asked for, it could never deliver.
   "StructuredOutput",
   // Reading: projects, their knowledge, artifacts, ports, services, code, copies.

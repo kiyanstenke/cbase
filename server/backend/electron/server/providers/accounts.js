@@ -7,12 +7,15 @@
 //   - A workspace may carry one choice per provider. No choice = the first account. Nothing else decides, and nothing falls back:
 //     a choice that is signed out, or gone, is still the choice.
 //   - The answer holds until the process or engine turn it was given to ends. Whoever asks again in the middle splits a turn.
+//   - A CLI on a connected machine uses the sign-in of that machine: `<provider>@<machine>` (machineAccount). It is no choice, has no row
+//     and no folder here; runs/place-account.js says when it is the one.
 //   - Nothing is ever refused because of `seen`: it is what was last read, for display. Whether an account can work is read from its
 //     login at that moment (`accountUsable`).
 import crypto from "node:crypto";
 
 import { PROVIDER } from "../account/usage-contract.js";
 import * as store from "../store.js";
+import { T } from "../i18n.js";
 import { readLogin } from "./account-folders.js";
 
 export { configFolder, loginFolder } from "./account-folders.js";
@@ -23,7 +26,21 @@ export const firstAccount = (provider) => provider;
 /** Is this the first account of its provider? "" and nothing count as the first: nobody said otherwise. */
 export const isFirstAccount = (id) => !id || PROVIDER.includes(id);
 /** The provider of an account id, "" when it is none. */
-export const accountProvider = (id) => { const p = store.accountParts(id)?.provider; return PROVIDER.includes(p) ? p : ""; };
+export const accountProvider = (id) => { const p = ON_MACHINE.exec(String(id ?? ""))?.[1] || store.accountParts(id)?.provider; return PROVIDER.includes(p) ? p : ""; };
+
+// The id is none of the store (accountParts says null): it can be no choice and names no folder.
+const ON_MACHINE = /^([a-z]+)@(.*)$/s;
+/** The account a CLI of this provider is signed in with on a connected machine, whichever that is. */
+export const machineAccount = (provider, machineId) => `${provider}@${machineId}`;
+/** The machine of such an id, null for every account of this server. */
+export const machineOfAccount = (id) => ON_MACHINE.exec(String(id ?? ""))?.[2] ?? null;
+/** What kind it is, as far as the CLI there says (machine/checks.js), in the words of the CLI here; "" = unknown. It decides which models run there. */
+export function machineAccountKind(id) {
+  const said = store.getMachine(machineOfAccount(id))?.checks?.cli?.[accountProvider(id)]?.account;
+  return { ChatGPT: "chatgpt", "API key": "apikey" }[said] || "";
+}
+/** Did this session last answer under the account of a machine? Its file, also once it is back here, tells of that one's limits. */
+export function ledOnMachine(session) { try { return machineOfAccount(store.sessionAccount(session)) !== null; } catch { return false; } }
 
 /** Every account of a provider: the first, then the further ones, oldest first. */
 export function accountsOf(provider) {
@@ -83,7 +100,7 @@ export const openRouterKey = (id) => String(store.openRouterAccess(id).apiKey ||
 export function accountUsable(id) {
   const provider = accountProvider(id);
   if (provider === "openrouter") return Boolean(openRouterKey(id));
-  if (isFirstAccount(id)) return null;
+  if (isFirstAccount(id) || machineOfAccount(id) !== null) return null; // what a machine says of its sign-in: machines/gate.js
   if (!store.providerAccount(id)) return false; // gone, even where its folder was left behind
   const login = readLogin(id);
   if (provider === "codex") return Boolean(login?.tokens || login?.OPENAI_API_KEY);
@@ -95,9 +112,10 @@ export function accountUsable(id) {
 /**
  * The other accounts of this one's provider that somebody could choose now — `[{ id, label }]`, [] with one account. For the wait
  * at a limit: the button on it, and whether waiting for a choice makes sense at all. Where the login does not say whether it is
- * there, what was last read counts, and without that the account is offered (the choice itself looks again).
+ * there, what was last read counts, and without that the account is offered (the choice itself looks again). [] for the account of a
+ * machine: a choice here changes nothing there.
  */
-export const otherAccounts = (id) => accountsOf(accountProvider(id)).filter((a) => a !== id && (accountUsable(a) ?? seenOf(a).connected ?? true))
+export const otherAccounts = (id) => (machineOfAccount(id) !== null ? [] : accountsOf(accountProvider(id))).filter((a) => a !== id && (accountUsable(a) ?? seenOf(a).connected ?? true))
   .map((a) => ({ id: a, label: accountLabel(a) }));
 
 // ── What a screen shows ─────────────────────────────────────────────────────────────────────────
@@ -119,6 +137,8 @@ const same = (text) => text.toLowerCase();
  * `now`: what was just read of this account, where that is newer than `seen`.
  */
 export function accountLabel(id, now = null) {
+  const machine = machineOfAccount(id);
+  if (machine !== null) return T`sign-in on ${store.getMachine(machine)?.name || "?"}`;
   const provider = accountProvider(id), ids = accountsOf(provider);
   if (!ids.includes(id)) return NAMES[provider] || String(id);
   const all = ids.map((a, i) => {

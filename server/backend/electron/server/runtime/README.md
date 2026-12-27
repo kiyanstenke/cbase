@@ -19,6 +19,8 @@ folder); instances come in as objects from the caller, never from the store.
 | `process-watch.js` | B's policy for errors nobody catches: keep running and log loudly. Registered ONLY in `server/backend/headless.js` after a successful start (the reasoning is in the file header). |
 | `origin.js` | The origin check `originVerdict(req.headers)`: locally only an IP literal or `localhost` as Host (DNS rebinding), a present Origin exactly `http://<Host>`, Sec-Fetch-Site only `same-origin`/`none`; otherwise 403. In server mode only the Host rule applies (the gateway rewrites Host and passes the public Origin through). |
 | `inProject.js` | The ONE start function of the project containers (see below). |
+| `onMachine.js` | The third place a program can start: a folder on a connected machine. The seam `inProject.js` and `git-run.js` use (set by `server.js`, the channel is a domain), and the refusals of such a folder (`noFromMachine`, `refusedThere`, `notPrepared`, `onlyInContainer`). |
+| `machine-paths.js` | `pathOf(inst)`: the path rules of the place an instance lies in; `null` = this server. Whoever calculates with a path of an instance takes it from here, never from `node:path`. |
 | `git-run.js` | The ONE starter of the management git (see below). |
 | `worktree-work.js` | What a removal of a worktree would destroy (open files, commits only its HEAD, its branch or its reflog hold): the ONE rule of every automatic removal, sync and async. |
 | `git-work.js` | The git actions of a human that are running now, per project and instance; feeds `busy` of `/api/runs/active` and the idle state (`../projectbox/idle.js`). |

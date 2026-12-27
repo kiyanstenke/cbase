@@ -132,6 +132,10 @@
 //   wakeProject(projectId, { instance })  wakes the chats of the named instance (without it: of every free instance of the
 //                     project) — the state wakeup names the instance whose row just became `ready`/`error`.
 //   projectLocked   the lock of the whole project, otherwise that of the main instance.
+//
+// ON A CONNECTED MACHINE (`machine-<copyId>`) nothing here is locked, counted or ended: neither the container nor the project folder of the
+// server is touched there, so a relocation, a recreation or a stopped container is no reason to wait. One exception, "erase": the project
+// goes with its chats, so open work there holds it like any other.
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { projectboxOps, ONLY_IN_OPS } from "./ops.js";
@@ -145,7 +149,7 @@ import { autoContinueFiring } from "../runs/limit-gate.js";
 import { fireAutoContinue, startFollowUpRun } from "../runs/auto-continue.js";
 import { controlActive, takeNextRunInput } from "../runs/queue.js";
 import { isLockReason, takeHalted } from "../runs/project-lock.js";
-import { turnIdentifier, turnsInProject } from "../runs/instance.js";
+import { machineCopyOf, turnIdentifier, turnsInProject } from "../runs/instance.js";
 import { openGitJobsOf } from "../runs/git-post-work.js";
 import { gitWorkOf } from "../runtime/git-work.js"; // reason "gitaction"
 import { runningOneshotsOf } from "../providers/index.js";
@@ -219,9 +223,13 @@ function chatInstance(chatId, projectId) {
   if (!instanceForChat) return MAIN;
   const i = instanceForChat(String(chatId ?? ""), String(projectId ?? ""));
   const inst = i ? String(i) : MAIN;
-  copyNameOf(inst); // throws for an invalid instance
+  if (machineCopyOf(inst) === null) copyNameOf(inst); // throws for an invalid instance
   return inst;
 }
+/** The chats of the project that work on the server (see header, "ON A CONNECTED MACHINE"). */
+const chatsHere = (pid) => store.chatIdsInProject(pid).filter((chatId) => !onMachine(chatId, pid));
+// Unreadable: counted, and judged further down, where unreadable is closed.
+function onMachine(chatId, projectId) { try { return machineCopyOf(chatInstance(chatId, projectId)) !== null; } catch { return false; } }
 const identifierOf = (projectId, instance) => store.instanceIdentifier(String(projectId), instance || MAIN);
 /** The instance behind an identifier — without an identifier (no instance row) the main instance. */
 const instanceTheIdentifier = (identifier) => (typeof identifier === "string" && identifier.includes("/") ? identifier.slice(identifier.lastIndexOf("/") + 1) : MAIN);
@@ -369,6 +377,15 @@ export function projectLock(chatId, purpose = "turn", { projectId: coreProject =
   if (wsLocks.size) { const ws = workspaceVerdict(chatId, purpose); if (ws) return ws; }
   if (!projectboxOps()) return null;
   if (purpose === "between") purpose = "oneshot"; // its model call
+  // On a connected machine nothing of a project is locked (see header) — a piece of work is judged by its own identifier, a oneshot in the
+  // project container by its project.
+  const itself = typeof identifier === "string" && identifier ? instanceTheIdentifier(identifier) : null;
+  if (itself ? machineCopyOf(itself) !== null : !(coreProject && inContainer) && onMachine(chatId, coreProject || "")) {
+    if (!lock.size) return null;
+    const of = coreProject || store.getChat(chatId)?.projectId;
+    const erased = of ? lock.get(String(of)) : null;
+    return erased?.reason === "erase" ? verdictTheLock(erased, purpose, String(of), parentSince) : null;
+  }
   // A oneshot WITH an instance (runs/project-lock.js projectStartGate, also without a chat) is judged by its project like an agent.
   if (purpose === "oneshot" && inContainer === true && coreProject) purpose = ONESHOT_IN_PROJECT;
   // The explicit lock (in memory) BEFORE any database read — for the core the project is known without it: that of the
@@ -576,7 +593,7 @@ function unreadable(e, purpose, projectId) {
 export function lockTerminalTags(projectId) {
   const pid = String(projectId ?? "");
   const copies = store.projectInstancesOf(pid).map((z) => z.instance).filter((i) => i !== MAIN);
-  return [projectTerminalTag(pid), ...copies.map((i) => projectTerminalTag(pid, i)), ...store.chatIdsInProject(pid).map((chatId) => `chat:${chatId}`)];
+  return [projectTerminalTag(pid), ...copies.map((i) => projectTerminalTag(pid, i)), ...chatsHere(pid).map((chatId) => `chat:${chatId}`)];
 }
 /**
  * The tag of a project terminal or debugger in an instance: `proj:<id>` for the main instance (the same literal as the
@@ -623,8 +640,9 @@ export function lockTerminalSessions(projectId) {
 // THEN asks the idle state of the copy, which counts its chat.
 const IDLE_WITHOUT = new Set(["question", "copy"]);
 
-export function projectIdle(projectId) {
-  return idleOf(String(projectId ?? ""), null);
+/** `machines`: what works for it on a connected machine counts too, as for "erase". */
+export function projectIdle(projectId, { machines = false } = {}) {
+  return idleOf(String(projectId ?? ""), null, { machines });
 }
 
 /**
@@ -699,9 +717,10 @@ function instanceTerminalTags(pid, instance, chats) {
 }
 
 // `onlyInstance` null: the whole project (projectIdle). Otherwise only what works in THIS instance.
-function idleOf(pid, onlyInstance) {
+// `machines`: also what works on a connected machine (for "erase").
+function idleOf(pid, onlyInstance, { machines = false } = {}) {
   const open = [];
-  const inProject = store.chatIdsInProject(pid);
+  const inProject = machines ? store.chatIdsInProject(pid) : chatsHere(pid);
   const chats = onlyInstance === null ? inProject : inProject.filter((chatId) => chatInstance(chatId, pid) === onlyInstance);
   const tags = onlyInstance === null ? lockTerminalTags(pid) : instanceTerminalTags(pid, onlyInstance, chats);
   const terminals = sessionsWith(tags);
@@ -721,6 +740,7 @@ function idleOf(pid, onlyInstance) {
   const counted = new Set(chats);
   const inProjectSet = new Set(inProject);
   const here = (chatId, identifier) => {
+    if (machineCopyOf(instanceTheIdentifier(identifier)) !== null) return machines;
     if (onlyInstance === null) return true;
     if (identifier) return instanceTheIdentifier(identifier) === onlyInstance;
     if (!inProjectSet.has(chatId)) return onlyInstance === MAIN;
@@ -815,7 +835,7 @@ export function projectLocks(projectId, { reason = "relocation", instance = null
   try {
     // "freeze" demands no idle state and ends no terminal (see LOCK_REASONS).
     if (reason === "freeze") return frozenLocked(pid, key, marker, inst);
-    const idle = perInstance ? idleOf(pid, inst) : projectIdle(pid);
+    const idle = perInstance ? idleOf(pid, inst) : idleOf(pid, null, { machines: reason === "erase" });
     // Deleting ENDS the outer-loop runs (no 409): an outer-loop run working here does not hold up ERASING — it is aborted
     // as soon as nothing else works (below). Every other reason waits for it.
     const olRuns = reason === "erase" ? idle.open.filter((o) => o.reason === "outerloop") : [];
@@ -983,9 +1003,9 @@ export function wakeProject(projectId, { instance = null } = {}) {
   return n;
 }
 
-// Wake a chat whose start a lock held (wakeProject, workspaceDeleteLock): fire its wait row or start the next entry of its
+// Wake a chat whose start a lock held (wakeProject, workspaceDeleteLock, machines/gate.js): fire its wait row or start the next entry of its
 // queue. `true` if something was triggered.
-function wakeChat(chatId, now) {
+export function wakeChat(chatId, now) {
   if (running.has(chatId) || compacting.has(chatId) || controlActive.has(chatId) || autoContinueFiring.has(chatId)) return false;
   const row = store.getPendingResume(chatId);
   if (row && (isLockReason(row.reason) || takeHalted(chatId) || row.dueAt <= now)) {

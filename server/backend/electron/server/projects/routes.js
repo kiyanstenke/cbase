@@ -23,7 +23,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { checkCommandSyntax, checkNow, clearMonitorEvents, currentEventSeq, ServiceInstanceError, ServiceRunningError, serviceRunning, getMonitorEvents, portOccupied, projectResources, checkStartFree, recordAgentRun, serviceStatus, startHeld, startSimple, stopService, serviceNeedsRow, forgetServiceRuns, tailLogAny } from "../services.js";
 import { DIRS } from "../app-state.js";
-import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, adoptedContextEntry, dumpIntoProject, firstHeading, markContextWrite, resolveContextLinks, validateOkf } from "./context.js";
+import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, WITHOUT_ANCHOR, adoptedContextEntry, dumpIntoProject, firstHeading, lackingThere, markContextWrite, resolveContextLinks, validateOkf, writesThere } from "./context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "./context-form.js";
 import { NEXT, readBody, readBodyOrEmpty, send } from "../runtime/http.js";
 import { foreignProviderIn } from "../providers/index.js";
@@ -46,6 +46,7 @@ import { projectInstanceField } from "../projectbox/names.js";
 import { copiesOf } from "../projectbox/services.js";
 import { instanceForProject } from "../runs/instance.js";
 import { instanceTarget, instanceTargets, identifierParts, convertedProjects } from "../projectbox/network-targets.js";
+import { serviceThereProjectRoutes } from "../machines/routes.js";
 import { MAIN } from "../projectbox/creation.js";
 import { portChange, portsWithHint } from "../projectbox/transition.js";
 import { ONLY_IN_OPS, projectboxOps } from "../projectbox/ops.js";
@@ -119,7 +120,8 @@ function startCommandError(cmd) {
 //                             From a project network the fence rejects empty anyway.
 //   "<projectId>/<instance>"  this instance. `main` is main (also before the relocation); a copy must exist NOW — unknown
 //                             404 (without the ops marker with ONLY_IN_OPS), unreadable 500; no identifier or one of
-//                             ANOTHER project 400. Never a fallback to main.
+//                             ANOTHER project 400. Never a fallback to main. A folder on a connected machine never comes
+//                             here: machines/routes.js serviceThereProjectRoutes has answered before.
 // The rejections use the vocabulary of the Code tab's instance choice (devtools/routes.js selectedInstance): 400
 // `code: "INSTANCE_INVALID"`, 404 `code: "UNKNOWN_INSTANCE"`, each with the named identifier as `identifier` — by that a view
 // visibly falls back to main (web/src/lib/code-instance.ts, iOS Code/CodeInstance.swift). The 500 (row unreadable) carries no
@@ -186,6 +188,8 @@ async function serviceRemove(res, service) {
   try {
     states = await Promise.all([MAIN, ...copiesOf(pid)].map(async (instance) => ({ instance, runs: await serviceNeedsRow(pid, service, { instance, containerShared, portShared }) })));
   } catch (e) { return serviceError(res, e); }
+  const there = store.copiesWithService(service.id).map((c) => store.getMachine(c.machineId)?.name || c.machineId);
+  if (there.length) return send(res, 409, { code: "SERVICE_RUNNING", instances: there, error: T`"${service.name}" is still running (${there.join(", ")}) — stop it there first (cbase_service_stop or the stop button), then remove it. Without its entry nothing could stop it any more.` });
   const inState = (runs) => states.filter((s) => s.runs === runs).map((s) => s.instance);
   const runs = inState(true);
   if (runs.length) return send(res, 409, { code: "SERVICE_RUNNING", instances: runs, error: T`"${service.name}" is still running (${runs.join(", ")}) — stop it there first (cbase_service_stop or the stop button), then remove it. Without its entry nothing could stop it any more.` });
@@ -330,6 +334,7 @@ export async function projectRoutes(ctx) {
           timelineRoutes, // timeline per project: /timeline… — BEFORE codeProjectRoutes — timeline/routes.js
           gitViewProjectRoutes, // git view: overview, fetch, detail, diff — BEFORE codeProjectRoutes — gitView/routes.js
           codeProjectRoutes,
+          serviceThereProjectRoutes, // the services in a folder on a connected machine — BEFORE serviceProjectRoutes — machines/routes.js
           serviceProjectRoutes,
           contextProjectRoutes,
         ]) {
@@ -861,7 +866,8 @@ export async function contextProjectRoutes(ctx) {
           const body = String(b.body ?? "");
           const summary = String(b.summary || "").trim();
           if (!title && !body) return send(res, 400, { error: T("title or body required") });
-          const problems = validateOkf(b, { slugs: store.projectContextSlugs(pid), projPath: fs.existsSync(proj.path) ? proj.path : null });
+          const there = writesThere(b.fromChat, pid);
+          const problems = validateOkf(b, { slugs: store.projectContextSlugs(pid), projPath: fs.existsSync(proj.path) ? proj.path : null, lacking: there && await lackingThere(there, proj.path, b.codePaths) });
           if (problems.length) return send(res, 400, { error: T("OKF validation failed — nothing created."), problems });
           // The FORM (context-form.js): hints in the response; rejected is only a body above the limit, and only with the
           // marker `ofAgent` (only the MCP tools set it) — web and iOS write through the same route, a human only gets the
@@ -891,7 +897,7 @@ export async function contextProjectRoutes(ctx) {
           // situation — anchorHint: a pause and a missing wakeup do not wake, and the text says that). Without an instance
           // the field is absent.
           let stands = null;
-          if (Array.isArray(b.codePaths) && b.codePaths.length && fs.existsSync(proj.path)) {
+          if (!there && Array.isArray(b.codePaths) && b.codePaths.length && fs.existsSync(proj.path)) {
             try {
               const a = await verifyAnchors(proj.path, b.codePaths, { instance: instanceForProject(pid) });
               if (a.containerStands) {
@@ -909,7 +915,7 @@ export async function contextProjectRoutes(ctx) {
           });
           // Weaker finds accompany the CREATED entry as a hint — in-band responses steer the model more strongly than any
           // prompt, and here they cost nothing.
-          const standsField = stands ? { containerStands: stands, hint: anchorHint(stands) } : {};
+          const standsField = stands ? { containerStands: stands, hint: anchorHint(stands) } : there && b.codePaths?.length ? { hint: WITHOUT_ANCHOR() } : {};
           if (similar.length) {
             return send(res, 201, withFormHints({
               ...created,
@@ -1000,7 +1006,8 @@ export async function contextProjectRoutes(ctx) {
             if (!existing) return send(res, 404, { error: "not found" });
             const b = await readBody(req);
             if (b.category != null && !PROJECT_CATEGORY_SLUGS.has(String(b.category))) return send(res, 400, { error: "category must be a known slug (cbase_context_categories lists them)" });
-            const problems = validateOkf(b, { slugs: store.projectContextSlugs(pid), projPath: fs.existsSync(proj.path) ? proj.path : null, selfSlug: existing.slug });
+            const there = writesThere(b.fromChat, pid);
+            const problems = validateOkf(b, { slugs: store.projectContextSlugs(pid), projPath: fs.existsSync(proj.path) ? proj.path : null, lacking: there && await lackingThere(there, proj.path, b.codePaths), selfSlug: existing.slug });
             if (problems.length) return send(res, 400, { error: T("OKF validation failed — nothing changed."), problems });
             // The FORM (context-form.js): only the fields this call writes, in the effective category; rejected only with
             // the marker `ofAgent` a body above the limit that grows compared to the stored one — an old, long entry stays
@@ -1011,14 +1018,15 @@ export async function contextProjectRoutes(ctx) {
             // Content or paths touched → the writer has the code in front of them: renew the anchor along with it.
             let lastVerified;
             const effPaths = b.codePaths !== undefined ? b.codePaths : existing.codePaths;
-            if ((b.body !== undefined || b.codePaths !== undefined) && Array.isArray(effPaths) && effPaths.length && fs.existsSync(proj.path)) {
+            if (!there && (b.body !== undefined || b.codePaths !== undefined) && Array.isArray(effPaths) && effPaths.length && fs.existsSync(proj.path)) {
               try {
                 const a = await verifyAnchors(proj.path, effPaths, { instance: instanceForProject(pid) });
                 if (Object.keys(a.commits).length) lastVerified = { commits: a.commits, at: a.at };
               } catch { /* the anchor stays as it was */ }
             }
             markContextWrite(pid);
-            return send(res, 200, withFormHints(store.updateProjectContext(pid, cid, {
+            const unanchored = there && b.codePaths?.length ? { hint: WITHOUT_ANCHOR() } : {};
+            return send(res, 200, withFormHints({ ...unanchored, ...store.updateProjectContext(pid, cid, {
               category: b.category ?? undefined,
               title: b.title != null ? String(b.title) : undefined,
               body: b.body ?? undefined,
@@ -1034,8 +1042,9 @@ export async function contextProjectRoutes(ctx) {
               codePaths: b.codePaths ?? undefined,
               symbols: b.symbols ?? undefined,
               confidence: b.confidence ?? undefined,
-              lastVerified,
-            }), form.formHints));
+              // Other paths, seen there: the old anchor says nothing about them.
+              lastVerified: there && b.codePaths !== undefined ? null : lastVerified,
+            }) }, form.formHints));
           }
           if (m === "DELETE") { markContextWrite(pid); return send(res, 200, { ok: store.deleteProjectContext(pid, cid) }); }
         }

@@ -96,7 +96,8 @@ import { withoutControlCharacters, workflowRunView } from "./run-state.js";
 import { waitDetail } from "./graph-wait.js";
 import { storageSituation } from "./storage-gate.js";
 import { wakeStorageQueue } from "./storage-queue.js";
-import { removeGraphWorktree, graphWorktreeRepos, createGraphWorktree } from "./worktree.js";
+import { removeGraphWorktree, graphWorktreeRepos, createGraphWorktree, headsOf } from "./worktree.js";
+import { ownTree, shareTree } from "../runs/own-worktree.js";
 
 // Maximum length of the input (the tool's schema says the same: maxLength 16000).
 const INPUT_MAX = 16000;
@@ -384,6 +385,8 @@ async function backgroundStart(chat, { flow, input, announcement, callId, worktr
     shortName: flow.shortName, input, attachments: copyAttachments(announcement.attachments, child.id), background: true, worktree,
     announcementId: announcement.id, callId, status: "earmarked", instance: pin,
   });
+  // Without one of its own it works where the chat that starts it does.
+  if (!worktree) shareTree(chat, child.id, instanceNameFromIdentifier(pin));
   // With a worktree, redeeming first creates it and then redeems once more — the call awaits that, so the tool result
   // says what became of it (started, waiting or dismissed including the reason).
   inCall.add(created.id);
@@ -558,6 +561,7 @@ function redeem(z) {
     if (u && u.kind !== "error") {
       const reason = u.reason === "layout"
         ? T("waiting until the project structure has been applied")
+        : u.reason === "machine" ? u.text
         : T("waiting until the project container is ready");
       if (z.status !== "waiting_lock" || z.reason !== reason || z.lockKey) change(z, { status: "waiting_lock", lockKey: "", reason });
       return null;
@@ -649,7 +653,9 @@ function worktreeCreateStart(z, runChat) {
         const removal = await removeGraphWorktree(left, { halfCreated: true });
         if (removal.error.length) console.error("[graph-start] half-created worktree:", z.id, removal.error.join(" · "));
       }
-      info = await createGraphWorktree({ startId: z.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst,
+      // A chat that came back from a machine has its work in a folder of its own: the run begins where that one stands.
+      const home = ownTree(store.getChat(z.chatId), inst?.instance);
+      info = await createGraphWorktree({ startId: z.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, bases: home?.fromMachine ? await headsOf(home, inst) : null,
         plan: (p) => store.changeGraphStart(z.id, { worktreeInfo: JSON.stringify(p) }) });
     } catch (e) {
       worktreeCreate.delete(z.id);

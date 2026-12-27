@@ -29,6 +29,9 @@
 //   digestSeen(chatId)            the turn that carried it is over: only now does its watermark count, and only if its input was accepted
 //                                 — a CLI that did not start, a stop before the first answer, a rejected input, a usage limit: the next
 //                                 turn is told again. A turn that dies with the server is repeated and carries the same digest again.
+//   digestKept(chatId)            what the running turn was told, as JSON for its row: a process on a connected machine outlives the server, and the next one does
+//                                 not give the turn its order again (../machines/run.js). null = nothing. `digestTaken(chatId, kept)`: that server knows it
+//                                 again; digestSeen counts it at the end like its own. `digestRead(chatId, kept)`: the turn ends without a run, and its session has it.
 //   treeForgotten(chatId)         the session was compacted, by the provider or by cbase (post-run.js), or is gone: what earlier digests and reports said the context has no more —
 //                                 the next digest, in the same run or the next one, says the tree's state again.
 //   boardAgain(chat, toolset, { said, room })   the same compaction at the loop engine, which puts the context together itself: the board as
@@ -65,4 +68,14 @@ export const digestSeen = (chatId) => {
   carried.delete(chatId);
   ask("watermark", chatId, () => source.seen(chatId, { accepted: has, refused: no }), null);
 };
+export const digestKept = (chatId) => {
+  const marks = ask("kept", chatId, () => source.kept?.(chatId), null), said = carried.get(chatId);
+  return marks || said ? { ...(said ? { text: said.text, holdable: said.holdable === true } : {}), marks } : null;
+};
+export const digestTaken = (chatId, kept) => {
+  for (const one of [accepted, refused, carried]) one.delete(chatId);
+  if (kept?.text) carried.set(chatId, { text: kept.text, holdable: kept.holdable });
+  if (kept?.marks) ask("taken", chatId, () => source.taken?.(chatId, kept.marks), null);
+};
+export const digestRead = (chatId, kept) => { digestTaken(chatId, kept); inputAccepted(chatId); digestSeen(chatId); };
 export const treeForgotten = (chatId) => { ask("compaction", chatId, () => source.forgotten?.(chatId), null); };

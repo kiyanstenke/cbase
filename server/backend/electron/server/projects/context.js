@@ -6,6 +6,9 @@ import { DUP_BLOCK, findSimilarContext } from "../dedup.js";
 import { missingCodePaths } from "../okf.js";
 import * as store from "../store.js";
 import { CURATOR_ENABLED, agentRunFor, autoModelFor } from "../settings/agent-models.js";
+import { T } from "../i18n.js";
+import { instanceOfChat } from "../runs/instance.js";
+import { commandRun } from "../runtime/git-run.js";
 import { sse } from "../runtime/sse.js";
 import { withFormHints, checkContextForm } from "./context-form.js";
 
@@ -30,7 +33,8 @@ const PROJECT_CATEGORY_SLUGS = new Set(PROJECT_CATEGORIES.map((c) => c.slug));
 // instructive: they reach the agent exactly at the moment of writing.
 const OKF_STATUS = new Set(["active", "deprecated", "superseded"]);
 const OKF_CONFIDENCE = new Set(["high", "medium", "low"]);
-function validateOkf(b, { slugs, projPath = null, selfSlug = "" }) {
+// `lacking`: the codePaths nobody has, when the writer works elsewhere than in the project folder (lackingThere).
+function validateOkf(b, { slugs, projPath = null, lacking = null, selfSlug = "" }) {
   const problems = [];
   if (b.status !== undefined && b.status !== null && !OKF_STATUS.has(String(b.status))) {
     problems.push(`status must be active|deprecated|superseded (not "${b.status}"). Outdated entries become deprecated, never deleted.`);
@@ -59,12 +63,38 @@ function validateOkf(b, { slugs, projPath = null, selfSlug = "" }) {
     if (!Array.isArray(b.codePaths)) {
       problems.push("codePaths must be an array of project-relative paths (file or folder).");
     } else if (projPath) {
-      const missing = missingCodePaths(projPath, b.codePaths);
+      const missing = lacking ?? missingCodePaths(projPath, b.codePaths);
       if (missing.length) problems.push(`code_paths do not exist in the project folder: ${missing.join(", ")} — give paths relative to the project folder.`);
     }
   }
   return problems;
 }
+
+// ── A writer on a connected machine ───────────────────────────────────────
+// It has the code of the folder of its chat in front of it, not the one of the project folder here: what it has just written may not have arrived
+// yet. So its codePaths are looked up THERE, and no anchor is set — the commits here are not what it has read.
+const EXISTS = `const fs = require("fs"), path = require("path");
+const root = process.cwd();
+process.stdout.write(JSON.stringify(JSON.parse(process.argv.at(-1)).filter((p) => { const at = path.resolve(root, p); return (at === root || at.startsWith(root + path.sep)) && fs.existsSync(at); })));`;
+
+/** The folder the writing chat works in on a machine, if it is one of this project — else null. */
+function writesThere(fromChat, projectId) {
+  const chat = typeof fromChat === "string" && fromChat ? store.getChat(fromChat) : null;
+  const inst = chat ? instanceOfChat(chat) : null;
+  return inst?.kind === "machine" && String(inst.projectId) === String(projectId) ? inst : null;
+}
+
+/** Of `codePaths` those that exist neither here nor in the folder there; what cannot be asked is not held against the writer. */
+async function lackingThere(inst, projPath, codePaths) {
+  const here = Array.isArray(codePaths) ? missingCodePaths(projPath, codePaths) : [];
+  if (!here.length) return here;
+  try {
+    const r = await commandRun(inst, inst.root, process.execPath, ["-e", EXISTS, "--", JSON.stringify(here)]);
+    const has = new Set(JSON.parse(r.stdout));
+    return here.filter((p) => !has.has(p));
+  } catch { return []; }
+}
+const WITHOUT_ANCHOR = () => T("Without an anchor: this chat works in a folder of a connected machine, and the code here may be another one. Once the work has arrived here, anchor the entry with cbase_context_verify.");
 
 // Resolve linked entries as metadata (traversal without full text); mark dead links.
 function resolveContextLinks(pid, it, slugs = store.projectContextSlugs(pid)) {
@@ -180,4 +210,4 @@ async function dumpIntoProject(pid, text, source = "dumpster") {
   return withFormHints({ status: "created", item }, formHints);
 }
 
-export { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, adoptedContextEntry, curateAfterRun, dumpIntoProject, curateHook, firstHeading, markContextWrite, resolveContextLinks, validateOkf };
+export { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, WITHOUT_ANCHOR, adoptedContextEntry, curateAfterRun, dumpIntoProject, curateHook, firstHeading, lackingThere, markContextWrite, resolveContextLinks, validateOkf, writesThere };

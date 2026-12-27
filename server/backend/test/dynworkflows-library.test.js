@@ -9,6 +9,7 @@
 //   · Remove the name check (`nameForbidden`) in dynworkflows/routes.js => "goal" & co. land in the library.
 //   · Replace `typeof b.enabled !== "boolean"` by `!!b.enabled` as in the neighbouring routes => a body without the field is 200.
 //   · Take a name out of `VIEW_BY_DEPTH.alwaysLocked` => the subagent sees the tool.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";

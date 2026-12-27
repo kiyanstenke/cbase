@@ -19,14 +19,16 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { T } from "../i18n.js";
-import { EDITOR_ACTIONS, SUFFIXES, LANGUAGES, SUGGESTION_COMMANDS } from "./contract.js";
-import { LspNot, externalTarget, capabilitiesOf, runningSession, runningSessions, sessionsAt, setClientPage, sessionFor, restart, statusOf, stopSession } from "./sessions.js";
+import { DIAGNOSTIC_EVENT, EDITOR_ACTIONS, SEMANTICS_EVENT, SUFFIXES, LANGUAGES, SUGGESTION_COMMANDS } from "./contract.js";
+import { LspNot, externalTarget, capabilitiesOf, runningSession, runningSessions, sessionsAt, sessionsThere, setClientPage, sessionFor, restart, statusOf, stopSession } from "./sessions.js";
 import { LspError, diagnosticsOf, documentReconcile, closeDocument } from "./documents.js";
-import { checkClosed, checkEdit, inside, readExternal, readDisk, readDiskAgent, locationOf, renamedText } from "./limit.js";
+import { checkClosed, checkEdit, inside, readExternal, readDisk, readDiskAgent, locationOf, renamedText, staysThere, textsOnDisk } from "./limit.js";
 import { reportDisk, watchesDisk } from "./disk.js";
 import { askEverywhere, reachOf, withNewFiles } from "./reach.js";
-import { offsetOf, pathOfUri, positionOf, relativeUnder, uriOfPath, applyEdits, wordAt } from "./text.js";
-import { freshCopy, markdownFreshness, wireMarkdown } from "./markdown.js";
+import { keptUri, offsetOf, pathOfUri, positionOf, relativeUnder, resolved, uriOfPath, applyEdits, wordAt } from "./text.js";
+import { isThere } from "./there.js";
+import { refusedThere } from "../runtime/onMachine.js";
+import { freshCopy, lookFailed, markdownFreshness, wireMarkdown } from "./markdown.js";
 
 // The Markdown server wants parsing and the files from the client (lsp/markdown.js) — registered before a session starts.
 setClientPage("markdown", wireMarkdown);
@@ -69,7 +71,7 @@ export async function withDocument(target, body) {
   const kind = languageOf(target.abs);
   if (!kind) throw new LspNot("no_language");
   // Without a buffer the disk comes first: a missing file (404), a FIFO (400) or a copy (409) starts no language server.
-  const disk = body?.buffer ? null : typeof body?.diskText === "string" ? body.diskText : readDisk(target, target.abs);
+  const disk = body?.buffer ? null : typeof body?.diskText === "string" ? body.diskText : isThere(target.instance) ? await readDiskAgent(target, target.abs) : readDisk(target, target.abs);
   const s = await sessionFor(target, kind.language);
   if (kind.language === "markdown") markdownFreshness(s); else lookAlongside(s, target);
   const d = body?.buffer
@@ -87,14 +89,14 @@ const td = (d) => ({ uri: d.uri });
  * would write back old text plus edits — the change would be silently gone. Reconciling uses `didChange` only where the disk
  * differs; a file that no longer exists is closed. `buffer`: also the documents of an editor buffer (only the agents' write path
  * — it writes to disk); the editor leaves buffers alone, they belong to it. In a copy B reads through its container
- * (lsp/limit.js readDiskAgent). `only`: a Set of paths — the others stay unread.
+ * (lsp/limit.js textsOnDisk); if that fails as a whole nothing is known, and this throws. `only`: a Set of paths — the others stay unread.
  */
 export async function diskReconcile(s, target, { buffer = false, only = null } = {}) {
-  for (const d of [...s.documents.values()]) {
-    if (only && !only.has(path.resolve(d.abs))) continue;
-    if (d.source !== "disk" && !buffer) continue;
-    let text = null;
-    try { text = await readDiskAgent(target, d.abs); } catch { text = null; }
+  const list = [...s.documents.values()].filter((d) => (!only || only.has(resolved(d.abs, s.instance))) && (d.source === "disk" || buffer));
+  if (!list.length) return;
+  const texts = await textsOnDisk(target, list.map((d) => d.abs));
+  for (const [i, d] of list.entries()) {
+    const text = texts[i];
     // An await lay in between: a document that has since been closed or replaced or (editor) belongs to a buffer stays.
     if (s.documents.get(d.uri) !== d || (!buffer && d.source !== "disk")) continue;
     if (text === null) { closeDocument(s, d.abs, null); continue; }
@@ -110,13 +112,13 @@ export async function diskReconcile(s, target, { buffer = false, only = null } =
  */
 export async function diskLook(s, target) {
   if (s.language === "markdown") {
-    if (target?.instance && String(target.instance.instance || "main") !== "main") await freshCopy(s).catch(() => 0); else markdownFreshness(s);
+    if (target?.instance && String(target.instance.instance || "main") !== "main") await freshCopy(s).catch((e) => lookFailed(s, e)); else markdownFreshness(s);
   }
   const begin = Date.now();
   const changed = await reportDisk(s);
   s.lookNextAt = Date.now() + Math.max(LOOK_GAP_MS, 20 * (Date.now() - begin));
   if (changed?.length === 0 && watchesDisk(s.language)) return;
-  await diskReconcile(s, target, { only: changed && watchesDisk(s.language) ? new Set(changed.map((c) => path.resolve(c.abs))) : null });
+  await diskReconcile(s, target, { only: changed && watchesDisk(s.language) ? new Set(changed.map((c) => resolved(c.abs, s.instance))) : null });
 }
 const LOOK_GAP_MS = 2_000;
 // The editor's other requests (hover, completions, diagnostics — per keystroke) do not wait: the look runs beside them, at most every
@@ -126,9 +128,10 @@ function lookAlongside(s, target) {
   s.lookNextAt = Infinity; // set again when it is through
   void diskLook(s, target).catch((e) => { s.lookNextAt = Date.now() + LOOK_GAP_MS; console.warn(`[lsp] ${s.key}: ${e?.message || e}`); });
 }
-/** cbase itself wrote below `folder` (files, uploads, git — devtools/code-route.js): the running servers there learn it at once. */
-export function folderTouched(folder) {
-  for (const s of sessionsAt(folder)) {
+/** cbase itself wrote below `folder` (files, uploads, git — devtools/code-route.js), or into the folder of `inst` on a machine: the running servers
+ *  there learn it at once. */
+export function folderTouched(folder, inst = null) {
+  for (const s of inst ? sessionsThere(inst) : sessionsAt(folder)) {
     if (watchesDisk(s.language)) void diskLook(s, { instance: s.instance, area: s.area }).catch((e) => console.warn(`[lsp] ${s.key}: ${e?.message || e}`));
   }
 }
@@ -137,10 +140,11 @@ export function folderTouched(folder) {
 // without a buffer carries `sha`, the number of the text its places count in (as `GET …/files/read` gives it): the window loads the file only
 // after this answer, and one that changed in between has another number (web/src/lib/lsp-change.ts).
 async function editForEditor(s, target, edit, { oldName = null } = {}) {
-  const plan = checkEdit(s, target, edit).map((x) => ({ ...x, doc: [x.abs, x.lex].map((p) => s.documents.get(uriOfPath(p))).find(Boolean) || null }));
+  const plan = checkEdit(s, target, edit).map((x) => ({ ...x, doc: [x.abs, x.lex].map((p) => s.documents.get(uriOfPath(p, s.instance))).find(Boolean) || null }));
+  await staysThere(target, plan.map((x) => x.lex));
   const closed = await checkClosed(s, target, plan.filter((x) => !x.doc), { oldName });
   const shaOf = (x) => (x.doc?.source === "buffer" ? null : crypto.createHash("sha256").update(x.doc ? x.doc.text : closed.get(x.lex), "utf8").digest("hex"));
-  return { changes: plan.map((x) => { const sha = shaOf(x); return { file: relativeUnder(target.base, x.lex), edits: x.edits, ...(sha ? { sha } : {}) }; }) };
+  return { changes: plan.map((x) => { const sha = shaOf(x); return { file: relativeUnder(target.base, x.lex, s.instance), edits: x.edits, ...(sha ? { sha } : {}) }; }) };
 }
 
 // ── Shapes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -164,7 +168,7 @@ function locationsOf(s, target, r) {
   const seen = new Set();
   const out = [];
   for (const o of locationsOf2(r)) {
-    const k = `${o.uri}#${o.range.start.line}:${o.range.start.character}-${o.range.end.line}:${o.range.end.character}`;
+    const k = `${keptUri(s, o.uri)}#${o.range.start.line}:${o.range.start.character}-${o.range.end.line}:${o.range.end.character}`;
     if (seen.has(k)) continue;
     seen.add(k);
     const l = locationOf(s, target, o.uri, o.range);
@@ -328,7 +332,7 @@ function oneChange(old, fresh) {
  */
 function unite(s, edits) {
   const followUp = new Map(); // uri → [edits per WorkspaceEdit]
-  const alongside = (uri, ed) => { if (!followUp.has(uri)) followUp.set(uri, []); followUp.get(uri).push(Array.isArray(ed) ? ed : []); };
+  const alongside = (named, ed) => { const uri = keptUri(s, named); if (!followUp.has(uri)) followUp.set(uri, []); followUp.get(uri).push(Array.isArray(ed) ? ed : []); };
   for (const e of edits) {
     if (!e) continue;
     if (Array.isArray(e.documentChanges)) {
@@ -408,11 +412,12 @@ const EDITOR = {
     let languages = LANGUAGES;
     if (body?.file) { const kind = languageOf(body.file); if (!kind) return { languages: [] }; languages = [kind.language]; }
     const list = statusOf(target, languages);
-    if (statusAddition) for (const e of list) { try { Object.assign(e, statusAddition(target, e) || {}); } catch { /* without the addition */ } }
+    if (statusAddition) for (const e of list) { try { Object.assign(e, await statusAddition(target, e) || {}); } catch { /* without the addition */ } }
     return { languages: list };
   },
   async diagnostics(target, body) {
     const { s, d } = await withDocument(target, body);
+    s.askedAnew.delete(DIAGNOSTIC_EVENT);
     return { diagnostics: (await diagnosticsOf(s, d)).map(diagnosticOf) };
   },
   // `agent` (lsp/agents.js): an agent's list does not replace the editor's and is not resolvable.
@@ -457,6 +462,7 @@ const EDITOR = {
   // change), the server gets `$/cancelRequest`.
   async semantic_tokens(target, body, { signal = null } = {}) {
     const { s, d } = await withDocument(target, body);
+    s.askedAnew.delete(SEMANTICS_EVENT);
     if (!capabilitiesOf(s).includes("semantic_tokens")) return { legend: { types: [], modifiers: [] }, data: [] };
     const legend = s.caps.semanticTokensProvider.legend;
     const r = await s.v.request("textDocument/semanticTokens/full", { textDocument: td(d) }, { signal });
@@ -539,7 +545,7 @@ const EDITOR = {
       const s = await sessionFor(target, kind.language);
       const raw = unpack(s, body.item.data);
       await lookFor(s, target, body);
-      return { calls: (await withNewFiles(s, String(raw.name ?? ""), () => calls(s, target, raw, direction), { uri: raw.uri, abs: pathOfUri(raw.uri), text: "", position: null })).answer };
+      return { calls: (await withNewFiles(s, String(raw.name ?? ""), () => calls(s, target, raw, direction), { uri: raw.uri, abs: pathOfUri(raw.uri, s.instance), text: "", position: null })).answer };
     }
     const pos = position(body.position);
     const { s, d } = await withDocument(target, body);
@@ -588,7 +594,7 @@ const EDITOR = {
     if (!s.caps?.renameProvider?.prepareProvider) return capabilitiesOf(s).includes("rename") ? byWord() : { error: T("This language server does not rename") };
     let r;
     try { r = await s.v.request("textDocument/prepareRename", { textDocument: td(d), position: pos }); }
-    catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; return { error: String(e?.message || e) }; }
+    catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND" || refusedThere(e)) throw e; return { error: String(e?.message || e) }; }
     if (!r) return { error: T("Nothing to rename here") };
     if (r.defaultBehavior) return byWord();
     const range = r.range || r;
@@ -606,13 +612,13 @@ const EDITOR = {
     const asked = { uri: d.uri, abs: d.abs, text: d.text };
     const ask = async () => {
       try { return await s.v.request("textDocument/rename", { textDocument: td(d), position: pos, newName: fresh }); }
-      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
+      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND" || refusedThere(e)) throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     };
     // Until the server knows every file with the old name; `alsoContains`, `unchecked`, `searchIncomplete`: what remains (lsp/reach.js).
-    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, pos) ?? wordAt(asked.text, pos)?.text ?? null, { ...asked, position: pos });
+    const r = await askEverywhere(s, ask, (edit) => renamedText(s, asked, edit, pos) ?? wordAt(asked.text, pos)?.text ?? null, { ...asked, position: pos });
     try {
       if (!r.edit) return { edit: { changes: [] } };
-      return { edit: await editForEditor(s, target, r.edit, { oldName: renamedText(asked, r.edit, pos) }), ...reachOf(r, (abs) => relativeUnder(target.base, abs)) };
+      return { edit: await editForEditor(s, target, r.edit, { oldName: renamedText(s, asked, r.edit, pos) }), ...reachOf(r, (abs) => relativeUnder(target.base, abs, s.instance)) };
     } finally { r.release(); }
   },
   async code_actions(target, body) {
@@ -704,7 +710,7 @@ export async function indexReading(target, text, positionsOf, { between = null, 
   const kind = languageOf(target?.abs);
   if (!kind) throw new LspNot("no_language");
   const s = await sessionFor(target, kind.language);
-  const uri = uriOfPath(target.abs);
+  const uri = uriOfPath(target.abs, target.instance);
   const before = s.documents.get(uri) || null;
   const onBuffer = before?.source === "buffer";
   const d = onBuffer ? before : documentReconcile(s, { abs: target.abs, text: String(text), languageId: kind.languageId });
@@ -755,7 +761,7 @@ async function locationsRequest(target, body, method, extra = {}) {
   if (ACROSS_FILES.includes(method)) {
     await lookFor(s, target, body);
     const { answer, unchecked } = await withNewFiles(s, wordAt(d.text, pos)?.text, ask, { uri: d.uri, abs: d.abs, text: d.text, position: pos });
-    return { locations: locationsOf(s, target, answer), ...reachOf({ unchecked }, (abs) => (target.base ? relativeUnder(target.base, abs) : abs)) };
+    return { locations: locationsOf(s, target, answer), ...reachOf({ unchecked }, (abs) => (target.base ? relativeUnder(target.base, abs, s.instance) : abs)) };
   }
   const r = await ask();
   // NO fallback to the link — like VS Code, the definition of a Markdown file knows only anchors and references; a file link is
@@ -811,7 +817,11 @@ function commandTarget(target) {
   return Array.isArray(args) ? { command: m[1], args } : null;
 }
 // A URI object from the JSON of a command (`vscode-uri` `toJSON`: `{ scheme, path, … }`) → absolute path or null.
-const pathFromUriJson = (u) => (u && typeof u === "object" && u.scheme === "file" && typeof u.path === "string" ? (u.fsPath && typeof u.fsPath === "string" ? u.fsPath : decodeURIComponent(u.path)) : null);
+const pathFromUriJson = (u, inst) => {
+  if (!u || typeof u !== "object" || u.scheme !== "file" || typeof u.path !== "string") return null;
+  if (u.fsPath && typeof u.fsPath === "string") return u.fsPath;
+  return inst?.kind === "machine" ? pathOfUri(`file://${encodeURI(decodeURIComponent(u.path))}`, inst) : decodeURIComponent(u.path);
+};
 
 /**
  * The link under the position, resolved the way VS Code opens it (documentLinks.ts `resolveDocumentLink`): a file (`file:` with
@@ -838,22 +848,22 @@ async function linkAt(s, targetItem, d, pos) {
     const [without, fragment = ""] = target.split("#");
     const m = /^L(\d+)(?:,(\d+))?/.exec(decodeURIComponent(fragment));
     const place = m ? { line: Math.max(0, Number(m[1]) - 1), character: Math.max(0, Number(m[2] || 1) - 1) } : { line: 0, character: 0 };
-    if (!pathOfUri(without)) return null;
+    if (!pathOfUri(without, s.instance)) return null;
     const location = locationOf(s, targetItem, without, { start: place, end: place });
     return location ? out({ kind: "file", location }) : null;
   }
   const b = commandTarget(target);
   if (b?.command === "revealInExplorer") {
-    const abs = typeof b.args[0] === "string" ? pathOfUri(b.args[0]) : pathFromUriJson(b.args[0]);
+    const abs = typeof b.args[0] === "string" ? pathOfUri(b.args[0], s.instance) : pathFromUriJson(b.args[0], s.instance);
     const lex = abs ? inside(s, targetItem, abs) : null;
-    const rel = lex && targetItem?.base ? relativeUnder(targetItem.base, lex) : null;
+    const rel = lex && targetItem?.base ? relativeUnder(targetItem.base, lex, s.instance) : null;
     return rel ? out({ kind: "folder", file: rel }) : null;
   }
   if (b?.command === "vscodeMarkdownLanguageservice.open") {
-    const abs = pathFromUriJson(b.args[0]);
+    const abs = pathFromUriJson(b.args[0], s.instance);
     const sel = b.args[1]?.selection;
     const place = sel?.start && Number.isInteger(sel.start.line) && Number.isInteger(sel.start.character) ? { line: sel.start.line, character: sel.start.character } : { line: 0, character: 0 };
-    const location = abs ? locationOf(s, targetItem, uriOfPath(abs), { start: place, end: place }) : null;
+    const location = abs ? locationOf(s, targetItem, uriOfPath(abs, s.instance), { start: place, end: place }) : null;
     return location ? out({ kind: "file", location }) : null;
   }
   return null;

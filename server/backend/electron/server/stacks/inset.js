@@ -110,7 +110,7 @@ import { COPY_PREFIX, copyInstance, copyNameOf } from "../projectbox/creation.js
 import { procedureAlive } from "../projectbox/instances.js";
 import { endChatTerminals } from "../projectbox/idle.js";
 import { depositHint } from "../runs/hints.js";
-import { turnInstanceSwitched } from "../runs/instance.js";
+import { machineCopyOf, turnInstanceSwitched } from "../runs/instance.js";
 import { chatInstanceSet } from "../runs/instance-switch.js";
 import { serverEnds } from "../runs/server-end.js";
 import { FINISHED_MARKER } from "../runs/completionNotice.js";
@@ -439,6 +439,7 @@ function deadBindingsBack(live) {
   for (const b of store.chatInstanceBindings()) {
     let name = null;
     try { name = copyNameOf(b.instance); } catch { name = null; } // a broken column is dead too
+    if (machineCopyOf(b.instance) !== null) continue; // a folder on a connected machine has its own row (store/machines.js)
     if (name && b.projectId && liveness.has(`${b.projectId}/${copyInstance(name)}`)) continue;
     try {
       chatInstanceSet(b.id, null);

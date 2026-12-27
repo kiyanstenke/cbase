@@ -11,8 +11,9 @@
 // NOT a PARKED subagent: its remainder is in the image (`open`) and is booked at its end (agent-runtime.js) — or, if it is not
 // resumed, when it is orphaned (runs/agent-restart.js reportOrphaned → bookOpenImage). An orderly server end books it and empties `open`
 // in the same write (store/subagents.js subagentBooked).
-// NOT booked late: the loop engine (OpenRouter — no session file; the responses carried their amounts, but the sum lay in memory)
-// and the agents of a dynamic workflow (own core, own journal).
+//   • turns of the loop engine (OpenRouter — no session file): what its rounds had consumed stands in the row (booking.js bookSpent); a subagent of it has it in
+//     its image, like a parked one, and is booked when it is orphaned.
+// NOT booked late: the agents of a dynamic workflow (own core, own journal).
 // Booked as a subscription row (tally form, cache separate, consumption.js subscriptionBooking) — both CLIs are subscriptions.
 //
 // Called in server.js startServer SYNCHRONOUSLY BEFORE `listen` (a restart hook after `listen` would run 2.5 s later, and a turn in
@@ -22,6 +23,7 @@
 
 import fs from "node:fs";
 import * as store from "../store.js";
+import { bookSpent } from "./booking.js";
 import { running } from "./state.js";
 import { subscriptionBooking } from "../providers/connectors/consumption.js";
 import { codexConsumptionSince } from "../providers/connectors/codex.js";
@@ -106,7 +108,9 @@ export function lateBookingRestartGrace({ now = Date.now(), consumption = consum
   let runs = [];
   try { runs = store.listActiveRuns(); } catch { runs = []; }
   for (const r of runs) {
-    if (!r.session || !r.provider || running.has(r.chatId)) continue;
+    if (running.has(r.chatId)) continue;
+    try { if (bookSpent(r)) { turns++; continue; } } catch (e) { console.error(`[usage] late booking of the turn ${r.chatId} failed:`, e?.message || e); }
+    if (!r.session || !r.provider) continue;
     try {
       const v = consumption(r.provider, r.session, Number(r.startedAt) || 0);
       if (!v) continue;

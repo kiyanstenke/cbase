@@ -4,6 +4,7 @@
 // Counter-tests, each red: the provider check dropped => (1) · the check of the kinds dropped => (2).
 //
 // Run:  node --test server/backend/test/settings-values.test.js
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

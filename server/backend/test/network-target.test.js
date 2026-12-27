@@ -538,3 +538,22 @@ test("(13) a redirect to another origin takes no header the caller configured al
     }
   } finally { await s.shutdown(); await foreign.shutdown(); }
 });
+
+// SABOTAGE: `targetFor` without the private addresses (the literals are let through) · `watch` without them (a name that resolves to one is).
+test("for a chat on a connected machine a private address is one of ITS network: refused with the way that reaches it, for the chats of this server nothing changes", async () => {
+  const THERE = { kind: "machine", identifier: "machine-1", run: { name: "Mac" } };
+  const back = setNetworkSeam({ lookup: testLookup({ "nas.example.com": "192.168.1.9", "half.example.com": ["192.0.2.10", "fd00::9"], "outside.example.com": "192.0.2.10" }), interfaces: () => B });
+  try {
+    for (const host of ["192.168.1.9", "10.0.0.8", "172.16.3.1", "169.254.169.254", "100.64.0.1", "[fd00::9]", "[fe80::1]", "[::ffff:192.168.1.9]", "nas", "printer.local", "Printer.LOCAL.", "db.internal", "nas.home.arpa"]) {
+      for (const url of [`http://${host}/`, `wss://${host}:8443/`]) assert.throws(() => networkOptions(url, THERE), (e) => e.code === "ECBASETARGET" && /belongs to the network of Mac.*use Bash with curl/.test(e.message), url);
+      assert.equal(networkOptions(`http://${host}/`, null), null, "without an instance the plain way");
+    }
+    assert.deepEqual(Object.keys(networkOptions("http://192.168.1.9/", INSTANCE)), ["lookup"], "a project of the server reaches the network of the server");
+    const { lookup } = networkOptions("http://nas.example.com/", THERE);
+    const asked = (host) => new Promise((r) => lookup(host, { all: true }, (e, list) => r(e ? e.message : list[0].address)));
+    assert.match(await asked("nas.example.com"), /192\.168\.1\.9.*belongs to the network of Mac/);
+    assert.match(await asked("half.example.com"), /belongs to the network of Mac/);
+    assert.equal(await asked("outside.example.com"), "192.0.2.10");
+    for (const url of ["http://172.32.0.1/", "http://93.184.215.14/", "http://localhost.example.com/"]) assert.deepEqual(Object.keys(networkOptions(url, THERE)), ["lookup"], url);
+  } finally { back(); }
+});

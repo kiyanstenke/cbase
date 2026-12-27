@@ -312,7 +312,8 @@ export function makeClient(name, def, opts) {
 
 // ── Pool: connect all servers, aggregate tools (mcp__<server>__<tool>) ────────────
 /**
- * @param {Object} serversMap  { name: {command,args,env} | {type:'http'|'sse',url,headers} }
+ * @param {Object} serversMap  { name: {command,args,env} | {type:'http'|'sse',url,headers} }; `place` of an entry: { instance, cwd, env } of its own, for
+ *   a run on a connected machine, whose servers run on this server and in the container of the project (machines/engine-run.js)
  * @param {{cwd?:string, env?:Object, instance?:Object|null, onServerRequest?:Function, signal?:AbortSignal}} opts  `signal`: the run's abort. It closes
  *   every client, also one that is still connecting — an open call returns at once instead of at its time limit.
  * @returns {Promise<{tools:Array, call:Function, closeAll:Function, errors:Array}>}
@@ -336,7 +337,7 @@ export async function connectMcpServers(serversMap, { cwd, env = process.env, in
   for (const [name, def] of Object.entries(serversMap || {})) {
     if (closed) break;
     if (!def) continue;
-    const client = makeClient(name, def, { cwd, env, instance, onServerRequest });
+    const client = makeClient(name, def, { cwd, env, instance, onServerRequest, ...def.place });
     made.add(client);
     try {
       await client.start();

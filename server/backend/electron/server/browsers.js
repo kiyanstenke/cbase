@@ -1402,7 +1402,7 @@ export function attachBrowserUpgrades(server, { fence = null } = {}) {
   server.on("upgrade", (req, socket, head) => {
     if (socket.destroyed) return; // another upgrade way (tunnel.js) has already rejected it
     const way = upgradeWay(req.url);
-    if (way === "tunnel") return; // /api/tunnel belongs to tunnel.js
+    if (way === "tunnel" || way === "machine") return; // tunnel.js, machines/channel.js
     const verdict = fence ? fence(req) : null;
     if (verdict && !verdict.ok) { upgradeDeny(socket, verdict); return; }
     if (way === "stream") { streamAccept(req, socket, head); return; }

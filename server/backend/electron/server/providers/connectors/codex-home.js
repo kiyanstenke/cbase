@@ -100,15 +100,15 @@ function placeLinks(account, instance, home, links, log) {
 }
 
 /**
- * Take the login of a further account away: `codex logout` revokes it, but deletes only the LINK in the home it was started with
- * (0.179.0). Through the opened folder, so that a link in its place is not followed.
+ * Delete the login file of a further account, of Claude too: `codex logout` revokes a login, but deletes only the LINK in the home it was
+ * started with (0.179.0), and a refused sign-in goes without the CLI. Through the opened folder, so that a link in its place is not followed.
  */
-export function removeCodexLogin(account) {
+export function removeLoginFile(account) {
   const folder = usableLoginFolder(account);
-  if (!folder || !isFurther(account)) return;
+  if (!folder) return;
   const mount = path.dirname(folder);
   inFolderInArea(folder, realRoots([mount], [mount]), ({ at }) => {
-    fs.rmSync(at("auth.json"), { force: true });
+    fs.rmSync(at(path.basename(loginFile(account))), { force: true });
   });
 }
 /** The homes of a removed account in the projects — links only; the sessions and skills they point to stay. Returns what could not be removed. */

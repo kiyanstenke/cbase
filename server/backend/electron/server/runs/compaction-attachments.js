@@ -55,7 +55,8 @@ export function attachmentRefs(rows, previous = null) {
       if (!b || b.parent || !b.name) continue; // subagents have their own read state
       const field = READ_TOOLS[b.name];
       const p = field ? b.input?.[field] : null;
-      if (typeof p === "string" && path.isAbsolute(p)) { files.delete(p); files.set(p, time(r)); }
+      // The rules of Windows take both ways of writing: a connected machine may have either.
+      if (typeof p === "string" && path.win32.isAbsolute(p)) { files.delete(p); files.set(p, time(r)); }
       if (SKILL_TOOL.test(b.name) && b.id && typeof b.input?.name === "string") openSkills.set(b.id, { name: b.input.name, at: time(r) });
     } else if (r.role === "tool_result") {
       const b = json(r.text);
@@ -67,7 +68,7 @@ export function attachmentRefs(rows, previous = null) {
     // Only those the next compaction can name (the baseline empties its read state and refills it with exactly these):
     // the newest FILES_MAX without the memory files.
     files: [...files].map(([filePath, at]) => ({ path: filePath, at }))
-      .filter((d) => !MEMORY.has(path.basename(d.path)))
+      .filter((d) => !MEMORY.has(path.win32.basename(d.path)))
       .sort((a, b) => b.at - a.at).slice(0, FILES_MAX),
     skills: [...skills].map(([name, v]) => ({ name, row: v.row, at: v.at })),
   };
@@ -79,7 +80,7 @@ export function attachmentRefs(rows, previous = null) {
  */
 export function fileNotes(refs, { tool = "Read" } = {}) {
   return [...(refs || [])]
-    .filter((d) => d?.path && !MEMORY.has(path.basename(d.path)))
+    .filter((d) => d?.path && !MEMORY.has(path.win32.basename(d.path)))
     .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
     .slice(0, FILES_MAX)
     .map((d) => FILE_NOTE(d.path, tool));

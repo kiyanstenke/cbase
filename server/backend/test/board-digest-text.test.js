@@ -42,6 +42,8 @@
 //   digest.js rememberRefusal: a stop between them ends the row / what stood in the first is not kept       => (25)
 //   digest.js refusedBy: the model not asked                                                               => (25)
 //   digest.js boardAgain: `resumed` not false / `room` not asked / hasDigest not asked                     => (20)
+//   digest.js turnDigestTaken: the tree, or the board, not back / `own` as it was at the beginning of the turn; chats/tree.js digestMarkBack without
+//   whom the turn started since                                                                           => (26)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -49,9 +51,10 @@ import path from "node:path";
 import test from "node:test";
 
 import { addReply, boardChange, changeEntry, createEntry, deleteEntry, deleteReply, dropForGood, follow, reportTask, restoreEntry, setBoardDelivery, takeEntry } from "../electron/server/board/change.js";
-import { DIGEST_HEAD, HEAD_SHORT, INHERITED, LEFT_OUT, LEFT_TREE, ROWS_CHARS, ROWS_MAX, STANDS_NOW, boardAgain, boardUsed, turnDigest, turnDigestForgotten, turnDigestSeen } from "../electron/server/board/digest.js";
+import { DIGEST_HEAD, HEAD_SHORT, INHERITED, LEFT_OUT, LEFT_TREE, ROWS_CHARS, ROWS_MAX, STANDS_NOW, boardAgain, boardUsed, turnDigest, turnDigestForgotten, turnDigestKept, turnDigestSeen, turnDigestTaken } from "../electron/server/board/digest.js";
 import { BOARD_CAP, HUMAN } from "../electron/server/board/rules.js";
 import { forkChat } from "../electron/server/chats/fork.js";
+import { memberStarted } from "../electron/server/chats/tree.js";
 import { initArtifacts } from "../electron/server/artifacts.js";
 import * as store from "../electron/server/store.js";
 
@@ -699,4 +702,23 @@ test("(25) words the provider refused twice in a row are left out until they cha
   assert.ok(told("a").includes(named(2, "a request of the chats")));
   store.updateChat("a", { model: "another" });
   assert.ok(told("a").includes("Request"));
+}));
+
+test("(26) a turn on a connected machine outlives the server: the next one knows what it was told, and what it did meanwhile", () => withBoard(() => {
+  create(HUMAN, { title: "Rule", pinned: true });
+  store.addReport("b", { state: "working", text: "BUSY", due: false });
+  const d = ask("a");
+  d.carried();
+  const kept = JSON.parse(JSON.stringify(turnDigestKept("a")));
+  store.createChat({ id: "d", workspaceId: "ws", kind: "normal", title: "D", parentChatId: "a", createdAt: 2, updatedAt: 2 });
+  memberStarted("a", "d");
+  const task = create("a", { title: "Mine", status: "open", assignee: "a" });
+  boardUsed("a");
+  turnDigestSeen("a", { accepted: false }); // the server is gone, and what it knew by heart
+  assert.equal(turnDigestKept("a"), null);
+  turnDigestTaken("a", kept);
+  turnDigestSeen("a");
+  assert.ok(store.boardSeen("a").own.includes(task));
+  const next = turn("a");
+  for (const word of ["BUSY", "Rule", "new:"]) assert.ok(!next?.includes(word), `${word}: ${next}`);
 }));

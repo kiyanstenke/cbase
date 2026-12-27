@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import * as store from "../store.js";
 import { compacting, running } from "../runs/state.js";
 import { openAskOf } from "../runs/ask.js";
+import { branchNow, ownWorktree } from "../runs/own-worktree.js";
 import { openRequests } from "../runs/permissions.js";
 import { endingWork } from "../runs/background.js";
 import { providerForChat } from "../providers/index.js";
@@ -76,6 +77,7 @@ export function withFamilies(rows) {
   return rows;
 }
 
+const branchOf = (chat) => { const info = ownWorktree(chat); return info ? branchNow(info) : null; };
 /** `noticeAt`: the setting (0 = no notice), passed in by the route. */
 export function chatTreeView(chatId, noticeAt) {
   const members = treeMembers(chatId);
@@ -85,7 +87,7 @@ export function chatTreeView(chatId, noticeAt) {
     members: members.map(({ chat, depth }) => ({
       id: chat.id, title: chat.title || "", parentChatId: depth ? chat.parentChatId : null, depth, state: memberState(chat),
       report: publicReport(store.lastReport(chat.id)), role: store.familyOf(chat.id).role,
-      provider: providerForChat(chat), model: chat.model || "", branch: store.chatWorktree(chat.id)?.branch || null,
+      provider: providerForChat(chat), model: chat.model || "", branch: branchOf(chat),
       archived: Boolean(chat.archivedAt), updatedAt: chat.updatedAt,
     })),
     wakes: store.treeWakes(rootId).wakes, noticeAt,
@@ -165,6 +167,15 @@ export function digestSeen(chatId, { accepted = true } = {}) {
   carried.delete(chatId);
   if (!accepted) return;
   if (store.getChat(chatId)) store.setSeen(chatId, w);
+}
+
+/** The watermark of the running turn, for the row of a turn that outlives this server, and back in the next one (runs/tree.js digestKept). */
+export const digestMark = (chatId) => carried.get(chatId) || null;
+export function digestMarkBack(chatId, w) {
+  // Whom the turn itself started since then it knows (memberStarted).
+  const known = store.familyOf(chatId).seenMembers || {};
+  const since = treeMembers(chatId).filter((m) => known[m.chat.id] && !w.members[m.chat.id]).map((m) => [m.chat.id, known[m.chat.id]]);
+  carried.set(chatId, { ...w, members: { ...w.members, ...Object.fromEntries(since) } });
 }
 
 const FORGOTTEN = -1; // as the watermark's report id

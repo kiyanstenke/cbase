@@ -7,7 +7,8 @@
 //   (A) WITHOUT AN INSTANCE as today (G2): the scenario (every exported function of git.js) shows argv, folder, GIT_TERMINAL_PROMPT
 //       and access features like the ANCHOR from before the project container (fixtures/projectbox-git/argv-without-instance.json,
 //       the format arguments of `git log`/`git stash list` with %ct instead of %cr, re-recorded with the git.js of the tree — see
-//       projectbox-git-scenario.mjs) — also with the operation mark, and then without a single docker call (G1).
+//       projectbox-git-scenario.mjs; the names of stage and unstage go over stdin) — also with the operation mark, and then without a single
+//       docker call (G1).
 //   (B) WITH AN INSTANCE the same commands in the project container, as agent, none in B; the access of a network command as
 //       environment (`-e NAME`), never in argv. Named additionally: after every pull the LFS question (`lfs ls-files -n`, without
 //       git-lfs `ls-files :(attr:filter=lfs)`), before the submodule update the three `config` readings of the hosts. The expression
@@ -108,7 +109,8 @@ import { enterGitPath } from "../electron/server/vscode-tunnel.js";
 import { readingsFinished } from "../electron/server/gitView/cache.js";
 import { json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
-import { SECRET, realGit, gitLocation, readLog, normalize, createRepo, scenario, recordScenario } from "./projectbox-git-scenario.mjs";
+import { fakeLfs } from "./fake-lfs.mjs";
+import { SECRET, realGit, gitLocation, readLog, normalize, createRepo, scenario, recordScenario, withoutLfs } from "./projectbox-git-scenario.mjs";
 import { RIPCORD_MS } from "./ripcord.mjs";
 
 const TESTDIR = path.dirname(new URL(import.meta.url).pathname);
@@ -201,8 +203,9 @@ test("(A) without an instance: every git call as recorded in the anchor (format 
 });
 
 // ── (B) With an instance: the same commands in the container ─────────────────────────────────────────────
-test("(B) with an instance: the same git commands in the project container as agent, none in B; the access as environment, never in argv", async () => {
+for (const lfs of [false, true]) test(`(B) with an instance (${lfs ? "with" : "without"} git-lfs in it): the same git commands in the project container as agent, none in B; the access as environment, never in argv`, async () => {
   await unit(async ({ fd, o, name, inst }) => {
+    if (lfs) fakeLfs(o.bin, path.join(o.location, "lfs.jsonl")); else withoutLfs(o.bin);
     await scenario(gitModule, o, { instance: inst });
     const log = normalize(readLog(o.log), o.location);
     const calls = callsIn(log);
@@ -224,7 +227,7 @@ test("(B) with an instance: the same git commands in the project container as ag
     // host) — otherwise the same commands as without an instance. The first reading also takes `lfs.pushurl` and
     // `remote.<n>.lfsurl`/`lfspushurl` along — only the expression became wider, no call was added. Pull and fetch in this scenario
     // carry no access list and therefore read no hosts (the code tab passes it, devtools/code-route.js — guard git-run-deadline.test.js (9)).
-    const AN23_AFTER_PULL = ["lfs ls-files -n", "ls-files -z -- :(attr:filter=lfs)"];
+    const AN23_AFTER_PULL = ["lfs ls-files -n", ...(lfs ? [] : ["ls-files -z -- :(attr:filter=lfs)"])];
     const AN23_BEFORE_SUBMODULE = [
       "config -z --get-regexp ^(remote\\..*\\.(url|pushurl|lfsurl|lfspushurl)|lfs\\.(url|pushurl))$",
       "config -z --local --get-regexp ^submodule\\..*\\.url$",

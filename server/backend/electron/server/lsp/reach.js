@@ -21,14 +21,14 @@
 // The documents opened here are guests: closed again with `release` unless somebody else asked for them meanwhile (lsp/documents.js
 // openGuests). THE COST of a rename: one read of the project's files on a thread (in a copy in its container); in the normal case not a
 // single document is opened. Guard: server/backend/test/lsp-reach.test.js.
-import path from "node:path";
 import { boundedWork } from "../runtime/bounded-work.js";
 import * as access from "../runtime/fileAccess.js";
+import { refusedThere } from "../runtime/onMachine.js";
 import { SUFFIXES } from "./contract.js";
 import { scanned, watchesDisk } from "./disk.js";
 import { openGuests } from "./documents.js";
 import { filesOf, lexical } from "./limit.js";
-import { offsetOf, relativeUnder, wordAt } from "./text.js";
+import { keptUri, offsetOf, relativeUnder, rulesOf, under, wordAt } from "./text.js";
 
 /** Opened for one question at most: files and bytes. Read for it at most: bytes. */
 export const REACH_CAPS = Object.freeze({ openFiles: 200, openBytes: 4 * 1024 * 1024, readBytes: 512 * 1024 * 1024 });
@@ -39,8 +39,8 @@ let caps = REACH_CAPS;
 export function setReachCaps(o) { caps = { ...REACH_CAPS, ...(o || {}) }; }
 
 const isCopy = (inst) => Boolean(inst) && String(inst.instance || "main") !== "main";
-const relOf = (s, abs) => { const lex = lexical(s, abs); return lex ? relativeUnder(s.root, lex) : null; };
-const absOf = (s, rel) => path.join(s.root, ...rel.split("/"));
+const relOf = (s, abs) => { const lex = lexical(s, abs); return lex ? relativeUnder(s.root, lex, s.instance) : null; };
+const absOf = (s, rel) => under(s.root, rel, s.instance);
 // What the server holds open anyway (a guest of another question may close before the answer: it is opened here once more).
 const held = (s) => [...s.documents.values()].filter((d) => !d.guests);
 
@@ -92,7 +92,7 @@ async function staysInFile(s, at) {
   const ask = (method, more) => s.v.request(method, { textDocument: { uri: at.uri }, ...more }).catch(() => null);
   const [found, outline] = [await ask("textDocument/definition", { position: at.position }), await ask("textDocument/documentSymbol")];
   const places = [found].flat().filter(Boolean).map((d) => ({ uri: d.targetUri ?? d.uri, at: (d.targetSelectionRange ?? d.range)?.start }));
-  if (!places.length || !Array.isArray(outline) || places.some((d) => d.uri !== at.uri || !d.at)) return false;
+  if (!places.length || !Array.isArray(outline) || places.some((d) => keptUri(s, d.uri) !== at.uri || !d.at)) return false;
   const same = (a, b) => a?.line === b?.line && a?.character === b?.character;
   const inside = (list, parent) => (list || []).some((x) => (parent && x.name === name && [12, 13].includes(x.kind) && places.some((d) => same(d.at, x.selectionRange?.start)) && afterSignature(at.text, parent, x))
     || inside(x.children, [6, 9, 12].includes(x.kind) ? x : null));
@@ -117,11 +117,11 @@ async function carrying(s, name, unknown, { only = false, known = [] } = {}) {
   try {
     r = isCopy(s.instance) ? await access.words(s.instance, s.root, list, o, { timeout: READ_DEADLINE_MS })
       : await boundedWork("words", { root: s.root, rels: list, o, limited: Boolean(s.area), area: s.area ? { roots: [...s.area], lock: [...(s.area.lock || [])] } : null }, { ms: READ_DEADLINE_MS });
-  } catch (e) { console.warn(`[lsp] ${s.key}: the files with "${name}" could not be looked for (${e?.message || e})`); return nothing; }
+  } catch (e) { if (refusedThere(e)) throw e; console.warn(`[lsp] ${s.key}: the files with "${name}" could not be looked for (${e?.message || e})`); return nothing; }
   // Opened before the server has read the project: it gets to know them as open documents only, like a file that arose later.
   if (s.cold) for (const f of r.open) s.fresh.add(absOf(s, f.rel));
   return {
-    files: r.open.map((f) => ({ abs: absOf(s, f.rel), text: f.text, languageId: SUFFIXES[path.extname(f.rel).toLowerCase()]?.[1] })),
+    files: r.open.map((f) => ({ abs: absOf(s, f.rel), text: f.text, languageId: SUFFIXES[rulesOf(s.instance).extname(f.rel).toLowerCase()]?.[1] })),
     seen: r.seen.map((rel) => absOf(s, rel)), rest: r.rest.map((rel) => absOf(s, rel)), incomplete: s.disk.clipped || r.clipped,
   };
 }
@@ -132,7 +132,7 @@ export async function askEverywhere(s, ask, nameOf, at) {
   const name = first && watchesDisk(s.language) ? nameOf(first) : null;
   const nothing = { edit: first, name, also: [], unchecked: [], incomplete: false, release() {} };
   if (!name) return { ...nothing, incomplete: Boolean(first) && watchesDisk(s.language) };
-  const inEdit = (edit) => new Set(filesOf(edit).map((abs) => relOf(s, abs)).filter(Boolean));
+  const inEdit = (edit) => new Set(filesOf(edit, s.instance).map((abs) => relOf(s, abs)).filter(Boolean));
   const own = relOf(s, at.abs);
   if ([...inEdit(first)].every((rel) => rel === own) && await staysInFile(s, at)) return nothing;
   const unknown = await unknownTo(s, at);

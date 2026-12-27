@@ -6,6 +6,9 @@
 //                                    own notice carries the question, runs/ask.js), when a repetition follows (a single
 //                                    dropout is not news), and for `aborted` (the human stopped or dismissed). Push is
 //                                    decided by pushAllowed via the chat's choice (workflows/run-state.js pushVerdictForNote).
+//                                    A run on a connected machine says where its work stands: the branches it came back as.
+//   waitsForMachineNotification(a, chat)  an occurrence is due and the machine its chat works on, or is to begin on, is not connected: it waits
+//                                    and runs as soon as the machine is back. Said once, for the first one that waits.
 //   scheduledApprovalRequest         hook "beforePermission"/"scheduled-approval": a Coding card in the scheduled turn
 //                                    reports itself as a notice `approval` with `chatId` and `requestId` — otherwise a
 //                                    Coding card reports nothing (runs/permissions.js), and a nightly run would stand
@@ -18,7 +21,10 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { OFF } from "../notify.js";
 import { recordNotice, resolveNotices } from "../services.js";
+import { beginsIn, workOf } from "../machines/copies.js";
 import { waitsForPerson } from "../runs/logins.js";
+import { machineNameOf } from "../runs/machine-run.js";
+import { startLock } from "../runs/project-lock.js";
 import { runCause } from "../runs/state.js";
 
 /** Is a scheduled turn running in this chat right now (cause "schedule" in a job chat)? */
@@ -36,7 +42,25 @@ export function runEndNotification(a, run, { status, reason = "", short = "", ag
   return recordNotice({
     kind: "schedule", chatId: chat.id, chatTitle: name, workspaceId: a.workspaceId, projectId: chat.projectId || null,
     title: status === "ok" ? name : T`Run failed: ${name}`,
-    body: status === "ok" ? (short || T("Run finished")) : String(reason || "").slice(0, 300),
+    body: [status === "ok" ? (short || T("Run finished")) : String(reason || "").slice(0, 300), workText(chat.id)].filter(Boolean).join("\n"),
+  });
+}
+/** What the chat has changed on a machine: the names of its branches, or that they are still on their way (they are fetched when the turn is over). */
+function workText(chatId) {
+  const work = workOf(chatId);
+  if (!work) return "";
+  return work.names ? T`From ${work.machine}: ${work.names}` : work.coming ? T`What it changed on ${work.machine} comes as a branch.` : "";
+}
+
+/** Before an occurrence is delivered. */
+export function waitsForMachineNotification(a, chat) {
+  if (!(machineNameOf(chat.id) || beginsIn(chat.id)) || chat.notify?.schedule === OFF || store.getPendingResume(chat.id) || runCause.has(chat.id)) return null;
+  const lock = startLock(chat.id, "turn");
+  if (lock?.kind !== "wait" || !(lock.state === "MACHINE_OFFLINE" || lock.away)) return null;
+  const name = chat.title || T("Scheduled task");
+  return recordNotice({
+    kind: "schedule", chatId: chat.id, chatTitle: name, workspaceId: a.workspaceId, projectId: chat.projectId || null,
+    title: T`Run waits: ${name}`, body: String(lock.text || "").slice(0, 300),
   });
 }
 

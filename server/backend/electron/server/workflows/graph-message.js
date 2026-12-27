@@ -62,8 +62,8 @@ import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { sse } from "../runtime/sse.js";
-import { deliverUserPrompt, emitPendingInputs } from "../runs/queue.js";
-import { compacting, pendingRunInputs, persistRunInputs, running, workflowDecides } from "../runs/state.js";
+import { backToTheHead, deliverUserPrompt, emitPendingInputs } from "../runs/queue.js";
+import { changeRunInputs, compacting, pendingRunInputs, running, workflowDecides } from "../runs/state.js";
 import { runOverruled } from "../runs/limit-gate.js";
 import { openAskOf } from "../runs/ask.js";
 import { openCard } from "../dynworkflows/approval.js";
@@ -200,14 +200,10 @@ export function takeOverQueue(chatId, row, { withoutRow = false } = {}) {
   if (!row || !queue?.some((e) => e?.cause === "message")) return;
   const child = store.getChat(chatId);
   if (!child) return;
-  const stay = [];
-  for (const e of queue) {
-    if (e?.cause !== "message") { stay.push(e); continue; }
-    earmark(child, row, { prompt: e.prompt, display: e.display, silent: withoutRow || e.silent === true, source: "queue" });
-  }
-  if (stay.length) pendingRunInputs.set(chatId, stay);
-  else pendingRunInputs.delete(chatId);
-  persistRunInputs(chatId);
+  store.inOneTransaction(() => {
+    for (const e of queue) if (e?.cause === "message") earmark(child, row, { prompt: e.prompt, display: e.display, silent: withoutRow || e.silent === true, source: "queue" });
+    changeRunInputs(chatId, { queue: queue.filter((e) => e?.cause !== "message") });
+  });
   emitPendingInputs(chatId);
 }
 
@@ -256,9 +252,7 @@ export function putBackInput(chatId, next) {
     cause: next.cause, causeSpecified: next.cause, silent: true, inputFrom: next.inputFrom || 0,
     ...(occurrence ? { human: occurrence.text || "", scheduledRun: occurrence.scheduledRun, ...(occurrence.announcement ? { announcement: occurrence.announcement } : {}) } : {}),
   };
-  pendingRunInputs.set(chatId, [entry, ...(pendingRunInputs.get(chatId) || [])]);
-  persistRunInputs(chatId);
-  emitPendingInputs(chatId);
+  backToTheHead(chatId, [entry]);
 }
 
 /** The "graph runs" part of the overview: the chat's open background runs with address, node, status and living subagents. */

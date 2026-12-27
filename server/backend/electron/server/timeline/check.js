@@ -22,7 +22,7 @@
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { commitInProject } from "../git.js";
-import { instanceOfChat } from "../runs/instance.js";
+import { instanceOfChat, placeOf } from "../runs/instance.js";
 import { isInternalTool, isReadTool } from "./read-tools.js";
 import { readCitation } from "./tool-index.js";
 
@@ -128,7 +128,7 @@ export async function checkAnchor(proj, raw, { checkCommit = commitInProject, ch
     // In the instance of the citation's chat (main or its copy) — that is where the commit it reported lives.
     const chat = chatId ? store.getChat(String(chatId)) : null;
     try { instance = instanceOfChat(chat || { id: "", projectId: String(proj.id) }); } catch (e) { throw Object.assign(new Error(String(e?.message || e)), { uncheckable: true }); }
-    r = await checkCommit(proj.path, sha, { branch, instance });
+    r = await checkCommit(placeOf(instance) === "machine" ? instance.root : proj.path, sha, { branch, instance });
   } catch (e) {
     if (e?.uncheckable) return no(409, "ANCHOR_UNCHECKABLE", T("The anchor cannot be checked right now (project container not ready) — record without an anchor or retry later."));
     throw e;

@@ -13,7 +13,7 @@ import { sizeForMcp } from "../dynworkflows/size.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { senderOf, sendPermissionsOfTheRun } from "../communication/sender.js";
 import { canHaveBoard } from "../chats/genus.js";
-import { skillAgentsWrite } from "../store.js";
+import { listMachines, skillAgentsWrite } from "../store.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { lockedForDepth } from "../../mcp/visibility.js";
 import { LFS_STDIO_LOCK } from "../runs/lfs-environment.js";
@@ -92,12 +92,15 @@ const MCP_CALL_TIMEOUT_MS = 660_000;
 // workflow agent gets a coding server only with "Subagents inherit" or because its agent type brings it — `codingChoice`
 // (runs/agent-set.js codingSet, serverId → null | [tool]) then names exactly its servers, `fromType` the ids of the type; both
 // go into the run token. `onlyServer` (tool list of a definition, list per call) only cuts the remaining servers.
-function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers = [], headless, toolset = "", tools = null, skills = [], agentDepth = 0, profileKey = "", vision, timeZone = "", onlyServer = null, workflowAgent = "", outerLoop = "", structure = null, runtime = null, backendUrl = BASE_URL, token = "", instance = "", lfsLock = false, agentId = "", setProject = null, userBrowser = "", cwd = "", approval = false, codingChoice = null, fromType = [] } = {}) {
+function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers = [], headless, toolset = "", tools = null, skills = [], agentDepth = 0, profileKey = "", vision, timeZone = "", onlyServer = null, workflowAgent = "", outerLoop = "", structure = null, runtime = null, backendUrl = BASE_URL, token = "", instance = "", lfsLock = false, agentId = "", setProject = null, userBrowser = "", cwd = "", approval = false, codingChoice = null, fromType = [], machine = false } = {}) {
   const env = { CBASE_BASE_URL: backendUrl || BASE_URL };
   if (token) env.CBASE_TOKEN = String(token);
   // The instance identifier: the port tools ask the namespace of the project container (mcp/tools/services.js).
   // Not a secret — like the other values it is in the file or in Codex's argv. Without an instance it is absent.
   if (instance) env.CBASE_INSTANCE = String(instance);
+  // The run works on a connected machine (machines/tools.js): its own set of tools (mcp/visibility.js MACHINE_LOCKED), and no browser, which
+  // would be one of this server.
+  if (machine) env.CBASE_MACHINE = "1";
   // Time zone of the run: timestamps in tool responses (chat list, agenda) come as wall-clock time, and a `since` is read as one —
   // the container runs UTC, the user does not. Without a zone of its own (a job chat has one) that of the workspace.
   if (timeZone || workspaceId) env.CBASE_TIME_ZONE = timeZone || timeZoneDefault(workspaceId);
@@ -170,6 +173,8 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
       // The other way round for cbase_board: the main run of a coding chat has it, and only where its tree cannot have a board (the chat
       // of a workflow in the background, chats/genus.js) the marker takes it out. The route checks the same (board/routes.js).
       if (coding && !canHaveBoard(chatId)) env.CBASE_NO_BOARD = "1";
+      // The connected machines: whether there is one at all, not whether it is reachable now (prompt cache). The route checks the rest (machines/move.js).
+      if (coding && listMachines().length) env.CBASE_MACHINES = "1";
     } catch { /* without a chat row (database closed) no marker */ }
   }
   // Signing in through a person (cbase_login): THE switch is vault/seam.js. Whoever works in a chat has it, on every level; not the
@@ -219,7 +224,7 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   // passed that ticket — never two agents on the same tabs. `runtime` is the run's runtime folder (runs/runtime-location.js): the
   // profiles live there; the workspace's stock stays flat. `cwd`: the run's working folder (devtools/agent-browser.js playwrightOutput).
   // Without a chat (workspace level) the server starts a browser itself, on the workspace profile.
-  if (!toolset && allowed("playwright")) {
+  if (!toolset && !machine && allowed("playwright")) {
     const root = runtime?.playwrightProfiles || loginStockRoot();
     const profileDir = chatId ? chatProfileDir(root, profileKey || chatId) : playwrightProfileDir(workspaceId);
     const output = playwrightOutput(profileDir, cwd);

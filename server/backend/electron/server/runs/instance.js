@@ -35,10 +35,45 @@ export function instanceForProject(projectId, instance = "main") {
 /** The identifier "<projectId>/<instance>" a subagent carries in its image — `null` without an instance. */
 export const instanceIdentifierOf = (inst) => (inst ? inst.identifier || `${inst.projectId}/${inst.instance || "main"}` : null);
 
-/** Is this the instance of a COPY (`copy-<name>`)? `false` for the main and without an instance. Whoever reads or
- *  writes files of an instance asks this: only the copy sees its overlay (runtime/fileAccess.js), the main lives in
- *  the backend's container. */
-export const instanceIsCopy = (inst) => Boolean(inst) && String(inst.instance || "main") !== "main";
+/** Where a run works — "main" (also without an instance), "copy" (`copy-<name>`, a container of its own on the server) or "machine"
+ *  (`machine-<copyId>`, a connected machine of the user). Whoever reads or writes files of an instance asks `!== "main"`: only the
+ *  main lives in the backend's container. What belongs to a copy's container (its row, its overlay, its preview) asks `=== "copy"`. */
+export const placeOf = (inst) => {
+  const name = String(inst?.instance || "main");
+  return name === "main" ? "main" : machineCopyOf(name) !== null || inst.kind === "machine" ? "machine" : "copy";
+};
+
+// ── Connected machines ─────────────────────────────────────────────────────────────────────────────────────────────
+// `chats.instance = "machine-<copyId>"` names the folder a chat works in on a machine (a row of `machine_copies`), not the machine: two
+// chats of one project on the same machine have two identifiers. The instance object of a machine:
+//   { kind: "machine", machineId, copyId, projectId|null, instance: "machine-<copyId>", identifier, root, paths, caseSensitive }
+// The identifier is `<projectId>/machine-<copyId>`, without a project `~/machine-<copyId>` (`projectFromIdentifier` then says null).
+//
+// THE MACHINE IS ASKED FIRST, before the project: a chat without a project can work there too, and only the row counts. If the row is
+// missing or not ready, the binding is LOCKED like that of a dead copy — never the main, never "no instance" (that would be a start in
+// the backend).
+//   setMachineSource({ ofChat, copy })   server.js (machines/instance.js)
+//       ofChat(chatId) → the value of `chats.instance` (or null); a name of another kind is not its business and falls through
+//       copy(copyId)   → the instance object of a ready row, otherwise null. Both throw if the database cannot be read.
+const MACHINE = "machine-";
+let machineSource = null;
+export function setMachineSource(source) { machineSource = source || null; }
+
+/** The id of the copy in an instance name `machine-<copyId>` — null for every other name. */
+export const machineCopyOf = (name) => (typeof name === "string" && name.startsWith(MACHINE) && name.length > MACHINE.length ? name.slice(MACHINE.length) : null);
+export const machineInstanceName = (copyId) => `${MACHINE}${copyId}`;
+export const machineIdentifier = (projectId, copyId) => `${projectId || NO_PROJECT}/${machineInstanceName(copyId)}`;
+const NO_PROJECT = "~";
+
+const machineInstance = (name) => machineSource?.copy(machineCopyOf(name)) || null;
+
+/** The name `machine-<copyId>` a chat is bound to, or null. The child chat of a graph run stays where its run began. */
+export function machineNameOfChat(chatId) {
+  if (!chatId) return null;
+  const pinned = kindSource ? kindSource(String(chatId)) : null;
+  const name = pinned ? instanceNameFromIdentifier(pinned.identifier) : machineSource?.ofChat(String(chatId));
+  return machineCopyOf(name) === null ? null : name;
+}
 
 /** The instance's name in an identifier "<projectId>/<instance>" — "main" without identifier or without a slash. */
 export function instanceNameFromIdentifier(identifier) {
@@ -47,12 +82,13 @@ export function instanceNameFromIdentifier(identifier) {
   return i > 0 && i < identifier.length - 1 ? identifier.slice(i + 1) : "main";
 }
 
-/** The project of an identifier "<projectId>/<instance>" — `null` without identifier. Pure (no source needed): the
+/** The project of an identifier "<projectId>/<instance>" — `null` without identifier or project ("~/machine-…"). Pure (no source needed): the
  *  core and the lock per project ask for it even if the instance no longer exists. */
 export function projectFromIdentifier(identifier) {
   if (typeof identifier !== "string" || !identifier) return null;
   const i = identifier.lastIndexOf("/");
-  return i > 0 ? identifier.slice(0, i) : null;
+  const project = i > 0 ? identifier.slice(0, i) : null;
+  return project === NO_PROJECT ? null : project;
 }
 
 /** The instance for an identifier from an image — `null` if it (or operations) no longer exists. */
@@ -60,6 +96,7 @@ export function instanceFromIdentifier(identifier) {
   if (typeof identifier !== "string" || !identifier) return null;
   const i = identifier.lastIndexOf("/");
   if (i <= 0) return null;
+  if (machineCopyOf(identifier.slice(i + 1)) !== null) return machineInstance(identifier.slice(i + 1));
   return instanceForProject(identifier.slice(0, i), identifier.slice(i + 1));
 }
 
@@ -157,11 +194,19 @@ export function turnInstanceSwitched(chatId) {
  *  the instance of NOW. First the PROJECT: if the chat is in another project (or none) after a PATCH, it is another
  *  instance — `instanceNameForChat` alone would only ask within the old project and never see the switch; a switch
  *  without a stated destination counts as a switch. Then main and copy of the same project.
+ *  A machine comes before both: bound to another place than the turn's ⇒ yes.
  *  Without an instance on the turn or without a turn: no. Unreadable ⇒ yes (closed: rather a new turn than an input
  *  in the wrong instance). */
 export function turnInstanceDifferent(chatId) {
   const t = turns.get(String(chatId ?? ""));
-  if (!t?.identifier || !t.projectId) return false;
+  if (!t) return false;
+  // A machine on either side is decided by the name alone, also without a project and without an identifier of the turn.
+  try {
+    const here = instanceNameFromIdentifier(t.identifier);
+    const now = machineNameOfChat(chatId);
+    if (now !== null || machineCopyOf(here) !== null) return now !== here;
+  } catch { return true; }
+  if (!t.identifier || !t.projectId) return false;
   if ("chatProject" in t ? t.chatProject !== t.projectId : t.switched === "project") return true;
   try { return `${t.projectId}/${instanceNameForChat(chatId, t.projectId)}` !== t.identifier; }
   catch { return true; }
@@ -224,9 +269,9 @@ export function switchAfterTurn(chatId) {
 //         instance    the instance row as from `instanceForProject` or null (no relocation, no operations, no
 //                     project) — also null if `locked`
 //         identifier  `<projectId>/<instance>` of this row; if `locked` that of the missing copy; otherwise null
-//         name        "main" | "copy-<name>" — the chat's binding (also without a row)
+//         name        "main" | "copy-<name>" | "machine-<copyId>" — the chat's binding (also without a row)
 //         projectId   the project that was asked in (null without project/location)
-//         kind        "main" | "copy" | "kind" (the child chat of a graph run, pinned)
+//         kind        "main" | "copy" | "machine" | "kind" (the child chat of a graph run, pinned)
 //         locked      true: the binding names a copy that cannot be resolved (any more) (no instance row, or no live
 //                     copy row, `tot`) — NO fallback to the main. `notice` tells the user/agent. A caller that
 //                     cannot report itself takes `instanceOfChat`.
@@ -235,9 +280,10 @@ export function switchAfterTurn(chatId) {
 //       `locked`: the way for every place that binds a start, a read or a write to an instance (do-run, agents,
 //       file, git and tool paths): if the copy is missing, the call ends visibly instead of silently running in the
 //       main.
-//   instanceNameForChat(chatId, projectId) → "main" | "copy-<name>"  only the binding, without the instance row —
+//   instanceNameForChat(chatId, projectId) → "main" | "copy-<name>" | "machine-<copyId>"  only the binding, without the instance row —
 //       for the questions that need the NAME (lock and idle per identifier in projectbox/idle.js, the browser
 //       network) and go across all chats of a project. The project comparison is in it.
+//   machineOfChat(chatId) → the folder on a connected machine | null (on the server), THROWS like instanceOfChat
 //   How a caller asks for a chat's identifier: `instanceForChat(chat, location).identifier` (with a row) or, without
 //       a row, `${projectId}/${instanceNameForChat(chat.id, projectId)}`; "in a copy chat?" is `.name !== "main"`.
 //   copyProjectSwitched(chatId, { ofProject, toProject, ofInstance, toInstance })  chats/routes.js PATCH, after the
@@ -268,6 +314,8 @@ export class CopyLocked extends Error {
 // ways: a copy (or a child pin) of another project is dormant for this chat.
 function binding(chatId, projectId) {
   const main = (kind) => ({ name: "main", kind });
+  const onMachine = machineNameOfChat(chatId);
+  if (onMachine) return { name: onMachine, kind: "machine" };
   if (!chatId || !projectId) return main("main");
   const id = String(chatId);
   const pid = String(projectId);
@@ -291,6 +339,16 @@ export function instanceNameForChat(chatId, projectId) {
 export function instanceForChat(chat, location) {
   const chatId = typeof chat === "string" ? chat : chat?.id;
   const projectId = location !== undefined ? (location?.projectId || null) : (chat && typeof chat === "object" && chat.projectId) || null;
+  const onMachine = machineNameOfChat(chatId);
+  if (onMachine) { // first of all: only its row counts, whatever project the location names
+    const instance = machineInstance(onMachine);
+    const project = instance ? instance.projectId : projectId;
+    const identifier = instance ? instance.identifier : machineIdentifier(project, machineCopyOf(onMachine));
+    return {
+      instance, identifier, name: onMachine, projectId: project, kind: "machine", locked: !instance,
+      notice: instance ? null : T`This chat works on a connected machine, but its folder there (${identifier}) cannot be resolved — nothing started, read or written, not on the server either.`,
+    };
+  }
   if (!projectId) return { instance: null, identifier: null, name: "main", projectId: null, kind: "main", locked: false, notice: null };
   const pid = String(projectId);
   const b = binding(chatId, pid);
@@ -310,6 +368,12 @@ export function instanceOfChat(chat, location) {
   const r = instanceForChat(chat, location);
   if (r.locked) throw new CopyLocked(r.notice, { identifier: r.identifier });
   return r.instance;
+}
+
+/** The folder on a connected machine the chat works in, or null: it works on the server. One that cannot be resolved throws, as above. For
+ *  the workspace level, which knows no project instance. */
+export function machineOfChat(chatId) {
+  return machineNameOfChat(chatId) ? instanceOfChat(String(chatId)) : null;
 }
 
 export function copyProjectSwitched(chatId, { ofProject = null, toProject = null, ofInstance = null, toInstance = null } = {}) {

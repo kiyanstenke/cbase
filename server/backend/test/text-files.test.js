@@ -187,7 +187,7 @@ test("(6) the editor's write is one step: an agent writing right after the compa
 
 test("(7) the program of a copy: Latin-1 refused, compared and written through one descriptor", () => withFolder((root) => {
   const inB = (o, p, data) => { try { return { ok: true, ...CORES.programCore(fs, path, crypto, "write", o, [p], () => data) }; } catch (e) { return { ok: false, code: e.code, message: e.message }; } };
-  const program = (o, p, data) => JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "write", JSON.stringify(o), p], { input: data, encoding: "utf8" }));
+  const program = (o, p, data) => JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "write", JSON.stringify({ bytes: Buffer.byteLength(data), ...o }), p], { input: data, encoding: "utf8" }));
   for (const run of [inB, program]) {
     const p = file(root, "latin.ini", LATIN1);
     const r = run({ onlyOverText: true }, p, Buffer.from("x"));
@@ -241,7 +241,7 @@ test("(8) mixed line endings: the lines an editor did not touch keep theirs", as
 
   withFolder((root) => {
     const p = file(root, "mixed.txt", MIXED);
-    const program = (o, data) => JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "write", JSON.stringify(o), p], { input: data, encoding: "utf8" }));
+    const program = (o, data) => JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "write", JSON.stringify({ bytes: Buffer.byteLength(data), ...o }), p], { input: data, encoding: "utf8" }));
     assert.equal(program({ expect: sha(MIXED), keepLineEndings: true }, SENT).sha256, sha(KEPT));
     assert.equal(fs.readFileSync(p, "utf8"), KEPT);
     assert.equal(program({ expect: sha(KEPT) }, SENT).sha256, sha(SENT), "whoever does not ask for it writes exactly what it sends");

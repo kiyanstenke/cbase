@@ -36,16 +36,17 @@ export const HEAVY_DIRS = new Set([
 ]);
 
 // Resolve `rel` (project-relative) safely to an absolute path INSIDE the project.
-function resolveInside(projectPath, rel) {
-  const base = path.resolve(projectPath);
+// `p`: the path rules of the place (runtime/machine-paths.js pathOf) — those of this server unless said otherwise.
+function resolveInside(projectPath, rel, p = path) {
+  const base = p.resolve(projectPath);
   const cleaned = String(rel || "").replace(/^[/\\]+/, "");
-  const abs = path.resolve(base, cleaned);
-  if (abs !== base && !abs.startsWith(base + path.sep)) throw new Error(T("Path outside the project"));
+  const abs = p.resolve(base, cleaned);
+  if (abs !== base && !abs.startsWith(base.endsWith(p.sep) ? base : base + p.sep)) throw new Error(T("Path outside the project"));
   return abs;
 }
 
 // Build the relative POSIX path (with /) from an absolute path.
-const toRel = (projectPath, abs) => path.relative(projectPath, abs).split(path.sep).join("/");
+const toRel = (projectPath, abs, p = path) => p.relative(projectPath, abs).split(p.sep).join("/");
 
 // The real roots that apply to `abs` (see header) — null = the plain path.
 const areaFor = (limit, abs) => (typeof limit === "function" ? limit(abs) || null : null);

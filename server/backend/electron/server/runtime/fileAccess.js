@@ -7,8 +7,8 @@
 // access to a path under a copy's project folder goes through its container.
 //
 // THE PATH: one Node program per call via `commandRun` (`node -e PROGRAM -- <op> <options> <path…>`, the pattern of
-// workflows/worktree.js) — no long-running service. The paths are in argv (absolute), the options as JSON in argv, the bytes
-// of a write on stdin, the answer is ONE line of JSON on stdout. NO fallback: if the call fails (container down, program
+// workflows/worktree.js) — no long-running service. A path is in argv (absolute), a LIST of paths on stdin as JSON (a start takes only so
+// much, on a connected machine 24 KiB), the options as JSON in argv, the bytes of a write on stdin, the answer is ONE line of JSON on stdout. NO fallback: if the call fails (container down, program
 // aborts, cap), it throws `FileAccessError` — never a read or write in B in its place.
 //
 // THE OPERATIONS (all async, paths absolute in the container's namespace = that of B):
@@ -26,6 +26,14 @@
 //                                            if the file changed in between, ECONFLICT instead of a silent overwrite
 //   readSeveral(inst, paths, { maxBytes }) the project memory — several candidates in one call, each `{ real, data }` or `null`
 //                                            (in the order of the paths)
+//   readAll(inst, paths, { maxBytes, total, writable })  any number of files in as few processes as their bytes allow (`total` per process) → per path
+//                                            `{ kind, size, tooBig, sha256, data, stamp, id }` or `{ code }`. `stamp` as `stamp` gives it, taken before the bytes: they
+//                                            are at least this new. `id`: the same for two names of one file. `writable`: also `closed`, the code with which
+//                                            opening the file for writing fails, or null — nothing is written
+//   writeSeveral(inst, root, files)        the files of ONE change (`{ path, data, expect }`), in one process: every one is opened and compared
+//                                            before the first is written, and none may lie outside `root` behind a link. → {} or
+//                                            { no: { path, code }, half: [paths that carry the new text although it says no] }
+//   leadOut(inst, root, paths)             those of the paths that lie outside `root` behind a link
 //   stat / list / create / name / erase    for the code editor (files.js) — what B does with fs
 //   list(inst, folder, { chains: { depth, max, heavy } })  per folder entry the chain of single subfolders (`chain`: names)
 //                                            like files.js chainsAlongside; every entry carries `mode`. `stat` carries `real`
@@ -37,13 +45,17 @@
 //   stamps(inst, root, { suffixes, skip })  per file with one of the suffixes "f:<size>:<mtimeMs>" (lsp/disk.js)
 //   words(inst, root, rels, { word, known, openFiles, openBytes, readBytes })  the files among `rels` that carry a name as a whole word,
 //                                            with their text as far as the caps go (see `wordsCore`, lsp/reach.js)
-//   writable(inst, paths)                  per path null, or the code with which opening it for writing fails — nothing is written
 //   glob / grep / search / names           tree walks in the container (Glob, Grep, the editor's full-text search, @-mentions)
 //                                            — only the result comes back, not the tree
 //   fileWay(inst, abs, { project, runtime })  "copy" | "b": paths in the RUNTIME FOLDER stay in B (it is the same mount for
 //                                            main and copy), paths under (or above) a copy's project folder go through the
 //                                            copy (if one anchor lies in the other, the deeper one wins); without a copy
-//                                            instance always "b"
+//                                            instance always "b". On a connected machine every path is one of the machine: "copy"
+//   repos(inst, root, { … })               the git repos in and below a folder, like git.js findRepos (a connected machine; a copy knows
+//                                            its own from the snapshot)
+//
+// THE TOOLS OF THE LOOP ENGINE ON A CONNECTED MACHINE (machines/engine-run.js) hand over an instance with two more fields: `within`, the folders a
+// path has to lie below — judged by the program there, by the real place (`fenceCore`, error `code: "EOUTSIDE"`) —, and `holds` (git-run.js).
 //
 // CAPS that report themselves: deadline and output cap of commandRun; if one hits, the error says so (`code: "CAP"`) — no
 // silent truncation. Every operation takes `withoutDeadline` (no timer — for content whose size the user determines) and
@@ -59,9 +71,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { commandRun } from "./git-run.js";
 import { fastPattern, fastOpen, fastMatches } from "./fast-open.js";
+import { pathOf } from "./machine-paths.js";
 import { decodeText, encodeText, isUtf8, keepLineEndings, replaceContent } from "./text-bytes.js";
 
 export const READ_MAX = 32 * 1024 * 1024; // default for read(): nothing larger comes over the wire
+/** `readAll`: bytes of files per process. */
+export const READ_ALL_BYTES = 16 * 1024 * 1024;
 export const DEADLINE_SMALL_MS = 60_000;
 export const DEADLINE_TREE_MS = 120_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
@@ -385,6 +400,34 @@ export function searchLines(text, pattern, slot) {
   return { rows: out, n };
 }
 
+// Does `p` really lie below one of `roots` (`o.within`: the tools of the loop engine on a connected machine)? The place counts, not the spelling: a link
+// that leads out is outside, also one whose target does not exist yet (a write would create it there). The same walk as realPath in real-path.js.
+function fenceCore(fs, path, p, roots) {
+  const real = (q) => {
+    let current = path.resolve(q), jumps = 0;
+    const rest = [];
+    for (;;) {
+      try { return path.join(fs.realpathSync.native(current), ...rest); } catch (e) { if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e; }
+      let st = null;
+      try { st = fs.lstatSync(current); } catch { /* does not exist */ }
+      if (st && st.isSymbolicLink()) {
+        if (++jumps > 40) throw Object.assign(new Error("too many symlinks: " + p), { code: "ELOOP" });
+        current = path.resolve(path.dirname(current), fs.readlinkSync(current));
+        continue;
+      }
+      const top = path.dirname(current);
+      if (top === current) return path.join(current, ...rest);
+      rest.unshift(path.basename(current));
+      current = top;
+    }
+  };
+  const below = (q, root) => q === root || q.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+  const at = real(p);
+  if (roots.some((r) => below(at, real(r)))) return;
+  const link = roots.some((r) => below(path.resolve(p), path.resolve(r)));
+  throw Object.assign(new Error(link ? `Path leads out of the allowed area: ${p} → ${at} (symlink)` : `Path outside the allowed area: ${p}`), { code: "EOUTSIDE" });
+}
+
 // The walk of the loop engine (tool-runtime.js walkFiles): stack, files in directory order, heavy and hidden folders skipped.
 // → `{ capped, omitted }` like walkFiles: the output says what was left out.
 function stackWalk(fs, path, root, o, atFile) {
@@ -416,7 +459,7 @@ function globCore(fs, path, root, o) {
   const hits = [];
   const walk = stackWalk(fs, path, root, o, (p) => {
     const rel = path.relative(root, p);
-    if (suffixes ? suffixes.includes(path.extname(p).toLowerCase()) : re.test(rel) || re.test(path.join(anchor, rel)) || re.test(path.basename(p))) {
+    if (suffixes ? suffixes.includes(path.extname(p).toLowerCase()) : re.test(rel.split(path.sep).join("/")) || re.test(path.join(anchor, rel)) || re.test(path.basename(p))) {
       let m = 0;
       try { m = fs.lstatSync(p).mtimeMs; } catch { /* file gone in the meantime */ }
       hits.push({ rel, m });
@@ -443,7 +486,7 @@ function grepCore(fs, path, target, o) {
     if (cutOff) return;
     const rel = path.relative(root, p);
     if (o.exts && !o.exts.includes(path.extname(p).slice(1).toLowerCase())) return;
-    if (inclusion && !(inclusion.test(rel) || inclusion.test(path.basename(p)))) return;
+    if (inclusion && !(inclusion.test(rel.split(path.sep).join("/")) || inclusion.test(path.basename(p)))) return;
     let content;
     try { const raw = fs.readFileSync(p); if (raw.includes(0)) return; content = raw.toString("utf8"); } catch { return; }
     const rows = content.split("\n");
@@ -662,11 +705,49 @@ function wordsCore(fs, path, root, rels, o, openOne) {
   return { open, seen, rest, clipped: false };
 }
 
+// Every folder with a `.git` in and below `root`: `[{ rel, config }]`, `rel` with "/", `config` the text of its `.git/config` (null: `.git`
+// is no folder, or not readable). What `config` means is the caller's rule (git.js); below a repo the walk goes on only where the word
+// `o.mark` stands in it. Rules of the walk as in git.js findRepos.
+function reposCore(fs, path, root, o) {
+  const found = [];
+  const walk = (dir, depth) => {
+    if (found.length >= o.maxRepos) return;
+    const entries = depth === 0 ? fs.readdirSync(dir, { withFileTypes: true }) : (() => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } })();
+    if (entries.some((e) => e.name === ".git")) {
+      const file = path.join(dir, ".git", "config");
+      let config = null;
+      try { const st = fs.lstatSync(file); if (st.isFile() && st.size <= 1024 * 1024) config = fs.readFileSync(file, "utf8"); } catch { config = null; }
+      found.push({ rel: path.relative(root, dir).split(path.sep).join("/"), config });
+      if (!config || !config.toLowerCase().includes(o.mark)) return;
+    }
+    if (depth >= o.maxDepth) return;
+    for (const e of entries) {
+      if (e.isDirectory() && !e.name.startsWith(".") && !o.skip.includes(e.name)) walk(path.join(dir, e.name), depth + 1);
+    }
+  };
+  walk(root, 0);
+  return { repos: found };
+}
+
 // The dispatch: an operation → its result (throws with `code`). `readStdin()` delivers the bytes of a write.
 function programCore(fs, path, crypto, op, o, paths, readStdin) {
   const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
   const kind = (st) => (st.isSymbolicLink() ? "reference" : st.isDirectory() ? "folder" : st.isFile() ? "file" : "otherwise");
   const error = (code, text) => Object.assign(new Error(text), { code });
+  const leadsOut = (root, file) => { const rel = path.relative(fs.realpathSync(root), fs.realpathSync(file)); return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel); };
+  let roots = null;
+  if (o.within) { // the last so many are the folders
+    roots = paths.slice(-o.within);
+    paths = paths.slice(0, -o.within);
+    for (const q of paths) fenceCore(fs, path, q, roots);
+  }
+  // Paths that came over stdin lie below the folders as well as those among the arguments.
+  const listed = () => {
+    const list = JSON.parse(readStdin().toString("utf8"));
+    if (roots) for (const q of [].concat(list)) { const at = typeof q === "string" ? q : q?.path; if (typeof at !== "string") throw error("EOUTSIDE", "a list that names no paths"); fenceCore(fs, path, at, roots); }
+    return list;
+  };
+  const stampOf = (st) => `${st.isDirectory() ? "d" : "f"}:${st.size}:${st.mtimeMs}`;
   const p = paths[0];
   switch (op) {
     case "read": {
@@ -696,6 +777,24 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
       });
       return { files };
     }
+    case "readAll": { // stops taking bytes at `o.total`: what is left says `later`, the caller asks again
+      let taken = 0;
+      return { files: listed().map((q) => {
+        try {
+          const st = fs.statSync(q), own = fs.statSync(q, { bigint: true });
+          const r = { kind: kind(st), size: st.size, stamp: stampOf(st), id: `${own.dev}:${own.ino}` };
+          if (!st.isFile() || st.size > o.maxBytes) return { ...r, tooBig: st.isFile() };
+          if (taken && taken + st.size > o.total) return { later: true };
+          const buf = fs.readFileSync(q);
+          taken += buf.length;
+          if (o.writable) {
+            r.closed = null;
+            try { fs.closeSync(fs.openSync(q, fs.constants.O_RDWR | fs.constants.O_NONBLOCK)); } catch (e) { r.closed = e.code || "EERROR"; }
+          }
+          return { ...r, size: buf.length, sha256: sha(buf), data: buf.toString("base64") };
+        } catch (e) { return { code: e.code || "EERROR" }; }
+      }) };
+    }
     case "write": {
       const data = readStdin();
       const expecting = Object.prototype.hasOwnProperty.call(o, "expect");
@@ -724,8 +823,31 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
       fs.writeFileSync(p, data, { flag: o.append ? "a" : "w", ...(typeof o.mode === "number" ? { mode: o.mode & 0o777 } : {}) });
       return { size: data.length, sha256: o.append ? null : sha(data) };
     }
+    case "leadOut": return { out: listed().map((q) => { try { return leadsOut(p, q); } catch { return false; } }) };
+    case "writeSeveral": {
+      const open = [];
+      const put = (fd, buf) => { let n = 0; while (n < buf.length) n += fs.writeSync(fd, buf, n, buf.length - n, n); fs.ftruncateSync(fd, buf.length); };
+      try {
+        for (const f of listed()) {
+          const no = (code) => ({ no: { path: f.path, code }, half: [] });
+          try { open.push({ path: f.path, fd: fs.openSync(f.path, fs.constants.O_RDWR | fs.constants.O_NONBLOCK), data: Buffer.from(f.data, "base64") }); } catch (e) { return no(e.code || "EERROR"); }
+          const now = open[open.length - 1];
+          if (!fs.fstatSync(now.fd).isFile()) return no("ENOFILE");
+          if (leadsOut(p, f.path)) return no("EOUTSIDE");
+          now.old = fs.readFileSync(now.fd);
+          if (sha(now.old) !== f.expect) return no("ECONFLICT");
+        }
+        for (let i = 0; i < open.length; i++) {
+          try { put(open[i].fd, open[i].data); } catch (e) { // a full disk: back to the old text, which had its room
+            const half = open.slice(0, i + 1).filter((x) => { try { put(x.fd, x.old); return false; } catch { return true; } }).map((x) => x.path);
+            return { no: { path: open[i].path, code: e.code || "EERROR" }, half };
+          }
+        }
+        return {};
+      } finally { for (const x of open) fs.closeSync(x.fd); }
+    }
     case "stamp": { // per path "kind:size:mtime" (stat, follows symlinks) or null — the Markdown server's freshness in a copy, ONE call
-      return { stamp: paths.map((q) => { try { const st = fs.statSync(q); return `${st.isDirectory() ? "d" : "f"}:${st.size}:${st.mtimeMs}`; } catch { return null; } }) };
+      return { stamp: listed().map((q) => { try { return stampOf(fs.statSync(q)); } catch { return null; } }) };
     }
     case "stat": {
       const st = fs.lstatSync(p);
@@ -791,9 +913,11 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     case "name": {
       const to = paths[1];
       try { fs.lstatSync(p); } catch (e) { if (e.code === "ENOENT") throw error("ENOENT", "Source not found"); throw e; }
-      let present = true;
-      try { fs.lstatSync(to); } catch (e) { if (e.code === "ENOENT") present = false; else throw e; }
-      if (present) throw error("EEXIST", "Target already exists");
+      let present = null;
+      try { present = fs.lstatSync(to); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      // The same entry under a name that differs only in upper and lower case, where the file system does not tell them apart: a new name.
+      const self = present && p !== to && p.toLowerCase() === to.toLowerCase() && !fs.readdirSync(path.dirname(to)).includes(path.basename(to));
+      if (present && !self) throw error("EEXIST", "Target already exists");
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.renameSync(p, to);
       return {};
@@ -808,16 +932,9 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     case "search": return searchCore(fs, path, p, o);
     case "names": return namesCore(fs, path, p, o);
     case "fast": return fastCore(fs, path, p, o);
+    case "repos": return reposCore(fs, path, p, o);
     case "stamps": return stampsCore(fs, path, p, o);
-    case "words": return wordsCore(fs, path, p, JSON.parse(readStdin().toString("utf8")), o);
-    case "writable": { // opened as `write` with `expect` opens them, and closed again
-      return { codes: paths.map((q) => {
-        try {
-          const fd = fs.openSync(q, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
-          try { return fs.fstatSync(fd).isFile() ? null : "ENOFILE"; } finally { fs.closeSync(fd); }
-        } catch (e) { return e.code || "EERROR"; }
-      }) };
-    }
+    case "words": { const { rels, known } = listed(); return wordsCore(fs, path, p, rels, { ...o, known }); }
     default: throw error("EOP", `Unknown operation ${op}`);
   }
 }
@@ -827,11 +944,18 @@ export const PROGRAM = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, stampsCore, wordPattern, wordsCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
+${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, fenceCore, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, stampsCore, reposCore, wordPattern, wordsCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
 const [op, options, ...paths] = process.argv.slice(1);
 let response;
 try {
-  response = { ok: true, ...programCore(fs, path, crypto, op, JSON.parse(options || "{}"), paths, () => fs.readFileSync(0)) };
+  const o = JSON.parse(options || "{}");
+  response = { ok: true, ...programCore(fs, path, crypto, op, o, paths, () => {
+    const input = fs.readFileSync(0);
+    // Whoever gave it may have died in the middle: that ends the input too, and half of a text must not replace a file.
+    if (op === "write" && input.length !== o.bytes) throw Object.assign(new Error("only " + input.length + " of " + o.bytes + " bytes arrived, nothing was written"), { code: "ECUT" });
+    if (op === "write" || op === "writeSeveral") process.on("SIGTERM", () => {}); // from here on it is a moment, and a file cut in half is worse than a late end
+    return input;
+  }) };
 } catch (e) {
   response = { ok: false, code: (e && e.code) || "EERROR", message: String((e && e.message) || e) };
 }
@@ -839,7 +963,7 @@ process.stdout.write(JSON.stringify(response) + "\\n");
 `;
 
 /** The cores for the test in B (against a folder): the same functions that go into the program. */
-export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, stampsCore, wordsCore, fastOpen, fastPattern, fastMatches, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
+export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, stampsCore, reposCore, wordsCore, fastOpen, fastPattern, fastMatches, fenceCore, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
 
 // ── The call from B ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -854,22 +978,27 @@ export class FileAccessError extends Error {
   }
 }
 
-const who = (inst) => inst?.identifier || inst?.projectId || "?";
+const where = (inst) => (inst?.kind === "machine" ? "on the connected machine" : `in copy ${inst?.identifier || inst?.projectId || "?"}`);
+
+const absolute = (inst, pf) => {
+  if (typeof pf !== "string" || !pathOf(inst).isAbsolute(pf)) throw new TypeError(`fileAccess: path is not absolute: ${String(pf).slice(0, 120)}`);
+};
+/** Paths for stdin. */
+const listOf = (inst, paths) => { for (const pf of paths) absolute(inst, pf); return Buffer.from(JSON.stringify(paths)); };
 
 async function run(inst, op, options, paths, { stdin, timeout = DEADLINE_SMALL_MS, maxBuffer = OUTPUT_MAX, withoutDeadline = false, signal = null } = {}) {
   if (!inst) throw new TypeError("fileAccess: without an instance there is no container — the caller takes the plain path");
-  for (const pf of paths) {
-    if (typeof pf !== "string" || !path.isAbsolute(pf)) throw new TypeError(`fileAccess: path is not absolute: ${String(pf).slice(0, 120)}`);
-  }
-  const r = await commandRun(inst, "/", process.execPath, ["-e", PROGRAM, "--", op, JSON.stringify(options || {}), ...paths], { timeout, maxBuffer, ...(withoutDeadline === true ? { withoutDeadline: true } : {}), ...(signal ? { signal } : {}), ...(stdin != null ? { stdin } : {}) });
-  if (r.aborted) throw new FileAccessError("ABORTED", `${op} in copy ${who(inst)}: aborted`);
+  for (const pf of paths) absolute(inst, pf);
+  const r = await commandRun(inst, "/", process.execPath, ["-e", PROGRAM, "--", op, JSON.stringify({ ...options, ...(inst.within ? { within: inst.within.length } : {}) }), ...paths, ...(inst.within || [])], { timeout, maxBuffer, ...(withoutDeadline === true ? { withoutDeadline: true } : {}), ...(signal ? { signal } : {}), ...(stdin != null ? { stdin } : {}) });
+  if (r.aborted) throw new FileAccessError("ABORTED", `${op} ${where(inst)}: aborted`);
+  if (r.lost) throw new FileAccessError("LOST", `${op} ${where(inst)}: cbase there ended while it ran. It is not certain whether it was done: look before you do it again.`);
   if (r.cap) {
-    throw new FileAccessError("CAP", `${op} in copy ${who(inst)}: ${r.cap === "deadline" ? `deadline cap (${Math.round(timeout / 1000)} s)` : `output cap (${maxBuffer} bytes)`} reached — aborted, nothing truncated`, { cap: r.cap });
+    throw new FileAccessError("CAP", `${op} ${where(inst)}: ${r.cap === "deadline" ? `deadline cap (${Math.round(timeout / 1000)} s)` : `output cap (${maxBuffer} bytes)`} reached — aborted, nothing truncated`, { cap: r.cap });
   }
   let response = null;
   try { response = JSON.parse(String(r.stdout || "").trim().split("\n").pop() || "null"); } catch { response = null; }
   if (!response) {
-    throw new FileAccessError("PROGRAM", `${op} in copy ${who(inst)}: ${String(r.stderr || "").trim().split("\n").slice(-3).join(" ") || `Exit ${r.code}`}`);
+    throw new FileAccessError("PROGRAM", `${op} ${where(inst)}: ${String(r.stderr || "").trim().split("\n").slice(-3).join(" ") || `Exit ${r.code}`}`);
   }
   if (response.ok === false) throw new FileAccessError(response.code || "EERROR", String(response.message || `${op} failed`));
   return response;
@@ -893,12 +1022,41 @@ export async function readSeveral(inst, paths, { maxBytes = 160_000, timeout, ma
   return r.files.map((d) => (d ? { real: d.real, data: Buffer.from(d.data, "base64") } : null));
 }
 
+/** Any number of files — see the header. A failed call throws like all others; what is wrong with one file stands at it. */
+export async function readAll(inst, paths, { maxBytes = READ_MAX, total = READ_ALL_BYTES, writable = false, ...rest } = {}) {
+  const found = new Map();
+  let open = [...new Set(paths)];
+  while (open.length) {
+    const { files } = await run(inst, "readAll", { maxBytes, total, ...(writable ? { writable: true } : {}) }, [],
+      { stdin: listOf(inst, open), timeout: DEADLINE_TREE_MS, maxBuffer: Math.ceil((total + maxBytes) * 4 / 3) + open.length * 512 + 65536, ...rest });
+    const later = open.filter((_p, i) => files[i].later);
+    open.forEach((p, i) => { const f = files[i]; if (!f.later) found.set(p, f.code ? { code: f.code } : { ...f, data: f.data == null ? null : Buffer.from(f.data, "base64") }); });
+    // The first of a call is never late. Who says otherwise is not this program (a machine answers for itself), and would be asked for ever.
+    if (later.length === open.length) throw new FileAccessError("PROGRAM", `readAll ${where(inst)}: it gave none of ${open.length} files`);
+    open = later;
+  }
+  return paths.map((p) => found.get(p));
+}
+
 /** Write a file in the copy (create or replace, `append`: continue). `expect`: see the header. */
 export async function write(inst, filePath, data, { expect, append = false, onlyOverText = false, keepLineEndings: keep = false, mode, timeout, maxBuffer, withoutDeadline, signal } = {}) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ""));
-  const o = { ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(onlyOverText ? { onlyOverText: true } : {}), ...(keep ? { keepLineEndings: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
+  const o = { bytes: buf.length, ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(onlyOverText ? { onlyOverText: true } : {}), ...(keep ? { keepLineEndings: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
   const r = await run(inst, "write", o, [filePath], { stdin: buf, timeout, maxBuffer, withoutDeadline, signal });
   return { size: r.size, sha256: r.sha256 };
+}
+
+/** Which of these paths (existing ones) lie outside `root`, behind a link? → the paths */
+export async function leadOut(inst, root, paths, rest = {}) {
+  if (!paths.length) return [];
+  const { out } = await run(inst, "leadOut", {}, [root], { stdin: listOf(inst, paths), ...rest });
+  return paths.filter((_p, i) => out[i]);
+}
+/** All files of one change or none — see the header. */
+export async function writeSeveral(inst, root, files, rest = {}) {
+  const list = files.map((f) => ({ path: f.path, expect: f.expect, data: Buffer.from(f.data).toString("base64") }));
+  const r = await run(inst, "writeSeveral", {}, [root], { stdin: Buffer.from(JSON.stringify(list)), timeout: DEADLINE_TREE_MS, ...rest });
+  return { no: r.no || null, half: r.half || [] };
 }
 
 /** Read, modify, write back with a sha256 comparison — `fn(text)` → new text (throws if the change is not possible). */
@@ -918,14 +1076,14 @@ export async function stat(inst, filePath, rest = {}) {
 /** Per path its stamp "d|f:<size>:<mtimeMs>" (stat, follows symlinks) or `null` (missing) — ONE call for many paths. */
 export async function stamp(inst, paths, rest = {}) {
   if (!paths.length) return [];
-  return (await run(inst, "stamp", {}, paths, rest)).stamp;
+  return (await run(inst, "stamp", {}, [], { stdin: listOf(inst, paths), ...rest })).stamp;
 }
 
 /** The entries of a folder: `[{ name, kind, size, target? }]` (lstat; for a symlink also `target`). Throws ENOENT/ENOTDIR.
  *  With `repoInfo: true` (and `root`, the project root) per folder also `isRepo` and `worktreeOf` (see the header). */
 export async function list(inst, folder, { repoInfo = false, root = null, chains = null, ...rest } = {}) {
   const o = {
-    ...(repoInfo ? { repoInfo: true, ...(root ? { root: path.resolve(String(root)) } : {}) } : {}),
+    ...(repoInfo ? { repoInfo: true, ...(root ? { root: pathOf(inst).resolve(String(root)) } : {}) } : {}),
     ...(chains ? { chains: { depth: Number(chains.depth) || 0, max: Number(chains.max) || 0, heavy: [...(chains.heavy || [])] } } : {}),
   };
   return (await run(inst, "list", o, [folder], rest)).entries;
@@ -949,7 +1107,7 @@ export async function erase(inst, filePath, rest = {}) {
 /** Glob in the container: `{ total, hits: [{ p, m }], capped, omitted }` (p absolute under `root`), newest first. `o`: { pattern, skip, maxFiles, maxHits }. */
 export async function glob(inst, root, o, rest = {}) {
   const r = await run(inst, "glob", { ...o, anchor: root }, [root], { timeout: DEADLINE_TREE_MS, ...rest });
-  return { total: r.total, hits: r.hits.map((t) => ({ p: path.join(root, t.rel), m: t.m })), capped: r.capped, omitted: r.omitted };
+  return { total: r.total, hits: r.hits.map((t) => ({ p: pathOf(inst).join(root, t.rel), m: t.m })), capped: r.capped, omitted: r.omitted };
 }
 
 /**
@@ -966,7 +1124,7 @@ export async function grep(inst, target, o, rest = {}) {
     capped: r.capped,
     omitted: r.omitted,
     proFile: r.proFile.map((e) => {
-      const file = e.file ? path.join(target, e.file) : target;
+      const file = e.file ? pathOf(inst).join(target, e.file) : target;
       return { file, count: e.count, lines: e.lines.map((z) => (z === "--" ? z : o.numbers ? `${file}${z[1]}${z[0]}${z[1]}${z[2]}` : `${file}${z[1]}${z[2]}`)) };
     }),
   };
@@ -993,14 +1151,14 @@ export async function stamps(inst, root, o, rest = {}) {
   return run(inst, "stamps", o, [root], { timeout: DEADLINE_TREE_MS, ...rest });
 }
 
-/** Which of `rels` (posix, below `root`) carry the name `o.word` — see `wordsCore`. */
-export async function words(inst, root, rels, o, rest = {}) {
-  return run(inst, "words", o, [root], { stdin: Buffer.from(JSON.stringify(rels)), timeout: DEADLINE_TREE_MS, ...rest });
+/** The folders with a `.git` in and below `root` — see `reposCore`. `o`: { maxDepth, maxRepos, skip, mark }. Throws if `root` cannot be read. */
+export async function repos(inst, root, o, rest = {}) {
+  return (await run(inst, "repos", o, [root], { timeout: DEADLINE_TREE_MS, ...rest })).repos;
 }
 
-/** Per path null if it can be opened for writing, otherwise the error's code. */
-export async function writable(inst, paths, rest = {}) {
-  return paths.length ? (await run(inst, "writable", {}, paths, rest)).codes : [];
+/** Which of `rels` (posix, below `root`) carry the name `o.word` — see `wordsCore`. */
+export async function words(inst, root, rels, { known = [], ...o }, rest = {}) {
+  return run(inst, "words", o, [root], { stdin: Buffer.from(JSON.stringify({ rels, known })), timeout: DEADLINE_TREE_MS, ...rest });
 }
 
 // ── Which way? ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1014,6 +1172,7 @@ const under = (p, root) => p === root || p.startsWith(root.endsWith(path.sep) ? 
  * a tree walk, above it); the runtime folder stays in B, and so does everything that touches neither.
  */
 export function fileWay(inst, abs, { project = null, runtime = null } = {}) {
+  if (inst?.kind === "machine") return "copy"; // no path of this server means anything there
   if (!isCopy(inst)) return "b";
   const p = path.resolve(String(abs));
   const lw = runtime ? path.resolve(runtime) : null;

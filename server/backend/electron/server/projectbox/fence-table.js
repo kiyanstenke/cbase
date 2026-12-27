@@ -338,6 +338,25 @@ export const FENCE_TABLE = Object.freeze([
     reason: "imported sign-ins are brought in, listed and removed only by a person",
     withoutMcp: "the import of the desktop app, and the list of imported websites (web and iOS)" }),
 
+  // The connected machines of the person: they are not of this project, and what lies on them is none of a project container's business.
+  Z("chat-machine-code", "*", "/api/chats/:chat/code/**", "rejected", {
+    reason: "files, git and terminal of a chat on a connected machine belong to the human's interface",
+    withoutMcp: "code view of a chat on a machine (web and iOS)" }),
+
+  // cbase_machine: the main agent of `:chat` (this instance) chooses among the machines the person has allowed for its project; a folder has a card.
+  Z("chat-agent-machine", "POST", "/api/chats/:chat/agent-machine", "allowed", MCP),
+  Z("chat-place", "*", "/api/chats/:chat/place", "rejected", {
+    reason: "only the person chooses the place of a chat here", withoutMcp: "place menu of a chat (web and iOS)" }),
+  Z("project-machine", "*", "/api/projects/:project/machine", "rejected", {
+    reason: "which machine a project prefers is a setting of the person", withoutMcp: "project settings (web and iOS)" }),
+  Z("project-machine-files", "*", "/api/projects/:project/machine-files", "rejected", {
+    reason: "which files outside Git leave the server is the person's choice", withoutMcp: "the dialog before the first copy on a machine (web and iOS)" }),
+  Z("chat-machine-fetch", "*", "/api/chats/:chat/machine/**", "rejected", {
+    reason: "what comes back from a machine of the person, and what becomes of its data there, is decided by the person", withoutMcp: "the place menu and the data card of a chat (web and iOS)" }),
+  Z("machines", "*", "/api/machines/**", "rejected", {
+    reason: "the person's machines are none of a project container's business",
+    withoutMcp: "the page of the machines, the place menu, and the gateway's list (server/gateway)" }),
+
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {
     filter: "runsCounter", withoutMcp: "busy status of the gateway and the deploy — open from outside the project networks as today" }),

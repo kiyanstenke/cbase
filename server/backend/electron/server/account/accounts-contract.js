@@ -5,9 +5,11 @@
 // Every refusal answers `{ error, code }` plus the fields named at its code. No answer and no event ever carries a key or a token.
 //
 // ── New routes ──────────────────────────────────────────────────────────────────────────────────
-// GET    /api/accounts                 200 { accounts: Account[] }
+// GET    /api/accounts                 200 { accounts: Account[], refused: [{ account, error }] }
 //          Claude's, Codex's, OpenRouter's (order of PROVIDER), within a provider the first, then the further ones, oldest first. The
 //          first one of each is always there. Reads the status of every login: settings and the sign-in window ask, nobody polls it.
+//          `refused`: sign-ins the server has ended because that account is connected already (sign-in.js), with a sentence that names it. An account
+//          made for the sign-in is gone with it, another one is signed out. Stands until that account signs in again. Missing = none.
 // POST   /api/accounts                 { provider, name?, apiKey? } → 201 { account: Account }
 //          openrouter: `name` and `apiKey` required. claude, codex: no `apiKey` (400); the account starts signed out, the client opens
 //          the sign-in with `{ account }`, and removes the account when the person cancels.
@@ -59,13 +61,15 @@ export const OTHER_FIELDS = Object.freeze(["id", "label"]);
 export const ACCOUNT_NAME_MAX = 80;
 /** The codes of the refusals above. */
 export const ACCOUNT_CODES = Object.freeze({
-  known: "KEY_KNOWN",             // 409: this key is an account already
+  known: "KEY_KNOWN",             // 409: this key is an account already; the sentence names it (also at PUT /api/openrouter)
   first: "FIRST_ACCOUNT",         // 400: the first account is not removed
   inUse: "ACCOUNT_IN_USE",        // 409: a workspace has chosen it, or something runs with it
   unknown: "UNKNOWN_ACCOUNT",     // 404 (400 at the choice): no such account of this provider
   signedOut: "SIGNED_OUT",        // 409: a signed-out account is not chosen
 });
 export const IN_USE_FIELDS = Object.freeze(["workspaces", "running"]);
+/** An entry of `refused` in the list. */
+export const REFUSED_FIELDS = Object.freeze(["account", "error"]);
 
 // The paths stay: installed desktop clients arm their sign-in relay on exactly `/api/account/codex/connect`.
 export const ACCOUNT_IN_BODY = Object.freeze([

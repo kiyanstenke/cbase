@@ -112,7 +112,7 @@ test("(3) an agent that waited at a limit: what it had used before stays with th
   });
   await rt.start({ prompt: "Do something", run_in_background: true });
   await parked;
-  assert.deepEqual(parks[0].owner, { chatId: "c-account", provider: "codex" });
+  assert.deepEqual(parks[0].owner, { chatId: "c-account", provider: "codex", identifier: null }, "it runs in the backend");
   account = "codex-0000000c";
   parks[0].fn({ account: true });
   await finished;

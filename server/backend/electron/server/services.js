@@ -29,6 +29,10 @@ import { startTimeFromStat } from "./projectbox/network-marker.js"; // the start
 import { withExecProcesses } from "./projectbox/exec-measurement.js"; // exec processes in the resources per instance
 import { PS_TEMPLATE, containerFromPs, matchContainers } from "./service-container.js"; // template, ps rows, matching
 export { PS_TEMPLATE, containerFromPs, labelsFromPs, matchContainers } from "./service-container.js";
+import { STATS_TEMPLATE, aggregateContainerStats, dirSize, statsFrom } from "./service-measure.js"; // the numbers of containers and folders
+import { machineNameOf } from "./runs/machine-run.js";
+export { aggregateContainerStats } from "./service-measure.js";
+export { checkCommandSyntax, sanitizeStartCommand } from "./service-command.js";
 
 // The log file of a service: `(projectId, serviceId, instance) => path`, set from server.js (runs/runtime-location.js
 // serviceLogFile — the project container per instance in the project's runtime folder, otherwise flat as before).
@@ -345,32 +349,10 @@ const serviceHits = (list, container, { projectId = null, projectPath = "", dir 
 // ── Resources (CPU/RAM per container, disk per project folder) ──────────────────
 // `docker stats --no-stream` delivers a snapshot of all running containers. A short cache keeps every resource polling from
 // triggering a (costly) stats call.
-const B = { k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4 };
-function parseBytes(s) {
-  const m = String(s || "").trim().match(/^([\d.]+)\s*([kmgt]?i?)b?$/i);
-  if (!m) return 0;
-  const n = parseFloat(m[1]); const u = m[2].toLowerCase()[0] || "";
-  return Math.round(n * (B[u] || 1));
-}
 // Share the running call here too (see dockerContainer): `docker stats --no-stream` is much costlier than `docker ps`, and several
 // polling clients hit the same cold cache at the same time.
 let statsCache = { at: 0, map: null };
 let statsInFlight = null;
-// The template and its reader — shared by the local call and the project container's (instanceStatsAll).
-const STATS_TEMPLATE = "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}";
-function statsFrom(stdout) {
-  const map = new Map();
-  for (const line of String(stdout || "").split("\n")) {
-    const [name, cpu, mem] = line.split("\t");
-    if (!name) continue;
-    const [used, limit] = String(mem || "").split("/");
-    map.set(name.trim(), {
-      cpu: parseFloat(String(cpu || "").replace("%", "")) || 0,
-      memBytes: parseBytes(used), memLimitBytes: parseBytes(limit),
-    });
-  }
-  return map;
-}
 function dockerStats() {
   if (Date.now() - statsCache.at < 4000) return Promise.resolve(statsCache.map);
   if (statsInFlight) return statsInFlight;
@@ -384,39 +366,6 @@ function dockerStats() {
       });
   });
   return statsInFlight;
-}
-
-// Folder size (disk) per project — `du` is costly, hence cached longer (60 s) per path.
-const duCache = new Map(); // path -> { at, bytes }
-function dirSize(dir) {
-  const c = duCache.get(dir);
-  if (c && Date.now() - c.at < 60_000) return Promise.resolve(c.bytes);
-  return new Promise((resolve) => {
-    execFile("du", ["-sk", dir], { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-      const kb = err ? 0 : parseInt(String(stdout || "").trim().split(/\s+/)[0], 10) || 0;
-      const bytes = kb * 1024;
-      duCache.set(dir, { at: Date.now(), bytes });
-      resolve(bytes);
-    });
-  });
-}
-
-// Combine the resources of several containers. For unlimited containers `docker stats` reports the same shared Docker/host RAM
-// capacity for EVERY container. The usages are added, but this capacity is counted only once (as the maximum) — 11 containers
-// with "15.5 GiB limit" each do not mean 170.5 GiB of RAM available.
-export function aggregateContainerStats(rows) {
-  let cpu = 0, memBytes = 0, memLimitBytes = 0;
-  for (const s of rows || []) {
-    cpu += Number(s?.cpu) || 0;
-    memBytes += Number(s?.memBytes) || 0;
-    memLimitBytes = Math.max(memLimitBytes, Number(s?.memLimitBytes) || 0);
-  }
-  return {
-    cpu: Math.round(cpu * 10) / 10,
-    memBytes,
-    memLimitBytes,
-    containers: Array.isArray(rows) ? rows.length : 0,
-  };
 }
 
 // Resources per project: sums CPU/RAM usage of all running containers of its services + the size of the project folder.
@@ -674,36 +623,6 @@ export async function serviceStatus(projectId, serviceId, { port = null, contain
 // Do NOT hard-wire the shell: there is no zsh in the container (SHELL=/bin/bash in the image) — a fixed /bin/zsh spawn dies
 // there silently with ENOENT.
 const loginShell = () => process.env.SHELL || (fs.existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash");
-
-// Pure syntax check WITHOUT execution (`bash -n -c`): null = ok, otherwise a compact error text.
-// Catches the typical scan-agent accidents (prose in the command → "syntax error near '('") BEFORE a broken command is stored —
-// the agent gets the error as the answer and can correct. ALWAYS bash on purpose (not loginShell): zsh -n waves practically
-// everything through (empirically — it even accepts unbalanced parentheses), bash is strict, present everywhere and the execution
-// shell in the container anyway.
-// An error text ONLY if bash answered (exit ≠ 0). If the CHECK itself fails — `spawnSync` then does not throw, it returns `r.error`
-// (ETIMEDOUT after 5 s under load, EAGAIN, E2BIG) or a signal instead of an exit code —, the verdict is unknown, and unknown is
-// not wrong: null (until then the scan emptied valid commands, PATCH/POST answered 400). A NUL byte runs no shell (spawn throws
-// at the argument): that is an answer.
-export function checkCommandSyntax(cmd) {
-  const c = String(cmd || "").trim();
-  if (!c) return null;
-  if (c.includes("\0")) return T("Command contains a NUL byte");
-  const bash = fs.existsSync("/bin/bash") ? "/bin/bash" : "/usr/bin/bash";
-  const r = spawnSync(bash, ["-nc", c], { timeout: 5000, encoding: "utf8" });
-  if (r.error || r.status === null || r.status === 0) return null;
-  return String(r.stderr || T("Syntax error")).trim().split("\n").slice(-2).join(" ").slice(0, 300);
-}
-
-// Repair attempt for scan commands: check first, only on error remove known prose appendages ("(folder/)" at the end,
-// "; Browser: http://…") and check again. What cannot be repaired is emptied (an honest "no start command" instead of a
-// guaranteed failed start).
-export function sanitizeStartCommand(cmd) {
-  const c = String(cmd || "").trim();
-  if (!c || !checkCommandSyntax(c)) return { cmd: c, dropped: false };
-  const stripped = c.replace(/\s*;?\s*Browser:.*$/i, "").replace(/\s*\([^()]*\)\s*$/, "").trim();
-  if (stripped && !checkCommandSyntax(stripped)) return { cmd: stripped, dropped: false };
-  return { cmd: "", dropped: true };
-}
 
 // ── The start guard ─────────────────────────────────────────────────────────────────────────────────────────────────────
 // "Already running?" is answered by the route at the registered PORT (serviceStatus): a service that listens elsewhere (or is
@@ -1760,7 +1679,9 @@ export function recordNotice({ kind = "info", title, body = "", chatTitle = "", 
   // `boardEntry`: the entry of a board the notice leads to ("b3", board/person.js); its `requestId` alone settles it.
   // `chatTitle` is the BARE name of the chat — it stands at the top of the lock screen, where the bell title ("Question: Foo") would
   // cut off the name for every longer chat.
-  return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(boardEntry ? { boardEntry: String(boardEntry) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}), ...(neverPush ? { neverPush: true } : {}) });
+  const machine = machineNameOf(chatId); // where the chat works, if not on this server
+  const text = machine ? [String(body || ""), T`(on ${machine})`].filter(Boolean).join(" ") : String(body || "");
+  return pushEvent({ kind, title: String(title || T("Notice")), body: text, chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}), ...(boardEntry ? { boardEntry: String(boardEntry) } : {}), ...(alwaysPush ? { alwaysPush: true } : {}), ...(neverPush ? { neverPush: true } : {}) });
 }
 
 // Mark a question/review notice as resolved once its card is closed — answered or dismissed. Until then

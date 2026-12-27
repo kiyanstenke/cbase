@@ -2,6 +2,9 @@
 // (providers/accounts.js `seen`), so that a list has a name for it while it is signed out — and `accounts_changed` goes out when a
 // screen would show something else. With one account per provider nothing is noted and nothing goes out.
 //
+// WHILE A SIGN-IN IS OPEN (sign-in.js) the account is what it was: what its login says goes to the gate of that sign-in first, and nothing of it is noted or
+// shown before it counts. The gate is taken before the CLI is asked: an answer from before a refusal is no answer after it.
+//
 // THE FIRST CLAUDE ACCOUNT. The status command takes the name from the settings folder all runs share, and every `claude -p` writes the
 // account IT ran with into it (usage.js). While the file names somebody else, the command says whether the first account is signed in
 // (that comes from its login) but not who it is: then the name read last stands.
@@ -18,6 +21,16 @@ import { claudeAuth, namesAnother, rememberMark } from "./usage.js";
 export function accountsChanged() {
   try { broadcast({ type: ACCOUNTS_EVENT }); } catch { /* the event is only the fast path */ }
   emitWaitsAnew();
+}
+
+const gates = new Map(); // account → { ended(), judge(now, ended) }
+export const signInOpens = (account, gate) => { gates.set(account, gate); };
+export const signInCloses = (account, gate) => { if (gates.get(account) === gate) gates.delete(account); };
+export const signInOpen = (account) => gates.has(account);
+/** Taken before the login is read, asked with what it says. → does that count? */
+function gateOf(account) {
+  const gate = gates.get(account), ended = gate?.ended();
+  return async (now) => !gate || gate.judge(now, ended);
 }
 
 const SHOWN = ["connected", "address", "plan", "orgName"]; // what the label is made of, too
@@ -38,11 +51,12 @@ const lastConnected = new Map();
  */
 export async function claudeStatus(account = "claude") {
   const first = isFirstAccount(account);
-  const before = first && namesAnother();
+  const before = first && namesAnother(), counts = gateOf(account);
   const { err, stdout } = await claudeAuth(["auth", "status", "--json"], account);
   let j;
   try { j = JSON.parse(stdout); if (!j || typeof j !== "object") throw new Error("no object"); }
   catch { return { connected: lastConnected.get(account) ?? seenOf(account).connected ?? false, status: null, error: err || null }; }
+  if (!(await counts(claudeSeen(j)))) return { connected: Boolean(seenOf(account).connected), status: null, error: null };
   const connected = Boolean(j.loggedIn);
   lastConnected.set(account, connected);
   if (first && (before || namesAnother())) {
@@ -59,11 +73,18 @@ export async function claudeStatus(account = "claude") {
 const claudeSeen = (j) => (!j.loggedIn ? { connected: false }
   : { connected: true, address: String(j.email || ""), plan: String(j.subscriptionType || ""), org: String(j.orgId || ""), orgName: String(j.orgName || "") });
 
+/** The login of a refused sign-in is deleted. */
+export function signedOut(account) {
+  if (accountProvider(account) === "claude") lastConnected.set(account, false);
+  note(account, { connected: false });
+}
+
 /** The status of a Codex account, as its connector gives it. */
 export async function codexStatus(account = "codex") {
-  const s = await getConnector("codex").authStatus(account).catch((e) => ({ connected: false, raw: String(e?.message || e), authMethod: "" }));
-  const kind = s.authMethod ? { kind: s.authMethod } : {};
-  note(account, s.connected ? { connected: true, ...codexIdentity(account), ...(isFirstAccount(account) ? {} : kind) } : { connected: false });
+  const counts = gateOf(account), s = await getConnector("codex").authStatus(account).catch((e) => ({ connected: false, raw: String(e?.message || e), authMethod: "" }));
+  const kind = s.authMethod ? { kind: s.authMethod } : {}, who = codexIdentity(account);
+  if (!(await counts({ connected: Boolean(s.connected), ...who }))) return { ...s, connected: Boolean(seenOf(account).connected), authMethod: "" };
+  note(account, s.connected ? { connected: true, ...who, ...(isFirstAccount(account) ? {} : kind) } : { connected: false });
   return s;
 }
 

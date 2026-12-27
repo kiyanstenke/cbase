@@ -281,8 +281,9 @@ test("(9) a Codex sign-in with a code", async () => {
   const codex = await add({ provider: "codex" });
   for (const [body, args] of [[{ account: codex, device: true }, "login --device-auth"], [{ account: codex, device: "true" }, "login"], [{ device: true }, "login --device-auth"], [{ account: codex }, "login"]]) {
     const from = calls().length, r = await ask("POST", "/api/account/codex/connect", body);
-    await until(() => calls().length > from);
+    const made = () => calls().slice(from).find((c) => !c.includes(" status")); // who signed in before is asked once that window is closed
+    await until(made);
     killTerminal(r.body.id);
-    assert.equal(calls()[from], `codex ${args}|||${body.account ? configFolder(codex) : ""}`, JSON.stringify(body));
+    assert.equal(made(), `codex ${args}|||${body.account ? configFolder(codex) : ""}`, JSON.stringify(body));
   }
 });

@@ -31,7 +31,7 @@ import test from "node:test";
 
 import { MODEL, json, makeChat, makeWorkspace, ok, withServer } from "./server-harness.mjs";
 import * as store from "../electron/server/store.js";
-import { pendingRunInputs, persistRunInputs } from "../electron/server/runs/state.js";
+import { changeRunInputs } from "../electron/server/runs/state.js";
 
 const ids = (list) => list.map((c) => c.id);
 const archive = (base, id) => json(`${base}/api/chats/${id}/archive`, { method: "PUT", body: JSON.stringify({ archived: true }) });
@@ -91,10 +91,9 @@ test("Queued: a chat whose FIRST message is only in the queue (no row in message
     const count = async () => (await ok(`${base}/api/chat-folders?workspaceId=${ws.id}`)).find((x) => x.id === f.id)?.chatCount;
     // As runs/queue.js enqueueRunInput queues (deliverUserPrompt, `locked` branch): entry in the map, mirror to run_inputs.
     const enqueue = (chatId, text) => {
-      pendingRunInputs.set(chatId, [{ id: crypto.randomUUID(), prompt: text, display: text, attachments: [], cause: "user", causeSpecified: true, silent: false }]);
-      persistRunInputs(chatId);
+      changeRunInputs(chatId, { queue: [{ id: crypto.randomUUID(), prompt: text, display: text, attachments: [], cause: "user", causeSpecified: true, silent: false }] });
     };
-    const dismiss = (chatId) => { pendingRunInputs.delete(chatId); persistRunInputs(chatId); };
+    const dismiss = (chatId) => changeRunInputs(chatId, { queue: [] });
     try {
       assert.equal((await codingList()).includes(coding.id), false, "empty before ⇒ not in the list");
       enqueue(coding.id, "First question, queued");

@@ -29,7 +29,7 @@ import zlib from "node:zlib";
 
 import { startServer } from "../electron/server/server.js";
 import { listCaptures } from "../electron/server/captures.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import { json as jsonH } from "./agent-harness.mjs";
 import { buildCopy, inCopy, situationDefault, withCopy } from "./stacks-copy-harness.mjs";
 
@@ -142,7 +142,7 @@ test("(3) in a copy: the copy's version is shown; a backend file outside the ins
   }, async ({ ctx, b }) => {
     await jsonH(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId: b.s.projectId }) });
     await buildCopy(b, { chatId: ctx.chat.id });
-    assert.ok(instanceIsCopy(instanceForProject(b.s.projectId, "copy-k1")));
+    assert.ok(placeOf(instanceForProject(b.s.projectId, "copy-k1")) === "copy");
     // Only in the copy: a different picture (7×6) at the same path.
     const copyPng = png(7, 6);
     inCopy(b, b.s.path, "/bin/sh", "-c", `printf '%s' "$1" | base64 -d > shot.png`, "sh", copyPng.toString("base64"));

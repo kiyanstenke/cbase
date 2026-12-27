@@ -21,21 +21,26 @@
 // restarts at once. A crash is `error` with the tail of stderr; the next use restarts it, but at most once per RESTART_GAP_MS — a
 // server that dies again immediately does not spin in a loop. `restart` and `stop` are the buttons of the status bar.
 //
+// ON A CONNECTED MACHINE (lsp/there.js) the server is a process of that machine, started over the same seam with `purpose: "lsp"`. Points 1, 2 and 4
+// do not hold there: instead the machine must be connected, allow this folder, and a chat must work in it. There the server does end unused, with the
+// connection and with the permission; whoever is waiting then gets the reason of the machine (409 with its code), never "the server crashed".
+//
 // EVERY CHANGE of state goes out as `{ type: "lsp/status", projectId, instance, language, state, error?, version?, interpreter? }`
 // on `/api/events` (runtime/sse.js broadcast). `instance` is the identifier "<project>/<instance>", null without an instance.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import * as store from "../store.js";
 import { T, atUiLangSwitch, getUiLang } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { inProject } from "../runtime/inProject.js";
+import { refusedThere } from "../runtime/onMachine.js";
 import { storageSituation } from "../workflows/storage-gate.js";
 import { Connection } from "./connection.js";
 import { entryFor } from "./table.js";
 import { scanNoted, takeBaseline } from "./disk.js";
 import { receiveDiagnostic, reopenDocuments, carryoverOf, cleanExpired } from "./documents.js";
-import { relativeUnder, uriOfPath } from "./text.js";
+import { relativeUnder, resolved, rulesOf, uriOfPath } from "./text.js";
+import { THERE_IDLE_MS, aboutThere, isThere, layMessages, shownThere } from "./there.js";
 import { DIAGNOSTIC_EVENT, SEMANTICS_EVENT, LANGUAGES, STATUS_EVENT } from "./contract.js";
 
 const INIT_DEADLINE_MS = 60_000;
@@ -52,9 +57,19 @@ export class LspNot extends Error {
 }
 
 const sessions = new Map(); // key → session
-const situations = new Map();     // key → { state, error } — what a start without a session last refused (memory)
+const situations = new Map();     // key → { state, error } — what a start without a session last refused (memory; on a machine also `missing`, `error`)
 const externalFiles = new Map();   // token → { abs, key, projectId, instanceName, inst, at } — in order of the last naming
 const externIndex = new Map(); // `${key}\0${abs}` → token (an index instead of an uncapped linear search)
+
+const refusedPlaces = new Map(); // on machines: identifier → { projectId, instance } of whoever was told a refusal — to be told its end, too
+const REFUSED_MAX = 500;
+/** Somebody who asked for this folder, or had a server there, got the reason of the machine. It stands in the open editors until they ask again. */
+export function rememberRefused(target) {
+  const id = identifierOf(target.instance);
+  refusedPlaces.delete(id);
+  refusedPlaces.set(id, { projectId: projectOf(target), instance: target.instance });
+  if (refusedPlaces.size > REFUSED_MAX) refusedPlaces.delete(refusedPlaces.keys().next().value);
+}
 
 let startLock = null;
 /** `fn(projectId, instanceName | null)` → reason of the lock or null (server.js: projectbox/idle.js projectLocked + open relocation). */
@@ -68,21 +83,24 @@ const clientPages = new Map();
  *  lsp/markdown.js): `fn(session, connection)` registers its requests. Registered from actions.js (this leaf does not import
  *  lsp/markdown.js — that would read back here through limit.js). `null` takes it back. */
 export function setClientPage(language, fn) { if (typeof fn === "function") clientPages.set(language, fn); else clientPages.delete(language); }
-/** `fn({ projectId, instance, root })` → path of the Python interpreter or null (automatic). */
+/** `fn({ projectId, instance, root })` → path of the Python interpreter or null (automatic); on a machine a promise of it. */
 export function setInterpreterSupplier(fn) { interpreterSupplier = typeof fn === "function" ? fn : null; }
 
 const instanceName = (inst) => (inst ? String(inst.instance || "main") : null);
 const identifierOf = (inst) => (inst ? String(inst.identifier || `${inst.projectId}/${inst.instance || "main"}`) : null);
-export const keyOf = (target, language) => `${target.projectId}|${instanceName(target.instance) ?? "-"}|${language}`;
-const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+/** The project of a session as text; a folder on a machine may belong to none. */
+const projectOf = (target) => (target?.projectId ? String(target.projectId) : null);
+export const keyOf = (target, language) => `${projectOf(target) ?? "~"}|${instanceName(target.instance) ?? "-"}|${language}`;
+const real = (p) => { try { return fs.realpathSync(p); } catch { return resolved(p); } };
 
 function ctxOf(s) {
   let interpreter = null;
-  if (s.language === "python" && interpreterSupplier) {
+  if (s.language === "python" && isThere(s.instance)) interpreter = s.interpreter; // asked there before the start
+  else if (s.language === "python" && interpreterSupplier) {
     try { interpreter = interpreterSupplier({ projectId: s.projectId, instance: s.instance, root: s.root }) || null; } catch { interpreter = null; }
   }
   // The UI language the session started with (the server's messages are in that language, lsp/table.js "LANGUAGE OF THE MESSAGES").
-  return { interpreter, locale: s.locale || getUiLang(), inContainer: Boolean(s.instance) };
+  return { interpreter, locale: s.locale || getUiLang(), inContainer: Boolean(s.instance), messages: s.messages };
 }
 
 function report(s, state = s.state) {
@@ -94,7 +112,7 @@ function report(s, state = s.state) {
   });
 }
 function reportSituation(target, language, state, error) {
-  reporter({ type: STATUS_EVENT, projectId: String(target.projectId), instance: identifierOf(target.instance), language, state, ...(error ? { error } : {}) });
+  reporter({ type: STATUS_EVENT, projectId: projectOf(target), instance: identifierOf(target.instance), language, state, ...(error ? { error } : {}) });
 }
 
 // What the client can do (LSP 3.17) — cbase takes only whole texts and does not offer dynamic registration (but accepts one);
@@ -202,12 +220,16 @@ export function triggerOf(s) {
 class Session {
   constructor(target, language, key) {
     this.key = key;
-    this.projectId = String(target.projectId);
+    this.projectId = projectOf(target);
     this.instance = target.instance || null;
     this.identifier = identifierOf(this.instance);
     this.language = language;
-    this.root = path.resolve(String(target.root));
-    this.rootReal = real(this.root);
+    this.root = resolved(target.root, this.instance);
+    this.rootReal = isThere(this.instance) ? this.root : real(this.root); // a machine names its folders by their real path
+    this.interpreter = null;   // on a machine: the Python of the folder, asked before the start
+    this.messages = null;      // on a machine: the address of the bundle with the server's texts in the language of the interface
+    this.lost = null;          // on a machine: why nobody hears of the process any more
+    this.usedAt = Date.now();
     this.locale = getUiLang(); // fixed for the lifetime of the process (a change restarts, languageSwitched)
     this.carryover = null;      // the predecessor's documents (language switch) — `didOpen` before `ready`, then DIAGNOSTIC_EVENT
     this.state = "off";
@@ -233,6 +255,7 @@ class Session {
     // Python's listings of the project (lsp/disk.js scanned): the notification it is to follow, the last one the server has taken in, the
     // last one listed; how many files it found; `late`: waited for in vain, not again until the next one.
     this.scan = { told: 1, heard: 1, done: 0, found: null, late: false, waiting: new Set() };
+    this.askedAnew = new Set(); // the events that asked the windows for new diagnostics or tokens, until one of them asks (lsp/actions.js)
     this.fang = null;          // during code_action_apply: the captured `workspace/applyEdit` edits
   }
 }
@@ -261,17 +284,17 @@ function wire(s, v, entry) {
   });
   v.atRequest("window/workDoneProgress/create", () => null);
   v.atRequest("window/showMessageRequest", () => null);
-  v.atRequest("workspace/workspaceFolders", () => [{ uri: uriOfPath(s.root), name: path.basename(s.root) }]);
+  v.atRequest("workspace/workspaceFolders", () => [{ uri: uriOfPath(s.root, s.instance), name: rulesOf(s.instance).basename(s.root) }]);
   // The server wants new tokens — to the views of this language (lib/api/lsp.ts LSP_SEMANTICS_EVENT, components/code/lsp-semantics.ts).
-  v.atRequest("workspace/semanticTokens/refresh", () => {
-    reporter({ type: SEMANTICS_EVENT, projectId: s.projectId, instance: s.identifier, language: s.language });
+  // Once until somebody has asked: a server that wants it again and again would have every window ask without end, and whoever asks after the first
+  // event gets what is new then.
+  const askAnew = (type) => () => {
+    if (!s.askedAnew.has(type)) { s.askedAnew.add(type); reporter({ type, projectId: s.projectId, instance: s.identifier, language: s.language }); }
     return null;
-  });
+  };
+  v.atRequest("workspace/semanticTokens/refresh", askAnew(SEMANTICS_EVENT));
   // Likewise new diagnostics (as vscode-languageclient: every view of this language asks `diagnostics` again).
-  v.atRequest("workspace/diagnostic/refresh", () => {
-    reporter({ type: DIAGNOSTIC_EVENT, projectId: s.projectId, instance: s.identifier, language: s.language });
-    return null;
-  });
+  v.atRequest("workspace/diagnostic/refresh", askAnew(DIAGNOSTIC_EVENT));
   for (const m of ["workspace/inlayHint/refresh", "workspace/codeLens/refresh", "workspace/inlineValue/refresh", "workspace/foldingRange/refresh"]) v.atRequest(m, () => null);
   // `workspace/applyEdit` (code_action_apply): only CAPTURED during an apply and returned to the client as `edit` — B never
   // writes what a server wants to change on its own.
@@ -285,13 +308,13 @@ function wire(s, v, entry) {
 }
 
 function initParameter(s, entry) {
-  const uri = uriOfPath(s.root);
+  const uri = uriOfPath(s.root, s.instance);
   return {
     // In the project container B's pid is not visible — a server watching it would exit at once. In B it ends with B.
     processId: s.instance ? null : process.pid,
     clientInfo: { name: "cbase" },
     locale: ctxOf(s).locale, // as vscode-languageclient (`vscode.env.language`)
-    rootPath: s.root, rootUri: uri, workspaceFolders: [{ uri, name: path.basename(s.root) }],
+    rootPath: s.root, rootUri: uri, workspaceFolders: [{ uri, name: rulesOf(s.instance).basename(s.root) }],
     capabilities: CLIENT_CAPABILITIES,
     initializationOptions: entry.init(ctxOf(s)),
   };
@@ -299,8 +322,26 @@ function initParameter(s, entry) {
 
 const short = (t, n = 400) => { const x = String(t ?? "").trim(); return x.length > n ? `…${x.slice(-n)}` : x; };
 
+// Nobody hears of this server any more, for a reason that is not its own. `error`: what everybody gets who waits for it.
+function lose(s, error, reason) {
+  if (s.intentional) return;
+  s.lost = error;
+  if (refusedThere(error)) rememberRefused(s);
+  s.intentional = true; // before the connection tells of its end: this is no crash
+  s.v?.lose(error);
+  end(s, reason); // its order to end reaches the machine at the next contact, if something of it is still there
+}
+// How the end of a process there is told to those who wait: the machine refused it, or ended it itself. null: it ended by itself, as anywhere.
+function reasonThere(s, end2) {
+  if (refusedThere(end2.cause)) return end2.cause;
+  const { ended = "self" } = s.kind?.end || {};
+  if (ended === "self") return null;
+  return aboutThere(s.instance).refusal || Object.assign(new Error(T("The language server was shut down (restart) — repeat the request")), { code: "EEND" });
+}
+
 function fail(s, e) {
   if (s.intentional) return;
+  if (refusedThere(e)) { refusedStart(s, e); return; }
   s.state = "error";
   s.error = short(e?.message || e);
   console.warn(`[lsp] ${s.key}: start failed — ${s.error}`);
@@ -308,7 +349,18 @@ function fail(s, e) {
   report(s);
 }
 
+// The packages are not there although the machine had said so: the state is `missing` until it says something new. Any other refusal of a start by a
+// machine that is there (its disk is full, too much runs, the folder is gone) is an error with that reason, and the next question tries again.
+function refusedStart(s, error) {
+  const packages = error.code === "PROGRAM_MISSING";
+  lose(s, packages ? new LspNot("missing", { language: s.language, state: "missing", machine: shownThere(s.instance) }) : error, "refused");
+  if (packages) situations.set(s.key, { state: "missing" });
+  else if (refusedThere(error) && !aboutThere(s.instance).refusal) situations.set(s.key, { state: "error", error: error.message });
+}
+
 function atEnd(s, end2) {
+  const reason2 = isThere(s.instance) && !s.intentional ? reasonThere(s, end2) : null;
+  if (reason2) { refusedStart(s, reason2); return; }
   for (const w of [...s.diagWaiters, ...s.scan.waiting]) w();
   s.documents.clear();
   if (s.intentional) return;
@@ -328,13 +380,22 @@ function kill(s) {
   try { process.kill(-k.pid, "SIGKILL"); } catch { try { k.kill("SIGKILL"); } catch { /* gone */ } }
 }
 
+/** What a server on a machine is told at its start, and only the machine knows or has to be given. */
+async function askedBefore(s, entry) {
+  const [interpreter, messages] = await Promise.all([
+    s.language === "python" ? Promise.resolve(interpreterSupplier?.({ projectId: s.projectId, instance: s.instance, root: s.root })).catch(() => null) : null,
+    layMessages(s.instance, entry.messages?.(s.locale)).catch(() => null), // without them it speaks English
+  ]);
+  Object.assign(s, { interpreter: interpreter || null, messages });
+}
+
 async function start(s, entry) {
   s.state = "starting";
   s.error = null;
   s.startedAt = Date.now();
   report(s);
   // What lies on disk now, before the server reads anything (lsp/disk.js). Ended meanwhile (lock, stop): nothing starts any more.
-  await takeBaseline(s);
+  await Promise.all([takeBaseline(s), isThere(s.instance) ? askedBefore(s, entry) : null]);
   if (s.intentional) return;
   const [program, ...args] = entry.command;
   const inst = s.instance;
@@ -344,7 +405,7 @@ async function start(s, entry) {
     // deviation from B's environment (runtime/inProject.js `envAllowlist` carries exactly the deviations over).
     const addition = entry.environment?.(ctxOf(s)) || {};
     const withAddition = Object.keys(addition).length ? { env: { ...process.env, ...addition } } : {};
-    kind = inProject(inst, program, args, { cwd: s.root, stdio: ["pipe", "pipe", "pipe"], ...(inst ? withAddition : { env: { ...environmentInB(), ...addition }, detached: true }) });
+    kind = inProject(inst, program, args, { cwd: s.root, stdio: ["pipe", "pipe", "pipe"], ...(isThere(inst) ? { purpose: "lsp" } : {}), ...(inst ? withAddition : { env: { ...environmentInB(), ...addition }, detached: true }) });
   } catch (e) { fail(s, e); return; }
   s.kind = kind;
     // The process does not keep B's event loop alive (tests end even if a server still lives; in production the HTTP server keeps it).
@@ -353,6 +414,10 @@ async function start(s, entry) {
   const v = new Connection(kind);
   s.v = v;
   wire(s, v, entry);
+  if (isThere(inst)) {
+    v.errorOfEnd = (end2) => (s.intentional ? s.lost : reasonThere(s, end2));
+    kind.once("away", (errorOf) => lose(s, aboutThere(inst).refusal || errorOf(false), "away"));
+  }
   v.atEnd((end2) => atEnd(s, end2));
   try {
     const r = await v.request("initialize", initParameter(s, entry), { deadline: INIT_DEADLINE_MS });
@@ -376,6 +441,11 @@ async function start(s, entry) {
 
 // The situation BEFORE a start (header, points 1 and 2) — null means: it may start.
 function situationBefore(target) {
+  if (isThere(target.instance)) {
+    const { refusal } = aboutThere(target.instance);
+    if (refusal) rememberRefused(target);
+    return refusal ? { refusal } : null;
+  }
   const name = instanceName(target.instance);
   if (name) {
     let row = null;
@@ -402,9 +472,11 @@ export function cleanEverything(now = Date.now()) {
   let n = 0;
   for (const s of sessions.values()) {
     if (s.state === "ready") n += cleanExpired(s, now);
+    if (isThere(s.instance) && !s.v?.open.size && s.state !== "starting" && now - Math.max(s.usedAt, s.v?.askedAt || 0) >= THERE_IDLE_MS) end(s, "idle");
     for (const [id, a] of s.actions) if (now - a.at > ACTION_HOLD_MS) s.actions.delete(id);
   }
   for (const [t, e] of externalFiles) if (now - e.at > EXTERN_HOLD_MS) dropExtern(t);
+  sweepThere();
   return n;
 }
 
@@ -413,28 +485,29 @@ export function cleanEverything(now = Date.now()) {
  * is none. `target`: `{ projectId, instance (object | null), root }`.
  */
 export async function sessionFor(target, language, { carryover = null } = {}) {
-  if (!target?.projectId) throw new LspNot("no_project");
+  if (!target?.projectId && !isThere(target?.instance)) throw new LspNot("no_project");
   if (!LANGUAGES.includes(language)) throw new LspNot("no_language");
   const k = keyOf(target, language);
   const situation = situationBefore(target);
   let s = sessions.get(k) || null;
+  if (situation?.refusal) { if (s) lose(s, situation.refusal, "refused"); throw situation.refusal; }
   if (situation) {
     if (s && situation.reason === "stopped") end(s, "stopped");
     throw new LspNot(situation.reason, { language, state: situation.state || "off", ...(situation.error ? { error: situation.error } : {}) });
   }
-  if (s && s.root !== path.resolve(String(target.root))) { end(s, "root"); s = null; }
+  if (s && s.root !== resolved(target.root, target.instance)) { end(s, "root"); s = null; }
   // The UI language changed — the server still speaks the old one (it is fixed at start); VS Code reloads the window for that.
   if (s && s.locale !== getUiLang() && (s.state === "ready" || s.state === "error")) { end(s, "language"); s = null; }
-  if (s && (s.state === "starting" || s.state === "ready")) return readyOf(s, k);
+  if (s && (s.state === "starting" || s.state === "ready")) { s.usedAt = Date.now(); return readyOf(s, k); }
   if (s && s.state === "error" && Date.now() - s.startedAt < RESTART_GAP_MS) {
     throw new LspNot("error", { language, state: "error", error: s.error || "" });
   }
-  const entry = entryFor(language);
+  const entry = entryFor(language, target.instance);
   if (!entry?.command) {
     situations.set(k, { state: "missing" });
-    throw new LspNot("missing", { language, state: "missing" });
+    throw new LspNot("missing", { language, state: "missing", ...(isThere(target.instance) ? { machine: shownThere(target.instance) } : {}) });
   }
-  const gate = storageSituation();
+  const gate = isThere(target.instance) ? { free: true } : storageSituation();
   if (!gate.free) {
     const prior = situations.get(k)?.state;
     situations.set(k, { state: "memory", error: gate.reason });
@@ -458,6 +531,7 @@ async function readyOf(s, k) {
   for (let step = 0; step < 4; step += 1) {
     await s.start;
     if (s.state === "ready") return s;
+    if (s.lost) throw s.lost;
     const to = sessions.get(k);
     if (!s.intentional || !to || to === s || (to.state !== "starting" && to.state !== "ready")) break;
     s = to;
@@ -508,20 +582,24 @@ export function runningSession(target, language) {
 }
 /** Every ready session whose root lies in `folder` or above it — main and copies (lsp/actions.js folderTouched). */
 export function sessionsAt(folder) {
-  const f = path.resolve(String(folder));
+  const f = resolved(folder);
   const holds = (outer, inner) => outer === inner || relativeUnder(outer, inner) !== null;
-  return [...sessions.values()].filter((s) => s.state === "ready" && (holds(s.root, f) || holds(f, s.root)));
+  return [...sessions.values()].filter((s) => s.state === "ready" && !isThere(s.instance) && (holds(s.root, f) || holds(f, s.root)));
 }
+/** Every ready session of this folder on a machine. */
+export const sessionsThere = (inst) => [...sessions.values()].filter((s) => s.state === "ready" && isThere(s.instance) && instanceName(s.instance) === inst.instance);
 /** All ready sessions of the same instance (workspace_symbols starts none). */
 export function runningSessions(target) {
-  const front = `${target.projectId}|${instanceName(target.instance) ?? "-"}|`;
+  const front = keyOf(target, "");
   return [...sessions.values()].filter((s) => s.key.startsWith(front) && s.state === "ready");
 }
 
 /** The state per language (`status`) — starts NOTHING. */
 export function statusOf(target, languages = LANGUAGES) {
   const situation = situationBefore(target);
-  return languages.map((language) => {
+  if (situation?.refusal) throw situation.refusal;
+  const machine = isThere(target.instance) ? { machine: shownThere(target.instance) } : {};
+  const list = languages.map((language) => {
     const k = keyOf(target, language);
     const s = sessions.get(k);
     if (situation?.reason === "stopped") return { language, state: "stopped", features: [] };
@@ -536,11 +614,12 @@ export function statusOf(target, languages = LANGUAGES) {
     }
     if (situation?.reason === "starting" && situation.state === "starting") return { language, state: "starting", features: [] };
     const remembered = situations.get(k);
-    if (remembered?.state === "memory") return { language, state: "memory", features: [], ...(remembered.error ? { error: remembered.error } : {}) };
-    const e = entryFor(language);
-    if (!e?.command) return { language, state: "missing", features: [] };
+    if (remembered?.state === "memory" || remembered?.state === "error") return { language, state: remembered.state, features: [], ...(remembered.error ? { error: remembered.error } : {}) };
+    const e = entryFor(language, target.instance);
+    if (!e?.command || (remembered?.state === "missing" && isThere(target.instance))) return { language, state: "missing", features: [], ...machine };
     return { language, state: "off", features: [], ...(e.version ? { version: `${e.pack} ${e.version}` } : {}) };
   });
+  return isThere(target.instance) ? list.map((e) => ({ ...e, trusted: target.instance.root })) : list; // else it would have been refused above
 }
 
 // `gentle` (language switch): a ready server leaves in order (lsp/connection.js farewell — `shutdown`, `exit`, each with a
@@ -551,7 +630,7 @@ function end(s, reason, { gentle = false } = {}) {
   const what = s.state;
   s.state = "off";
   s.documents.clear();
-  for (const w of [...s.diagWaiters]) w();
+  for (const w of [...s.diagWaiters, ...s.scan.waiting]) w();
   for (const [t, e] of externalFiles) if (e.key === s.key) dropExtern(t);
   const v = s.v;
   const gone = v?.alive ? new Promise((resolve) => v.atEnd(() => resolve())) : Promise.resolve();
@@ -593,7 +672,8 @@ export async function restart(target, language) {
  * End the sessions of a project — `instance` null: all (every instance and without an instance), otherwise only those of that
  * instance (`"main"`, `"copy-<name>"`). The path of the lock, the stop and the layout run (header "THE END"). `language`: only
  * the sessions of that language — a change of the Python interpreter ends only the project's Python servers
- * (lsp/interpreter.js), the next use starts them with the new one. → how many.
+ * (lsp/interpreter.js), the next use starts them with the new one. A folder on a machine is no instance of the project: what holds "all"
+ * of them (a lock, a relocation) goes on there, and only an instance of its own name or the end of the project ends its servers. → how many.
  */
 export function endSessions(projectId, instance = null, reason = "lock", language = null) {
   const pid = String(projectId ?? "");
@@ -601,6 +681,7 @@ export function endSessions(projectId, instance = null, reason = "lock", languag
   for (const s of [...sessions.values()]) {
     if (s.projectId !== pid) continue;
     if (language && s.language !== language) continue;
+    if (isThere(s.instance) && (instance === null || instance === undefined) && reason !== "erase") continue;
     if (instance !== null && instance !== undefined && (instanceName(s.instance) ?? "main") !== String(instance)) continue;
     end(s, reason === "stop" ? "stopped" : reason);
     n += 1;
@@ -608,11 +689,40 @@ export function endSessions(projectId, instance = null, reason = "lock", languag
   for (const k of [...situations.keys()]) if (k.startsWith(`${pid}|`) && (!language || k.endsWith(`|${language}`))) situations.delete(k);
   return n;
 }
+/** The language servers on machines that may no longer work where they do: not connected, not allowed, stopped, no chat left in the folder. Whoever
+ *  changes one of these calls it (server.js), and so does the tick. → how many ended */
+export function sweepThere() {
+  let n = 0;
+  for (const s of [...sessions.values()]) {
+    const refusal = isThere(s.instance) ? aboutThere(s.instance).refusal : null;
+    if (refusal) { lose(s, refusal, "refused"); n += 1; }
+  }
+  return n;
+}
+/** End the servers of one folder on a machine, by its name ("machine-<copy>"). → how many */
+export function endSessionsIn(instance, reason, language = null) {
+  let n = 0;
+  for (const s of [...sessions.values()]) if (isThere(s.instance) && instanceName(s.instance) === instance && (!language || s.language === language)) { end(s, reason); n += 1; }
+  return n;
+}
+/** Something about a machine has changed (its connection, its permissions, its packages, the trust of a folder): what a start there last refused is asked anew, and
+ *  every view reads its states again. Where a refusal is over, the open views ask for their diagnostics, which starts the servers. `again`: the packages have
+ *  just come, every open view asks. */
+export function newsThere({ again = false } = {}) {
+  for (const k of [...situations.keys()]) if (k.includes("|machine-")) situations.delete(k);
+  reporter({ type: STATUS_EVENT, projectId: null, instance: null, language: null, state: null });
+  const over = [...refusedPlaces].filter(([, { instance }]) => !aboutThere(instance).refusal);
+  for (const [id] of over) refusedPlaces.delete(id);
+  for (const at of again ? [{ projectId: null, instance: null }] : over.map(([id, { projectId }]) => ({ projectId, instance: id }))) {
+    for (const language of LANGUAGES) reporter({ type: DIAGNOSTIC_EVENT, ...at, language });
+  }
+}
 /** At server end (hook "serverEnd") and in tests: every session. → how many. */
 export function endAllSessions(reason = "serverEnd") {
   let n = 0;
   for (const s of [...sessions.values()]) { end(s, reason); n += 1; }
   situations.clear();
+  refusedPlaces.clear();
   externalFiles.clear();
   externIndex.clear();
   return n;
@@ -668,6 +778,6 @@ export const externalCount = () => externalFiles.size;
 export function externalTarget(target, token) {
   const e = typeof token === "string" ? externalFiles.get(token) : null;
   if (!e || Date.now() - e.at > EXTERN_HOLD_MS) return null;
-  if (e.projectId !== String(target.projectId) || e.instanceName !== instanceName(target.instance)) return null;
+  if (e.projectId !== projectOf(target) || e.instanceName !== instanceName(target.instance)) return null;
   return e;
 }

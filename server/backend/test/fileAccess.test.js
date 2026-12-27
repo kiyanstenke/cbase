@@ -29,6 +29,7 @@
 //   write without comparison                              => (2), (4) red
 //   cap swallowed                                         => (5) red
 //   container error becomes empty                         => (5) red
+//   write without looking at the length                   => "half of a text" red
 //   fileWay without copy check                            => (1) red
 //   fileWay deeper anchor does not win                    => (1) red
 //   fileWay runtime inside the project always b           => (1) red
@@ -45,7 +46,7 @@
 //   create overwrites                                     => (4) red
 //   relative paths allowed                                => (5) red
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -53,7 +54,8 @@ import path from "node:path";
 import test from "node:test";
 
 import * as dz from "../electron/server/runtime/fileAccess.js";
-import { instanceForProject, instanceIsCopy } from "../electron/server/runs/instance.js";
+import { setMachineSeam } from "../electron/server/runtime/onMachine.js";
+import { instanceForProject, placeOf } from "../electron/server/runs/instance.js";
 import { json } from "./agent-harness.mjs";
 import { buildCopy, situationDefault, withCopy } from "./stacks-copy-harness.mjs";
 
@@ -68,7 +70,7 @@ function inB(op, o, paths, stdin = Buffer.alloc(0)) {
   catch (e) { return { ok: false, code: e.code || "EERROR", message: String(e.message) }; }
 }
 function asProgram(op, o, paths, stdin = Buffer.alloc(0)) {
-  const rawOut = execFileSync(process.execPath, ["-e", PROGRAM, "--", op, JSON.stringify(o), ...paths], { input: stdin, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const rawOut = execFileSync(process.execPath, ["-e", PROGRAM, "--", op, JSON.stringify({ bytes: stdin.length, ...o }), ...paths], { input: stdin, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(rawOut.trim().split("\n").pop());
 }
 const beides = (op, o, paths, stdin) => {
@@ -125,9 +127,16 @@ test("(1) fileWay: only a copy goes through the container — the runtime folder
   assert.equal(dz.fileWay(copy, "/d/l/p1/work/a.js", reversed), "copy");
   assert.equal(dz.fileWay(copy, "/d/l/p1/attachment/x.png", reversed), "b");
   assert.equal(dz.fileWay(copy, "/d/l/p1", reversed), "b", "the runtime folder itself stays in B, even if the project lies inside it");
-  assert.equal(instanceIsCopy(copy), true);
-  assert.equal(instanceIsCopy(main), false);
+  assert.equal(placeOf(copy), "copy");
+  assert.equal(placeOf(main), "main");
 });
+
+test("half of a text replaces no file: whoever gave it ended in the middle", () => withFolder((w) => {
+  const p = path.join(w, "t.txt");
+  fs.writeFileSync(p, "Hello\n");
+  const r = asProgram("write", { bytes: 9 }, [p], Buffer.from("Goodb"));
+  assert.deepEqual([r.ok, r.code, fs.readFileSync(p, "utf8")], [false, "ECUT", "Hello\n"]);
+}));
 
 // ── (2) The operations ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -365,7 +374,7 @@ async function copyWithChat(ctx, b) {
   await buildCopy(b, { chatId: ctx.chat.id });
   const inst = instanceForProject(pid, "copy-k1");
   assert.ok(inst, "the copy's instance must resolve");
-  assert.equal(instanceIsCopy(inst), true);
+  assert.equal(placeOf(inst), "copy");
   return inst;
 }
 const errorOf = async (p) => { try { await p; } catch (e) { return e; } return null; };
@@ -583,4 +592,25 @@ test("(6) list with repoInfo: isRepo only for a .git folder, worktreeOf only for
     const without = beides("list", {}, [w]);
     assert.ok(without.entries.every((e) => !("isRepo" in e) && !("worktreeOf" in e)), JSON.stringify(without.entries));
   });
+});
+
+test("(fence) a list over stdin is held to the folders like a path among the arguments", (t) => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-fence-list-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const inside = path.join(base, "in"), secret = path.join(base, "secret.txt"), link = path.join(inside, "link.txt"), own = path.join(inside, "own.txt");
+  fs.mkdirSync(inside);
+  fs.writeFileSync(own, "own"); fs.writeFileSync(secret, "secret"); fs.symlinkSync(secret, link);
+  const ask = (op, list, o = {}) => CORES.programCore(fs, path, crypto, op, { maxBytes: 100, total: 1000, within: 1, ...o }, [inside, inside], () => Buffer.from(JSON.stringify(list)));
+  assert.equal(ask("stamp", [own]).stamp.length, 1);
+  for (const op of ["readAll", "stamp", "leadOut"]) for (const p of [secret, link, `${inside}/../secret.txt`]) assert.throws(() => ask(op, [own, p]), { code: "EOUTSIDE" }, `${op} ${p}`);
+  assert.throws(() => ask("words", { rels: [], known: {} }), { code: "EOUTSIDE" }, "what names no paths is not taken");
+});
+
+test("a machine that puts off every file is not asked for ever", async (t) => {
+  t.after(() => setMachineSeam(null));
+  let asked = 0;
+  const answers = () => { if (++asked > 1) throw new Error("asked again"); return spawn(process.execPath, ["-e", "process.stdin.resume().on('end', () => console.log(JSON.stringify({ ok: true, files: [{ later: true }, { later: true }] })))"], { stdio: ["pipe", "pipe", "pipe"] }); };
+  setMachineSeam({ tmp: () => "/tmp", refusal: () => null, programs: ["node"], start: answers });
+  await assert.rejects(dz.readAll({ kind: "machine", machineId: "m", copyId: "c", root: "/w", identifier: "x", paths: "posix" }, ["/w/a", "/w/b"]), { code: "PROGRAM" });
+  assert.equal(asked, 1);
 });

@@ -43,6 +43,8 @@ const childChatTools = [
       title: { type: "string", maxLength: 59, description: "start, optional: a short title (under 60 characters); without it the chat is titled automatically" },
       fork: { type: "boolean", description: "start, optional: true = the child begins with your chat's history (at Codex or another provider than yours as text, cut to what fits). Default: false (only the task)" },
       worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch; needs a project with a repo. Default: false (your instance's folder)" },
+      // Only where the human has connected one (the marker of cbase_machine, ../offering.js): nobody else pays for the words.
+      ...(process.env.CBASE_MACHINES === "1" ? { machine: str("start, optional: the name of a connected machine of the human (cbase_machine, action 'list'): the child begins there in a copy of its own of your folder, with your open changes. Not with worktree. Its branches come back and stand in its report. If you work on a machine yourself, leave it out: the child then shares your folder") } : {}),
       wake: { type: "string", enum: ["each", "all", "never"], description: "start, optional: when the child's reports wake you. Default: each" },
       role: { type: "string", maxLength: 2000, description: "start, optional: a fixed role that applies in every turn of the child, also after its history was compacted (e.g. \"You only review, you change no code\"). Only the human can change it later" },
       model: str("start, optional: the child's model — \"provider::model\" or a bare name of your provider. Default: yours"),
@@ -73,7 +75,7 @@ const childChatTools = [
         ...(a.fork === true ? { fork: true } : {}),
         ...(a.worktree === true ? { worktree: true } : {}),
         // An empty text is no choice; anything else goes to the server, which refuses a wrong one.
-        ...Object.fromEntries(["entry", "wake", "role", "model", "effort"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
+        ...Object.fromEntries(["entry", "wake", "role", "model", "effort", "machine"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
         ...markers(),
       });
     },

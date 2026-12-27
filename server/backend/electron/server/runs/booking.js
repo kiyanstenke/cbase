@@ -17,6 +17,9 @@
 // clearing of the session belong together: a row whose turn is booked must not name a session any more — so bookTurn clears it in
 // the same synchronous step.
 //
+// The loop engine has no session file: it says with every round what the run has consumed until now, and `rememberSpent` puts that into the row. Its booking
+// is the same as here, from the row.
+//
 // THE ONCE CALLS (`onceBooking`): only retrieval (communication/retrieval.js) and the outer loop used to book; title, target,
 // compaction, classification, extraction, verdicts, service detection … consumed invisibly. Every runOnce place now carries
 // `atConsumption: onceBooking("<role>", chatId)` with a role from ONCE_ROLES of the contract (account/usage-contract.js); the row has
@@ -37,17 +40,21 @@ const bookable = (t) => Boolean(t && (t.input || t.output || t.cached || withGen
  * `res`: the result of runChat; `tally`: the event stream's counter; `providerId`/`account`/`model`: the run (the account it RAN with); `runBegin`: the
  * `started_at` of its active_runs row (see below). Never throws — the booking must not disturb a run.
  *
- * With the booking, in the SAME synchronous step, the active_runs row loses its session: otherwise only doRun's finally cleared the
+ * With the booking, in the SAME commit, the active_runs row loses its session: otherwise only doRun's finally cleared the
  * row, and awaits lay in between (maybeAutoContinue at the limit, the instance check) — if the process died there, the restart
  * found session and `started_at` and booked the same turn a second time (runs/lateBooking.js). Only the row of THIS turn
  * (`started_at` = `runBegin`): a retry has its own.
  */
-export function bookTurn({ assignment, res, tally, providerId, account = "", model = "", runBegin = null }) {
-  try { bookTurnRows({ assignment, res, tally, providerId, account, model }); }
+export function bookTurn(turn) {
+  try { store.inOneTransaction(() => bookTurnOnce(turn)); } catch (e) { console.error("[usage] booking not written down:", e?.message || e); }
+}
+function bookTurnOnce({ assignment, res, tally, providerId, account = "", model = "", runBegin = null }) {
+  try { store.inOneTransaction(() => bookTurnRows({ assignment, res, tally, providerId, account, model })); }
   catch (e) { console.error("[usage] turn not booked:", e?.message || e); }
   // Also after a throw: the turn is over (there is `res`) — a late booking from its session would now be wrong in every case.
   if (assignment?.chatId && runBegin) {
     try { store.setActiveRunSession(assignment.chatId, { session: "", provider: "", model: "" }, { startedAt: runBegin }); } catch { /* without the column */ }
+    try { if (res?.usage) store.setActiveRunSpent(assignment.chatId, null, runBegin); } catch { /* without the column */ }
   }
 }
 
@@ -93,6 +100,16 @@ function bookTurnRows({ assignment, res, tally, providerId, account, model }) {
 export function rememberTurnSession(chatId, { session, provider, model = "", account = "" }) {
   if (!chatId || !session) return;
   try { store.setActiveRunSession(chatId, { session, provider, model, account }); } catch { /* without the column: no late booking, the run goes on */ }
+}
+
+/** `spec.onUsage` of a main turn: the consumption so far, with all that its booking needs. */
+export const rememberSpent = ({ assignment, providerId, account = "", model = "", runBegin }) => (usage) =>
+  store.setActiveRunSpent(assignment.chatId, { assignment, usage, providerId, account, model }, runBegin);
+/** A turn whose server died: what its row says of it, before anything begins (runs/lateBooking.js). → was there something? */
+export function bookSpent(row) {
+  if (!row.spent?.usage) return false;
+  bookTurn({ ...row.spent, assignment: { ...row.spent.assignment, chatId: row.chatId, secs: 0 }, res: { usage: row.spent.usage }, runBegin: row.startedAt });
+  return true;
 }
 
 /**

@@ -22,7 +22,7 @@ import { startChildChat } from "../electron/server/chats/child-chats.js";
 import { runInputsRestartGrace } from "../electron/server/runs/auto-continue.js";
 import { setTurnCompletion } from "../electron/server/runs/do-run.js";
 import { observeHooks } from "../electron/server/runs/hooks.js";
-import { turnPicksUp } from "../electron/server/runs/active-turn.js";
+import { handOver } from "../electron/server/runs/active-turn.js";
 import { depositHint } from "../electron/server/runs/hints.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { runWaiting } from "../electron/server/runs/state.js";
@@ -185,12 +185,13 @@ test("(4) a child chat interrupted by the server's end reports to its parent onc
 test("(5) an input picked up mid-turn is added to the row; a row without `turn_after` reads as the run's first turn", async () => {
   await withAgentsServer(async (ctx) => {
     const id = ctx.chat.id;
-    turnPicksUp(id, { prompt: "nobody runs" });
+    const picksUp = (picks) => assert.equal(handOver(id, { cbaseInject: (_text, { first }) => { first({}); return true; } }, "x", { picks }), true);
+    picksUp({ prompt: "nobody runs" });
     assert.equal(store.listActiveRuns().length, 0, "no row is created");
     store.addMessage(id, "assistant", "earlier");
     store.setActiveRun(id, { kind: "chat:schedule", prompt: "task", goalDepth: 2, attachments: [{ file: "a" }], startedAt: 5 });
     assert.equal(store.listActiveRuns()[0].turnAfter, 0);
-    turnPicksUp(id, { prompt: "and this", attachments: [{ file: "b" }] });
+    picksUp({ prompt: "and this", attachments: [{ file: "b" }] });
     const row = store.listActiveRuns()[0];
     assert.deepEqual([row.prompt, row.attachments.map((a) => a.file), row.startedAt, row.turnAfter], ["task\n\nand this", ["a", "b"], 5, 0]);
     store.setActiveRunTurn(id, { prompt: "next" });

@@ -101,7 +101,7 @@ import { removeGraphWorktree, graphWorktreeChanged, createGraphWorktree } from "
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
 import { fakeLfs, lfsCalls, lfsFails, pointer } from "./fake-lfs.mjs";
-import { realGit, gitLocation, readLog, createRepo } from "./projectbox-git-scenario.mjs";
+import { realGit, gitLocation, readLog, createRepo, withoutLfs as hideLfs } from "./projectbox-git-scenario.mjs";
 import { withOps, scenario } from "./projectbox-scenario.mjs";
 
 // ── Helpers (built like projectbox-git.test.js — a test file imports no other) ─────────────────────────────────────
@@ -1140,7 +1140,7 @@ test("(17b) if LFS fails in the worktree it arises anyway and the subagent start
     lfsFails(lfsLog, null);
 
     // 2. Without git-lfs in the container (an older image): the worktree of a repo with filter=lfs arises with the pointer, without a throw.
-    fs.rmSync(path.join(o.bin, "git-lfs"));
+    hideLfs(o.bin);
     const prior = lfsCalls(lfsLog).length;
     let seen2 = null, wtDa2 = false;
     const withoutLfs = core({ cwd: K, instance: "p1/main", gitFor: () => gitInProject(inst), worktreeRoot: path.join(o.location, "wt-2"),

@@ -75,6 +75,7 @@
 // Test data (file contents, names, commit messages, the author) stays German on purpose: it is part of the recorded
 // anchor in fixtures/code-scopes/responses.json (commit hashes cover content, author and date).
 
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -663,7 +664,7 @@ test("the branch list covers exactly the shared branches of the ONE version", ()
   // measured; `/browser/ensure` is the only line that belongs there (profile per project - codeRoute knows only one
   // folder).
   assert.deepEqual([...pairs(projectSource)].sort(), ["POST /browser/ensure"], "codeProjectRoutes carries branches of its own again");
-  assert.match(projectSource, /await codeRoute\(proj\.path, sub, m, req, res, url,/, "codeProjectRoutes no longer calls codeRoute");
+  assert.match(projectSource, /await codeRoute\(onMachine \? target\.root : proj\.path, sub, m, req, res, url,/, "codeProjectRoutes no longer calls codeRoute");
   // The own wording of the project level goes along as a parameter - the test for it stands above.
   assert.match(projectSource, /notFound:/, "codeProjectRoutes no longer passes its not-found wording");
   const fromRoute = pairs(read("devtools/code-route.js"));

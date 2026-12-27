@@ -68,6 +68,7 @@ async function notToRemove(projectId) {
   const instances = [MAIN, ...rows.map((z) => z.instance).filter((i) => i !== MAIN)];
   for (const s of store.listProjectServices(projectId)) {
     if (keep.has(s.id)) continue;
+    if (store.copiesWithService(s.id).length) { keep.add(s.id); continue; } // it runs on a connected machine
     for (const instance of instances) {
       let running;
       try {

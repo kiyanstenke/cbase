@@ -47,7 +47,7 @@ import { getMonitorEvents, resolveNotices } from "../services.js";
 import { firstLines, lastOutput } from "../workflows/run-state.js";
 import { announcementText, graphSlash } from "../workflows/slash-workflow.js";
 import { cadenceText } from "./cadence.js";
-import { runEndNotification } from "./notification.js";
+import { runEndNotification, waitsForMachineNotification } from "./notification.js";
 
 // The repetition after the first error (golden runs and tests set the knob).
 export const SCHEDULED_REPETITION_MS = () => Math.max(200, Number(process.env.CBASE_SCHEDULE_RETRY_MS || 5 * 60_000));
@@ -125,6 +125,7 @@ export function startRun(job, cause = "tick", { scheduledAt = 0 } = {}) {
     // 4. Deliver. `human` is the occurrence message plus the instructions: what the human wrote for this occurrence.
     const display = occurrenceText(job, chat.title || "", cause, when);
     const prompt = g ? announcementText(g.hits, display) : display;
+    waitsForMachineNotification(job, chat);
     r = deliverUserPrompt(chat, { prompt, display, cause: "schedule", human: `${display}\n\n${job.instructions || ""}`.trim(), scheduledRun: run.id, ...(g ?{ announcement: g.announcement } : {}) });
   } catch (e) {
     endRun(run.id, { error: String(e?.message || e) });
@@ -298,7 +299,7 @@ export function scheduledWorkflowSeen(chatId) {
 
 /**
  * A piece of the chat's background work ended (runs/agents.js setWorkEmptyObserver, via server.js). Without a turn that evaluates
- * it, "end" comes as soon as nothing is open any more (runs/do-run.js catchUpVerdict) — but never next to a persistent monitor:
+ * it, "end" comes as soon as nothing is open any more (runs/work-end.js catchUpVerdict) — but never next to a persistent monitor:
  * then it is said here. In a microtask like there, after the caller; a turn that runs or is due closes the run itself.
  */
 export function scheduledWorkEmpty(chatId) {
@@ -384,15 +385,15 @@ export function scheduledTurnStart({ chat, cause, inputs }) {
 // beforeRunBroadcast/"scheduled-end": in the finally of doRun (and at the three ends in the gate, runs/limit-gate.js: stop,
 // project lock, throw) — BEFORE the broadcast, so the list already sees the final state when refreshing. Responsible only
 // for a turn with cause "schedule" in a job chat; a parked run has not ended (its takeover stays — the continuation
-// carries no inputs and finds it again that way).
-export function scheduledEndHook({ chat, error = "", resultText = "", parked = false, cause, aborted = false, inputs = [] }) {
+// carries no inputs and finds it again that way). `final`: trying again in five minutes changes nothing, a machine refused it.
+export function scheduledEndHook({ chat, error = "", resultText = "", parked = false, cause, aborted = false, inputs = [], final = false }) {
   if (!chat?.id || cause !== "schedule" || parked) return;
   try {
     const run = runOfTheTurns(chat.id, inputs);
     runInTurn.delete(chat.id);
     if (!run) return;
     // The turn has ended, its work has not (see waitsForWork): an error or abort closes immediately, otherwise its end.
-    if (error || aborted) { endRun(run.id, { error, resultText, aborted: Boolean(aborted) }); return; }
+    if (error || aborted) { endRun(run.id, { error, resultText, aborted: Boolean(aborted), repeatable: !final }); return; }
     if (endingWork(chat.id).length || startOpen(ownStart(run)) || wakeupToCome(run)) { waitForWork(run); return; }
     endRun(run.id, { ...outcomeOf(startsOf(run), resultText), repeatable: false });
   } catch (e) { console.error("[scheduled] run end:", e?.message || e); }

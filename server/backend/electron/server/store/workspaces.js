@@ -8,6 +8,7 @@ import { reportTargetRemoved } from "./project-instances.js";
 import { dropOuterLoopMcpChoice } from "./outer-loop.js";
 import { cleanAgentSectionsOfTheProject, cleanAgentSectionsOfTheWorkspace } from "./instructions.js";
 import { dropAgentMcpChoice, removeSkillTrash, removeSkillResources } from "./toolchain.js";
+import { deleteMachineRowsOfProject, deleteMachineRowsOfWorkspace } from "./machines.js";
 import { withAllProjectItems } from "./_util.js";
 
 
@@ -160,6 +161,7 @@ export function deleteProject(workspaceId, projectId) {
     db.prepare("UPDATE login_requests SET project_id = NULL WHERE project_id = ?").run(projectId);
     // The notes on the code map's functions (store/notes.js): per project, nobody would find them under a new project id.
     db.prepare("DELETE FROM code_notes WHERE project_id = ?").run(projectId);
+    deleteMachineRowsOfProject(projectId); // the folders on connected machines (store/machines.js) — BEFORE the chats lose the project
     // The outer loop: the project agents with runs, notes and activation, plus the takeover of the workspace agents
     // into this project. The caller aborts running runs of these agents BEFORE (outerloop/abort.js).
     const projectAgents = "agent_id IN (SELECT id FROM outer_loop_agents WHERE project_id = ?)";
@@ -276,6 +278,8 @@ export function deleteWorkspace(id) {
     db.prepare("DELETE FROM outer_loop_agents WHERE workspace_id = ?").run(id);
     // The log of the agenda keeper (store/agenda-upkeep.js) — its chats and its agent go here too.
     db.prepare("DELETE FROM agenda_upkeep WHERE workspace_id = ?").run(id);
+    for (const cid of chatIds) db.prepare("DELETE FROM agenda_checks WHERE chat_id = ?").run(cid); // and what it has looked at
+    deleteMachineRowsOfWorkspace(id); // store/machines.js — asks the projects, so before them
     db.prepare("DELETE FROM projects WHERE workspace_id = ?").run(id);
     timelineClean("workspace_id = ?", id); // the timeline AFTER the projects (see deleteProject)
     settingsOfGone(id);

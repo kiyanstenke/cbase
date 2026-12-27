@@ -20,6 +20,7 @@
 // went raw to the CLI (with "max" HTTP 400). Since then `resolveCodexModel`, `defaultModelFor` and `resolveAgentModel` map an old
 // name to the successor, from the SAME table (providers/retired.js). Counter-test: the test "runtime ..." is red without the leaf
 // (with only the table there: `-m gpt-5.5`, default gpt-5.6-sol, "codex::gpt-5.5" throws).
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";

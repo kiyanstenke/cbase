@@ -22,8 +22,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, agentHosts, effortDesired, effortRunning, inputRoom, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
 import { accountEnvironment } from "../providers/account-environment.js";
-import { accountFor } from "../providers/accounts.js";
+import { machineOfAccount } from "../providers/accounts.js";
 import { answeredUnder, refusedElsewhere } from "./account-session.js";
+import { accountAt } from "./place-account.js";
 import { saverOn, saverField } from "./saver.js";
 import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree, worktreeCarriesWork } from "../providers/agent-runtime.js";
 import { adjustableClock } from "../providers/stall-watchdog.js";
@@ -33,7 +34,7 @@ import { agentToolset, codingSet, engineAllowlist, externAllowed, workflowAgentS
 import { AGENT_DEPTH_MAX, OUTER_LOOP_REJECTION, VIEW_BY_DEPTH, WORKFLOW_AGENT_REJECTION } from "../../mcp/visibility.js";
 import * as store from "../store.js";
 import { afterRelocation, allLocations, removeTrace, createLocation, locationFor, locationForChat, locationForProject, worktreeRoot } from "./runtime-location.js";
-import { instanceFromIdentifier, instanceForProject, instanceIdentifierOf, instanceOfChat, projectFromIdentifier, switchAfterTurn } from "./instance.js";
+import { instanceFromIdentifier, instanceForProject, instanceIdentifierOf, instanceOfChat, machineCopyOf, machineNameOfChat, projectFromIdentifier, switchAfterTurn } from "./instance.js";
 import { gitInProject, withOpen, worktreeTeardown } from "./git-post-work.js";
 import { backendAccessFor } from "./backend-access.js";
 import { lfsLockForStdio } from "./lfs-environment.js";
@@ -41,7 +42,7 @@ import { agentOutputs } from "./outputs.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
 import { forkHistoryText, forkTranscript, ownHistoryText } from "./fork-history.js";
 import { readInRuntimeFolder } from "./runtime-limit.js";
-import { holdServerEnd } from "./server-end.js";
+import { holdServerEnd, serverEnds } from "./server-end.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
 import { sessionConfirmed, sessionForStart, sessionTransferHint } from "./session-location.js";
 import { loadAgentHooks } from "../toolchain/profiles.js";
@@ -60,7 +61,9 @@ import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 import { SECRETS_RULE_AGENT } from "../../mcp/credentials-set.js";
 import { projectRepos } from "../git.js";
 import { sse } from "../runtime/sse.js";
-import { followWork } from "../runtime/work-ends.js";
+import { noFromMachine } from "../runtime/onMachine.js";
+import { hostsAt, openFolderThere, prepareAgentOnMachine, toolsOnMachine } from "./machine-run.js";
+import { endHard, followWork } from "../runtime/work-ends.js";
 import { createCallBlocks } from "./call-blocks.js";
 import { fireHooks } from "./hooks.js";
 import { fireAgentHook } from "../providers/hook-run.js";
@@ -89,10 +92,11 @@ const BLOCK_WAIT_MS = Number(process.env.CBASE_AGENT_BLOCK_WAIT_MS) || 5_000;
 const parkWakeup = new Set();
 // `limit` (only an agent parked at a usage limit with a known reset): `{ provider, account, model, measured }` — with it the early wake
 // (runs/park-early.js) finds the wakeups a newer measurement may fire before the reset. `since`: when it was set.
-// `owner` (everyone who waits for a limit or at the credit gate, with or without a known reset): `{ chatId, provider }` — with it
-// another account chosen for the workspace finds them (wakeAtAccount). A field of its own: whoever has a `limit` is woken by measurements.
+// `owner` (everyone who waits for a limit or at the credit gate, with or without a known reset): `{ chatId, provider, identifier? }` — with it
+// another account chosen for the workspace finds them (wakeAtAccount). `identifier`: the instance the work runs in, null = the backend; left out
+// that of the chat: on a connected machine the account is not the workspace's (place-account.js). A field of its own: whoever has a `limit` is woken by measurements.
 function wakeup(ms, fn, limit = null, owner = null) {
-  const entry = { t: null, fn, limit, owner, since: Date.now() };
+  const entry = { t: null, fn, limit: limit && { ...limit, account: limit.account || accountAt(owner) }, owner, since: Date.now() };
   entry.t = setTimeout(() => { parkWakeup.delete(entry); fn(); }, Math.min(ms, 2 ** 31 - 1));
   entry.t.unref?.();
   parkWakeup.add(entry);
@@ -150,9 +154,10 @@ export function wakeParkedNow() {
 }
 
 /** Another account of this provider was chosen: everyone of the chats `ours(chatId)` that waits at the limit or the gate of the old one
- *  goes on now — agents, workflow agents, outer-loop runs. Each resolves its account anew when it starts. Returns the number woken. */
+ *  goes on now — agents, workflow agents, outer-loop runs. Each resolves its account anew when it starts. Who waits for the sign-in of a
+ *  machine goes on waiting: the choice is none for it. Returns the number woken. */
 export function wakeAtAccount(ours, provider) {
-  const all = [...parkWakeup].filter((e) => e.owner?.provider === provider && ours(e.owner.chatId));
+  const all = [...parkWakeup].filter((e) => e.owner?.provider === provider && ours(e.owner.chatId) && machineOfAccount(accountAt(e.owner)) === null);
   for (const e of all) { clearTimeout(e.t); parkWakeup.delete(e); e.fn({ account: true }); }
   return all.length;
 }
@@ -215,24 +220,24 @@ export function agentCapFull(chatId, chat = null) {
  * and the decision is made, so the agent goes on at once, without an attempt. Used-up credit parks nobody here, not even where another
  * account could be chosen (a chat waits then, auto-continue.js): a parked agent is work, and it would hold a swap of the server for days.
  *
- * @param {Object} a  { errorText, provider, account, model, sessionId, attempts, chat }
+ * @param {Object} a  { errorText, provider, account, model, sessionId, attempts, chat, identifier (of its instance) }
  * @param {{window:(provider:string, chat:Object, o:{account:string})=>Promise<Object[]>, autoContinueOn:()=>boolean}} limit
  * @returns {Promise<null|{dueAt:number, resetsAt:number, measured?:boolean}|{note:string}>}  `measured`: the reset comes from a
  *          measured window, not only from the error message (condition of the early wake, runs/park-early.js)
  */
-export async function agentLimitChoice({ errorText, provider, account = "", model, sessionId, attempts = 0, chat }, limit) {
+export async function agentLimitChoice({ errorText, provider, account = "", model, sessionId, attempts = 0, chat, identifier = null }, limit) {
   const now = Date.now();
   const hit = limits.detectLimitHit({ stderr: errorText, now });
   if (!hit.hit) return null;
   if (!limit?.autoContinueOn?.()) {
     return { note: T("Usage limit reached — auto-continue is switched off, the subagent does not wait.") };
   }
-  const moved = () => Boolean(account) && account !== accountFor({ workspaceId: chat?.workspaceId, provider });
+  const moved = () => Boolean(account) && account !== accountAt({ identifier, workspaceId: chat?.workspaceId, provider });
   if (attempts >= limits.MAX_CONTINUES && !moved()) {
     return { note: T`Usage limit: giving up after ${attempts} continuations.` };
   }
   // Codex reads its windows from the thread's session file — the AGENT's, not the chat's.
-  const window = await Promise.resolve(limit.window(provider, { ...chat, model: model || chat?.model || "", claudeSessionId: sessionId || "" }, { account })).catch(() => []);
+  const window = await Promise.resolve(limit.window(provider, { ...chat, model: model || chat?.model || "", claudeSessionId: sessionId || "" }, { account: account || accountAt({ identifier, workspaceId: chat?.workspaceId, provider }) })).catch(() => []);
   if (moved()) return { dueAt: now, atGate: true, anew: true };
   const wait = limits.chooseWait({ windows: window || [], now, hintResetAt: hit.resetAt, creditsHint: hit.credits });
   if (wait.ok) return { dueAt: wait.resumeAt, resetsAt: wait.window?.resetsAt || hit.resetAt || 0, measured: Boolean(wait.window) };
@@ -269,7 +274,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
   // Same for the instance: the core's. An agent whose record carries ANOTHER one (picked up after a project switch)
   // runs in that one — including the MCP file in its project's location; if it no longer exists, it runs in the backend.
   const coreIdentifier = instanceIdentifierOf(instance);
-  const { toolset, cbase, extraServers, extern, mcpAllow, skills: catalogOfTheChats } = toolsValue;
+  const { toolset, cbase, extraServers: serversOfTheRun, extern, mcpAllow, skills: catalogOfTheChats } = toolsValue;
   const skillNames = catalogOfTheChats.map((s) => s.name);
   // An outer-loop run: `{ agentId, runId }` — only from an own core (openAgents). Its set arrives READY from the outer
   // loop (cbase list including cbase_chat_analysis, chosen builtins, chosen external servers without marks); its
@@ -285,6 +290,10 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const agentInstance = (agentIdentifier || null) === coreIdentifier ? instance : instanceFromIdentifier(agentIdentifier);
     const agentLocation = locationOfTheAgents(runLocation, coreIdentifier, agentIdentifier);
     if (agentLocation !== runLocation) createLocation(agentLocation);
+    const there = agentInstance?.kind === "machine"; // as in the main run (do-run.js)
+    const folderThere = there ? await openFolderThere(chat, agentInstance) : null;
+    const toolsThere = there ? toolsOnMachine(agentInstance, serversOfTheRun || []) : null;
+    const extraServers = toolsThere ? toolsThere.servers : serversOfTheRun;
     // Depth and set of THIS agent — ONE computation for execution (MCP list, block list, engine marker) and description
     // (frame): the parent agent's set ∩ definition/call ∩ depth table.
     const depth = Math.max(1, Number(ownDepth) || depthOfTheChildren);
@@ -325,7 +334,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       // A job chat takes the zone of its job, like the main run (do-run.js).
       timeZone: (chat.jobId && store.jobOfTheChat(chat.id)?.timeZone) || "",
       // Address and token of THIS agent's instance (that of its record); without an instance nothing.
-      ...backendAccessFor(agentInstance),
+      ...(toolsThere?.access || backendAccessFor(agentInstance)),
       // Like the main run — only a Claude subagent with an LFS environment (runs/lfs-environment.js).
       ...(lfsLockForStdio(agentInstance, prov) ? { lfsLock: true } : {}),
     });
@@ -363,7 +372,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     // working folder (runs/session-location.js). A fork branches off the chat's session — the turn has fetched that.
     // The move travels with the spec: only the successful turn at the new location confirms it (agent-runtime.js drive →
     // `confirmSession`), then the old copies go.
-    const sessionTransaction = sid ? sessionForStart({ sid, provider: prov, instance: agentInstance, cwd: agentCwd }) : null;
+    const sessionTransaction = sid && !there ? sessionForStart({ sid, provider: prov, instance: agentInstance, cwd: agentCwd }) : null;
     // If `<sid>/` moved along (tool results under the old absolute path), a fenced preamble on this turn's input says
     // so — the same form as the chat's silent hint (runs/hints.js), only without deposit.
     const relocationPreamble = hintFence([{ source: "session_transfer", text: sessionTransferHint(sessionTransaction) }].filter((h) => h.text));
@@ -423,9 +432,10 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     //   - Its working folder is a worktree of its own (`worktree`, isolation) or the chat's: focus, path rule and memory follow it.
     const place = worktreeOfAgent(chat, { own: worktree, cwd: agentCwd });
     const projectParts = ol ? [] : [
-      projectFocus(projectChat, { instance: agentInstance, tools: offered, worktree: place?.dir || "" }),
+      folderThere?.prompt || projectFocus(projectChat, { instance: agentInstance, tools: offered, worktree: place?.dir || "" }),
       worktreeSection(chat, { project: focusedProject(projectChat), agent: true, own: worktree }),
-      await projectMemory(projectChat, { cwd: resolveCwd(projectChat, { instance: agentInstance }), instance: agentInstance, identifier: agentIdentifier, agentCwd, twins: place?.repos }),
+      await projectMemory(projectChat, { cwd: resolveCwd(projectChat, { instance: agentInstance }), instance: agentInstance, identifier: agentIdentifier, agentCwd, twins: place?.repos, wayThere: folderThere?.way }),
+      toolsThere?.missing.trim(),
     ].filter(Boolean);
     // The user's instructions: every subagent and workflow agent of every provider carries the sections of scope `all`
     // and `sub` — of the workspace and of the project it RUNS in (like the focus). Behind role and frame, before focus
@@ -436,7 +446,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const codexCut = prov === "codex" && !ol ? codexIntersectionOfTheBuiltins(set.builtin, permissionMode) : { permissionMode };
     const spec = {
       cwd: agentCwd,
-      workspaceId: chat.workspaceId, account: account || accountFor({ workspaceId: chat.workspaceId, provider: prov }), // by ITS provider, not the chat's; fixed for a turn
+      workspaceId: chat.workspaceId, account: account || accountAt({ instance: agentInstance, workspaceId: chat.workspaceId, provider: prov }), // by ITS provider and place, not the chat's; fixed for a turn
       instance: agentInstance, // start in the project container; null = in the backend
       // CPU saver: every agent of this core is background work — with the toggle on `saver: true` (nice, waiting before
       // Bash), otherwise the field is missing (runs/saver.js). Read per turn.
@@ -492,8 +502,8 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
             ? async () => ({ behavior: "deny", message: WORKFLOW_AGENT_REJECTION })
             : (a) => requestPermission(chat.id, { ...a, agent: agentAsOwner(chat.id, agentId) }),
         hooks: loadAgentHooks(),
-        allowRules: loadPermissionRules(),
-        rememberRule: (rule) => rememberPermissionRule(rule),
+        allowRules: loadPermissionRules(agentInstance),
+        rememberRule: (rule) => rememberPermissionRule(rule, agentInstance),
         webSearch: loadWebSearchConfig(),
       },
       attachments: null,
@@ -506,6 +516,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       const history = forkHistoryText(chat.id, { room: inputRoom(prov, spec), summary: true });
       if (history) spec.input = `${history}\n\n---\n\n${spec.input}`;
     }
+    if (there) await prepareAgentOnMachine(spec, { chat, agentId, providerId: prov, folder: folderThere });
     return spec;
   };
 }
@@ -597,6 +608,7 @@ function locationOfTheAgents(runLocation, coreIdentifier, agentIdentifier) {
 function worktreeRootTheIdentifier(runLocation, identifier) {
   const instance = typeof identifier === "string" && identifier.includes("/") ? identifier.slice(identifier.lastIndexOf("/") + 1) : "main";
   if (instance === "main") return worktreeRoot(runLocation);
+  if (machineCopyOf(instance) !== null) throw noFromMachine("MACHINE_PLACE", 'isolation:"worktree" is not possible on a connected machine: every agent works in the folder of the chat. No subagent started.');
   const pid = projectFromIdentifier(identifier);
   return worktreeRoot(runLocation.projectId === pid ? runLocation : locationForProject(pid), instance);
 }
@@ -686,7 +698,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
   };
   const live = new Set(); // agentId of the live subagents
   const left = new Set(); // of those picked up at the usage limit after a restart: nobody has continued them since
-  const reports = [];   // reports still to be delivered to the main agent
+  // Reports still to be delivered to the main agent. A turn that goes on after a restart begins with those the server before had only in memory.
+  const reports = hold && !own ? store.subagentsOwed(chatId).map((a) => a.owed) : [];
   // Which call block does a start belong to? Claude and the loop engine name the id explicitly (MCP `_meta`), Codex
   // does not — there the stream's open blocks decide (runs/call-blocks.js). Never a stack.
   const blocks = createCallBlocks();
@@ -773,9 +786,9 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // What a subagent without a model inherits: the chat's model at the same provider, otherwise the default — the
     // same resolution as for the main run (`chat.model || defaultModelFor(…)`, runs/do-run.js).
     parentModel: chat.model || "",
-    defaultModel: (p) => { try { return defaultModelFor(p, accountFor({ workspaceId: chat.workspaceId, provider: p })) || ""; } catch { return ""; } },
+    defaultModel: (p) => { try { return defaultModelFor(p, accountAt({ instance: instance || null, workspaceId: chat.workspaceId, provider: p })) || ""; } catch { return ""; } },
     agentDefs: () => agentDefs,
-    hosts: () => agentHosts(chat.workspaceId),
+    hosts: () => hostsAt(instance, agentHosts(chat.workspaceId, instance)),
     resolveRef: (ref, fallback) => resolveModelRef(ref, fallback),
     // Against the chat's set PLUS the workspace skills an applicable workspace agent names in its definition
     // (toolchain/skill-catalog.js skillStock — the same computation as the type's description).
@@ -794,7 +807,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     runChat: (a) => {
       let child = null;
       const turnOf = runChat({ ...a, onSpawn: (c) => { child = c; a.onSpawn?.(c); } });
-      followWork(`chat:${chatId}`, turnOf, { kill: () => child?.kill?.("SIGKILL") });
+      followWork(`chat:${chatId}`, turnOf, { kill: () => endHard(child), away: () => child?.unreachable === true });
       return turnOf;
     },
     // Per identifier — the worktrees folder in main (also without an identifier), a per-copy folder in a copy.
@@ -817,7 +830,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // Limit parking per agent: only with the run's limit connections (`context.limit` — they live in the runs cycle
     // this file must not import). Without them an agent fails at the limit.
     atLimit: limit ? (a, errorText, { attempts, sessionId, account }) => agentLimitChoice({
-      errorText, provider: a.provider, account, model: a.model, sessionId, attempts, chat: store.getChat(chatId) || chat,
+      errorText, provider: a.provider, account, model: a.model, sessionId, attempts, chat: store.getChat(chatId) || chat, identifier: runtime.instanceOf(a.agentId),
     }, limit) : null,
     waitsForLogin: (agentId) => store.agentLoginPending(chatId, agentId),
     wakeup,
@@ -832,6 +845,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // An own core (dynamic workflow) creates no records — the owner gets the images itself if it passes a deposit
     // (the parked state of a workflow agent belongs in its run's journal).
     deposit: own ? ownDeposit : {
+      owes: true,
       remember: (image) => { if (!silenced && !depositFrom) store.rememberSubagent(chatId, image); },
       row: (agentId, row) => { if (!silenced && !depositFrom) store.subagentRow(chatId, agentId, row); },
     },
@@ -923,7 +937,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         if (toParent) { /* delivered or handed in later — the parent agent reports itself */ }
         else if (held) reports.push(info.report);
         else if (!info.stopped && deliver) {
-          try { deliver(completionNotice(info.report, { toolUseId: rec.parentToolUseId || "" })); }
+          const told = () => store.subagentTold(chatId, rec.agentId);
+          try { if (deliver(completionNotice(info.report, { toolUseId: rec.parentToolUseId || "" }), told)?.ok === false) told(); } // not ok: the chat takes nothing any more
           catch (e) { console.error("[agent] completion notice not delivered:", e?.message || e); }
         }
       }
@@ -931,12 +946,15 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // stood in the way) goes to the MAIN AGENT, never into the void: a grandchild report on the same path as one
       // without a live parent agent, a message (cbase_agent_send "after the end") as a "not delivered" system message.
       // The core took them out when emptying — no later path delivers them again.
+      // What its children reported it has read, but for what comes back here.
+      const back = new Set((info.undelivered || []).map((e) => e.report?.agentId));
+      if (!own) for (const id of store.childrenOwed(chatId, rec.agentId)) if (!back.has(id)) store.subagentTold(chatId, id);
       for (const e of info.undelivered || []) {
         const text = e.kind === "report" ? e.text
           : notDelivered({ agentId: rec.agentId, name: rec.description || rec.name, status: info.report?.status || rec.status, message: e.text, reason: e.reason });
         if (held) reports.push(e.kind === "report" && e.report ? e.report : { systemText: text });
         else if (deliver) {
-          try { deliver(text); } catch (err) { console.error("[agent] handed-in item not delivered:", err?.message || err); }
+          try { deliver(text, () => { if (e.report) store.subagentTold(chatId, e.report.agentId); }); } catch (err) { console.error("[agent] handed-in item not delivered:", err?.message || err); }
         }
       }
       // The report also belongs at ITS call block: if that carries only the placeholder, "status: running" would stand
@@ -1145,10 +1163,11 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     stallState: (id) => runtime.stallState(id),
     list: () => runtime.list(),
     types: () => runtime.types(),
-    hosts: () => agentHosts(chat.workspaceId),
+    hosts: () => hostsAt(instance, agentHosts(chat.workspaceId, instance)),
     close: () => {
       ownCores.delete(ctl);
       noAnswerComes();
+      if (!depositFrom && !silenced && !serverEnds()) ctl.told(reports); // the turn they were for is over
       // What stayed unconfirmed to the end stands under its provisional block — with a log line, not silently.
       for (const agentId of [...buffer.keys()]) gibFree(agentId, blocks.blockOf(agentId), "unconfirmed");
       return runtime.close();
@@ -1165,6 +1184,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         }
       } finally { switchAtTurnEnd = false; }
       noAnswerComes();
+      if (!depositFrom && !serverEnds()) ctl.told(reports.splice(0)); // as at `close`
       turnPast = true;
     },
     // The background event of the turn this core hangs on (null without a turn) — see reportBackground.
@@ -1266,6 +1286,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     reportsOpen: () => reports.length,
     takeReports: () => reports.splice(0),
     createBack: (batch) => { reports.unshift(...batch); },
+    /** The turn has these, or nobody will ever ask for them. In the transaction that says so. */
+    told: (batch) => { for (const b of batch) if (b.agentId) store.subagentTold(chatId, b.agentId); },
     // An entry with `systemText` is a finished system message (a message never delivered), not a report.
     reportText: (batch) => batch.map((b) => b.systemText || reportPrompt(b)).join("\n\n---\n\n").slice(-120_000),
   };
@@ -1390,12 +1412,14 @@ export function cleanUpWorktreesInRuntimeFolder(chatId, supply, { rootFallback =
 // must know which model runs). → null (start) or the error text.
 // `projectId`: the project the agent runs in (see openAgents `projectOfThe`) — the per-project lock judges by it
 // instead of the project the chat carries by now. Without a project the field is missing.
-// `identifier`: the instance for it — only with a project, and only if it belongs to it.
+// `identifier`: the instance for it — only with a project, and only if it belongs to it. `here`: it runs in the backend although its chat works on a
+// connected machine by now.
 // `parentSince`: since when the core's work has been running (openAgents `coreSince`) — only the "layout" lock reads it.
 async function gateForAgent({ chatId, provider, model, overruled, projectId = null, identifier = null, parentSince = null, times = false }) {
-  const withIdentifier = projectId && identifier && projectFromIdentifier(identifier) === String(projectId);
+  const there = instanceFromIdentifier(identifier)?.kind === "machine"; // a folder there may belong to no project
+  const withIdentifier = there || (projectId && identifier && projectFromIdentifier(identifier) === String(projectId));
   const u = await startGateVerdict({ provider, model: model || "", chatId, purpose: "agent", overruled,
-    ...(projectId ? { projectId } : {}), ...(withIdentifier ? { identifier } : {}), ...(Number.isFinite(parentSince) ? { parentSince } : {}) });
+    ...(projectId ? { projectId } : {}), ...(withIdentifier ? { identifier } : identifier || !machineNameOfChat(chatId) ? {} : { here: true }), ...(Number.isFinite(parentSince) ? { parentSince } : {}) });
   if (u && u.ok === true) return null;
   const verdict = (text) => (times ? { text, resetsAt: Number(u?.window?.resetsAt || u?.resetsAt) || 0 } : text);
   // The per-project lock answers at the same gate with its own reason (relocation, start, error, server end).
@@ -1596,7 +1620,8 @@ export function stopBackgroundAgents(chatId, { ofHuman }) {
 // main agent (runs/hints.js), ONCE per situation (chat, new instance, agents there), so that not every further turn
 // repeats the same sentence. Without an instance on both sides nothing happens.
 const elsewhereReported = new Map(); // chatId → key of the situation reported last
-const whereInstance = (k) => (k ? `in the project container ${k}` : "in the backend (without a project container)");
+const onMachine = (k) => instanceFromIdentifier(k)?.kind === "machine";
+const whereInstance = (k) => (!k ? "in the backend (without a project container)" : onMachine(k) ? `on a connected machine in ${instanceFromIdentifier(k).root}` : `in the project container ${k}`);
 export function reportAgentsElsewhere(chatId, inst) {
   const identifier = instanceIdentifierOf(inst);
   const elsewhere = [];
@@ -1622,7 +1647,7 @@ export function reportTurnElsewhere(chatId, inst) {
   const identifier = instanceIdentifierOf(inst);
   if (!prior || (prior.identifier || null) === identifier) return 0;
   // If not the project switched but the chat's copy (moving in at ready, moving out at removed), the sentence says so.
-  const whereby = prior.reason === "copy" ? "This chat's copy became ready or was cleared away" : "This chat's project switched";
+  const whereby = [prior.identifier, identifier].some(onMachine) ? "This chat changed its place" : prior.reason === "copy" ? "This chat's copy became ready or was cleared away" : "This chat's project switched";
   const text = `${whereby} while the previous turn was running. That turn kept running to its end ` +
     `${whereInstance(prior.identifier)}; this turn works ${whereInstance(identifier)}. What the previous turn started there or ` +
     `created outside the chat folder (processes, files) belongs there.`;

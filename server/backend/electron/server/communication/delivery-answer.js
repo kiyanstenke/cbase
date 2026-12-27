@@ -19,6 +19,7 @@ export function deliveryAnswer(chatId, r) {
   if (r.afterGate) return { state: "after_turn", text: T("will be delivered after the human answers the workflow's gate in that chat") };
   if (r.parked) {
     const row = store.getPendingResume(chatId);
+    if (row?.reason === "machine") return { state: "parked", text: T("The machine this chat works on takes no turn right now — the message goes in as soon as it does.") };
     if (isLockReason(row?.reason)) return { state: "parked", text: notReady() };
     // Without a known reset the row only checks back — a time would be a promise the next look breaks.
     if (row?.resetsAt > 0) return { state: "parked", text: T`The chat is waiting at the usage limit until ${clockText(row.dueAt || row.resetsAt)} — the message goes with its next turn.` };

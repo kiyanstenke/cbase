@@ -8,12 +8,15 @@
 //   settingsOf(chatId)              the settings as the row carries them NOW. The row, never what the run made of it: a run kind,
 //                                   a default model or a clamped level would differ for good.
 //   pinSettings(chatId, settings)   the process starts with these; releaseSettings(chatId): it is over
+//   settingsOfTurn(chatId)          the pinned ones, "" without
+//   withSettings(chat, settings)    the row of a chat as it was with these. For a process on a connected machine a new server found again: it
+//                                   runs with the settings of its start, whatever the person changed since (./do-run.js `adopt`)
 //   turnSettingsDifferent(chatId)   does the row carry others by now? Without a pinned turn or a row: no
 //
 // Not ultracode: its reminder and the cap of the subagents are read anew at every turn, also at a handover.
-import { accountFor } from "../providers/accounts.js";
 import { providerForChat } from "../providers/index.js";
 import * as store from "../store.js";
+import { accountAt } from "./place-account.js";
 
 const pinned = new Map(); // chatId → settingsOf at the start of its process
 
@@ -21,10 +24,15 @@ export function settingsOf(chatId) {
   const c = store.getChat(chatId);
   if (!c) return "";
   const goal = c.goalPaused ? "" : String(c.goal || "").trim();
-  return JSON.stringify([c.provider || "", c.model || "", c.permissionMode || "", c.effort || "", goal, store.familyOf(chatId).role, accountFor({ workspaceId: c.workspaceId, provider: providerForChat(c) })]);
+  return JSON.stringify([c.provider || "", c.model || "", c.permissionMode || "", c.effort || "", goal, store.familyOf(chatId).role, accountAt({ chatId, workspaceId: c.workspaceId, provider: providerForChat(c) })]);
 }
 export const pinSettings = (chatId, settings) => { pinned.set(chatId, settings); };
 export const releaseSettings = (chatId) => { pinned.delete(chatId); };
+export const settingsOfTurn = (chatId) => pinned.get(chatId) || "";
+export function withSettings(chat, settings) {
+  const [provider, model, permissionMode, effort] = JSON.parse(settings);
+  return { ...chat, provider, model, permissionMode, effort };
+}
 export function turnSettingsDifferent(chatId) {
   const at = pinned.get(chatId);
   if (!at) return false;

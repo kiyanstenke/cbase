@@ -81,7 +81,7 @@
 //   chats/erase.js without worktree removal                                                   => (7) red: the worktree stays
 //   runs/runtime-location.js removeTrace without the seam                                     => (5) red: the remainder went
 //   rootRest again with `chmod 0555`                                                          => (5) red: the temp tree stayed
-//   do-run.js runtimeBringAlong without the instance branch                                   => (8) ENOENT at two.txt
+//   bring-along.js runtimeBringAlong without the instance branch                              => (8) ENOENT at two.txt
 //   runs/runtime-location.js cleanUpWorktreesInRuntimeFolder removed                          => (9) "the worktree of the workflow agent
 //                                                                                                 is gone"
 //   do-run.js with the old line `path.join(attachmentLocation(chat, runLocation), a.file)`     => (10) "the engine got the image"

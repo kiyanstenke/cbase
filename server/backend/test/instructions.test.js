@@ -7,6 +7,7 @@
 //   (4) /api/profiles and /api/workspaces/:id/claude-md no longer exist (404)
 //   (5) deleting a project or workspace clears its sections
 // The way into the prompts of all agents is held by system-prompt-findings.test.js and projectMemory.test.js.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

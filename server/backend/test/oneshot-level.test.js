@@ -11,6 +11,7 @@
 //
 // The spawn tests hit REAL child processes (fake binaries under CLAUDE_BIN/CODEX_BIN that write their argv): a spy on the
 // connector would only prove that `runOnce` passes something on, not that it arrives on the wire.
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

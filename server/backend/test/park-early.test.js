@@ -7,7 +7,7 @@
 //       known only from the error message, never when nothing is readable
 //   (3) once per reset: the agent that hits the same limit again waits for the clock; a new reset may be left early again
 // COUNTER-TESTS: server.js without the call in the sweeper => (1); limit-gate.js without `measured` / without `<= since` / without
-// `ordinaryUsageAllowed` / with `windows` instead of `own` => (2); agent-runtime.js alarm without the comparison => (3).
+// `ordinaryUsageAllowed` / with `windows` instead of `own` => (2); agent-runtime.js alarm without the comparison, or without `identifier` => (3).
 //
 // Run (alone): CBASE_UI_LANG=de CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_EMBED_OFFLINE=1 node --test server/backend/test/park-early.test.js
@@ -156,17 +156,18 @@ test("(3) woken early once per reset; the same limit again waits for the clock, 
   const parked = () => new Promise((r) => { next = r; });
   let resetsAt = Date.now() + HOUR;
   const rt = createAgentRuntime({
-    chatId: "c-early", cwd: process.cwd(), parentProvider: "codex",
+    chatId: "c-early", cwd: process.cwd(), parentProvider: "codex", instance: "~/machine-abc",
     resolveRef: () => ({ connector: {}, providerId: "codex", model: "gpt-6-sol" }),
     buildSpec: () => ({}),
     runChat: async () => ({ code: 1, stderr: "usage limit", sessionId: "s1" }),
     atLimit: async () => ({ dueAt: resetsAt, resetsAt, measured: true }),
-    wakeup: (ms, fn, limit) => { parks.push({ fn, limit }); next?.(); return () => {}; },
+    wakeup: (ms, fn, limit, owner) => { parks.push({ fn, limit, owner }); next?.(); return () => {}; },
   });
   let wait = parked();
   await rt.start({ prompt: "Do something", run_in_background: true });
   await wait;
-  assert.deepEqual(parks[0].limit, { provider: "codex", account: "codex", model: "gpt-6-sol", measured: true });
+  assert.deepEqual(parks[0].limit, { provider: "codex", account: "", model: "gpt-6-sol", measured: true });
+  assert.equal(parks[0].owner.identifier, "~/machine-abc", "with the place it works at: the account there counts (runs/agents.js wakeup)");
   wait = parked(); parks[0].fn({ early: true }); await wait;
   assert.equal(parks[1].limit, null, "the same reset again: only the clock");
   resetsAt += 5 * HOUR;

@@ -28,6 +28,8 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { BUILTIN_AGENT_TYPES } from "../providers/agent-runtime.js";
 import { agentHosts } from "../providers/index.js";
+import { instanceOfChat } from "../runs/instance.js";
+import { hostsAt } from "../runs/machine-run.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { chatSkills, definitionsSkills } from "../toolchain/skill-catalog.js";
 import { mcpOfTheTypeForDisplay } from "../toolchain/agent-mcp.js";
@@ -113,7 +115,7 @@ function startViewRaw(chat, fence) {
         };
       }) : []),
     ],
-    hosts: agentHosts(chat.workspaceId),
+    hosts: hostsAt(instanceOfChat(chat), agentHosts(chat.workspaceId, instanceOfChat(chat))),
     agents: [],
   };
 }

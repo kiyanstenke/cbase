@@ -10,7 +10,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
    compaction (`compacting`), behind a run wait row ("parked is like running"), while the target gate judges
    (`state.js:targetCheck`, a counter) and while a graph workflow decides without a turn (`state.js:workflowDecides`). A
    message arriving then is queued (`queue.js:deliverUserPrompt`), steer and `/compact` answer 409, and whoever closes
-   such a window lets the queue drain through `auto-continue.js:drainQueue` — that function asks every lock itself.
+   such a window lets the queue drain through `auto-continue.js:drainQueue`. All of them ask at one door, `next-turn.js:nextTurnHas`,
+   and it knows one more: the row of a turn a restart has not taken up yet. As long as it stands, no other turn begins.
 2. **Who owns it — the turn or the chat?** The turn owns its process, its instance and its wait phase. The CHAT owns
    subagents (`agents.js`), monitors (`monitors.js`), the wakeup (`wakeup.js`), open approval cards of background agents
    (`approvals.js`), silent hints (`hints.js`) and the queue (`queue.js`). What the chat owns survives the end of the turn
@@ -27,7 +28,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 - **Cause:** where a turn comes from — `user`, `event`, `schedule`, `agent` (completion notice), `message`,
   `wakeup` (`state.js:CAUSES`). Only `user` entries are bundled and steered; a turn that takes inputs per cause
   takes only inputs of its own cause (`state.js:inputFitsIntoTheRun`).
-- **Queue:** the entries of a chat waiting for a turn (`pendingRunInputs`, persisted in `run_inputs`). **Bundle:**
+- **Queue:** the entries of a chat waiting for a turn (`pendingRunInputs`, persisted in `run_inputs`, changed only by
+  `state.js:changeRunInputs`). **Set aside:** taken out by somebody who has not yet written down what becomes of it; the table keeps it. **Bundle:**
   contiguous `user` entries from the head become ONE turn (`queue.js:headerBundle`). **Steer:** abort the running turn
   and run all queued user messages as one run (`queue.js:controlNow`). **Held entry:** an entry that waits while a card
   for the human is open (`queue.js:setInputHolds`), or while a graph workflow of the chat waits for the human: only what the
@@ -57,14 +59,18 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 | File | What |
 |---|---|
-| `state.js` | State of all runs: `running`, `compacting`, `runWaiting`, `pendingRunInputs`, the controller maps, `stopRun`, `waitForRunEnd`, `CAUSES`. Maps and sets are MUTATED across file boundaries, never rebound. |
+| `state.js` | State of all runs: `running`, `compacting`, `runWaiting`, `pendingRunInputs`, the controller maps, `stopRun`, `waitForRunEnd`, `CAUSES`. Maps and sets are MUTATED across file boundaries, never rebound. `tryAgain`: whatever the database refused, once more after a moment, one timer per key. |
 | `do-run.js` | `doRun` in one piece — the turn; turn preamble, turn completion, wait phase. Close to the line-count guard: new things go into a building block of their own. |
+| `work-end.js` | The verdict at the end of work: compaction, queue, end hooks, target gate; deferred while background work is open and caught up once (`catchUpVerdict`). |
+| `bring-along.js` | The files of a chat move to the runtime folder of its new project before a turn, or, while background work lives, are copied. |
 | `queue.js` | Queue, delivery (`deliverUserPrompt`), injection into the running process, bundling, steer. |
 | `limit-gate.js` | The two usage settings, limit windows, the gate verdict at the spawn layer (`gateVerdictHook`), the wait row, `creditGateHolds`, `projectLockHolds`, `clearAwayGateWithoutTurn`. |
-| `auto-continue.js` | Scheduling and firing of a parked continuation, the sweeper, parked verdicts, history rows of role `limit`, `drainQueue`, the queue after a restart. |
-| `resume.js` | Resumption of interrupted work after a restart. |
+| `auto-continue.js` | Scheduling and firing of a parked continuation, the sweeper, parked verdicts, history rows of role `limit`, `drainQueue`, the queue after a restart, and `drainAgain`: a next turn the database refused is tried again. |
+| `resume.js` | Resumption of interrupted work after a restart, and of a turn left behind while the server lives on (`takeUpLeft`). |
+| `next-turn.js` | The door to a chat's next turn: who has it (`nextTurnHas`), the turn still owed to a model (`owedTurn`), and the row of one that does not come (`noTurnComes`). |
+| `turn-rows.js` | What a turn writes when the database refuses it for a moment: its rows are held and come in their order (`keepRow`), its end is told only once it is written down (`untilWritten`). |
 | `session-wait.js` | Whoever forks a chat whose turn is running waits here for that turn's session (by event, bounded). |
-| `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input), with the history row its input begins with (`inputFrom`). |
+| `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input), with the history row its input begins with (`inputFrom`). `handOver` is the one way of a message into a running process: turn, queue and history row in one commit before its first byte. `processBegins` answers what the process has in hand: given to it and not yet answered by a model. That is what the row names, and what goes to a model once more if the process ends. A turn that stands at the usage limit while its process takes another is kept beside that one (`limited`). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
 | `fork-history.js` | The conversation as fenced, capped text for a run that inherits it but cannot branch the session off: the first turn of a fork, a turn whose session the provider no longer has (`do-run.js`) and a subagent of the type "fork" (`agents.js`). `lookBack`: the loop engine's memory of a chat, with the last summary and what is missing in front of a cut. |
 | `history-boundary.js` | Where a chat's conversation begins (newest /clear or compaction, or where it went on without a history the provider refused), read without the history before it. |
@@ -74,7 +80,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `permissions.js`, `approvals.js`, `approval-ruling.js` | Remembered rules and `requestPermission`; the waiting room of open approvals with ownership per agent; the ruling line of a card. |
 | `ask.js`, `question-history.js` | Question cards (cbase_ask); when a card closes in the history and what the agent reads about it. |
 | `agents.js` | Owner of the subagents per chat: spec factory, core, live agents, caps, parking, stop, consumption. |
-| `agent-restart.js` | The subagents after a restart: orphaned, or a parked one picked up again. |
+| `agent-restart.js` | The subagents after a restart: orphaned, or a parked one picked up again. That one was ended in the step of a workflow on a machine is owed to that step like a report (`owed`), everywhere else it stands in the queue. |
 | `logins.js` | The sign-ins agents wait for (`../vault/`), as far as runs, workflows and schedules know them: does the chat wait for a person, did this turn ask for it, nobody waits any more, an agent is back. |
 | `agent-traces.js` | What an agent leaves behind outside its output file (MCP configuration, browser profile, Playwright configs): their names (`profileOf`, `agentMcpFile`, `agentTraces`) and the clean-up at its end (`cleanUpAgent`). |
 | `agent-set.js`, `call-blocks.js` | A subagent's toolset (a child never gets more than its parent agent); which call block belongs to a subagent start. |
@@ -83,7 +89,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `monitors.js`, `wakeup.js` | Owners of monitors and of the wakeup per chat — both outlive the turn; the wakeup and a persistent monitor also a restart (the monitor starts again with the same id and log; a crash loop is given up after `CBASE_MONITOR_RESUME_MAX` attempts with one notice). A persistent monitor has no total event cap, only the throttle. |
 | `hints.js` | The silent hint to the next turn; the words after a turn that was stopped (`STOPPED_TURN`, deposited at the abort in `do-run.js` unless the result had come, and when a person discards or steers away a waiting one, `auto-continue.js`; a scheduled run does not read them); the words in front of a turn a restart runs again (`RESTARTED_TURN`) or one that goes on after the usage limit struck in its middle (`LIMITED_TURN`, by the wait row's `payload.begun`); the words after a message the model never got (`earmarkLostInput`). /clear withdraws all of them (`CONVERSATION_SOURCES`). |
 | `account-session.js` | A CLI session belongs to the account it was led under: `refusedElsewhere` (did the provider refuse it because another account led it? then the turn begins once more without it, in the chat and in a subagent), `answeredUnder` (note who answered in it), the row with the reason. |
-| `account-switch.js` | `continueWithAccount(workspaceId, provider)`: another account was chosen for the workspace, so what waits at the limit of the old one goes on at once — wait rows by the provider of the ROW, and everyone parked in memory (`agents.js:wakeAtAccount`). Called by `../workspaces/accounts-routes.js` only; nothing changes an account by itself. |
+| `account-switch.js` | `continueWithAccount(workspaceId, provider)`: another account was chosen for the workspace, so what waits at the limit of the old one goes on at once — wait rows by the provider of the ROW, and everyone parked in memory (`agents.js:wakeAtAccount`). Called by `../workspaces/accounts-routes.js` only; nothing changes an account by itself. `waitsForAccount(chatId)`: the same for a turn whose chat moves to a place where another account is signed in (`../machines/place.js`). |
+| `place-account.js` | `accountAt({ instance, identifier, chatId, workspaceId, provider })`: whose account work uses WHERE IT RUNS — on a connected machine that machine's sign-in, `<provider>@<machine>`, otherwise `accountFor`. `measuredAs(account)`: the account of this server whose limits speak for it, "" for none. |
 | `turn-session.js` | What becomes of the chat's session with a turn (kept as soon as it is known, taken back, given up) and what a turn without an answer leaves behind: `withoutAnswer`, the marker behind an input the provider refused (`refused`), the turn that begins once more after the second in a row (`again`), the row with the reason (`rowOfFailure`), a refused input without what cbase put in front of it (`refusedInput`). |
 | `refused-attempts.js` | In which order a turn whose input was refused begins once more, each time without another part of the request that may be the reason, and what the model is told of it. |
 | `input-lost.js` | A turn that ended before its input reached the model (its process died, it was stopped before the session was there, its start threw, the project lock ended it, or it waited at the limit and its row was discarded): the next turn gets the conversation as text or the notice that a message may be missing, and the hints the input carried once more. |
@@ -93,6 +100,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `archive.js` | The archive seen from the runs: open work (`openWork`, the reasons `ARCHIVE_REASONS`), fetching a chat back at every run start, the event `chat_archive`. |
 | `only-readable.js`, `manager-lock.js` | Chats that only stay readable. |
 | `turn-settings.js` | The settings the open process of a chat runs with (model, permissions, effort, goal, role). Changed since ⇒ the next input gets a process of its own. |
+| `machine-run.js` | What a turn on a connected machine needs from `../machines/`, as a leaf with a seam; `runsThere`: the runs there now. |
+| `own-worktree.js` | The worktree of its own a chat works in, if it works at the place where that lies. |
 | `instance.js`, `instance-switch.js`, `wait-phase-yield.js` | The instance of a run and of a turn; the ONE way to change a chat's instance; giving up the wait phase when the chat stands elsewhere or has other settings. |
 | `runtime-location.js` | The runtime folder per project: where MCP file, attachments, outputs, profiles and worktrees of a chat live. |
 | `runtime-limit.js`, `runtime-write.js` | The limit of a project in a container for readers and writers in the user container: anchors, area, descriptor-checked reading and writing. While a project is being deleted its folder is closed for writers (`closeRuntimeFolder`, 409). |
@@ -140,7 +149,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 - Why can a chat not be archived, and why is an archived one suddenly active again? → `archive.js:openWork` and
   `archive.js:fetchBack` (every run start in `do-run.js`).
-- Which account does a run use, and whose limits count? → `../providers/accounts.js:accountFor`, asked once per start (`do-run.js`, `agents.js:buildSpec`) and
+- Which account does a run use, and whose limits count? → `place-account.js:accountAt` (on this server `../providers/accounts.js:accountFor`), asked once per start (`do-run.js`, `agents.js:buildSpec`) and
   carried in the spec; limits, windows and measurements are asked per account (`limit-gate.js:accountOfChat`), a booking names the account the turn
   RAN with (`booking.js`). Whoever fails at the limit of an account its workspace no longer uses does not wait: `auto-continue.js:maybeAutoContinue`
   and `agents.js:agentLimitChoice` compare after their last `await`. Used-up credit is a wait only for a chat and only with another account to choose.

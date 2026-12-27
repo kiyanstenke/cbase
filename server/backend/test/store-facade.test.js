@@ -15,7 +15,7 @@
 // wrapper exports of store/provider.js and account/usage-report.js), the seven store topics of the removed managing area, the C4
 // planner topic file, `listAgentChats`, and the teardown of Managing with the schedule migration (store/teardown-transaction.js,
 // store/boards-teardown.js, store/scheduled-migration.js), and the channels (store/channels.js; store/channels-removed.js drops
-// their tables). The remaining exports with a managing name have a caller (suggestion readers).
+// their tables), and `clearRunInputs` (`replaceRunInputs` with an empty list). The remaining exports with a managing name have a caller (suggestion readers).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,7 +33,7 @@ const OLD_NAMES = [
   "addProject", "addProjectService", "addRunStep", "addUsageEvent", "adoptableWorkspaceContextCategories",
   "adoptedWorkspaceContext", "bumpActiveRunAttempts", "bumpPendingResumeAttempts", "categories", "chatFolderCounts", "chatStats",
   "claimedPorts", "clearActiveRun", "clearContextEmbeddings", "clearGlobalProviderChatSessions", "clearPendingResume",
-  "clearRunInputs", "clearSessionsForProvider", "contextEmbeddingBacklog", "contextEmbeddingStats", "countProjectVars",
+  "clearSessionsForProvider", "contextEmbeddingBacklog", "contextEmbeddingStats", "countProjectVars",
   "countVars", "createAgent", "createChat", "createChatFolder", "createGitlabAccount", "createMcpServer",
   "createProjectContext", "createProjectVar", "createSkill", "createVar", "createWorkflow", "createWorkspace", "deleteAgent",
   "deleteChat", "deleteChatFolder", "deleteContext", "deleteGitCred", "deleteGitlabAccount", "deleteMcpServer",
@@ -73,7 +73,7 @@ test("listManagerChats, getPipelineChat, getSpecialChat, chatsWithRolesLevel, se
 });
 
 test("the facade carries every old name", async (t) => {
-  assert.equal(OLD_NAMES.length, 192, "the frozen list itself");
+  assert.equal(OLD_NAMES.length, 191, "the frozen list itself");
   t.diagnostic(`old names: ${OLD_NAMES.length}`);
   const st = await import(STORE);
   const have = new Set(Object.keys(st));

@@ -133,13 +133,12 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // reach the lock at the head of doRun (test "Head of doRun"); the integration shows it on four paths.
 const DORUN_CALLER = [
   { key: "server/runs/do-run.js#startRun", count: 1, way: "composer, channel, queue, wait row, restart grace (queue.js, auto-continue.js, resume.js), the service chat (projects/coding-jobs.js startServiceChat)", proof: "(3) composer, (4) wait row" },
-  { key: "server/runs/do-run.js#doRun", count: 1, way: "resume retry with `noResume` — the same turn with a fresh session, it has already passed the lock", proof: "exempt like the credit gate" },
+  { key: "server/runs/do-run.js#doRun", count: 3, way: "the same turn once more, it has already passed the lock: the resume retry with `noResume`, and the way on after a loss on a connected machine with `onward`; and one whose machine went while it was prepared, with `lockAgain`: that one asks the lock again", proof: "exempt like the credit gate" },
   // The body of the driver is driveWorkflowIntern — driveWorkflow is the wrapper that occupies the
   // chat for the duration of the decision (runs/state.js workflowDecides); the two calls are the same.
   { key: "server/workflows/driver.js#driveWorkflowIntern", count: 2, way: "driver step (command node, work node)", proof: "(5) graph workflow" },
   { key: "server/workflows/driver.js#repeatStep", count: 1, way: "a step whose agents' work was lost with the server, once more — the same call as a step of the driver", proof: "(4) direct doRun" },
-  { key: "server/workflows/gates.js#answerWorkflow", count: 4, way: "task at a gate (stopped, completion gate, approval card, agent question)", proof: "(6) stopped step" },
-  { key: "server/workflows/gates.js#gateAfterRunWithoutClaim", count: 1, way: "another round at the completion gate", proof: "(4) direct doRun" },
+  { key: "server/workflows/gates.js#turnOfStep", count: 1, way: "one more turn of a step: task at a gate (stopped, completion gate, approval card, agent question), another round at the completion gate", proof: "(6) stopped step, (4) direct doRun" },
   { key: "server/runs/post-run.js#goalGateAfterRun", count: 1, way: "goal gate: next round", proof: "(4) direct doRun" },
 ];
 
@@ -299,9 +298,10 @@ test("(1) Head of doRun: the lock stands after `running.add`, in the same expres
   assert.ok(header >= 0, "doRun not found");
   const body = text.slice(header);
   const add = body.indexOf("running.add(chat.id);");
-  const condition = body.search(/if \(!noResume && \(projectLockHolds\(chat, text, \{[^}]*\}\)\s*\|\|\s*await creditGateHolds\(chat, text,/);
+  const condition = body.search(/if \(\(\(!sameTurn \|\| lockAgain\) && projectLockHolds\(chat, text, \{[^}]*\}\)\)\s*\|\|\s*\(!sameTurn && !lockAgain && await creditGateHolds\(chat, text,/);
   const spawn = body.search(/\brunChat\(/);
   assert.ok(add >= 0 && condition > add, `the lock does not stand behind running.add (add ${add}, lock ${condition})`);
+  assert.ok(body.includes("const sameTurn = noResume || Boolean(adopt || onward);"), "only a retry, a process found again and the way on after a loss pass the lock; a turn whose machine went while it was prepared (`lockAgain`) asks it once more");
   assert.ok(spawn > condition, `a spawn before the lock (lock ${condition}, runChat ${spawn})`);
   // No `await` between `running.add` and the lock (code, not comment): otherwise a second message would get through,
   // or the head would wait before it decides.
@@ -1590,7 +1590,7 @@ test("(13c) every reason literal in idleOf stands in IDLE_CRITERIA or PROJECT_WI
   assert.ok(idleReasons(source).size >= 6, `too few reasons read: ${[...idleReasons(source)].join(", ")}`);
   assert.deepEqual(idleFindings(source), []);
   // Built-in sabotage: a new reason in the body of idleOf.
-  const sabotaged = source.replace("function idleOf(pid, onlyInstance) {\n  const open = [];", "function idleOf(pid, onlyInstance) {\n  const open = [];\n  open.push({ chatId: \"\", reason: \"new\", text: \"\" });");
+  const sabotaged = source.replace("function idleOf(pid, onlyInstance, { machines = false } = {}) {\n  const open = [];", "function idleOf(pid, onlyInstance, { machines = false } = {}) {\n  const open = [];\n  open.push({ chatId: \"\", reason: \"new\", text: \"\" });");
   assert.notEqual(sabotaged, source, "sabotage outdated");
   assert.deepEqual(idleFindings(sabotaged), ["Reason \"new\" in idleOf without a guard (neither IDLE_CRITERIA nor PROJECT_WIDE)"]);
 });

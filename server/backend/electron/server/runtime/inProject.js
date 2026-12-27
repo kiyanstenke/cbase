@@ -1,5 +1,5 @@
-// The ONE start function of the project containers. A leaf: imports only node:* and the leaf real-path.js (reading the pgid
-// file) — the instance comes as an object, the docker program through a setter.
+// The ONE start function of the project containers. A leaf: imports only node:* and the leaves real-path.js (reading the pgid
+// file) and onMachine.js — the instance comes as an object, the docker program through a setter.
 //
 //   inProject(null, cmd, args, opts)   is EXACTLY `spawn(cmd, args, opts)` — the same three arguments, the same object back.
 //                                      Without an instance row (and without the ops marker) every start is unchanged. With
@@ -10,6 +10,8 @@
 //              --pgid-file <runtime>/processes/<startId>.pgid -- cmd …args
 //     The wrapper (server/backend/cbase-wrapper) makes the command the leader of its own process group, writes the group id
 //     atomically into the pgid file and replaces itself with the command via exec (argv[0] stays `claude`/`codex`).
+//   inProject(machine, cmd, args, opts)   (`kind: "machine"`) starts on a connected machine: onMachine.js (there also `purpose`,
+//                                      `deadlineMs`, `pty`). Everything below is about containers.
 //
 // THE ENVIRONMENT. B's full `process.env` NEVER goes along — the container has its own (image ENV and creation). What goes
 // along is an allowlist: every name the caller changes or adds relative to `process.env` (`envAllowlist`), plus the named
@@ -107,6 +109,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { onMachine } from "./onMachine.js";
 import { realRoots, openFileWithoutReference } from "./real-path.js";
 
 export const WRAPPER_PATH = "/usr/sbin/cbase-wrapper";
@@ -488,6 +491,12 @@ export function inProjectKill(call) {
 export function inProject(inst, cmd, args, opts) {
   if (!inst) return spawn(cmd, args, withGitWrapperFront(opts));
   const { cwd, env, service, envAlways, envEmpty, asUser, ...rest } = opts || {};
+  if (inst.kind === "machine" && service) throw new Error("inProject: no detached service on a connected machine yet");
+  if (inst.kind === "machine") {
+    if (asUser === "root") throw new Error("inProject: nothing runs as root on a connected machine");
+    const empty = Object.fromEntries((envEmpty || []).map((name) => [name, ""]));
+    return onMachine(inst, cmd, args, { cwd, env: { ...envAllowlist(env, envAlways).values, ...empty }, stdio: rest.stdio, purpose: rest.purpose, deadlineMs: rest.deadlineMs, pty: rest.pty });
+  }
   const call = inProjectCall(inst, cmd, args, { cwd, env, service, envAlways, envEmpty, ...(asUser !== undefined ? { asUser } : {}) });
   // The docker child runs in B: its cwd does not matter (the working folder goes as -w), its environment carries the values.
   // A frozen container ⇒ the same child, which only starts after the thaw (see the header, "THE PAUSE BARRIER").

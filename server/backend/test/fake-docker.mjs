@@ -1018,7 +1018,7 @@ async function exec(args, ctx) {
     const k = e.indexOf("=");
     if (k < 0) { if (process.env[e] !== undefined) env[e] = process.env[e]; } else env[e.slice(0, k)] = e.slice(k + 1);
   }
-  let { argv, env: addition } = view ? mapCopyView(cmd, c, ctx) : map(cmd, c, ctx);
+  let { argv, env: addition, input } = view ? mapCopyView(cmd, c, ctx) : map(cmd, c, ctx);
   // In a HELPER the programs see the volumes as local folders (block "volume content").
   if (c.labels?.["cbase.helper"]) ({ argv, env: addition } = inHelper(c, ctx, cmd, argv, addition));
   argv = inNetworkOfTheContainer(c, cmd, argv, ctx);
@@ -1050,7 +1050,7 @@ async function exec(args, ctx) {
   const started = await new Promise((resolve) => { subprocess.once("spawn", () => resolve(true)); subprocess.once("error", () => resolve(false)); });
   if (!started) error(127, `OCI runtime exec failed: exec failed: unable to start container process: exec: "${cmd[0]}": executable file not found in $PATH: unknown`);
   remember(subprocess.pid);
-  if (subprocess.stdin) { subprocess.stdin.on("error", () => {}); process.stdin.pipe(subprocess.stdin); }
+  if (subprocess.stdin) { subprocess.stdin.on("error", () => {}); if (input) { let raw = ""; for await (const b of process.stdin) raw += b; subprocess.stdin.end(input(raw)); } else process.stdin.pipe(subprocess.stdin); }
   const read = { out: 0, err: 0 };
   const passOn = () => {
     for (const [k, target] of [["out", process.stdout], ["err", process.stderr]]) {

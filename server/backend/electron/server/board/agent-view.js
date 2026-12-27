@@ -2,6 +2,7 @@
 // is read can be written back; the reader itself is "me". One answer has at most BOARD_CAP.read characters, measured the way the tool hands
 // it to the model, and what does not fit is said in `more` with the `offset` to read on with — nothing is left out in silence.
 
+import { branchNow, ownWorktree } from "../runs/own-worktree.js";
 import * as store from "../store.js";
 import { BOARD_CAP, HUMAN, SYSTEM, effective, entryKey, inOrder, tagKey, versionOf } from "./rules.js";
 import { EARLIER_MAX, cut } from "./wire.js";
@@ -32,8 +33,8 @@ export function addressOf(actor, ctx, me, name = "") {
 }
 /** Where the paths among the references are found, if their author works in a worktree of its own. */
 function placeOf(actor, refs, me) {
-  const w = refs.length && actor !== me ? store.chatWorktree(actor) : null;
-  return w ? { branch: w.branch, dir: w.dir } : undefined;
+  const w = refs.length && actor !== me ? ownWorktree(store.getChat(actor)) : null;
+  return w ? { branch: branchNow(w), dir: w.dir } : undefined;
 }
 const byId = (ctx) => new Map(ctx.entries.map((e) => [e.id, e]));
 

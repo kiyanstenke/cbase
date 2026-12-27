@@ -57,7 +57,7 @@ import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { pendingRunInputs, persistRunInputs, running } from "../electron/server/runs/state.js";
+import { changeRunInputs, pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { withProjectOccupancy } from "../electron/server/projectbox/instance.js";
 import { projectLock } from "../electron/server/projectbox/idle.js";
 import { procedureAlive, instancesRestartGrace, setInstanceState, withProcedure } from "../electron/server/projectbox/instances.js";
@@ -512,7 +512,7 @@ test("(6) start rejected by an occupation ⇒ honest sentence; the end of the oc
       resolve();
       if (hold) await hold.catch(() => {});
       // A red case leaves no turn in the queue (the harness would otherwise wait for quiet).
-      if (pendingRunInputs.has(ctx.chat.id)) { pendingRunInputs.delete(ctx.chat.id); persistRunInputs(ctx.chat.id); }
+      if (pendingRunInputs.has(ctx.chat.id)) changeRunInputs(ctx.chat.id, { queue: [] });
       cleanUpRows();
       fd.cleanUp();
     }

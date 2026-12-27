@@ -27,6 +27,8 @@
 //       gateway behavior (order of the calls) by containers.test.js.
 // The mark itself (docker() notes stop/rm/kill/restart BEFORE the child) is held by projectbox-resumption.test.js.
 //
+// The Docker of a connected machine (machines/docker-there.js, also a `docker`) is another daemon: whoever imports it from there is left out.
+//
 // Not detected (named so nobody takes it for checked): the seam as a VALUE — server.js hands dockerKind and
 // dockerChildAfterThaw to runtime/inProject.js (there only `exec … cbase-wrapper` starts, guard in-project-start-places),
 // relocation/procedure.js hands docker to relocation/collect.js (there a parameter named `docker`, whose calls this guard sees
@@ -165,12 +167,20 @@ function commandFrom(argText) {
   return { command: m[2] };
 }
 
+// The Docker of a connected machine (machines/docker-there.js) has a function of the same name: its containers are not in the daemon of B, no `die`
+// of theirs reaches the observer. Which one a file means, its import says; docker-there.js itself must never get the one of B.
+const THERE = "machines/docker-there.js";
+const FROM_THERE = /^import \{[^}]*(?<![\w$])docker(?![\w$])[^}]*\} from "[^"]*\/docker-there\.js";/m;
+const FROM_B = /^import \{[^}]*\} from "[^"]*projectbox\/docker\.js";/m;
+const dockerThere = (filePath, text) => (filePath === THERE && !FROM_B.test(text)) || FROM_THERE.test(text);
+
 /** { stops: Map "file#function#command" -> { …, fn, rows }, dynamic: Map "file#function" -> { …, rows } } */
 function scan(files) {
   const stops = new Map();
   const dynamic = new Map();
   for (const { path: filePath, text } of files) {
     if (filePath === SEAM) continue;
+    const there = dockerThere(filePath, text);
     const rows = text.split("\n");
     const beginnings = [0];
     for (let i = 0; i < text.length; i++) if (text[i] === "\n") beginnings.push(i + 1);
@@ -184,6 +194,7 @@ function scan(files) {
       if (COMMENT.test(rows[row])) continue;
       if (DECLARATION.test(text.slice(Math.max(0, m.index - 12), m.index))) continue; // `function docker(` — the declaration
       const fn = m[1];
+      if (fn === "docker" && there) continue;
       const args = argsValue(text, m.index + m[0].length);
       let fnValue = "(module level)";
       for (let k = row; k >= 0; k--) {
@@ -352,6 +363,13 @@ test("(4) built-in sabotage: new, missing and multiplied stop place, stop throug
     assert.equal(v.length, 1, `not detected: ${body}\n${v.join("\n")}`);
     assert.match(v[0], /^NEW dynamic call project\/sabotage\.js#foreign/);
   }
+
+  // The Docker of a machine is another one: its stops are no places of B. An import of something else from there changes nothing, and as soon as
+  // that file itself had the Docker of B, its calls count.
+  const machine = (names) => including("machines/sabotage.js", `import { ${names} } from "./docker-there.js";\nexport async function foreign(inst, id) {\n  await docker(inst, ["stop", id]);\n}\n`);
+  assert.deepEqual(violations(machine("begin, docker")), []);
+  assert.equal(violations(machine("dockerRuns")).length, 1, "`docker` of nobody knows where");
+  assert.ok(violations(including(THERE, `import { docker as own } from "../projectbox/docker.js";\n${from(THERE)}`)).some((x) => x.includes(`${THERE}#`)));
 
   // A missing place: the stop in removeStep goes away — the entry stands without a reason.
   const abr = from("stacks/clearAway.js");

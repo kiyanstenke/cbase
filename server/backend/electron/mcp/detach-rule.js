@@ -43,6 +43,8 @@ const BAN = "A shell command in the background (such as run_in_background) and a
  * workflow agent) gets detachRuleWithoutMonitor behind its frame (runs/agents.js).
  */
 export const DETACH_RULE = `${BAN} A service that should keep running you start with cbase_service_start; a command with an end (build, test suite, deploy) whose result you wait for, as cbase_monitor.`;
+/** The same rule on a connected machine: what is no service of the project and should keep running is a monitor without a time limit. */
+export const DETACH_RULE_ON_MACHINE = `${BAN} A service of the project that should keep running you start with cbase_service_start. Anything else that should keep running (a watcher) you start as cbase_monitor with persistent: true and end with cbase_monitor_stop; a command with an end (build, test suite, deploy) whose result you wait for, as cbase_monitor with report: "end".`;
 /** The same rule for a run without cbase_monitor. `service`: the run has cbase_service_start. */
 export const detachRuleWithoutMonitor = ({ service = true } = {}) =>
   `${BAN}${service ? " A service that should keep running you start with cbase_service_start." : ""} A command with an end (build, test suite) you run ${IN_FOREGROUND}`;

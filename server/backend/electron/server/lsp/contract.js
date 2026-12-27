@@ -60,7 +60,7 @@ export const AGENT_CHANGE = Object.freeze(["rename", "format", "code_action"]);
 export const FORMATTER = Object.freeze(["prettier", "ruff", "black", "server"]);
 
 /** Origin of an interpreter candidate. */
-export const INTERPRETER_SOURCES = Object.freeze(["venv", "container", "chosen"]);
+export const INTERPRETER_SOURCES = Object.freeze(["venv", "container", "path", "chosen"]);
 
 /** Error codes (HTTP 409/403/400) across the boundary. `TEXT_MISSING`: B does not know the state of this buffer — the client
  *  sends the same request again with `text`. `OUTSIDE`: a location of the edit lies outside the instance, everything discarded. */

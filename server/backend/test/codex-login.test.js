@@ -129,7 +129,7 @@ test("never without the image's marker: the ops markers and a real HOME are not 
   } finally { t.cleanUp(); }
 });
 
-test("every place a login may have changed heals: server start, status check, both run paths, the logout route", () => {
+test("every place a login may have changed heals: server start, status check, both run paths, the logout route, a refused sign-in", () => {
   const src = (f) => fs.readFileSync(path.join(SERVER, f), "utf8");
   const codex = src("providers/connectors/codex.js");
   const bodyOf = (text, head) => {
@@ -142,7 +142,10 @@ test("every place a login may have changed heals: server start, status check, bo
   assert.match(bodyOf(codex, "export function runChatCodex("), /healOwnCodexLogin\(\)/, "runChatCodex");
   const routes = src("account/routes.js");
   const logout = routes.slice(routes.indexOf('"/api/account/codex/logout"'), routes.indexOf('"/api/account/codex/logout"') + 1800);
-  assert.match(logout, /forgetAccountKind\("codex"\);\s*healOwnCodexLogin\(\);/, "the logout route");
+  assert.match(logout, /await signOutCodex\(account\)/, "the logout route");
+  const removal = src("account/removal.js");
+  assert.match(removal.slice(removal.indexOf("export const signOutCodex"), removal.indexOf("/** Signs an account out")), /if \(first\) healOwnCodexLogin\(\);[\s\S]*forgetAccountKind\("codex", account\);/, "signOutCodex");
+  assert.match(bodyOf(removal, "  // For the first one the missing link"), /isFirstAccount\(id\) && healOwnCodexLogin\(\)[\s\S]*forgetAccountKind\("codex", id\);/, "dropLogin");
   assert.match(src("server.js"), /healOwnCodexLogin\(\);[^\n]*\n\s*setCodexHomeSource\(/, "the server start");
 });
 

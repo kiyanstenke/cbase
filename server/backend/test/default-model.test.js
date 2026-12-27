@@ -22,6 +22,7 @@
 // every run of another OpenRouter model would change the prompt of all chats (prompt cache rewritten). COUNTER-TEST:
 // store/provider.js usedModelsSince with `SELECT model, MAX(at) AS last_used … GROUP BY model ORDER BY last_used DESC` turns
 // test 3 red at "the order does not depend …".
+import "./no-real-cli.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";

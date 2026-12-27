@@ -23,6 +23,7 @@ import { T } from "../i18n.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { openAskOf } from "../runs/ask.js";
 import { buildMessage } from "../runs/message-marker.js";
+import { deniedThere } from "./target-chat.js";
 import { readableReason } from "./visibility.js";
 
 const denied = (status, text) => ({ status, body: { ok: false, state: "denied", error: text, text } });
@@ -63,6 +64,8 @@ export function sendAsOuterLoop({ chat, marker, chatId, text, files }) {
   if (target.id !== chat.id) {
     const reason = readableReason(chat, target);
     if (reason) return denied(403, `rejected: ${reason}`);
+    const no = deniedThere(chat, target);
+    if (no) return no;
   }
   if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
   if (openAskOf(target.id)) {

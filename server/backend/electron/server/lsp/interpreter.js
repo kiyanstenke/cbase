@@ -23,15 +23,22 @@
 //     new one.
 //   - lsp/formatter.js: the `bin/` of the effective interpreter is the first place for ruff and black.
 //
+// ON A CONNECTED MACHINE all of this is asked there (lsp/look-there.js), and the answer to the first two is a promise. The choice belongs to the folder
+// there, not to the project; the other Pythons are those in the PATH of its login shell, and the first of them is the automatic one without a venv.
+//
 // Missing packages are NOT downgraded — no `diagnosticSeverityOverrides`; "Import could not be resolved" shows as an error as in
 // VS Code when the packages exist only in a Compose service.
 import fs from "node:fs";
 import path from "node:path";
+import { refusedThere } from "../runtime/onMachine.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { LspError } from "./documents.js";
-import { endSessions } from "./sessions.js";
+import { forgetLooks, pythonCore, venvsAndPythons, venvsCore, versionsOf } from "./look-there.js";
+import { endSessions, endSessionsIn } from "./sessions.js";
 import { runInProject } from "./run.js";
+import { relativeUnder, rulesOf } from "./text.js";
+import { aboutThere, isThere } from "./there.js";
 
 export const VENV_DEPTH = 3;
 export const VENV_NAMES = Object.freeze([".venv", "venv"]);
@@ -42,66 +49,21 @@ export const ENTRIES_TOTAL = 20_000;
 // Folders that hold no venv of a project — and that are large.
 const NOT_IN = new Set(["node_modules", ".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".nox", "site-packages", ".next", "dist", "build", "target"]);
 
-/** The settings key of the choice per project. */
-export const settingOf = (projectId) => `lsp.python.${projectId}`;
+/** The settings key of the choice: per project, on a machine per folder (`<project>/machine-<copy>`), whose paths mean nothing anywhere else. */
+export const settingOf = (whose) => `lsp.python.${whose}`;
+const whoseChoice = ({ projectId, instance }) => (isThere(instance) ? instance.identifier : String(projectId));
 
-/** A project's stored choice — or null (automatic). */
-export function selectedInterpreter(projectId) {
+/** The stored choice — or null (automatic). */
+export function selectedInterpreter(whose) {
   let v = "";
-  try { v = String(store.getSetting(settingOf(projectId), "") || ""); } catch { v = ""; }
+  try { v = String(store.getSetting(settingOf(whose), "") || ""); } catch { v = ""; }
   return v.trim() || null;
 }
 
-// Is there a venv below `folder`? (`bin/python` as a file or a link — its target often lies outside, B does not follow it.)
-function pythonOfVenv(folder) {
-  const py = path.join(folder, "bin", "python");
-  try { const st = fs.lstatSync(py); return st.isFile() || st.isSymbolicLink() ? py : null; } catch { return null; }
-}
+const CAPS = Object.freeze({ depth: VENV_DEPTH, names: VENV_NAMES, notIn: Object.freeze([...NOT_IN]), folderCap: FOLDER_CAP, entryCap: ENTRY_CAP, entriesTotal: ENTRIES_TOTAL });
 
-// Is `p` a folder (not a link)?
-const isFolder = (p) => { try { return fs.lstatSync(p).isDirectory(); } catch { return false; } };
-
-/**
- * The venvs below `root` down to depth VENV_DEPTH, shallowest first — `[{ folder, python }]`. Follows no link. Per folder it
- * checks `.venv`/`venv` directly (lstat — a full folder does not hide them) and reads at most ENTRY_CAP entries for the next
- * level (opendir, not readdir: no whole folder in memory), ENTRIES_TOTAL overall and FOLDER_CAP folders (see the header).
- */
-export function venvsIn(root) {
-  const base = path.resolve(String(root || ""));
-  const out = [];
-  let level = [base];
-  let folderSeen = 0;
-  let entriesSeen = 0;
-  for (let depth = 1; depth <= VENV_DEPTH && level.length; depth++) {
-    const next = [];
-    for (const folder of level) {
-      for (const n of VENV_NAMES) {
-        const full = path.join(folder, n);
-        if (isFolder(full)) { const py = pythonOfVenv(full); if (py) out.push({ folder: full, python: py }); }
-      }
-      if (depth === VENV_DEPTH || folderSeen >= FOLDER_CAP || entriesSeen >= ENTRIES_TOTAL) continue;
-      let dir;
-      try { dir = fs.opendirSync(folder); } catch { continue; }
-      const children = [];
-      try {
-        for (let i = 0; i < ENTRY_CAP && entriesSeen < ENTRIES_TOTAL; i++) {
-          const e = dir.readSync();
-          if (!e) break;
-          entriesSeen += 1;
-          if (e.isDirectory() && !VENV_NAMES.includes(e.name) && !NOT_IN.has(e.name)) children.push(e.name);
-        }
-      } catch { /* a folder that vanishes while being read */ } finally { try { dir.closeSync(); } catch { /* closed */ } }
-      children.sort((a, b) => a.localeCompare(b));
-      for (const k of children) {
-        if (folderSeen >= FOLDER_CAP) break;
-        folderSeen += 1;
-        next.push(path.join(folder, k));
-      }
-    }
-    level = next;
-  }
-  return out;
-}
+/** The venvs below `root` down to depth VENV_DEPTH, shallowest first — `[{ folder, python }]`, with the caps of the header (lsp/look-there.js venvsCore). */
+export const venvsIn = (root) => venvsCore(fs, path, path.resolve(String(root || "")), CAPS);
 
 const remembered = new Map(); // project folder → { at, list }
 function venvsRemembered(root, fresh = false) {
@@ -113,20 +75,37 @@ function venvsRemembered(root, fresh = false) {
   return list;
 }
 /** Test seam: forget the remembered detections. */
-export function forgetDetection() { remembered.clear(); }
+export function forgetDetection() { remembered.clear(); forgetLooks(); }
 
 /** The automatic choice: the Python of the shallowest venv in the project folder — or null (the server takes its `python` from PATH). */
 export function automatic(root) {
   return venvsRemembered(root)[0]?.python || null;
 }
 
-/** The supplier for lsp/sessions.js (synchronous, see the header): the project's choice, otherwise the automatic one. */
-export function interpreterFor({ projectId, root }) {
-  return selectedInterpreter(projectId) || automatic(root);
+/** The supplier for lsp/sessions.js (synchronous, see the header): the project's choice, otherwise the automatic one. On a machine a promise, and
+ *  without a venv the first Python in the PATH of its login shell. */
+export function interpreterFor({ projectId, instance = null, root }) {
+  if (!isThere(instance)) return selectedInterpreter(projectId) || automatic(root);
+  return lookThere({ instance, root }).then(effectiveThere);
 }
+/** On a machine: the chosen Python or that of a venv, without the one of the PATH — whose folder holds the person's own programs. */
+export const ownInterpreterThere = async (target) => { const { chosen, venvs } = await lookThere(target); return chosen || venvs[0]?.python || null; };
+const lookThere = ({ instance, root }, o = {}) => venvsAndPythons({ instance, root }, CAPS, { ...o, chosen: selectedInterpreter(instance.identifier) });
+const effectiveThere = ({ chosen, venvs, pythons }) => chosen || venvs[0]?.python || pythons[0] || null;
 
-/** The venvs from the file upward to the project folder (nearest first) — `[folder]` (for the file's ruff/black, lsp/formatter.js). */
-export function venvsOfTheFile(abs, root) {
+const pythonOfVenv = (folder) => pythonCore(fs, path, folder);
+/** The venvs from the file upward to the project folder (nearest first) — `[folder]` (for the file's ruff/black, lsp/formatter.js). On a machine every
+ *  place where one may be: whether there is one is asked there. */
+export function venvsOfTheFile(abs, root, inst = null) {
+  if (isThere(inst)) {
+    const { dirname, join } = rulesOf(inst);
+    const out = [];
+    for (let folder = dirname(abs); folder === root || relativeUnder(root, folder, inst) !== null; folder = dirname(folder)) {
+      out.push(...VENV_NAMES.map((n) => join(folder, n)));
+      if (folder === root) break;
+    }
+    return out;
+  }
   const base = path.resolve(String(root || ""));
   const out = [];
   let folder = path.dirname(path.resolve(String(abs || "")));
@@ -162,6 +141,11 @@ const CHECK_SCRIPT = [
  * If the process fails (container down, cap), no rows come back and `error` says why.
  */
 export async function checkInProject(target, kinds) {
+  if (isThere(target.instance)) {
+    const { isAbsolute } = rulesOf(target.instance);
+    try { return { rows: await versionsOf(target, kinds.filter(([, p]) => typeof p === "string" && isAbsolute(p))) }; }
+    catch (e) { if (refusedThere(e)) throw e; return { rows: [], error: String(e?.message || e) }; }
+  }
   const args = kinds.filter(([, p]) => typeof p === "string" && path.isAbsolute(p) && !/[\0\n\t]/.test(p)).map(([a, p]) => `${a}=${p}`);
   let r;
   try { r = await runInProject(target.instance || null, "sh", ["-c", CHECK_SCRIPT, "sh", ...args], { cwd: target.root, deadlineMs: 15_000, maxBytes: 256 * 1024 }); }
@@ -173,31 +157,36 @@ export async function checkInProject(target, kinds) {
   return { rows };
 }
 
-const isProjectLevel = (target) => Boolean(target?.base) && path.resolve(String(target.base)) === path.resolve(String(target.root));
+const isProjectLevel = (target) => isThere(target?.instance) || Boolean(target?.base) && path.resolve(String(target.base)) === path.resolve(String(target.root));
 
 /** The `interpreter` action (see the header). */
 export async function interpreterAction(target, body = {}) {
-  const pid = String(target.projectId);
+  const pid = whoseChoice(target);
+  const there = isThere(target.instance);
+  const no = there ? aboutThere(target.instance).refusal : null;
+  if (no) throw no; // before a choice is kept
   if (body && Object.hasOwn(body, "set")) {
     if (!isProjectLevel(target)) throw new LspError(400, { error: T("The interpreter is chosen on the project level (it applies to the whole project).") });
     const raw = body.set;
     if (raw !== null && raw !== undefined && typeof raw !== "string") throw new LspError(400, { error: T("`set` is a path or null") });
     const fresh = typeof raw === "string" && raw.trim() ? raw.trim() : null;
     if (fresh !== null) {
-      if (!path.isAbsolute(fresh) || /[\0\n\t]/.test(fresh)) throw new LspError(400, { error: T("The interpreter is an absolute path") });
+      if (!rulesOf(target.instance).isAbsolute(fresh) || /[\0\n\t]/.test(fresh)) throw new LspError(400, { error: T("The interpreter is an absolute path") });
       const p = await checkInProject(target, [["chosen", fresh]]);
       if (!p.rows.some((z) => z.kind === "chosen")) {
+        if (there) throw new LspError(400, { error: T`${fresh} is not an executable Python interpreter there${p.error ? ` (${p.error})` : ""} — nothing changed.` });
         throw new LspError(400, { error: T`${fresh} is not an executable Python interpreter in the project container${p.error ? ` (${p.error})` : ""} — nothing changed.` });
       }
     }
     const old = selectedInterpreter(pid);
     store.setSetting(settingOf(pid), fresh ?? "");
-    if (old !== fresh) endSessions(pid, null, "interpreter", "python");
+    if (old !== fresh) { if (there) endSessionsIn(target.instance.instance, "interpreter", "python"); else endSessions(pid, null, "interpreter", "python"); }
   }
-  const venvs = venvsRemembered(target.root, true);
+  const look = there ? await lookThere(target, { fresh: true }) : { venvs: venvsRemembered(target.root, true), pythons: [] };
+  const { venvs } = look;
   const selected = selectedInterpreter(pid);
-  const effective = selected || venvs[0]?.python || null;
-  const p = await checkInProject(target, [...venvs.map((v) => ["venv", v.python]), ...(selected ? [["chosen", selected]] : [])]);
+  const effective = there ? effectiveThere(look) : selected || venvs[0]?.python || null;
+  const p = await checkInProject(target, [...venvs.map((v) => ["venv", v.python]), ...look.pythons.map((f) => ["path", f]), ...(selected ? [["chosen", selected]] : [])]);
   const candidates = [];
   const paths = new Set();
   const real = new Set();
@@ -207,7 +196,7 @@ export async function interpreterAction(target, body = {}) {
     if (z.kind === "chosen" && p.rows.some((x) => x.kind !== "chosen" && x.path === z.path)) continue;
     paths.add(z.path);
     if (z.kind === "container") real.add(z.real);
-    candidates.push({ path: z.path, version: z.version, source: z.kind === "venv" ? "venv" : z.kind === "chosen" ? "chosen" : "container" });
+    candidates.push({ path: z.path, version: z.version, source: ["venv", "chosen", "path"].includes(z.kind) ? z.kind : "container" });
   }
   if (selected && !paths.has(selected)) candidates.push({ path: selected, source: "chosen" });
   return { selected, effective, candidates, ...(p.error ? { error: p.error } : {}) };

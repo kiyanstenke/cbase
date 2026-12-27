@@ -40,8 +40,9 @@ import * as store from "../store.js";
 import * as artifactStore from "../artifacts.js";
 import { cleanUpChatRuntime } from "../runs/runtime-location.js";
 import { removeAsRoot } from "../projectbox/cleanUp.js";
-import { pendingRunInputs } from "../runs/state.js";
+import { asideRunInputs, pendingRunInputs } from "../runs/state.js";
 import { agentWorktreeEntries, cleanUpAgentsWorktrees, closeAgentsOfTheChat } from "../runs/agents.js";
+import { forgetBelongings } from "../machines/belongings.js";
 import { newCollection, cleanUpSessions, collectChat, collectSubagents, sessionsBeforeDeletion } from "./sessions.js";
 
 // ── Three parts ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -121,6 +122,8 @@ function rowsTheChats(all, countNamed, { deleteRows = null, perChat = null } = {
     store.deleteAgenda(id); // the chat's agenda (store/agenda.js) — it falls with it, on every path
     store.deleteLogins(id); // the sign-ins its agents waited for (the waiting itself ended with the hook "chatClosed")
     store.deleteAgendaUpkeepChat(id); // the agenda keeper's log about this chat
+    store.deleteAgendaChecks(id); // which of its old items the keeper has looked at
+    store.releaseMachineCopies(id); // folders on connected machines stay (their code may not be back yet), without their creator
     store.deleteQuestionRows(id); // the questions and answers of a question chat (store/questions.js), also when its workspace goes
     store.clearActiveRun(id); // an interrupted turn nobody will resume (runs/resume.js clears it only at the next start)
   }
@@ -165,6 +168,7 @@ function tidyUp(id, worktreeEntries) {
   cleanUpAgentsWorktrees(id, { rootFallback: removeAsRoot, entries: worktreeEntries });
   killTerminalsByTag(`chat:${id}`); // the shells of this chat's terminal bar
   pendingRunInputs.delete(id);
+  asideRunInputs.delete(id);
   // The chat's runtime files — in EVERY location (runs/runtime-location.js): flat and in every project runtime folder,
   // because after the rows are deleted nobody knows which project the chat was last in (and a project switch can leave
   // remains at the old location). The ONE list lives there (chatTraces): scratch, `.mcp.json`, the MCP files of the
@@ -177,4 +181,5 @@ function tidyUp(id, worktreeEntries) {
   if (chatBrowsersRunning(id)) void closeChatBrowser(id).then(() => cleanUpChatRuntime(id, { rootFallback: removeAsRoot }));
   else cleanUpChatRuntime(id, { rootFallback: removeAsRoot });
   artifactStore.removeChatArtifacts(id);
+  forgetBelongings(id); // what it left and where on a connected machine
 }

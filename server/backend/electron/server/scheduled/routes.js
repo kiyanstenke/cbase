@@ -2,7 +2,8 @@
 //
 //   scheduledWorkspaceRoutes  (sub-slice of workspaces/routes.js workspaceRoutes, before tailWorkspaceRoutes)
 //     GET    /api/workspaces/:ws/scheduled?status=&projectId=   list: job, name, project, next occurrence, state, last run
-//     POST   /api/workspaces/:ws/scheduled                      chat AND job in one go (store setUpScheduledJob)
+//     POST   /api/workspaces/:ws/scheduled                      chat AND job in one go (store setUpScheduledJob); `machine`: the id of a
+//                                                               connected machine its chat begins on (409 when it may not)
 //     GET    /api/workspaces/:ws/scheduled/:id                  one job
 //     PATCH  /api/workspaces/:ws/scheduled/:id                  only contract.js PATCH_FIELDS; a missing field means unchanged
 //     DELETE /api/workspaces/:ws/scheduled/:id                  the job falls, the chat STAYS — with a `hint` row
@@ -23,6 +24,7 @@ import { T } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { broadcast } from "../runtime/sse.js";
 import { chatCreation } from "../chats/creation.js";
+import { beginOnMachine, machineOfPerson } from "../machines/move.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 import * as notifications from "../notify.js";
 import { runCause } from "../runs/state.js";
@@ -98,6 +100,11 @@ export async function scheduledWorkspaceRoutes(ctx) {
     if (!r.ok) return no(res, 400, r.error);
     const creation = chatCreation({ ...b, workspaceId: wid }, { modeRequired: true });
     if (creation.error) return send(res, creation.error.status, creation.error.body);
+    // On a connected machine: only a person says so, here or at the place menu of the chat. No run begins before the copy there stands.
+    let machine = null;
+    if (b.machine !== undefined && b.machine !== "" && b.machine !== null) {
+      try { machine = machineOfPerson(b.machine, creation.fields); } catch (e) { return send(res, e.status || 500, { error: e.message, ...(e.code ? { code: e.code } : {}) }); }
+    }
     const notify = b.notify === undefined ? null : notifications.normalizeChoice(b.notify, JOB_NOTIFICATIONS);
     const id = crypto.randomUUID();
     const raw = { id, workspaceId: wid, instructions: enabled.text, cadence: r.cadence, plan: r.plan, cron: r.cron, oneTimeAt: r.oneTimeAt, timeZone: timeZone.trim(), createdAt: now };
@@ -105,6 +112,7 @@ export async function scheduledWorkspaceRoutes(ctx) {
     const chat = ultracodeFollowUp(null, { id: crypto.randomUUID(), ...creation.fields, title: titleFrom(b, enabled.text), createdAt: now, updatedAt: now });
     const fresh = store.setUpScheduledJob({ job: { ...raw, nextAt, updatedAt: now }, chat, notify });
     if (b.timeZone !== undefined) rememberTimeZone(wid, raw.timeZone);
+    if (machine) beginOnMachine(store.getChat(fresh.chat.id), machine.id, { by: "start" });
     report(fresh.job, "created", fresh.chat?.id || null);
     return send(res, 201, { job: publicJob(fresh.job), chat: fresh.chat });
   }

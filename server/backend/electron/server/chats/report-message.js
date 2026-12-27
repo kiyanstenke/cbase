@@ -1,7 +1,7 @@
 // The text of a delivered report (./child-reports.js). Without the data layer: web/test/chat-report-binding.test.mjs builds messages with it
 // and reads them as the clients do.
 //
-// A part: `{ chatId, title, state, text, refs, branch?, dir? }`, `state` one of WAKING (./report-states.js) or SILENT.
+// A part: `{ chatId, title, state, text, refs, branch?, dir?, came?, machine? }`, `state` one of WAKING (./report-states.js) or SILENT.
 
 import { T } from "../i18n.js";
 import { buildMessage } from "../runs/message-marker.js";
@@ -25,6 +25,7 @@ function details(p) {
   return [
     ...(p.refs.length ? [`${T("References")}: ${p.refs.join(", ")}`] : []),
     ...(p.branch ? [T`Branch: ${p.branch} (${p.dir}) — merge it if your task needs that.`] : []),
+    ...(p.came ? [T`Its work on ${p.machine} stands here as: ${p.came} — merge it if your task needs that.`] : []),
   ];
 }
 /** One report among several, in the one form the clients read. ONE line, references included: what begins a line, the server wrote. */
@@ -42,7 +43,7 @@ export function messageOf(parts) {
     const newest = holds.find((p) => NEEDS.has(p.state)) ?? said[0];
     const older = said.filter((p) => p !== newest);
     return buildMessage({ from: newest.title, kind: "report", address: `chat:${newest.chatId}`, state: newest.state === SILENT ? "" : newest.state,
-      text: [[newest.state === SILENT ? unreported(newest) : newest.text, ...details(newest)].join("\n"), ...older.map((p) => [p.state === SILENT ? unreported(p) : holds.includes(p) ? beside(p) : before(p), ...details({ ...p, branch: "" })].join("\n"))].join("\n\n") });
+      text: [[newest.state === SILENT ? unreported(newest) : newest.text, ...details(newest)].join("\n"), ...older.map((p) => [p.state === SILENT ? unreported(p) : holds.includes(p) ? beside(p) : before(p), ...details({ ...p, branch: "", came: "" })].join("\n"))].join("\n\n") });
   }
   return buildMessage({ from: T`${ids.size} child chats`, kind: "report", address: "",
     text: parts.map(reportLine).join("\n") });

@@ -94,6 +94,8 @@ import { STATUS_OUTPUT, projectRepos } from "../git.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
 import { MAIN, copyNameOf } from "./creation.js";
 import { containerOf, runInstance } from "./run-instance.js";
+import { machineCopyOf } from "../runs/instance.js";
+import { onlyInContainer } from "../runtime/onMachine.js";
 import { instanceStartAbort, waitForInstanceStart, instanceStart, instanceStop, checkAction } from "./instance-stop.js";
 import { withInstanceOccupancy } from "./instance.js";
 import { actionBegins, actionEnds, actionStatus, actionBetween } from "./instance-action-status.js";
@@ -121,6 +123,7 @@ const error = (status, code, text, extra = {}) => Object.assign(new Error(text),
 export function instanceOf(projectId, raw) {
   const pid = String(projectId ?? "");
   const name = String(raw ?? "");
+  if (machineCopyOf(name) !== null) throw onlyInContainer();
   let valid = true;
   try { copyNameOf(name); } catch { valid = false; }
   if (!valid || !name) throw error(404, "UNKNOWN_INSTANCE", T`No instance "${name}" — "main" or "copy-<name>".`);

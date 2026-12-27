@@ -47,7 +47,8 @@ What the knobs do:
   that endpoint, answering `/models`, `/key`, `/generation` and `/models/<id>/endpoints` with catalog `HARNESS_CATALOG` and a
   reported amount per answer); waiting for events without deadline, gates instead of durations, `restart()` on the same data folder
   and port, a `finally` that cleans up the process tree without overwriting the body's error; the fake Claude reads stdin
-  SERIALLY like the real CLI (a line in the middle of a turn becomes the next turn); `oneshot` for one-off calls; `opts.childProcess` runs
+  SERIALLY like the real CLI (a line in the middle of a turn becomes the next turn, `anTheLimit()` reads it at a tool boundary) and names each
+  line it takes up (`command_lifecycle`, measured; the file `names-no-line` in its folder: a CLI that does not); `oneshot` for one-off calls; `opts.childProcess` runs
   the server as a process of its own (`agent-server-child.mjs`) with `crash()` (SIGKILL, restart on the same data folder) and `db()`;
   `projectWithoutInstance({ name, path })` creates a project without an instance row; `wakeParked()` (only with `opts.childProcess`).
   Its own proof is `agent-harness.test.js`; the files that run on it name themselves in its header under "USED BY".
@@ -59,6 +60,9 @@ What the knobs do:
   of a script's own promise, and the late reply after the script's end.
 - `golden-harness.mjs` + `golden-scenarios.mjs` - the equality proof of a run (see "Golden suite").
 - `ripcord.mjs` - the ONE emergency brake of the fake CLIs (120 s, `unref()`).
+- `no-real-cli.mjs` - no test starts the CLI of the machine it runs on: without a fake `CLAUDE_BIN` and `CODEX_BIN` lead nowhere and the turn
+  fails. `quiet.mjs` imports it, and with it every harness; a file that starts the server without them imports it itself (`tools/check/test-output.test.mjs` asks).
+  The gate sets the same.
 - `quiet.mjs` - the harness core: `waitForQuiet(base)` waits without deadline until `/api/runs/active` reports `quiet: true`;
   `streamBarrier(reader, target)` puts a marker `{type:"harness", subtype:"barrier"}` into the same stream and waits until the
   reader has it; `GLOBAL` for the global stream; exposed in the harnesses as `ctx.waitForQuiet`/`ctx.barrier`.

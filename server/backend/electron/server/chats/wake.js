@@ -1,7 +1,7 @@
 // How something of its tree gets into a chat: ONE way, with one message, for whatever wakes a chat by itself — today the reports of its
 // child chats and what happens on the board of its tree (./child-reports.js decides which and when).
 //
-//   wakeChat(chat, parts)          `parts` in the form of ./report-message.js or, of the board, of ../board/board-message.js. A message the
+//   wakeChat(chat, parts, told)    `told` marks them as told, in one commit with the message (runs/queue.js `together`). `parts` in the form of ./report-message.js or, of the board, of ../board/board-message.js. A message the
 //                                  chat has not read yet (it stands in its queue) is added to, not joined by a second one. → false:
 //                                  refused, nothing was delivered.
 //   recheckUnread()                what stands on the board has moved on: of messages nobody has read yet, parts whose reason is over go, and
@@ -38,11 +38,11 @@ const inputOf = (parts, sentence) => {
   return { prompt: `${prompt}${sentence ? `\n${sentence}` : ""}`, display: messageFor(parts).display, report: { parts, sentence } };
 };
 
-export function wakeChat(chat, parts) {
+export function wakeChat(chat, parts, told = () => {}) {
   // Added to a message nobody read yet: no wake more, so nothing is counted.
-  if (amendReport(chat.id, (r) => inputOf([...r.parts, ...parts], r.sentence))) return true;
+  if (store.inOneTransaction(() => amendReport(chat.id, (r) => inputOf([...r.parts, ...parts], r.sentence)) && (told(), true))) return true;
   const wake = parts.every((p) => isBoard(p) && p.actor.kind === "human") ? { sentence: "", count() {} } : nextWake(chat.id);
-  const r = deliverUserPrompt(chat, { ...inputOf(parts, wake.sentence), cause: "message" });
+  const r = deliverUserPrompt(chat, { ...inputOf(parts, wake.sentence), cause: "message", together: told });
   if (r?.ok === false) { console.log(`[child-reports] ${chat.id}: not delivered — ${r.error || "refused"}`); return false; }
   try { wake.count(); } catch (e) { console.error(`[child-reports] ${chat.id}: not counted:`, e?.message || e); } // it has the message all the same
   return true;
