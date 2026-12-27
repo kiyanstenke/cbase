@@ -1,0 +1,599 @@
+{
+  "hint": "Values that machine/approval.js and the iOS app must agree on. Made once with throwaway keys that were not kept: the public halves and the signatures stay valid. `bodies`: the text a phone builds from `from`, byte for byte. `macs.code`: what the code on the screen of the machine says about `macs.secret`. `cases`: `here` lies over the common `here`.",
+  "bodies": [
+    {
+      "from": {
+        "machine": "abcd1234",
+        "at": 1700000000000,
+        "what": "grants",
+        "items": [
+          {
+            "grant": "grant-1",
+            "kind": "project",
+            "ref": "project-1",
+            "name": "Shop \"é/\\\" 𐍈\nline"
+          },
+          {
+            "grant": "grant-2",
+            "kind": "workspace",
+            "ref": "workspace-1",
+            "name": "Everything"
+          }
+        ]
+      },
+      "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}"
+    },
+    {
+      "from": {
+        "machine": "abcd1234",
+        "at": 1700000000000,
+        "what": "start",
+        "stopId": "stop-2"
+      },
+      "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":\"stop-2\"}"
+    }
+  ],
+  "requests": [
+    {
+      "purpose": "session",
+      "id": "abcd1234",
+      "at": 1700000000000,
+      "nonce": "nonce-placeholder",
+      "publicKey": "BL86Sq/3IF9VZlTp+wiJaUjgcQkCbRm2scANacFCnWUOUVhMAITAAy80CHmtJKRw8VIuEAnisbpJqo5PY1dL7bU=",
+      "text": "cbase-machine:1:session:abcd1234:1700000000000:nonce-placeholder",
+      "signature": "MEYCIQDz/PNuhsGk90QKWzY4hXZGz+9u0pceQga5LooxivvT2gIhAJI+CeZrPAWOeCU51HN9xHeBuqKOEw8rTCqbw/mQp4Ro"
+    },
+    {
+      "purpose": "start",
+      "id": "abcd1234",
+      "at": 1700000000000,
+      "nonce": "nonce-placeholder",
+      "publicKey": "BL86Sq/3IF9VZlTp+wiJaUjgcQkCbRm2scANacFCnWUOUVhMAITAAy80CHmtJKRw8VIuEAnisbpJqo5PY1dL7bU=",
+      "text": "cbase-machine:1:start:abcd1234:1700000000000:nonce-placeholder",
+      "signature": "MEQCIFgt71F+/11lFNyilWNzv5dRVymGgflKJK0/3YdyR22MAiBhWMBo2eAmkHJbe3pkRRrKe9Dkq/IV/uOsgJrIQlfT7A=="
+    }
+  ],
+  "macs": {
+    "secret": "cGxhY2Vob2xkZXItc2VjcmV0LW9mLTMyLWJ5dGVzISE=",
+    "code": { "machine": "abcd1234", "text": "cbase-approver:1:abcd1234:cGxhY2Vob2xkZXItc2VjcmV0LW9mLTMyLWJ5dGVzISE" },
+    "cases": [
+      {
+        "case": "scanned this code",
+        "machine": "abcd1234",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4=",
+        "phone": "Test iPhone é",
+        "mac": "FWnDg2uPfBassrc4NPUHSDYZf8U7iD6Vv6vpeXdTagI=",
+        "fits": true
+      },
+      {
+        "case": "another machine",
+        "machine": "other123",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4=",
+        "phone": "Test iPhone é",
+        "mac": "FWnDg2uPfBassrc4NPUHSDYZf8U7iD6Vv6vpeXdTagI=",
+        "fits": false
+      },
+      {
+        "case": "a key put in on the way",
+        "machine": "abcd1234",
+        "publicKey": "BM899VQ0HatKdKMhEKHG9D6Fzz+npwKVWqJEpQeyDKZCTRW8IFMK15L8kRcVWni8l8s7rA3HIzQyQot9D+eTQlU=",
+        "phone": "Test iPhone é",
+        "mac": "FWnDg2uPfBassrc4NPUHSDYZf8U7iD6Vv6vpeXdTagI=",
+        "fits": false
+      },
+      {
+        "case": "another name",
+        "machine": "abcd1234",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4=",
+        "phone": "Other iPhone",
+        "mac": "FWnDg2uPfBassrc4NPUHSDYZf8U7iD6Vv6vpeXdTagI=",
+        "fits": false
+      },
+      {
+        "case": "no proof",
+        "machine": "abcd1234",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4=",
+        "phone": "Test iPhone é",
+        "mac": "",
+        "fits": false
+      },
+      {
+        "case": "made without the secret",
+        "machine": "abcd1234",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4=",
+        "phone": "Test iPhone é",
+        "mac": "ijD4KNLIfmYe59KSMbXaNo5mIAB6EN1lK7qbFu+/MUU=",
+        "fits": false
+      }
+    ]
+  },
+  "here": {
+    "machine": "abcd1234",
+    "now": 1700000001000,
+    "approvers": [
+      {
+        "id": "phone-1",
+        "publicKey": "BNpEEuTEXYUnzYP7ox9JgM5WOKHgqXV48DtA4SyVZmeFzXezaVxh5XgIpKVLJjR/0R7w9jR6FHp+xe8amVDjlu4="
+      }
+    ],
+    "wishes": [
+      {
+        "grant": "grant-1",
+        "kind": "project",
+        "ref": "project-1"
+      },
+      {
+        "grant": "grant-2",
+        "kind": "workspace",
+        "ref": "workspace-1"
+      }
+    ],
+    "used": [
+      "grant-0"
+    ],
+    "stopId": "stop-2"
+  },
+  "cases": [
+    {
+      "name": "both grants",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [
+          "grant-1",
+          "grant-2"
+        ],
+        "start": false,
+        "refused": null
+      }
+    },
+    {
+      "name": "the last moment of the seventh day",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "now": 1700604800000
+      },
+      "verdict": {
+        "grants": [
+          "grant-1",
+          "grant-2"
+        ],
+        "start": false,
+        "refused": null
+      }
+    },
+    {
+      "name": "a moment too old",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "now": 1700604800001
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "time"
+      }
+    },
+    {
+      "name": "a phone one hour ahead",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "now": 1699996400000
+      },
+      "verdict": {
+        "grants": [
+          "grant-1",
+          "grant-2"
+        ],
+        "start": false,
+        "refused": null
+      }
+    },
+    {
+      "name": "dated further ahead",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "now": 1699996399999
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "time"
+      }
+    },
+    {
+      "name": "other spaces and order, signed as they travel",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\n \"v\": 1,\n \"machine\": \"abcd1234\",\n \"at\": 1700000000000,\n \"what\": \"grants\",\n \"items\": [\n  {\n   \"grant\": \"grant-1\",\n   \"kind\": \"project\",\n   \"ref\": \"project-1\",\n   \"name\": \"Shop \\\"é/\\\\\\\" 𐍈\\nline\"\n  },\n  {\n   \"grant\": \"grant-2\",\n   \"kind\": \"workspace\",\n   \"ref\": \"workspace-1\",\n   \"name\": \"Everything\"\n  }\n ]\n}",
+        "signature": "MEQCIDPIuGZR2zUAOJ9v/Yh0uJNsXBY3C6fpv0xKDqgoor1oAiBOfCsxhcIAUd0kxjY2v06GoY87ArLSv8BEN47agtWjZw=="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [
+          "grant-1",
+          "grant-2"
+        ],
+        "start": false,
+        "refused": null
+      }
+    },
+    {
+      "name": "other order of fields, signed as it travels",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"what\":\"grants\",\"v\":1,\"at\":1700000000000,\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}],\"machine\":\"abcd1234\"}",
+        "signature": "MEQCIDZBktGAwDKTiDoYNb9cHsop5JJks/iACqU0bvzwNgtMAiAGo3J4mGiWaArGdkTnkdYWHGRMCoseKCcqrn2Nbha+BQ=="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [
+          "grant-1",
+          "grant-2"
+        ],
+        "start": false,
+        "refused": null
+      }
+    },
+    {
+      "name": "a body written anew after signing",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\n \"v\": 1,\n \"machine\": \"abcd1234\",\n \"at\": 1700000000000,\n \"what\": \"grants\",\n \"items\": [\n  {\n   \"grant\": \"grant-1\",\n   \"kind\": \"project\",\n   \"ref\": \"project-1\",\n   \"name\": \"Shop \\\"é/\\\\\\\" 𐍈\\nline\"\n  },\n  {\n   \"grant\": \"grant-2\",\n   \"kind\": \"workspace\",\n   \"ref\": \"workspace-1\",\n   \"name\": \"Everything\"\n  }\n ]\n}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "signature"
+      }
+    },
+    {
+      "name": "one character of the body changed",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-2\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "signature"
+      }
+    },
+    {
+      "name": "signed by a key this machine does not know",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEQCIC82zMfQ+Wd7Jf7U6Sy99L/cyhELRBHzI8fHmzWvv87JAiAnbHB8O6k7Oloa8XJTgI0G9cVJ5kifoONKvpyt5I5JEw=="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "signature"
+      }
+    },
+    {
+      "name": "a phone this machine does not know",
+      "approval": {
+        "approver": "phone-2",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "approver"
+      }
+    },
+    {
+      "name": "a signature that is none",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "AAAA"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "signature"
+      }
+    },
+    {
+      "name": "no signature",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": ""
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "signature"
+      }
+    },
+    {
+      "name": "meant for another machine",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"other123\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEUCIA17HuGr0m90frNylPTtqmLd0Ol27aVAmnfwzJ9luhfiAiEApP7H7Sbc8l0udSins2tV0InHYd8WXJoWBeZT5bMmtpo="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "machine"
+      }
+    },
+    {
+      "name": "another version",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":2,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEUCIAqDjhd7P+XBXKnzKDgORqFS0aDvYzuXJCHqjIaEMQqkAiEA/iuicIXN0hYihpgvD7hTfqVBgWmDx/WCie01Hr+w6zg="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "body"
+      }
+    },
+    {
+      "name": "signed, but no JSON",
+      "approval": {
+        "approver": "phone-1",
+        "body": "grants",
+        "signature": "MEQCIF4PEC69G+VJCsLmeOIy4fQEXuPVWCKe8HEr1mSd4J8pAiA5IcM11bwpi9eFAE6Yn43YuePDFDVcEo7Wo+YyT0vpbg=="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "body"
+      }
+    },
+    {
+      "name": "signed, but nothing in it",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[]}",
+        "signature": "MEUCIQCzg5wxUznDnKfz1KzenPHyYmwh08Xxrt3mb55Btf/O3AIgayi7sS4XnqSxCfw58I4VX6cQPnGdQqOXDdqWENcpiGY="
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "body"
+      }
+    },
+    {
+      "name": "a grant used before",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "used": [
+          "grant-0",
+          "grant-1"
+        ]
+      },
+      "verdict": {
+        "grants": [
+          "grant-2"
+        ],
+        "start": false,
+        "refused": "grant"
+      }
+    },
+    {
+      "name": "every grant used before",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "used": [
+          "grant-1",
+          "grant-2"
+        ]
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "grant"
+      }
+    },
+    {
+      "name": "the server no longer wishes one",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "wishes": [
+          {
+            "grant": "grant-1",
+            "kind": "project",
+            "ref": "project-1"
+          }
+        ]
+      },
+      "verdict": {
+        "grants": [
+          "grant-1"
+        ],
+        "start": false,
+        "refused": "grant"
+      }
+    },
+    {
+      "name": "the server puts another project behind the same grant",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "wishes": [
+          {
+            "grant": "grant-1",
+            "kind": "project",
+            "ref": "project-9"
+          },
+          {
+            "grant": "grant-2",
+            "kind": "workspace",
+            "ref": "workspace-1"
+          }
+        ]
+      },
+      "verdict": {
+        "grants": [
+          "grant-2"
+        ],
+        "start": false,
+        "refused": "grant"
+      }
+    },
+    {
+      "name": "the server makes a workspace of a project",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"grants\",\"items\":[{\"grant\":\"grant-1\",\"kind\":\"project\",\"ref\":\"project-1\",\"name\":\"Shop \\\"é/\\\\\\\" 𐍈\\nline\"},{\"grant\":\"grant-2\",\"kind\":\"workspace\",\"ref\":\"workspace-1\",\"name\":\"Everything\"}]}",
+        "signature": "MEYCIQC5GbGhdQ3geIHwPHqy5hN0p5fiTfJT3BHL2OYkOUOieAIhAJ53C37aHBCRcTkmo/Kcoa/CXDD5tJUs0xVVrvsC4Kqw"
+      },
+      "here": {
+        "wishes": [
+          {
+            "grant": "grant-1",
+            "kind": "workspace",
+            "ref": "project-1"
+          },
+          {
+            "grant": "grant-2",
+            "kind": "workspace",
+            "ref": "workspace-1"
+          }
+        ]
+      },
+      "verdict": {
+        "grants": [
+          "grant-2"
+        ],
+        "start": false,
+        "refused": "grant"
+      }
+    },
+    {
+      "name": "start after this stop",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":\"stop-2\"}",
+        "signature": "MEYCIQCls89Eu+SOvkBrzQHpB5FQ5G1pjQ8KGqHDNmB2+F6YbAIhAJ1WtlKuVx0RERcaxcl9Ew/C3dKaOdGIFyQPY6em+mNf"
+      },
+      "here": {},
+      "verdict": {
+        "grants": [],
+        "start": true,
+        "refused": null
+      }
+    },
+    {
+      "name": "start signed for an earlier stop",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":\"stop-2\"}",
+        "signature": "MEYCIQCls89Eu+SOvkBrzQHpB5FQ5G1pjQ8KGqHDNmB2+F6YbAIhAJ1WtlKuVx0RERcaxcl9Ew/C3dKaOdGIFyQPY6em+mNf"
+      },
+      "here": {
+        "stopId": "stop-3"
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "start while nothing is stopped",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":\"stop-2\"}",
+        "signature": "MEYCIQCls89Eu+SOvkBrzQHpB5FQ5G1pjQ8KGqHDNmB2+F6YbAIhAJ1WtlKuVx0RERcaxcl9Ew/C3dKaOdGIFyQPY6em+mNf"
+      },
+      "here": {
+        "stopId": null
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "start for no stop at all",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":null}",
+        "signature": "MEUCIQDfTghpRn9lwsRRYKCwlQyDvQuUiZ6wWxYAM6Uu52PjMAIgKCcxr21Lw0vAbfO8LgnpQcFpDeX9XHc3ncjNQ7cyWwQ="
+      },
+      "here": {
+        "stopId": null
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "start, a day too late",
+      "approval": {
+        "approver": "phone-1",
+        "body": "{\"v\":1,\"machine\":\"abcd1234\",\"at\":1700000000000,\"what\":\"start\",\"stopId\":\"stop-2\"}",
+        "signature": "MEYCIQCls89Eu+SOvkBrzQHpB5FQ5G1pjQ8KGqHDNmB2+F6YbAIhAJ1WtlKuVx0RERcaxcl9Ew/C3dKaOdGIFyQPY6em+mNf"
+      },
+      "here": {
+        "now": 1700691200000
+      },
+      "verdict": {
+        "grants": [],
+        "start": false,
+        "refused": "time"
+      }
+    }
+  ]
+}

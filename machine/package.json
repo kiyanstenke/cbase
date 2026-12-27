@@ -1,0 +1,22 @@
+{
+  "name": "cbase-machine",
+  "version": "0.18.0",
+  "description": "cbase Machine — the service that lets chats work on a connected machine of the user",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/kiyanstenke/cbase#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kiyanstenke/cbase.git",
+    "directory": "machine"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "type": "module",
+  "main": "main.js",
+  "dependencies": {
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "cbase-machine-lsp",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "typescript-language-server": "6.0.2",
+    "typescript": "6.0.3",
+    "basedpyright": "1.40.2",
+    "yaml-language-server": "1.25.0",
+    "vscode-langservers-extracted": "4.10.0"
+  }
+}
