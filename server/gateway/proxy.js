@@ -1,8 +1,8 @@
 // Streaming reverse proxy to the per-user container. Pure pass-through (request body and response are piped), so SSE streams,
 // uploads and large responses work without buffering. Terminals/chats of the app run over SSE+POST (no WebSocket).
 import http from "node:http";
-import { requestUrl } from "./outerShell.js";
-import { VAULT_HEADER } from "./vault-contract.js";
+import { ownHosts, requestUrl } from "./outerShell.js";
+import { LOGINS_PATH, PUBLIC_HOST_HEADER, VAULT_HEADER } from "./vault-contract.js";
 
 // Active connections per user (for the idle reaper: open SSE streams = active).
 const active = new Map();
@@ -280,8 +280,8 @@ function endAsBackend(ur, res) {
 // reset that took the answer along, and the client read "backend unreachable" instead of "too large". A `trailer` made Node throw, and
 // nobody catches that. (`transfer-encoding` stays: it says that the request has a body, and Node frames it anew.)
 const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate", "te", "trailer", "upgrade"]);
-// What is between the client and the gateway alone.
-const GATEWAY_ONLY = new Set(["cookie", "authorization", VAULT_HEADER]);
+// What is between the client and the gateway alone, and what only the gateway itself may say.
+const GATEWAY_ONLY = new Set(["cookie", "authorization", VAULT_HEADER, PUBLIC_HOST_HEADER]);
 
 /** The headers of a request as the container gets them. The session is the gateway's (already checked, sessionOf in index.js) — see
  *  "WHAT THE CONTAINER GETS". */
@@ -320,6 +320,8 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
   const url = requestUrl(req.url);
   if (!url) { refuse(400, "invalid request URL"); return; }
   const headers = requestHeaders(req, port);
+  const hosts = url.pathname === LOGINS_PATH || url.pathname.startsWith(`${LOGINS_PATH}/`) ? ownHosts(req) : [];
+  if (hosts.length) headers[PUBLIC_HOST_HEADER] = hosts.join(",");
   const fwd = req.socket.remoteAddress || "";
   headers["x-forwarded-for"] = headers["x-forwarded-for"] ? `${headers["x-forwarded-for"]}, ${fwd}` : fwd;
 

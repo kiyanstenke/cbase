@@ -12,6 +12,11 @@ import fs from "node:fs";
 
 export const API_LEVEL = Object.freeze({ level: 3, oldest: 1 });
 
+/** What this gateway does for the backends behind it that an older one did not. Not a level: no client asks for it, only the deploy tool does before it puts a backend there that needs one of them
+ *  (tools/deploy/lib/gateway-level.mjs reads this very line where the gateway does not answer).
+ *    owned-logins   says which projects have logins of their own (vault-contract.js BACKEND_ROUTES.owned) */
+export const FOR_BACKENDS = Object.freeze(["owned-logins"]);
+
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const text = (v) => (typeof v === "string" && v ? v : null);
 
@@ -41,6 +46,7 @@ export function infoVersionFields(stamp, gatewayVersion) {
     commit: stamp ? text(stamp.commit) : null,
     release: stamp ? text(stamp.release) : null,
     api: { level: API_LEVEL.level, oldest: API_LEVEL.oldest },
+    forBackends: [...FOR_BACKENDS],
     gatewayVersion,
   };
 }

@@ -161,7 +161,7 @@ const grants = vaultGrants({
   notice: (userId, use) => { pushOwnNotice(userId, (locale) => standingUsed(use, locale)).catch((e) => console.error(`[push] Vault notice for ${userId}:`, e?.message || e)); },
 });
 const vault = vaultRoutes({ users, key: vaultKey, wraps: passwordWraps, prove: account.prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants });
-const deletedWorkspaces = workspaceGone({ links: users.publicLinkStore, dropPlaces });
+const deletedWorkspaces = workspaceGone({ links: users.publicLinkStore, dropPlaces, placesChanged: grants.ownedChanged });
 setBackendListener({ ...grants, event: (userId, event) => { deletedWorkspaces.event(userId, event); return grants.event(userId, event); } });
 setPortLookup(containers.runningPort);
 // Listens to whatever runs of an active user and has nobody listening, or somebody on a port it no longer has. watchBackend leaves a

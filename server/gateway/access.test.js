@@ -85,7 +85,7 @@ test("(1) behind TLS: http is redirected or refused, https carries HSTS, a calle
     const local = await ask(gw, "GET", "/gw/info");
     assert.deepEqual([local.status, local.headers["strict-transport-security"]], [200, undefined], "a caller on the host");
     assert.equal((await ask(gw, "POST", "/gw/login", {}, { username: "maintainer", password: "correct-123" })).status, 200);
-    assert.deepEqual(gw.echo.seen.filter((e) => e.m !== "GET" || e.upgrade), [], "no refused request reached the backend");
+    assert.deepEqual(gw.echo.seen.filter((e) => (e.m !== "GET" || e.upgrade) && e.url !== "/api/login-gate/owned"), [], "no refused request reached the backend");
   } finally { await gw.end(); }
 
   const plain = await prepareSetup({ env: { GW_SECURE: "" } });

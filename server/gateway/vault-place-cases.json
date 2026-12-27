@@ -1,0 +1,3146 @@
+{
+ "hint": "What a workspace or a project shows of the vault. Written by vault-place-cases.mjs beside it; every client reproduces `sections` and `rest` from `entries` and `place`, `then` from `scopes`, `place` and `on`, and `cost` from `entries`, `login` and `place`.",
+ "forms": [
+  {
+   "name": "a new one for a website the project does not have",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "login": {
+    "sites": [
+     "https://new.example.net"
+    ],
+    "domains": [],
+    "scopes": []
+   },
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "cost": {
+    "again": [
+     "new.example.net"
+    ],
+    "maybe": []
+   }
+  },
+  {
+   "name": "a new one for a website it has",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "login": {
+    "sites": [
+     "https://shop.example.com:8443"
+    ],
+    "domains": [],
+    "scopes": []
+   },
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "cost": {
+    "again": [],
+    "maybe": []
+   }
+  },
+  {
+   "name": "a new one in a workspace takes nothing away",
+   "entries": [],
+   "login": {
+    "sites": [
+     "https://shop.example.com"
+    ],
+    "domains": [],
+    "scopes": []
+   },
+   "place": {
+    "kind": "workspace",
+    "id": "w1"
+   },
+   "cost": {
+    "again": [],
+    "maybe": []
+   }
+  },
+  {
+   "name": "one that is allowed there already gets another website",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "login": {
+    "sites": [
+     "https://shop.example.com",
+     "https://mail.example.org"
+    ],
+    "domains": [],
+    "scopes": [
+     {
+      "kind": "project",
+      "id": "p1"
+     }
+    ]
+   },
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "cost": {
+    "again": [
+     "mail.example.org"
+    ],
+    "maybe": []
+   }
+  },
+  {
+   "name": "one of a project goes on to the workspace",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "login": {
+    "sites": [
+     "https://shop.example.com"
+    ],
+    "domains": [],
+    "scopes": [
+     {
+      "kind": "project",
+      "id": "p1"
+     }
+    ]
+   },
+   "place": {
+    "kind": "workspace",
+    "id": "w1"
+   },
+   "cost": {
+    "again": [
+     "shop.example.com"
+    ],
+    "maybe": []
+   }
+  },
+  {
+   "name": "one that counts in the workspace already",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      },
+      {
+       "kind": "workspace",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "login": {
+    "sites": [
+     "https://mail.example.org"
+    ],
+    "domains": [],
+    "scopes": [
+     {
+      "kind": "project",
+      "id": "p1"
+     },
+     {
+      "kind": "workspace",
+      "id": "w1"
+     }
+    ]
+   },
+   "place": {
+    "kind": "workspace",
+    "id": "w1"
+   },
+   "cost": {
+    "again": [],
+    "maybe": []
+   }
+  }
+ ],
+ "switches": [
+  {
+   "scopes": [
+    {
+     "kind": "all",
+     "id": ""
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": true,
+   "then": [
+    {
+     "kind": "all",
+     "id": ""
+    },
+    {
+     "kind": "project",
+     "id": "p1"
+    }
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "kind": "project",
+     "id": "p2"
+    },
+    {
+     "kind": "workspace",
+     "id": "w1"
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": true,
+   "then": [
+    {
+     "kind": "project",
+     "id": "p2"
+    },
+    {
+     "kind": "workspace",
+     "id": "w1"
+    },
+    {
+     "kind": "project",
+     "id": "p1"
+    }
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "kind": "workspace",
+     "id": "w1"
+    },
+    {
+     "kind": "project",
+     "id": "p1"
+    },
+    {
+     "kind": "project",
+     "id": "p2"
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": false,
+   "then": [
+    {
+     "kind": "workspace",
+     "id": "w1"
+    },
+    {
+     "kind": "project",
+     "id": "p2"
+    }
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "kind": "project",
+     "id": "p1"
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": false,
+   "then": []
+  },
+  {
+   "scopes": [
+    {
+     "kind": "project",
+     "id": "p1"
+    },
+    {
+     "kind": "all",
+     "id": ""
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": true,
+   "then": [
+    {
+     "kind": "project",
+     "id": "p1"
+    },
+    {
+     "kind": "all",
+     "id": ""
+    }
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "kind": "all",
+     "id": ""
+    }
+   ],
+   "place": {
+    "kind": "project",
+    "id": "p1",
+    "workspaceId": "w1"
+   },
+   "on": false,
+   "then": [
+    {
+     "kind": "all",
+     "id": ""
+    }
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "kind": "project",
+     "id": "w1"
+    },
+    {
+     "kind": "workspace",
+     "id": "w1"
+    }
+   ],
+   "place": {
+    "kind": "workspace",
+    "id": "w1"
+   },
+   "on": false,
+   "then": [
+    {
+     "kind": "project",
+     "id": "w1"
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "name": "nothing yet: every section is there, empty",
+   "entries": [],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "one per level, each at its own website",
+   "entries": [
+    {
+     "id": "far",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "far",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "mid",
+     "sites": [
+      "https://git.example.net"
+     ],
+     "username": "mid",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": [
+        {
+         "id": "mid",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "far",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": [
+        {
+         "id": "mid",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "far",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "near",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "the same website on every level: the narrowest is used",
+   "entries": [
+    {
+     "id": "far",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "far",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "mid",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "mid",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": [
+        {
+         "id": "mid",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "project",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "far",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "project",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": [
+        {
+         "id": "mid",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "far",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "workspace",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "near",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "two of one level: neither displaces the other",
+   "entries": [
+    {
+     "id": "a",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "a",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "b",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "b",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "a",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        },
+        {
+         "id": "b",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "another project, another workspace: not here",
+   "entries": [
+    {
+     "id": "other",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "other",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "elsewhere",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "elsewhere",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "other",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "elsewhere",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      }
+     ]
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "other",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "elsewhere",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an id that is the same in another kind is another place",
+   "entries": [
+    {
+     "id": "a",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "a",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "b",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "b",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "a",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "b",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      }
+     ]
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "a",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "b",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "allowed on two levels: it stands once, in the narrowest, and goes on from the wider one",
+   "entries": [
+    {
+     "id": "both",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "both",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      },
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "three",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "three",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w1"
+      },
+      {
+       "kind": "all",
+       "id": ""
+      },
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "both",
+         "wider": [
+          "all"
+         ],
+         "last": false,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        },
+        {
+         "id": "three",
+         "wider": [
+          "workspace",
+          "all"
+         ],
+         "last": false,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": [
+        {
+         "id": "three",
+         "wider": [
+          "all"
+         ],
+         "last": false,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "both",
+         "wider": [],
+         "last": false,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "allowed in two projects: it can be switched off in one",
+   "entries": [
+    {
+     "id": "shared",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "shared",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      },
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "shared",
+         "wider": [],
+         "last": false,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "only one of two websites has a narrower login",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com",
+      "https://mail.example.org"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "project",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "a website is the whole origin: another port or scheme is another one",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com:8443",
+      "http://shop.example.com",
+      "https://www.shop.example.com"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "the narrower login has no code: the wider one still gives it",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": true,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "the narrower login is a code alone: the password still comes from the wider one",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "near",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "near",
+     "hasPassword": false,
+     "hasTotp": true,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "near",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "two narrower ones together answer everything",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": true,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "password",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "password",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "code",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "code",
+     "hasPassword": false,
+     "hasTotp": true,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "password",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": [
+        {
+         "id": "code",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "project",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": [
+        {
+         "id": "code",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "password",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a note alone answers nothing: never in the way, never displaced",
+   "entries": [
+    {
+     "id": "wide",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "wide",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "note",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "note",
+     "hasPassword": false,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "other note",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "other note",
+     "hasPassword": false,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "note",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "wide",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        },
+        {
+         "id": "other note",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "used without asking, and refused",
+   "entries": [
+    {
+     "id": "standing",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "standing",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": true,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "password",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "password",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": 1800000000000,
+     "rejectedPurpose": "login"
+    },
+    {
+     "id": "code",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "code",
+     "hasPassword": true,
+     "hasTotp": true,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": 1800000000000,
+     "rejectedPurpose": "code"
+    },
+    {
+     "id": "from an older server",
+     "sites": [
+      "https://git.example.net"
+     ],
+     "username": "from an older server",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": 1800000000000,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "standing",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": true,
+         "refused": null
+        },
+        {
+         "id": "password",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": "login"
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": [
+        {
+         "id": "code",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": "code"
+        }
+       ]
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "from an older server",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": "login"
+        }
+       ]
+      }
+     ],
+     "rest": []
+    }
+   ]
+  },
+  {
+   "name": "not here yet: a website the project has already, by address or by where its sign-in leads, costs no new sign-in",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null,
+     "domains": [
+      "example.com",
+      "example.net"
+     ]
+    },
+    {
+     "id": "same host",
+     "sites": [
+      "http://shop.example.com:8080",
+      "https://shop.example.com"
+     ],
+     "username": "same host",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "behind",
+     "sites": [
+      "https://id.example.net"
+     ],
+     "username": "behind",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "beside",
+     "sites": [
+      "https://admin.example.com"
+     ],
+     "username": "beside",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "half",
+     "sites": [
+      "https://mail.example.org",
+      "https://mail.example.org:8443",
+      "https://shop.example.com"
+     ],
+     "username": "half",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "inherited",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "inherited",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "own",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "inherited",
+         "wider": [],
+         "last": true,
+         "displaced": [
+          "https://shop.example.com"
+         ],
+         "by": "project",
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "same host",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "behind",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "beside",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "half",
+       "again": [
+        "mail.example.org"
+       ],
+       "maybe": []
+      }
+     ]
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "inherited",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "own",
+       "again": [
+        "example.net"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "same host",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "behind",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "beside",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "half",
+       "again": [
+        "mail.example.org"
+       ],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "not here yet: its sign-in leads through another website, which becomes the project's own too",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "led",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "led",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null,
+     "domains": [
+      "example.org",
+      "example.net"
+     ]
+    },
+    {
+     "id": "the same way",
+     "sites": [
+      "https://id.example.net"
+     ],
+     "username": "the same way",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null,
+     "domains": [
+      "example.net",
+      "example.com"
+     ]
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "own",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "led",
+       "again": [
+        "mail.example.org",
+        "example.net"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "the same way",
+       "again": [
+        "id.example.net"
+       ],
+       "maybe": []
+      }
+     ]
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "own",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "led",
+       "again": [
+        "mail.example.org",
+        "example.net"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "the same way",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "not here yet: neither has signed in so far, so nobody here knows whether two hosts are one website",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "beside",
+     "sites": [
+      "https://admin.example.com"
+     ],
+     "username": "beside",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "above",
+     "sites": [
+      "https://example.com"
+     ],
+     "username": "above",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "no name",
+     "sites": [
+      "https://192.0.2.1"
+     ],
+     "username": "no name",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "other",
+     "sites": [
+      "https://myshop.example.net"
+     ],
+     "username": "other",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "own",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "beside",
+       "again": [],
+       "maybe": [
+        "admin.example.com"
+       ]
+      },
+      {
+       "id": "above",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "no name",
+       "again": [
+        "192.0.2.1"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "other",
+       "again": [
+        "myshop.example.net"
+       ],
+       "maybe": []
+      }
+     ]
+    },
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "own",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "beside",
+       "again": [
+        "admin.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "above",
+       "again": [
+        "example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "no name",
+       "again": [
+        "192.0.2.1"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "other",
+       "again": [
+        "myshop.example.net"
+       ],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "not here yet: addresses are never one website, however alike",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://192.0.2.1",
+      "http://localhost:3000"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "alike",
+     "sites": [
+      "https://127.0.2.1"
+     ],
+     "username": "alike",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "same",
+     "sites": [
+      "https://192.0.2.1:8443",
+      "http://localhost:4000"
+     ],
+     "username": "same",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "own",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "alike",
+       "again": [
+        "127.0.2.1"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "same",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "not here yet: what another login has learned tells two hosts apart, or together",
+   "entries": [
+    {
+     "id": "own",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "own",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "taught",
+     "sites": [
+      "https://www.example.com"
+     ],
+     "username": "taught",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null,
+     "domains": [
+      "example.com"
+     ]
+    },
+    {
+     "id": "beside",
+     "sites": [
+      "https://admin.example.com"
+     ],
+     "username": "beside",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "own",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": [
+      {
+       "id": "taught",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "beside",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "from a project to its workspace: it starts signed out there, unless a login that counts there has the website",
+   "entries": [
+    {
+     "id": "shop of one",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "shop of one",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "mail of one",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "mail of one",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "of a workspace",
+     "sites": [
+      "https://git.example.net"
+     ],
+     "username": "of a workspace",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "workspace",
+       "id": "w2"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    },
+    {
+     "id": "mid",
+     "sites": [
+      "https://mail.example.org"
+     ],
+     "username": "mid",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "all",
+       "id": ""
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "workspace",
+      "id": "w1"
+     },
+     "sections": [
+      {
+       "kind": "workspace",
+       "switches": true,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": [
+        {
+         "id": "mid",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      }
+     ],
+     "rest": [
+      {
+       "id": "shop of one",
+       "again": [
+        "shop.example.com"
+       ],
+       "maybe": []
+      },
+      {
+       "id": "mail of one",
+       "again": [],
+       "maybe": []
+      },
+      {
+       "id": "of a workspace",
+       "again": [],
+       "maybe": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a deleted one is no login",
+   "entries": [
+    {
+     "id": "gone",
+     "rev": 3,
+     "deleted": true
+    },
+    {
+     "id": "a",
+     "sites": [
+      "https://shop.example.com"
+     ],
+     "username": "a",
+     "hasPassword": true,
+     "hasTotp": false,
+     "scopes": [
+      {
+       "kind": "project",
+       "id": "p1"
+      }
+     ],
+     "standing": false,
+     "rejectedAt": null,
+     "rejectedPurpose": null
+    }
+   ],
+   "views": [
+    {
+     "place": {
+      "kind": "project",
+      "id": "p1",
+      "workspaceId": "w1"
+     },
+     "sections": [
+      {
+       "kind": "project",
+       "switches": true,
+       "rows": [
+        {
+         "id": "a",
+         "wider": [],
+         "last": true,
+         "displaced": [],
+         "by": null,
+         "standing": false,
+         "refused": null
+        }
+       ]
+      },
+      {
+       "kind": "workspace",
+       "switches": false,
+       "rows": []
+      },
+      {
+       "kind": "all",
+       "switches": false,
+       "rows": []
+      }
+     ],
+     "rest": []
+    }
+   ]
+  }
+ ]
+}

@@ -5,7 +5,7 @@
 // carries a cookie, whatever its path, spelling or method — formerly only those below /api/browsers/<id>/devtools/ did without. The
 // login at the gateway happens BEFORE proxyRequest (index.js sessionOf), the backend reads no cookie. The upgrades: index.test.js.
 //
-// Sabotage: GATEWAY_ONLY without "cookie", "authorization" or VAULT_HEADER => the first test red ("the session cookie reached the container"); `path: req.url` instead of backendPath => "the path the gateway has read" red.
+// Sabotage: PUBLIC_HOST_HEADER out of GATEWAY_ONLY, or set for every path => the test of the hosts red. GATEWAY_ONLY without "cookie", "authorization" or VAULT_HEADER => the first test red ("the session cookie reached the container"); `path: req.url` instead of backendPath => "the path the gateway has read" red.
 //
 // No clock: waits on the response; every connection is closed in the finally (closeAllConnections before close).
 import assert from "node:assert/strict";
@@ -18,6 +18,7 @@ import {
   ANSWER_HEADERS, answerHeaders, answerStatus, isDevtoolsPath, isDocumentType, openConnections, proxyRequest, switchingHead, bridgeUpgrade, destroyWhenLeft,
 } from "./proxy.js";
 import * as inBackend from "../../server/backend/electron/server/runtime/response-header.js";
+import { PUBLIC_HOST_HEADER } from "./vault-contract.js";
 import { SANDBOX_CSP, servingHeader } from "../../server/backend/electron/server/runtime/serving.js";
 
 const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
@@ -60,6 +61,28 @@ test("no /api/* request carries a cookie, an Authorization or the proof of an op
       }
     }
   } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
+test("the hosts the gateway is reached at go along with /api/logins/** and nowhere else, and never from the client", async () => {
+  const seen = [];
+  const backend = http.createServer((req, res) => { seen.push(req.headers[PUBLIC_HOST_HEADER] ?? null); res.end("ok"); });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  const asked = async (path, header = {}) => { assert.equal((await retrieval(gPort, path, { [PUBLIC_HOST_HEADER]: "evil.example.com", ...header })).status, 200, path); return seen.at(-1); };
+  const before = process.env.GW_PUBLIC_ORIGIN;
+  try {
+    delete process.env.GW_PUBLIC_ORIGIN;
+    assert.equal(await asked("/api/logins/imports", { Host: "Cbase.example.org:8443" }), "cbase.example.org");
+    process.env.GW_PUBLIC_ORIGIN = "https://public.example.org";
+    assert.equal(await asked("/api/logins", { Host: "cbase.example.org" }), "cbase.example.org,public.example.org");
+    assert.equal(await asked("/api/logins", { Host: "public.example.org" }), "public.example.org");
+    for (const path of ["/api/chats", "/api/loginsx", "/api/files?path=/api/logins/x"]) assert.equal(await asked(path), null, path);
+  } finally {
+    if (before === undefined) delete process.env.GW_PUBLIC_ORIGIN; else process.env.GW_PUBLIC_ORIGIN = before;
     await to(gateway);
     await to(backend);
   }

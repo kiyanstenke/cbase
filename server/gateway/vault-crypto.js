@@ -81,18 +81,19 @@ export function validPublicKey(text) {
   try { crypto.ECDH.convertKey(raw, "prime256v1", undefined, undefined, "uncompressed"); return true; } catch { return false; }
 }
 
-/** The key both sides of a fill agree on: both public keys go into the salt, so it belongs to exactly this pair. */
-export const fillKey = (shared, ephemeral, recipient) => hkdf(shared, INFO.fill, Buffer.concat([ephemeral, recipient]));
+/** The key both sides of a sealed value agree on: both public keys go into the salt, so it belongs to exactly this pair, and the info string to one `kind`
+ *  (`fill`, `save`, `import`). */
+export const fillKey = (shared, ephemeral, recipient, kind = "fill") => hkdf(shared, INFO[kind], Buffer.concat([ephemeral, recipient]));
 
 /** Seals `value` (`{ username, password }` or `{ code }`) to the key of ONE opening — here only for a standing permission; a person's
- *  value is sealed on their device in the same form. `ephemeral` and `nonce` are fixed by the vectors alone. */
-export function sealFill(value, publicKey, bound, { ephemeralKey = null, nonce = undefined } = {}) {
+ *  value is sealed on their device in the same form. `ephemeral` and `nonce` are fixed by the vectors alone, the other kinds are the tests' (vault-device.mjs). */
+export function sealFill(value, publicKey, bound, { ephemeralKey = null, nonce = undefined, kind = "fill" } = {}) {
   const pair = crypto.createECDH("prime256v1");
   if (ephemeralKey) pair.setPrivateKey(ephemeralKey); else pair.generateKeys();
   const mine = pair.getPublicKey();
   const theirs = Buffer.from(publicKey, "base64url");
   const plain = padded(value);
-  const sealed = encrypt(fillKey(pair.computeSecret(theirs), mine, theirs), plain, bound, nonce);
+  const sealed = encrypt(fillKey(pair.computeSecret(theirs), mine, theirs, kind), plain, bound, nonce);
   plain.fill(0);
   return `${FORMAT.prefix}${Buffer.concat([mine, sealed]).toString("base64url")}`;
 }

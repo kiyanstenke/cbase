@@ -81,6 +81,7 @@ export async function startEchoBackend() {
     plinth.on("error", () => {});
     plinth.on("end", () => plinth.end()); // an http server's socket allows half-open — the other side left, so do we
     plinth.on("close", () => upgrades.delete(plinth));
+    if (echo.upgrade?.(req, plinth)) return;
     const e = { m: req.method, url: req.url, auth: req.headers.authorization ?? null, cookie: req.headers.cookie ?? null, upgrade: true };
     seen.push(e);
     for (const w of [...waiters]) if (w.check(e)) { waiters.splice(waiters.indexOf(w), 1); w.resolve(e); }
@@ -91,6 +92,8 @@ export async function startEchoBackend() {
     port, seen,
     /** Set by a test that plays more of the backend: `(req, res) => true` = answered here (the body is still unread). */
     answer: null,
+    /** The same for an upgrade: `(req, socket) => true`. */
+    upgrade: null,
     /** Writes an event on every open /api/events. */
     event: (value) => { for (const s of streams) s.write(`data: ${JSON.stringify(value)}\n\n`); },
     /** Ends every open /api/events, as a container that is stopped does. */

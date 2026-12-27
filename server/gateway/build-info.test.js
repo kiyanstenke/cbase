@@ -87,5 +87,5 @@ test("(4) /gw/info without build.json: the gateway's version, build \"unknown\" 
     await gw.end();
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  assert.deepEqual(infoVersionFields(null, "7.7.7"), { version: "7.7.7", build: "unknown", commit: null, release: null, api: { ...API_LEVEL }, gatewayVersion: "7.7.7" });
+  assert.deepEqual(infoVersionFields(null, "7.7.7"), { version: "7.7.7", build: "unknown", commit: null, release: null, api: { ...API_LEVEL }, forBackends: ["owned-logins"], gatewayVersion: "7.7.7" });
 });

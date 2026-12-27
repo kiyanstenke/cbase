@@ -5,8 +5,10 @@
 //   (3) what the container says counts only for a workspace a signed-in person asked to delete here, once, and only for this user
 //   (4) through the real gateway: the request on its way in, the event on its way out
 //   (5) an entry left without a place can be changed as it is; everything else needs a place
+//   (6) the container hears at once which websites are a project's own now, and only if a place went
 // Counter-tests, each seen red: `asked` not asked, or not taken off ⇒ (3); the projects left out, the permission kept ⇒ (1); `from` or the
-// folders left out ⇒ (2); either line in index.js removed ⇒ (4); `nowhere` always false, or always true, in vault-routes.js ⇒ (5).
+// folders left out ⇒ (2); either line in index.js removed ⇒ (4); `nowhere` always false, or always true, in vault-routes.js ⇒ (5); `placesChanged`
+// always, or never; `ownedChanged` out of index.js ⇒ (6).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,6 +16,7 @@ import path from "node:path";
 import test from "node:test";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { prepareSetup } from "./gateway-harness.mjs";
+import { BACKEND_ROUTES } from "./vault-contract.js";
 import { newDevice, passwordKeys } from "./vault-device.mjs";
 import * as store from "./vault-store.js";
 import * as users from "./users.js";
@@ -42,8 +45,8 @@ function bench(t) {
     users.publicLinkStore.create({ id, token: `token-${n}`, user_id: uid, source: JSON.stringify({ path: "a.md", ...source }), name: "a.md", created_at: n, expires_at: null });
     return id;
   };
-  const gone = workspaceGone({ links: users.publicLinkStore, dropPlaces: store.dropPlaces });
-  return { ada: user("ada"), bob: user("bob"), entry, link, gone, places: (uid) => Object.fromEntries(store.entriesFor(uid, SITE).map((e) => [e.id, e.scopes.map((s) => `${s.kind}:${s.id}`)])), links: (uid) => users.publicLinkStore.list(uid).map((r) => r.id).sort() };
+  const told = [], gone = workspaceGone({ links: users.publicLinkStore, dropPlaces: store.dropPlaces, placesChanged: (uid) => told.push(uid) });
+  return { told, ada: user("ada"), bob: user("bob"), entry, link, gone, places: (uid) => Object.fromEntries(store.entriesFor(uid, SITE).map((e) => [e.id, e.scopes.map((s) => `${s.kind}:${s.id}`)])), links: (uid) => users.publicLinkStore.list(uid).map((r) => r.id).sort() };
 }
 const deleted = (over = {}) => ({ type: "workspace_deleted", workspaceId: W, projectIds: ["p1"], chatIds: ["c1"], folderIds: ["f1"], ...over });
 
@@ -64,6 +67,11 @@ test("(1) (2) places and links of the workspace go, everything else stays", (t) 
   assert.ok(after.its.accessRev > before.its.accessRev && after["its-project"].accessRev > before["its-project"].accessRev, "a device with the old list would bring the place back");
   assert.equal(after.elsewhere.accessRev, before.elsewhere.accessRev);
   assert.deepEqual(b.links(b.ada), [...stays].sort());
+  // (6)
+  assert.deepEqual(b.told, [b.ada]);
+  b.gone.request(b.ada, "DELETE", `/api/workspaces/${W}`);
+  b.gone.event(b.ada, deleted());
+  assert.equal(b.told.length, 1, "no place went");
 });
 
 test("(3) a container's word counts only for what a person asked, once and for this user", (t) => {
@@ -87,9 +95,16 @@ test("(3) a container's word counts only for what a person asked, once and for t
   assert.deepEqual([b.places(b.bob), b.links(b.bob).length], [{ its: [`workspace:${W}`] }, 1], "another user lost something");
 });
 
-test("(4) (5) through the real gateway", async () => {
+test("(4) (5) (6) through the real gateway", async () => {
   const gw = await prepareSetup();
+  const own = []; // the projects with a website of their own, as the container heard it last
+  let heard = () => {};
   gw.echo.answer = (req, res) => {
+    if (req.url === BACKEND_ROUTES.owned.path) {
+      let text = "";
+      req.on("data", (c) => { text += c; }).on("end", () => { own.push(JSON.parse(text).projects.map((p) => p.projectId)); res.writeHead(200, { "content-type": "application/json" }); res.end('{"ok":true}'); heard(); });
+      return true;
+    }
     if (req.method !== "DELETE" || !req.url.startsWith("/api/workspaces/")) return false;
     gw.echo.event(deleted({ workspaceId: req.url.split("/").pop() }));
     res.writeHead(200, { "content-type": "application/json" });
@@ -104,8 +119,12 @@ test("(4) (5) through the real gateway", async () => {
     await d.signIn("ada", "anchor velvet cactus orbit tulip");
     assert.equal((await d.createVault(keys)).status, 200);
     const { id } = await d.add({ password: "placeholder", scopes: [scope("workspace", W), scope("workspace", OTHER)] });
+    await d.add({ password: "placeholder", username: "projects", scopes: [scope("project", "p1"), scope("project", "p2")] });
     assert.equal((await d.ask("GET", "/api/chats")).status, 200); // wakes the container and its event stream
     await gw.echo.waitForTruthy((e) => e.url === "/api/events");
+    const hears = async (which) => { while (own.at(-1)?.join() !== which) await new Promise((r) => { heard = r; }); };
+    await hears("p1,p2");
+    const streams = () => gw.echo.seen.filter((e) => e.url === "/api/events").length, stood = streams();
     const places = async () => (await d.ask("GET", "/gw/vault")).json.entries.find((e) => e.id === id).scopes.map((s) => s.id);
     assert.deepEqual(await places(), [W, OTHER]);
     assert.equal((await d.ask("DELETE", `/api/workspaces/${W}`, { name: "Shop" })).status, 200);
@@ -114,6 +133,8 @@ test("(4) (5) through the real gateway", async () => {
     const down = async (n) => { while ((await places()).length > n) assert.ok(gw.alive() && Date.now() - since < RIPCORD_MS, `the place stayed\n${gw.log()}`); };
     await down(1);
     assert.deepEqual(await places(), [OTHER]);
+    await hears("p2"); // (6)
+    assert.equal(streams(), stood, "told only when the event stream was connected again, which tells everything anew");
     // (5) without a place it still can be changed; nobody else gets there.
     const put = async (at, over) => { const e = (await d.ask("GET", "/gw/vault")).json.entries.find((x) => x.id === at); return (await d.vault("PUT", `/gw/vault/entries/${at}`, { ...d.entryBody(at, { rev: e?.rev ?? 0, password: "placeholder-new", scopes: [], ...(e ? { accessRev: e.accessRev } : {}) }), ...over })).code; };
     const fresh = "33333333-3333-4333-8333-333333333333";

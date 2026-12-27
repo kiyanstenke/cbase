@@ -43,10 +43,10 @@ import { vaultRoutes } from "./vault-routes.js";
 import * as store from "./vault-store.js";
 import { authHash, passwordWraps } from "./vault-wraps.js";
 import * as users from "./users.js";
-import { answerFault, newDevice, openEntry, openWrap, passwordKeys, sealEntry, sealWrap, vaultAuthOf } from "./vault-device.mjs";
+import { answerFault, newDevice, openEntry, openWrap, passwordKeys, sealAside, sealEntry, sealWrap, vaultAuthOf } from "./vault-device.mjs";
 
 const PW = "anchor velvet cactus orbit tulip";
-const TABLES = ["vaults", "vault_wraps", "vault_entries", "vault_scopes", "vault_standing", "vault_log"];
+const TABLES = ["vaults", "vault_wraps", "vault_entries", "vault_scopes", "vault_standing", "vault_log", "vault_never", "vault_aside"];
 /** Creates users that sign in with a proof (the server has never seen the password). */
 async function setup(names, options) {
   const gw = await prepareSetup(options);
@@ -87,6 +87,8 @@ test("(1) every changing route of the contract refuses a session that shows noth
       importEntries: { entries: [{ id: crypto.randomUUID(), ...d.entryBody(crypto.randomUUID()) }] }, scopes: { scopes: [{ kind: "workspace", id: "w1" }] },
       domains: { domains: ["example.com"] }, standingOn: { rev: 1, password: "placeholder-secret", totp: null }, standingOff: {}, exported: { count: 1 },
       approve: { entryId: id, sealed: "v1.AAAA" }, declineRequest: {},
+      never: { origin: "https://shop.example.com", on: true }, dropAside: {},
+      putAside: { kind: "new", entryId: null, origin: "https://shop.example.com", username: "ada", keyGen: d.keyGen, cipher: sealAside(d.vaultKey, "placeholder", { userId: d.userId, id, keyGen: d.keyGen, kind: "new", origin: "https://shop.example.com", entryId: null }) },
     };
     const target = (r) => r.path.replace(":id", r.path.includes("/wraps/") ? wrap.id : id);
     const before = dump(gw);
@@ -109,7 +111,7 @@ test("(1) every changing route of the contract refuses a session that shows noth
       assert.deepEqual(dump(gw), before, `${r.id} changed something`);
     }
     // The other side: the same bodies are good, it is the missing key that refused them.
-    for (const rid of ["putEntry", "scopes", "domains", "standingOff", "exported", "addWrap", "usedWrap"]) {
+    for (const rid of ["putEntry", "scopes", "domains", "standingOff", "exported", "addWrap", "usedWrap", "putAside", "dropAside"]) {
       const r = changing.find((x) => x.id === rid);
       const body = rid === "putEntry" ? next : BODIES[rid];
       assert.equal((await d.vault(r.method, target(r), body)).status, 200, rid);
@@ -160,7 +162,7 @@ test("(2) what was found out before a wait is asked again after it: the body, th
   const make = () => store.createVault(uid, { authHash: authHash(auth), wrap: wraps.sealed(uid, { id: "w", cipher: "v1." }, 1), proof: users.passwordState(uid).wrapProof });
   let session, duringBody, duringCheck;
   const handle = vaultRoutes({
-    users, key, wraps, sessionOf: () => session, sessionTokenOf: () => "t", closeStreams() {}, grants: { forget() {} },
+    users, key, wraps, sessionOf: () => session, sessionTokenOf: () => "t", closeStreams() {}, grants: { forget() {}, ownedChanged() {} },
     send: (res, status, json) => { res.push([status, json.code ?? null]); },
     readBody: async (req) => { duringBody?.(); return req.body; },
     prove: async (_req, res, _name, check) => { const right = await check(); duringCheck?.(); if (!right) res.push([403, "PROOF"]); return right; },

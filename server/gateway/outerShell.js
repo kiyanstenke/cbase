@@ -73,6 +73,8 @@ function hostUrl(host, protocol) {
 function publicOrigin() {
   try { return new URL(String(process.env.GW_PUBLIC_ORIGIN || "").trim()); } catch { return null; }
 }
+/** The hosts this gateway is reached at, as far as it knows: of this request and of its public origin. For the container (proxy.js), which cannot know them. */
+export const ownHosts = (req) => [...new Set([hostUrl(req?.headers?.host, "http:")?.hostname, publicOrigin()?.hostname].filter(Boolean))];
 /** The https address of a request that came over http (`url`: its parsed URL), null without a usable Host. The path comes from the
  *  parsed URL, so no spelling of the request target names another host. */
 export function httpsAddress(req, url) {

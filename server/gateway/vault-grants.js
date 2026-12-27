@@ -19,6 +19,9 @@ import { boundData, fromBase64url, sealFill, totpCode, validPublicKey } from "./
 
 const ASK_MS = 15_000; // measuring the browser takes a moment; a fill itself is not waited for
 const ASK_CAP = 64 * 1024;
+/** After a failed sending of what belongs to one project (`owned`): so long until the next, and the last one again and again. */
+export const OWNED_AGAIN_MS = Object.freeze([5_000, 30_000, 60_000]);
+const OWNED_BODY_MAX = 4 * 1024 * 1024;
 // A question for an outcome that got no answer is asked again after 5, 10, 20 … seconds, about ten minutes in all.
 const AGAIN_MS = 5_000;
 const AGAIN_TIMES = 7;
@@ -92,6 +95,13 @@ export function refusalOf({ status, json }) {
   return { code: "BACKEND", error: "Your environment did not answer as expected" };
 }
 
+/** `limits` of a request (vault-contract.js LIMITS_FIELDS): null where there are none, undefined for anything else than the form. A backend from before does not send it. */
+function limitsIn(v) {
+  if (v === null || v === undefined) return null;
+  const whole = (n) => Number.isInteger(n) && n >= 1 && n <= LIMITS.password;
+  return typeof v === "object" && whole(v.min) && whole(v.max) && v.min <= v.max ? { min: v.min, max: v.max } : undefined;
+}
+
 /** The container's answer to an opening in the contract's form, null when it is not. */
 export function openedRequest(requestId, json) {
   if (!json || typeof json !== "object") return null;
@@ -100,15 +110,20 @@ export function openedRequest(requestId, json) {
   const fields = Array.isArray(json.fields) ? FILL_FIELDS.filter((f) => json.fields.includes(f)) : [];
   // A code stands alone: a form that asks for all three is two requests, the second one for the code.
   const code = fields.includes("code");
+  // So does a new password, and only a person at the page is ever asked for one.
+  const fresh = fields.includes("new-password"), limits = limitsIn(json.limits);
   const reason = json.reason ?? "";
   if (json.requestId !== requestId || typeof reason !== "string" || !PURPOSES.includes(json.purpose) || !origin || !topOrigin || Object.values(ids).includes(undefined)
-    || !fields.length || fields.length !== json.fields.length || (code && (fields.length > 1 || json.purpose === "login")) || (json.purpose === "code" && !code) || !validPublicKey(json.publicKey)) return null;
-  return { requestId, purpose: json.purpose, origin, topOrigin, ...ids, reason: oneLine(reason, LIMITS.reason), fields, publicKey: json.publicKey };
+    || !fields.length || fields.length !== json.fields.length || (code && (fields.length > 1 || json.purpose === "login")) || (json.purpose === "code" && !code)
+    || (fresh && (fields.length > 1 || json.purpose !== "human")) || limits === undefined || (limits && !fresh) || !validPublicKey(json.publicKey)) return null;
+  return { requestId, purpose: json.purpose, origin, topOrigin, ...ids, reason: oneLine(reason, LIMITS.reason), fields, limits, publicKey: json.publicKey };
 }
 
 /** The entries that can answer this request: the exact website, the value it asks for, active where it comes from. The narrowest level
  *  with a hit wins — project, workspace, everywhere — and the wider ones are not looked at. */
 export function candidatesFor(entries, request) {
+  // No password that is kept belongs into a field for a new one, whatever a client makes of it.
+  if (request.fields.includes("new-password")) return [];
   const code = request.fields.includes("code");
   const fits = entries.filter((e) => e.sites.includes(request.origin) && (code ? e.hasTotp : e.hasPassword));
   for (const kind of SCOPE_KINDS) {
@@ -122,8 +137,12 @@ export function candidatesFor(entries, request) {
   return [];
 }
 
+/** Which websites a project keeps to itself, as the container hears it (BACKEND_ROUTES.owned). Without a vault: nothing does. All of its names: for one that were missing its browsers would have the workspace's account. */
+export const ownedOf = (uid) => store.ownedNames(uid).slice(0, LIMITS.ownedProjects + 1);
+
 /** `backend(uid)`: `{ port }` of the user's container, started if need be. `running(uid)`: the port of the one that runs and is connected,
- *  null otherwise. Both look the port up now, so they are asked again before each question: a port kept from before may be another user's. */
+ *  null otherwise. Both look the port up now, so they are asked again before each question: a port kept from before may be another user's.
+ *  `after(ms, fn)`: → a function that calls it off. */
 export function vaultGrants({ key, backend, running, isActive, notice, clock = Date.now, after = realTimer }) {
   const grants = new Map(); // id → { uid, session, request, nonce, expires, used, detail }
   const waiting = new Map(); // uid → { ids: [], outcomes: Set, reconnected: bool, running: bool }
@@ -146,8 +165,12 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
   // The value leaves. Its grant is gone and its row is written — by the caller, in the same step. `failed` stands only for a value that
   // was surely not taken (no connection, a refusal, or another user's container, which has no key for it). Anything else — no answer in time, a line that broke, an error on the other
   // side — may have come after the form was filled: the row stays `sent` until the outcome is known.
-  async function deliver(uid, requestId, message, port) {
-    const r = port === null ? { error: "unreachable" } : await ask(uid, port, BACKEND_ROUTES.deliver, requestId, message);
+  // A login the project has by name makes the project's browsers keep to themselves (`owned`). The container has to know that BEFORE the form is filled in, also when that news is still on its way or was lost:
+  // else what the sign-in sets would be shared. Without its yes nothing leaves. One that does not know the question is an older version and shares nothing by it.
+  async function deliver(uid, requestId, message, port, own) {
+    const heard = own && port !== null ? await ask(uid, port, BACKEND_ROUTES.owned, "", { projects: ownedOf(uid) }) : null;
+    const ready = !heard || (heard.status === 200 && heard.json?.ok === true) || heard.status === 404 || heard.status === 405;
+    const r = port === null || !ready ? { error: "unreachable" } : await ask(uid, port, BACKEND_ROUTES.deliver, requestId, message);
     if (r.status >= 200 && r.status < 300) return { ok: true, confirmed: true };
     if (!["unreachable", "foreign"].includes(r.error) && !(r.status >= 400 && r.status < 500)) return { ok: true, confirmed: false };
     store.fillFailed(uid, message.grantId);
@@ -156,9 +179,11 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     return [404, 409, 410].includes(r.status) ? { code: "REQUEST_GONE", error: "This sign-in is no longer waiting" }
       : { code: "BACKEND", error: "Your environment did not take the value — open the request again" };
   }
+  const ofProject = (entry, request) => request.projectId !== null && entry.scopes.some((s) => s.kind === "project" && s.id === request.projectId);
   const logFill = (uid, { request, grantId, entry, device, standing }) => store.logRow(uid, "fill", {
     at: clock(), entryId: entry?.id ?? null, entryRev: entry?.rev ?? null, site: request.origin, username: entry?.username ?? null, chatId: request.chatId, agentId: request.agentId,
-    device, purpose: request.purpose, standing, requestId: request.requestId, grantId, outcome: "sent",
+    // By what was given, not by who asked: a refused code of a person must not stand in the way of the password (vault-store.js `purpose`).
+    device, purpose: request.fields.includes("code") ? "code" : request.purpose, standing, requestId: request.requestId, grantId, outcome: "sent",
   });
 
   // ── Without asking ──
@@ -213,7 +238,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
     const bound = { grantId, nonce, origin: request.origin, entryId: use.entry.id };
     const sealed = sealFill(use.value, request.publicKey, boundData("fill", bound));
     logFill(uid, { request, grantId, entry: use.entry, device: null, standing: true });
-    await deliver(uid, requestId, { ...bound, sealed, standing: true }, port);
+    await deliver(uid, requestId, { ...bound, sealed, standing: true }, port, ofProject(use.entry, request));
     // Also when the container did not confirm it: the value has left, and a lost answer looks the same as a hidden one.
     notice(uid, { grantId, chatId: request.chatId, site: request.origin, username: use.entry.username, purpose: request.purpose });
   }
@@ -247,6 +272,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       for (const o of Array.isArray(r.json?.outcomes) ? r.json.outcomes.slice(0, 20) : []) {
         if (!o || OUTCOME_FIELDS.some((f) => !Object.hasOwn(o, f)) || !OUTCOMES.includes(o.status) || typeof o.grantId !== "string" || !Array.isArray(o.domains)) continue;
         const booked = store.reportOutcome(uid, { requestId, grantId: o.grantId, status: o.status, domains: o.domains.filter((d) => typeof d === "string" && validDomainForm(d)).slice(0, LIMITS.domains) }, clock());
+        if (booked && o.status === "signed_in" && o.domains.length) void ownedChanged(uid); // the entry may have learned one
         // Only beside the grant, for the device that follows it: it goes with the grant and never into the log.
         const grant = booked ? grants.get(o.grantId) : null;
         if (grant) grant.detail = detailOf(o.status, o.detail);
@@ -287,6 +313,40 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       }
     } finally { waiting.delete(uid); }
   }
+  // ── What belongs to one project ──
+  // The mark that the container does not know the state yet goes only with its answer. One that does not run is not started: it hears it when it is connected.
+  const listening = new Set(); // the users whose event stream stands
+  const owing = new Map(); // uid → { tries, sending, again: a change while it was on the way, stop: of the next try }
+  async function tellOwned(uid) {
+    const o = owing.get(uid);
+    if (o.sending) { o.again = true; return; }
+    o.stop?.();
+    Object.assign(o, { sending: true, again: false, stop: null });
+    let port, r = { status: 0 }, fits = true;
+    try {
+      port = await running(uid);
+      const body = { projects: ownedOf(uid) };
+      fits = Buffer.byteLength(JSON.stringify(body)) <= OWNED_BODY_MAX;
+      if (port !== null && fits) r = await ask(uid, port, BACKEND_ROUTES.owned, "", body);
+    } catch (e) { console.error(`[gateway] Which websites belong to one project (${uid}):`, e?.code || "could not be read"); }
+    o.sending = false;
+    if (owing.get(uid) !== o) return; // disconnected meanwhile
+    if (o.again) return tellOwned(uid);
+    if (r.status === 200 && r.json?.ok === true) return void owing.delete(uid);
+    // No port although its stream stands: docker gave no answer, or the container is just coming or going. That ends with an answer or with the stream.
+    const unsure = port === null && listening.has(uid);
+    // It does not know the question (an older version) or not the form of it: the same words again would not help.
+    if ((port === null && !unsure) || !fits || (r.status >= 400 && r.status < 500)) {
+      if (port != null) console.warn(`[gateway] The environment of ${uid} did not take which websites belong to one project (${fits ? r.status : "too many"})`);
+      return void owing.delete(uid);
+    }
+    o.stop = after(OWNED_AGAIN_MS[Math.min(o.tries++, OWNED_AGAIN_MS.length - 1)], () => tellOwned(uid));
+  }
+  /** An entry, its places or its domains have changed, or the vault is gone. */
+  function ownedChanged(uid) {
+    if (!owing.has(uid)) owing.set(uid, { tries: 0, sending: false, again: false, stop: null });
+    return tellOwned(uid);
+  }
   function enqueue(uid, change) {
     if (!waiting.has(uid)) waiting.set(uid, { ids: [], outcomes: new Set(), reconnected: false, running: false });
     change(waiting.get(uid));
@@ -294,7 +354,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
   }
 
   return {
-    standingBound,
+    standingBound, ownedChanged,
     /** An event of the user's container (push.js). The promise is the work it set off (for the tests). */
     event(uid, event) {
       if (!validRequestId(event?.id)) return undefined;
@@ -302,9 +362,20 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       return event.type === EVENTS.request ? enqueue(uid, (w) => announce(w, event.id)) : undefined;
     },
     /** The event stream stands (again): what was reported and announced meanwhile is fetched. */
-    connected(uid) { return store.openFills(uid).length || store.hasStanding(uid) ? enqueue(uid, (w) => { w.reconnected = true; }) : undefined; },
+    connected(uid) {
+      listening.add(uid);
+      const fills = store.openFills(uid).length || store.hasStanding(uid) ? enqueue(uid, (w) => { w.reconnected = true; }) : undefined;
+      return Promise.all([fills, ownedChanged(uid)]);
+    },
     /** The container is stopped, or nobody listens to it any more: what it announced is off. */
-    disconnected(uid) { callOff(uid); const w = waiting.get(uid); if (w) { w.ids.length = 0; w.outcomes.clear(); w.reconnected = false; } },
+    disconnected(uid) {
+      listening.delete(uid);
+      callOff(uid);
+      owing.get(uid)?.stop?.();
+      owing.delete(uid);
+      const w = waiting.get(uid);
+      if (w) { w.ids.length = 0; w.outcomes.clear(); w.reconnected = false; }
+    },
 
     // ── A person ──
     async openFor(uid, session, requestId) {
@@ -337,7 +408,7 @@ export function vaultGrants({ key, backend, running, isActive, notice, clock = D
       grant.used = true;
       logFill(uid, { request, grantId, entry, device, standing: false });
       if (entry) store.clearRejected(uid, entry.id, request.fields.includes("code") ? "code" : "login", clock());
-      return deliver(uid, request.requestId, { grantId, nonce, origin: request.origin, entryId: entry?.id ?? "-", sealed, standing: false }, await reached(uid));
+      return deliver(uid, request.requestId, { grantId, nonce, origin: request.origin, entryId: entry?.id ?? "-", sealed, standing: false }, await reached(uid), entry !== null && ofProject(entry, request));
     },
     /** What became of a grant of this user: `outcome` null while it is not used. The row of the log answers, so it outlives a restart; `detail` does not. */
     outcomeOf(uid, grantId) {

@@ -13,6 +13,10 @@
 export const ID_FORM = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 /** The id of a request, made by the backend. */
 export const REQUEST_ID_FORM = "^[A-Za-z0-9_-]{16,64}$";
+/** The header that names the gateway's own hosts to the container on the way to everything under LOGINS_PATH: exactly those of the request and of GW_PUBLIC_ORIGIN, joined with a
+ *  comma. Whatever a client puts there is taken out. An import never touches the cookies of these hosts, and without the header there is none. */
+export const PUBLIC_HOST_HEADER = "x-cbase-public-host";
+export const LOGINS_PATH = "/api/logins";
 /** The id an installation gives itself, kept for as long as it is installed: the same at the sign-in and in its wrap. */
 export const DEVICE_ID_FORM = "^[\\x21-\\x7e]{1,128}$";
 /** base64url without padding, in its one spelling: how many BYTES each field holds. `credentialId` has no fixed length (LIMITS). A wrap
@@ -47,11 +51,16 @@ export const INFO = Object.freeze({
   entries: "cbase/v1/entries",
   vaultAuth: "cbase/v1/vault-auth",
   fill: "cbase/v1/fill",
+  save: "cbase/v1/save",
+  import: "cbase/v1/import",
 });
 
 // ── Ciphertexts ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //   text form   FORMAT.prefix + base64url(nonce[12] ‖ ciphertext ‖ tag[16]), AES-256-GCM
-//   sealed fill FORMAT.prefix + base64url(ephemeral public key[65] ‖ nonce[12] ‖ ciphertext ‖ tag[16])
+//   sealed      FORMAT.prefix + base64url(ephemeral public key[65] ‖ nonce[12] ‖ ciphertext ‖ tag[16]), the info string and bound data of its kind:
+//               `fill`   a device to the backend: a value for one form
+//               `save`   the backend to a device: `{ password }`, what a person typed in the streamed browser and may want to keep
+//               `import` the desktop app to the backend: what one website kept in a browser of the person's
 //   plaintext   JSON, filled up with spaces to a multiple of FORMAT.padTo bytes (a wrap holds the 32 raw bytes, without padding)
 //   bound data  the lines of BOUND joined with "\n", first line FORMAT.bound
 export const FORMAT = Object.freeze({ prefix: "v1.", bound: "cbase/vault/v1", nonceBytes: 12, tagBytes: 16, padTo: 256, keyBytes: 32, publicKeyBytes: 65 });
@@ -62,6 +71,12 @@ export const BOUND = Object.freeze({
   wrap: Object.freeze(["wrap-<kind>", "userId", "wrapId", "keyGen"]),
   /** `entryId` is "-" for a form without an entry; `nonce` is the one of the grant, base64url. */
   fill: Object.freeze(["fill", "grantId", "nonce", "origin", "entryId"]),
+  /** `username` as the offer names it, "" for none. */
+  save: Object.freeze(["save", "offerId", "origin", "username"]),
+  /** `n` numbers the parts of one import, one per website; `site` is its registered name. */
+  import: Object.freeze(["import", "importId", "n", "site"]),
+  /** A password set aside, `{ password }` under the key of the entries. `entryId` is "-" where there is none. */
+  aside: Object.freeze(["aside", "userId", "id", "keyGen", "kind", "origin", "entryId"]),
 });
 
 /** The header that proves an open vault: base64url(HKDF(vault key, "", INFO.vaultAuth, 32)). The server stores its SHA-256. */
@@ -77,6 +92,9 @@ export const SCOPE_KINDS = Object.freeze(["project", "workspace", "all"]);
  *  gateway runs — what is stored goes on working until it restarts, nothing new is sealed. The other states but `ready` and `none`
  *  mean off. */
 export const KEY_STATES = Object.freeze(["none", "ready", "lost", "missing", "foreign", "refused"]);
+
+/** What a password is set aside as, beside the entries: `new` was suggested for a website that has not taken it yet, `former` was replaced and is kept for a while. */
+export const ASIDE_KINDS = Object.freeze(["new", "former"]);
 
 // ── What a client remembers ──────────────────────────────────────────────────────────────────────────────────────────────────
 // An answer can be from before: a restored backup, or a server that wants the old key back. The ciphertexts cannot show it (an old state
@@ -98,16 +116,24 @@ export const KEY_STATES = Object.freeze(["none", "ready", "lost", "missing", "fo
 export const PURPOSES = Object.freeze(["login", "code", "human"]);
 /** What is sealed for a form: a field it asks for whose stored value is EMPTY is left out, never sent as "" — only the user name can be
  *  empty, so for a form that asks for it alone the value is `{}`. A name the page has filled in itself is kept then; where it has none,
- *  nothing is typed and the outcome is `name_missing`. A one-time code goes without any white space. `fillValues` of the vectors. */
-export const FILL_FIELDS = Object.freeze(["username", "password", "code"]);
+ *  nothing is typed and the outcome is `name_missing`. A one-time code goes without any white space. `fillValues` of the vectors.
+ *  `new-password`: the fields for a password the website does not know yet. It stands alone and only with purpose "human", no entry answers it (`candidates` is
+ *  empty, `entryId` null), and nothing is submitted: the outcome is `filled`. An app from before does not know the field and refuses the request. */
+export const FILL_FIELDS = Object.freeze(["username", "password", "code", "new-password"]);
+/** `limits` of a request: how many characters the website lets a new password have, whole numbers with 1 <= min <= max <= LIMITS.password; null where it says nothing,
+ *  and with every other field. */
+export const LIMITS_FIELDS = Object.freeze(["min", "max"]);
 /** The events the backend writes on /api/events. They carry an id and nothing else; the gateway fetches the rest. */
 export const EVENTS = Object.freeze({ request: "login-request", outcome: "login-outcome" });
 /** What a filled form came to, as the backend reports it. `rejected` blocks the standing permission of the entry until a person acts: a refused
  *  code (`rejectedPurpose` "code") the one for the code, a refused password ("login") both. */
 export const OUTCOMES = Object.freeze([
   "signed_in", "rejected", "code_needed", "captcha", "unknown", "page_changed", "foreign_frame", "ambiguous", "unsupported", "no_form", "timeout", "other_site",
-  "second_step", "too_long", "certificate_warning", "name_missing",
+  "second_step", "too_long", "certificate_warning", "name_missing", "filled",
 ]);
+/** After these a sign-in may still end well, by a code that is given for itself. Then the backend reports the password again, as `signed_in` with
+ *  all the domains, and only that change is booked: so its entry learns them. */
+export const OUTCOMES_OPEN = Object.freeze(["code_needed", "second_step", "captcha", "unknown"]);
 /** What an opening finds instead of a form that can be filled in: the `status` of a refusal with NO_FORM, and the one the card gets. */
 export const NO_FORM_STATUSES = Object.freeze(["no_form", "timeout", "certificate_warning", "ambiguous", "unsupported", "foreign_frame", "page_changed"]);
 /** What only the gateway writes: under way, never arrived at the backend, declined by the person. */
@@ -122,12 +148,18 @@ export const BACKEND_ROUTES = Object.freeze({
   /** The ids that wait for an answer right now, the newest first. The gateway asks after every (re)connection of its event stream. */
   waiting: Object.freeze({ method: "GET", path: LOGIN_GATE, body: null, answer: Object.freeze(["requestIds"]) }),
   open: Object.freeze({ method: "POST", path: `${LOGIN_GATE}/:requestId/open`, body: Object.freeze(["nonce"]),
-    answer: Object.freeze(["requestId", "purpose", "origin", "topOrigin", "workspaceId", "projectId", "chatId", "agentId", "reason", "fields", "publicKey"]) }),
+    answer: Object.freeze(["requestId", "purpose", "origin", "topOrigin", "workspaceId", "projectId", "chatId", "agentId", "reason", "fields", "limits", "publicKey"]) }),
   deliver: Object.freeze({ method: "POST", path: `${LOGIN_GATE}/:requestId/deliver`, body: Object.freeze(["grantId", "nonce", "origin", "entryId", "sealed", "standing"]),
     answer: Object.freeze(["accepted"]) }),
   decline: Object.freeze({ method: "POST", path: `${LOGIN_GATE}/:requestId/decline`, body: Object.freeze([]), answer: Object.freeze(["origin", "chatId"]) }),
   outcomes: Object.freeze({ method: "GET", path: `${LOGIN_GATE}/:requestId/outcomes`, body: null, answer: Object.freeze(["outcomes"]) }),
+  /** The websites a project keeps to itself, because a login is allowed for it by name (also beside its workspace or another project): the WHOLE state, an empty list included, after every connection and every change. Hosts as they stand in
+   *  `sites` and `domains` of the entries that are allowed for that project; the backend brings them to the registered name, it has the list for it.
+   *  Of a project all of them, as many as `entries`, `sites` and `domains` of LIMITS allow; one project more than `ownedProjects` says that there are more than were sent. */
+  owned: Object.freeze({ method: "PUT", path: `${LOGIN_GATE}/owned`, body: Object.freeze(["projects"]), answer: Object.freeze(["ok"]) }),
 });
+/** One of `projects`. */
+export const OWNED_FIELDS = Object.freeze(["projectId", "names"]);
 export const OUTCOME_FIELDS = Object.freeze(["grantId", "status", "domains"]);
 /** What may stand beside them: `detail`, a text that belongs to the status. `too_long`: how many characters the field takes, a whole number from 2
  *  to 999999. `certificate_warning`: the host, as a browser writes it, at most LIMITS.detail characters. Under any other status, or in another
@@ -151,26 +183,33 @@ const route = (id, method, path, needs, { changes = method !== "GET", body = [],
 /** `rev`: the revision that is replaced, 0 = a new entry. With `rev` > 0 a write also carries `accessRev` as the client has it from the entry it
  *  changes; with 0 it must not. Either of them outdated is REV. */
 export const ENTRY_FIELDS = Object.freeze(["rev", "keyGen", "sites", "username", "hasPassword", "hasTotp", "hasNote", "cipher", "scopes"]);
+/** `entryId`: the entry it belongs to, or null; a `former` has one. */
+export const ASIDE_FIELDS = Object.freeze(["kind", "entryId", "origin", "username", "keyGen", "cipher"]);
+// How a client of today knows a server of today: `aside` in the answer to `read`. Where it is missing, a client sends neither `aside` (rotate) nor `accessRev`
+// (scopes), and none of the three routes for what stands beside the entries: a server from before refuses a key it does not know.
 export const ROUTES = Object.freeze([
   route("read", "GET", "/gw/vault", "session", { noVault: true, answer: ["exists", "userId", "needsNewPassword", "standing", "oldClients"],
-    more: ["epoch", "keyGen", "revision", "createdAt", "password", "wraps", "full", "entries"] }), // `more`: with a vault, all of them
+    more: ["epoch", "keyGen", "revision", "createdAt", "password", "wraps", "full", "entries", "never", "aside"] }), // `more`: with a vault, all of them
   route("log", "GET", "/gw/vault/log", "session", { answer: ["rows"] }),
   route("create", "POST", "/gw/vault", "proof", { noVault: true, body: ["proof", "vaultAuth", "wrap"], answer: ["ok", "epoch", "revision"] }),
   route("deleteAll", "DELETE", "/gw/vault", "vault|proof", { optional: ["proof"] }),
   route("passwordWrap", "POST", "/gw/vault/password-wrap", "proof", { changes: false, body: ["proof"], answer: ["id", "keyGen", "cipher"] }),
   route("rewrap", "PUT", "/gw/vault/password-wrap", "vault+proof", { body: ["proof", "wrap"] }),
-  route("rotate", "POST", "/gw/vault/rotate", "vault+proof", { body: ["proof", "keyGen", "vaultAuth", "wrap", "entries"], bodyLimit: 12 * 1024 * 1024, answer: ["ok", "revision"] }),
+  route("rotate", "POST", "/gw/vault/rotate", "vault+proof", { body: ["proof", "keyGen", "vaultAuth", "wrap", "entries"], optional: ["aside"], bodyLimit: 12 * 1024 * 1024, answer: ["ok", "revision"] }),
   route("addWrap", "POST", "/gw/vault/wraps", "vault", { body: ["id", "kind", "keyGen", "cipher", "label"], optional: ["deviceId", "platform", "credentialId", "prfSalt", "rpId"] }),
   route("usedWrap", "POST", "/gw/vault/wraps/:id/used", "vault"),
   route("removeWrap", "DELETE", "/gw/vault/wraps/:id", "vault", { answer: ["ok", "sessions"] }),
   route("putEntry", "PUT", "/gw/vault/entries/:id", "vault", { body: ENTRY_FIELDS, optional: ["accessRev", "standing"], bodyLimit: 128 * 1024, answer: ["ok", "revision", "entry"], more: ["standing"] }),
   route("deleteEntry", "DELETE", "/gw/vault/entries/:id", "vault", { body: ["rev"], answer: ["ok", "revision"] }),
   route("importEntries", "POST", "/gw/vault/import", "vault", { body: ["entries"], bodyLimit: 8 * 1024 * 1024, answer: ["ok", "revision", "entries"] }),
-  route("scopes", "PUT", "/gw/vault/entries/:id/scopes", "vault", { body: ["scopes"], answer: ["ok", "revision", "entry"] }),
+  route("scopes", "PUT", "/gw/vault/entries/:id/scopes", "vault", { body: ["scopes"], optional: ["accessRev"], answer: ["ok", "revision", "entry"] }),
   route("domains", "PUT", "/gw/vault/entries/:id/domains", "vault", { body: ["domains"], answer: ["ok", "revision", "entry"] }),
   route("standingOn", "PUT", "/gw/vault/entries/:id/standing", "vault", { body: ["rev", "password", "totp"], answer: ["ok", "revision", "entry"] }),
   route("standingOff", "DELETE", "/gw/vault/entries/:id/standing", "vault", { answer: ["ok", "revision", "entry"] }),
   route("exported", "POST", "/gw/vault/exported", "vault", { body: ["count"] }),
+  route("never", "PUT", "/gw/vault/never", "session", { body: ["origin", "on"], why: "it only keeps a question away, and shows nothing" }),
+  route("putAside", "PUT", "/gw/vault/aside/:id", "vault", { body: ASIDE_FIELDS }),
+  route("dropAside", "DELETE", "/gw/vault/aside/:id", "vault"),
   route("openRequest", "POST", "/gw/vault/requests/:id/open", "session", { changes: false, noVault: true, answer: ["grant", "request", "candidates"] }),
   route("declineRequest", "POST", "/gw/vault/requests/:id/decline", "session", { noVault: true, why: "saying no gives nothing away, and a person without an open vault must be able to" }),
   route("approve", "POST", "/gw/vault/grants/:id/approve", "vault|no-entry", { noVault: true, body: ["entryId", "sealed"], answer: ["ok", "confirmed"] }),
@@ -196,9 +235,12 @@ export const VIEWS = Object.freeze({
   oldClients: [["client", "lastSeen"]], // `client` null: it does not name itself (a web page from before)
   rows: [["id", "at", "kind", "entryId", "site", "username", "chatId", "agentId", "device", "purpose", "standing", "requestId", "grantId", "outcome", "count"]],
   grant: [["id", "nonce", "expiresAt"]],
-  request: [["requestId", "purpose", "origin", "topOrigin", "workspaceId", "projectId", "chatId", "agentId", "reason", "fields", "publicKey"]],
+  request: [["requestId", "purpose", "origin", "topOrigin", "workspaceId", "projectId", "chatId", "agentId", "reason", "fields", "limits", "publicKey"]],
+  limits: [LIMITS_FIELDS],
   candidates: [["entryId", "sites", "username", "hasTotp", "scope", "standing", "rejectedAt", "rejectedPurpose"]],
   scopes: [["kind", "id"]], scope: [["kind", "id"]],
+  /** All of them in every answer to `read`, whatever `since` says. `until`: when it goes by itself. */
+  aside: [["id", ...ASIDE_FIELDS, "createdAt", "until"]],
   user: [["username", "role", "provisional"]],
 });
 /** One entry of `standing` in a write, and the body of `standingOn` without `rev`: the values in readable form. `totp` null = the
@@ -262,7 +304,7 @@ export const CODES = Object.freeze({
 /** The kinds of a row of the log. */
 export const LOG_KINDS = Object.freeze([
   "fill", "declined", "created", "rotated", "rewrapped", "entry-added", "entry-changed", "entry-deleted", "imported", "scopes", "domains",
-  "standing-on", "standing-off", "wrap-added", "wrap-removed", "exported", "password-reset",
+  "standing-on", "standing-off", "wrap-added", "wrap-removed", "exported", "password-reset", "never",
 ]);
 
 export const LIMITS = Object.freeze({
@@ -283,7 +325,7 @@ export const LIMITS = Object.freeze({
   credentialId: 1_364, // of a passkey: 1,023 bytes
   cipher: 48 * 1024, // characters of one entry: holds password, note and secret at their limits in any script
   totalCipher: 8 * 1024 * 1024, // characters of all entries together, so that a rotation always fits its body
-  sealed: 8 * 1024,
+  sealed: 8 * 1024, // characters of a value for a form, and of a password set aside
   importBatch: 100,
   logRows: 2_000,
   logDays: 180,
@@ -295,6 +337,11 @@ export const LIMITS = Object.freeze({
   unattendedPerMinute: 10, // openings without a person, per user
   standingPerEntryHour: 3, // per purpose: a sign-in and the code it asks for are one use each
   standingPerUserDay: 30,
+  never: 500, // websites a person is never asked to save a login for
+  aside: 100, // passwords set aside; the oldest `former` makes room
+  asideFormerDays: 30,
+  asideNewDays: 90,
+  ownedProjects: 2_000,
 });
 
 /** The rule for a password that opens a vault (the server sees only a proof and cannot check it). The steps and their order stand in

@@ -14,6 +14,7 @@
 // Sabotages, each seen red — in (1), and in (2) as well once the file is written anew from the sabotaged code: INFO.vaultWrap
 // "cbase/v1/vault-wrap" → "cbase/v2/vault-wrap"; FORMAT.padTo 256 → 128; `rev` and `keyGen` swapped in BOUND.entry; `.normalize("NFKC")` out of
 // masterKey; the sort of the sites out of boundData; the recipient's key out of the salt of fillKey. Then `needs: "session"` for putEntry ⇒ (5); a code out of the README ⇒ (6);
+// INFO.save or INFO.import of another kind, `kind` out of BOUND.aside ⇒ (2) after the file is written anew;
 // TOTP_SECRET_FORM with lower case, no least number of rounds ⇒ (3); `cipher` 32 Ki, the body of an entry 64 KiB, of an import 4 MiB ⇒ (8). The rule, against the cases of the file ⇒ (1): a step or its order
 // (repetition first, repetition until nothing changes, the tie, one unit per item, years), itemWeight, itemLength, minCollapsed, the whole-password comparison, an item missing from the file.
 import assert from "node:assert/strict";
@@ -24,7 +25,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import * as C from "./vault-contract.js";
 import { base32Bytes, fromBase64url, totpCode, validKdf, validPublicKey, validTotp } from "./vault-crypto.js";
-import { collapsed, fillReceiver, fillValue, listOf, passwordFault, sealEntry, signInName, suggestion, vectors } from "./vault-device.mjs";
+import { collapsed, fillReceiver, fillValue, listOf, openAside, passwordFault, sealAside, sealEntry, signInName, suggestion, vectors } from "./vault-device.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V = JSON.parse(fs.readFileSync(path.join(HERE, "vault-vectors.json"), "utf8"));
@@ -87,17 +88,28 @@ test("(2) wraps, entries and sealed values: the same bytes from a second impleme
   const jwk = (d, p) => ({ kty: "EC", crv: "P-256", d, x: b64(p.slice(1, 33)), y: b64(p.slice(33)) });
   const shared = async (scalar, own, other) => new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: await subtle.importKey("raw", other, { name: "ECDH", namedCurve: "P-256" }, false, []) },
     await subtle.importKey("jwk", jwk(scalar, own), { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]), 256));
-  for (const f of V.fill.values) {
-    assert.equal(f.bound, `cbase/vault/v1\nfill\n${f.grantId}\n${f.nonce}\n${f.origin}\n${f.entryId}`);
+  const BOUND = { fill: (f) => `${f.grantId}\n${f.nonce}\n${f.origin}\n${f.entryId}`, save: (f) => `${f.offerId}\n${f.origin}\n${f.username}`, import: (f) => `${f.importId}\n${f.n}\n${f.site}` };
+  for (const [kind, f] of Object.keys(BOUND).flatMap((k) => V[k].values.map((v) => [k, v]))) {
+    assert.equal(f.bound, `cbase/vault/v1\n${kind}\n${BOUND[kind](f)}`);
     const all = body(f.sealed), ephemeral = all.slice(0, 65);
-    const key = await hkdf(await shared(V.fill.recipientScalar, point, ephemeral), "cbase/v1/fill", new Uint8Array([...ephemeral, ...point]));
-    assert.deepEqual(key, await hkdf(await shared(V.fill.ephemeralScalar, ephemeral, point), "cbase/v1/fill", new Uint8Array([...ephemeral, ...point])));
+    const key = await hkdf(await shared(V.fill.recipientScalar, point, ephemeral), `cbase/v1/${kind}`, new Uint8Array([...ephemeral, ...point]));
+    assert.deepEqual(key, await hkdf(await shared(V.fill.ephemeralScalar, ephemeral, point), `cbase/v1/${kind}`, new Uint8Array([...ephemeral, ...point])));
     assert.deepEqual(JSON.parse(new TextDecoder().decode(await decrypt(key, all.slice(65), f.bound))), f.value);
     assert.equal(`v1.${b64(new Uint8Array([...ephemeral, ...await encrypt(key, raw(f.gcmNonce), padded(f.value), f.bound)]))}`, f.sealed);
     const lines = f.bound.split("\n");
     for (let i = 0; i < lines.length; i++) await refused(key, all.slice(65), lines.with(i, `${lines[i]}x`).join("\n"));
-    assert.equal(fillReceiver().open(f.sealed, f), null, "opened with another key");
+    assert.equal(fillReceiver(null, kind).open(f.sealed, f), null, "opened with another key");
+    // One key pair, three uses: what was sealed for one of them opens as no other, whatever the bound data say.
+    for (const other of Object.keys(BOUND)) assert.deepEqual(fillReceiver(raw(V.fill.recipientScalar), other).open(f.sealed, { ...f, bound: undefined }), other === kind ? f.value : null, `${kind} as ${other}`);
   }
+  for (const a of V.asides) {
+    assert.equal(a.bound, `cbase/vault/v1\naside\n${a.userId}\n${a.id}\n${a.keyGen}\n${a.kind}\n${a.origin}\n${a.entryId ?? "-"}`);
+    assert.equal(`v1.${b64(await encrypt(raw(V.entryKey), raw(a.nonce), padded({ password: a.password }), a.bound))}`, a.cipher);
+    assert.equal(openAside(raw(V.vaultKey), a.cipher, a), a.password);
+    const lines = a.bound.split("\n");
+    for (let i = 0; i < lines.length; i++) await refused(raw(V.entryKey), body(a.cipher), lines.with(i, `${lines[i]}x`).join("\n"));
+  }
+  assert.deepEqual(V.asides.map((a) => [a.kind, a.entryId === null]), [["new", true], ["former", false]]);
 });
 
 test("(3) one-time codes: RFC 6238 and what people paste; public keys and base64url in one spelling", () => {
@@ -122,7 +134,7 @@ test("(3) one-time codes: RFC 6238 and what people paste; public keys and base64
   // What is sealed: nothing empty, no code with white space, nothing the form did not ask for. And where a standing permission counts.
   for (const { fields, login, value } of V.fillValues) {
     assert.ok(Object.entries(value).every(([k, v]) => fields.includes(k) && v && v === (k === "code" ? login.code.replace(/\s/g, "") : login[k])), JSON.stringify(value));
-    assert.deepEqual(fields.filter((f) => !Object.hasOwn(value, f)), fields.includes("username") && !login.username ? ["username"] : [], JSON.stringify(login));
+    assert.deepEqual(fields.filter((f) => !Object.hasOwn(value, f)), fields.filter((f) => f !== "code" && !login[f]), JSON.stringify(login));
   }
   for (const [site, may] of Object.entries(V.standing_sites)) {
     const { protocol, hostname, origin } = new URL(site);
@@ -244,8 +256,11 @@ test("(8) what the limits of the values allow, the limits of the ciphertexts and
   const cipher = sealEntry(Buffer.alloc(32), { password: wide.repeat(L.password), note: wide.repeat(L.note), totp: { secret: "A".repeat(L.totpSecret), algorithm: "SHA512", digits: 8, period: 300 } }, bound).length;
   assert.ok(cipher <= L.cipher, `${cipher} characters, the limit is ${L.cipher}`);
   const rest = 3 * (L.username + L.password) + L.totpSecret + L.sites * (L.site + 3) + L.scopes * (3 * L.id + 40) + 1024;
-  const limit = (id) => C.ROUTES.find((r) => r.id === id).bodyLimit;
+  const limit = (id) => C.ROUTES.find((r) => r.id === id).bodyLimit || 64 * 1024;
   assert.ok(L.cipher + rest <= limit("putEntry"));
   assert.ok(L.importBatch * (cipher + rest) <= limit("importEntries"));
-  assert.ok(L.totalCipher + L.entries * 100 <= limit("rotate"));
+  const aside = sealAside(Buffer.alloc(32), wide.repeat(L.password), { userId: "u", id: "a", keyGen: 1, kind: "new", origin: "https://a.example", entryId: null }).length;
+  assert.ok(aside <= L.sealed, `${aside} characters, the limit is ${L.sealed}`);
+  assert.ok(L.totalCipher + L.entries * 100 + L.aside * (L.sealed + 100) <= limit("rotate"));
+  assert.ok(L.sealed + 3 * L.username + L.site + 1024 <= limit("putAside"));
 });

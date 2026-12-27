@@ -4,7 +4,7 @@
 // (vault-key.js). Every row carries the user, every query asks for it: a foreign id is "not found", never "not allowed".
 // Nothing here waits: a call is one step for everyone else in the process, a change of several rows is one transaction.
 import crypto from "node:crypto";
-import { LIMITS } from "./vault-contract.js";
+import { LIMITS, OUTCOMES_OPEN } from "./vault-contract.js";
 
 let db;
 
@@ -119,6 +119,25 @@ export function initVaultStore(handle) {
       outcome TEXT,
       count INTEGER
     );
+    CREATE TABLE IF NOT EXISTS vault_never (
+      user_id TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, origin)
+    );
+    -- Beside the entries and no field of theirs: an app from before writes an entry back with the fields it knows, a new one would be gone without a word.
+    CREATE TABLE IF NOT EXISTS vault_aside (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      entry_id TEXT,
+      origin TEXT NOT NULL,
+      username TEXT NOT NULL,
+      key_gen INTEGER NOT NULL,
+      cipher TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
     CREATE INDEX IF NOT EXISTS idx_vault_log_user ON vault_log(user_id, id);
     CREATE INDEX IF NOT EXISTS idx_vault_log_request ON vault_log(user_id, request_id) WHERE request_id IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_log_grant ON vault_log(user_id, grant_id) WHERE grant_id IS NOT NULL;
@@ -127,7 +146,7 @@ export function initVaultStore(handle) {
   // An older gateway knows none of these tables: a user it deleted leaves everything here.
   for (const table of TABLES) db.exec(`DELETE FROM ${table} WHERE user_id NOT IN (SELECT id FROM users)`);
 }
-const TABLES = ["vault_standing", "vault_scopes", "vault_entries", "vault_wraps", "vault_log", "vaults"];
+const TABLES = ["vault_never", "vault_aside", "vault_standing", "vault_scopes", "vault_entries", "vault_wraps", "vault_log", "vaults"];
 
 export const hasVault = (userId) => !!db.prepare("SELECT 1 FROM vaults WHERE user_id = ?").get(userId);
 
@@ -206,6 +225,7 @@ export function sweepVaults(now = Date.now()) {
     db.prepare(`UPDATE vaults SET pruned_revision = MAX(pruned_revision, COALESCE((SELECT MAX(revision) FROM vault_entries e WHERE e.user_id = vaults.user_id AND ${old}), 0))`)
       .run(now - LIMITS.tombstoneDays * DAY);
     db.prepare(`DELETE FROM vault_entries WHERE ${old}`).run(now - LIMITS.tombstoneDays * DAY);
+    for (const [kind, days] of Object.entries(ASIDE_DAYS)) db.prepare("DELETE FROM vault_aside WHERE kind = ? AND created_at <= ?").run(kind, now - days * DAY);
   });
 }
 
@@ -308,6 +328,19 @@ const liveEntries = (userId) => views(userId, db.prepare("SELECT * FROM vault_en
 export const entriesFor = (userId, origin) => views(userId, db.prepare(`SELECT user_id, id, rev, access_rev, key_gen, revision, sites, username, has_password, has_totp, has_note, domains, rejected_at, rejected_purpose,
     created_at, updated_at, deleted_at FROM vault_entries WHERE user_id = ? AND deleted_at IS NULL AND instr(sites, ?) > 0 ORDER BY created_at, id`).all(userId, JSON.stringify(origin)));
 
+/** The websites whose logins are allowed for a project: `[{ projectId, names }]`, hosts, in a fixed order. An entry that is allowed for the workspace too counts for the project all the same; one that
+ *  is only allowed there, or everywhere, does not. */
+export function ownedNames(userId) {
+  const names = new Map();
+  const rows = db.prepare(`SELECT s.scope_id AS projectId, e.sites, e.domains FROM vault_scopes s JOIN vault_entries e ON e.user_id = s.user_id AND e.id = s.entry_id
+    WHERE s.user_id = ? AND s.kind = 'project' AND e.deleted_at IS NULL ORDER BY s.scope_id, e.created_at, e.id`).all(userId);
+  for (const { projectId, sites, domains } of rows) {
+    if (!names.has(projectId)) names.set(projectId, new Set());
+    for (const name of [...JSON.parse(sites).map((s) => new URL(s).hostname), ...JSON.parse(domains)]) names.get(projectId).add(name);
+  }
+  return [...names].map(([projectId, all]) => ({ projectId, names: [...all].sort() }));
+}
+
 /** What changed after `since`: `{ full, entries }`. `full` = the list is the whole state, whatever the device held before: at the first
  *  call, when `since` is from another vault (`epoch`), when tombstones it never saw are gone, and when the server is older than the
  *  device (a restored backup). */
@@ -398,6 +431,8 @@ export function deleteEntry(userId, id, rev, now = Date.now()) {
       .run(revision, now, userId, id);
     writeScopes(userId, id, []);
     writeStanding(userId, id, 0, null, now);
+    // What the entry had before goes with it. A suggestion stays: the website may have taken it, and then nobody else knows it.
+    db.prepare("DELETE FROM vault_aside WHERE user_id = ? AND entry_id = ? AND kind = 'former'").run(userId, id);
     logRow(userId, "entry-deleted", { at: now, entryId: id, site: JSON.parse(row.sites)[0] ?? null, username: row.username });
     return { revision };
   });
@@ -416,21 +451,29 @@ function beside(userId, id, kind, change, now) {
     return { revision, entry: entryOf(userId, id) };
   });
 }
-export const setScopes = (userId, id, scopes, now = Date.now()) => beside(userId, id, "scopes", () => countingAccess(userId, id, () => writeScopes(userId, id, scopes)), now);
+/** `accessRev`: of the entry the change was made from; null = an app from before, for it the latest word counts. */
+export const setScopes = (userId, id, scopes, accessRev = null, now = Date.now()) => beside(userId, id, "scopes", (row) => {
+  if (accessRev !== null && row.access_rev !== accessRev) return no("REV", { current: view(row) });
+  countingAccess(userId, id, () => writeScopes(userId, id, scopes));
+  return null;
+}, now);
 /** A workspace is gone (workspace-gone.js): the entries lose it and its projects as places. One without any place left stays in the vault and
- *  is given to nobody — and its standing permission ends, it would come back to life with the next place. */
+ *  is given to nobody — and its standing permission ends, it would come back to life with the next place. → whether one lost anything. */
 export function dropPlaces(userId, { workspaceId, projectIds = [] }, now = Date.now()) {
   const gone = (s) => (s.kind === "workspace" ? s.scope_id === workspaceId : s.kind === "project" && projectIds.includes(s.scope_id));
   const of = new Map();
   for (const s of db.prepare("SELECT entry_id, kind, scope_id FROM vault_scopes WHERE user_id = ?").all(userId)) of.set(s.entry_id, [...(of.get(s.entry_id) ?? []), s]);
+  let lost = false;
   for (const [id, scopes] of of) {
     const left = scopes.filter((s) => !gone(s));
     if (left.length === scopes.length) continue;
+    lost = true;
     beside(userId, id, "scopes", (row) => countingAccess(userId, id, () => {
       writeScopes(userId, id, left.map((s) => ({ kind: s.kind, id: s.scope_id })));
       if (!left.length) writeStanding(userId, id, row.rev, null, now);
     }), now);
   }
+  return lost;
 }
 export const setDomains = (userId, id, domains, now = Date.now()) => beside(userId, id, "domains", () => { db.prepare("UPDATE vault_entries SET domains = ? WHERE user_id = ? AND id = ?").run(JSON.stringify(domains), userId, id); }, now);
 /** `standing`: `{ keyId, sealed, withTotp }` for exactly `rev`, or null = off. Either way a person has acted: the block after a refused
@@ -445,23 +488,67 @@ export const logExport = (userId, count, device, now = Date.now()) => { logRow(u
 
 /** A new vault key: every entry encrypted anew, one new password wrap, all other wraps gone — whoever had the old key has nothing more
  *  to open. `entries` has to be the whole vault as it stands (`{ id, rev, cipher }`), otherwise one would be lost. Standing copies
- *  stay: they are sealed with the server's key, for a revision that does not change here. */
-export function rotate(userId, { keyGen, authHash, wrap, proof, entries }, now = Date.now()) {
+ *  stay: they are sealed with the server's key, for a revision that does not change here. `aside`: all that is set aside, likewise
+ *  (`{ id, cipher }`); null = an app from before, which does not know of it: it goes, nobody could read it any more. */
+export function rotate(userId, { keyGen, authHash, wrap, proof, entries, aside = null }, now = Date.now()) {
   return atOnce(() => {
     const vault = vaultOf(userId);
     if (keyGen !== vault.key_gen + 1) return no("KEY_GEN");
     const live = db.prepare("SELECT id, rev FROM vault_entries WHERE user_id = ? AND deleted_at IS NULL").all(userId);
     const given = new Map(entries.map((e) => [e.id, e]));
     if (given.size !== entries.length || live.length !== given.size || live.some((r) => given.get(r.id)?.rev !== r.rev)) return no("REV");
+    const kept = asideOf(userId, now);
+    if (aside && (aside.length !== kept.length || kept.some((r) => !aside.some((a) => a.id === r.id)))) return no("REV");
     const revision = bump(userId, now);
     db.prepare("UPDATE vaults SET key_gen = ?, auth_hash = ? WHERE user_id = ?").run(keyGen, authHash, userId);
     for (const e of entries) db.prepare("UPDATE vault_entries SET cipher = ?, key_gen = ?, revision = ? WHERE user_id = ? AND id = ?").run(e.cipher, keyGen, revision, userId, e.id);
+    for (const a of aside ?? []) db.prepare("UPDATE vault_aside SET cipher = ?, key_gen = ? WHERE user_id = ? AND id = ?").run(a.cipher, keyGen, userId, a.id);
+    db.prepare("DELETE FROM vault_aside WHERE user_id = ? AND key_gen <> ?").run(userId, keyGen);
     db.prepare("DELETE FROM vault_wraps WHERE user_id = ?").run(userId);
     rewrapPassword(userId, { ...wrap, ...proof }, now);
     logRow(userId, "rotated", { at: now });
     return { revision };
   });
 }
+
+// ── Beside the entries ───────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The websites (origins) a person is never asked to save a login for. */
+export const neverAsked = (userId) => db.prepare("SELECT origin FROM vault_never WHERE user_id = ? ORDER BY created_at, origin").all(userId).map((r) => r.origin);
+export function setNever(userId, origin, on, now = Date.now()) {
+  return atOnce(() => {
+    if (!on) { db.prepare("DELETE FROM vault_never WHERE user_id = ? AND origin = ?").run(userId, origin); return {}; }
+    const all = neverAsked(userId);
+    if (all.includes(origin)) return {};
+    if (all.length >= LIMITS.never) return no("FULL");
+    db.prepare("INSERT INTO vault_never (user_id, origin, created_at) VALUES (?, ?, ?)").run(userId, origin, now);
+    logRow(userId, "never", { at: now, site: origin });
+    return {};
+  });
+}
+const ASIDE_DAYS = { former: LIMITS.asideFormerDays, new: LIMITS.asideNewDays };
+const asideRows = (userId) => db.prepare("SELECT * FROM vault_aside WHERE user_id = ? ORDER BY created_at, id").all(userId);
+/** What is set aside. One whose time is over is not handed out, whether the sweep has been there or not. */
+export const asideOf = (userId, now = Date.now()) => asideRows(userId)
+  .map((r) => ({ id: r.id, kind: r.kind, entryId: r.entry_id, origin: r.origin, username: r.username, keyGen: r.key_gen, cipher: r.cipher, createdAt: r.created_at, until: r.created_at + ASIDE_DAYS[r.kind] * DAY }))
+  .filter((r) => r.until > now);
+/** The same again changes nothing; another content under a known id is refused, or a kept password could be written over. */
+export function putAside(userId, { id, kind, entryId, origin, username, keyGen, cipher }, now = Date.now()) {
+  return atOnce(() => {
+    if (keyGen !== vaultOf(userId).key_gen) return no("KEY_GEN");
+    const rows = asideRows(userId), there = rows.find((r) => r.id === id);
+    if (there) return there.cipher === cipher && there.kind === kind && there.entry_id === entryId && there.origin === origin && there.username === username ? {} : no("REV");
+    if (entryId !== null && !entryOf(userId, entryId)) return no("NOT_FOUND");
+    if (rows.length >= LIMITS.aside) {
+      const oldest = rows.find((r) => r.kind === "former");
+      if (!oldest) return no("FULL");
+      db.prepare("DELETE FROM vault_aside WHERE user_id = ? AND id = ?").run(userId, oldest.id);
+    }
+    db.prepare("INSERT INTO vault_aside (user_id, id, kind, entry_id, origin, username, key_gen, cipher, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(userId, id, kind, entryId, origin, username, keyGen, cipher, now);
+    return {};
+  });
+}
+export const dropAside = (userId, id) => (db.prepare("DELETE FROM vault_aside WHERE user_id = ? AND id = ?").run(userId, id).changes ? {} : no("NOT_FOUND"));
 
 // ── Fills ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** What was used without asking: `entry` within the last hour for this purpose, `user` within the last day. */
@@ -490,11 +577,12 @@ export function fillFailed(userId, grantId) { db.prepare("UPDATE vault_log SET o
 
 /** What became of a fill, once per grant: into the log, a refused password or code blocks the entry (if it is still the one that was used), the
  *  domains of a successful sign-in are added to the entry. A refused password counts whatever stands there already — that a fill counted
- *  as failed or over does not make the password right. false = nothing to report on under this grant. */
+ *  as failed or over does not make the password right. And one that had left it open (OUTCOMES_OPEN) may be told to have worked after all. false = nothing to report on under this grant. */
 export function reportOutcome(userId, { requestId, grantId, status, domains }, now = Date.now()) {
   return atOnce(() => {
     const fill = db.prepare("SELECT * FROM vault_log WHERE user_id = ? AND grant_id = ? AND request_id = ? AND kind = 'fill'").get(userId, grantId, requestId);
-    if (!fill || (fill.outcome !== "sent" && (status !== "rejected" || fill.outcome === "rejected"))) return false;
+    const late = status === "rejected" ? fill?.outcome !== "rejected" : status === "signed_in" && OUTCOMES_OPEN.includes(fill?.outcome);
+    if (!fill || (fill.outcome !== "sent" && !late)) return false;
     db.prepare("UPDATE vault_log SET outcome = ? WHERE id = ?").run(status, fill.id);
     const row = fill.entry_id ? rowOf(userId, fill.entry_id) : null;
     if (!row || row.deleted_at) return true;

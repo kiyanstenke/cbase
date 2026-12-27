@@ -31,7 +31,8 @@
 // line ⇒ (6); every error `failed`, or none, `close` not heard in askBackend ⇒ (2); a late refusal ignored or counted twice, open fills not asked before the next use ⇒ (6); `backend` for an announcement,
 // `disconnected` empty, the list of what waits not read ⇒ (6); fillOf for any user ⇒ (1); the route bound to a vault ⇒ (8); a reason of any type, cut in the middle of a
 // one of the two refusals not passed on, or with what is not in the form; `origin` of a no not asked; the name not asked in permitted; rejectedPurpose not asked, `clearRejected` for either purpose, a code in the place of a password ⇒ (1), (2), (4), (6a);
-// character, or with half of one; `code` beside other fields ⇒ (7); candidates by purpose instead of fields ⇒ (3); the port of the opening kept
+// character, or with half of one; `code` beside other fields ⇒ (7); candidates by purpose instead of fields ⇒ (3); the log by purpose instead of fields ⇒ (6a);
+// `new-password` beside another field or with another purpose, limits in another form or beside another field, a candidate for a new password ⇒ (7); the port of the opening kept
 // for the delivery, or for all outcomes; the name of the container not asked ⇒ (7a); `running` in index.js without a look at docker ⇒ (8);
 // no second question, one for the first id alone, none after a 500, no limit, the timer not called off, the open outcome ignored in answerStanding ⇒ (6c).
 import assert from "node:assert/strict";
@@ -62,9 +63,10 @@ const requestId = (n) => `request-${String(n).padStart(12, "0")}`;
 function loginGate() {
   const keys = new Map(); // nonce → receiver
   const gate = {
-    requests: new Map(), asked: [], hold: null, opened: [], got: [], declined: [], outcomes: new Map(), spoil: (_kind, answer) => answer,
+    requests: new Map(), asked: [], owned: [], hold: null, opened: [], got: [], declined: [], outcomes: new Map(), spoil: (_kind, answer) => answer,
     wait(id, over = {}) { gate.requests.set(id, { requestId: id, purpose: "login", origin: SITE, topOrigin: SITE, workspaceId: "w1", projectId: "p1", chatId: "c1", agentId: null, reason: "needs the shop", fields: ["username", "password"], ...over }); return id; },
     async answer(req, res) {
+      if (req.url === BACKEND_ROUTES.owned.path) { const c = []; for await (const x of req) c.push(x); gate.owned.push(JSON.parse(Buffer.concat(c)).projects); res.writeHead(200, { "content-type": "application/json" }); return res.end('{"ok":true}'); }
       const m = req.url === "/api/login-gate" ? [null, null, "waiting"] : /^\/api\/login-gate\/([^/]+)\/(open|deliver|decline|outcomes)$/.exec(req.url);
       const chunks = [];
       for await (const c of req) chunks.push(c);
@@ -438,7 +440,9 @@ test("(6) what became of it: a refused password blocks until a person acts, a si
   assert.equal(await again(31), null, "the refused password is tried again");
   assert.equal(b.fills()[0].outcome, "rejected");
   store.dropStanding(b.uid);
-  assert.equal(b.grants.connected(b.uid), undefined, "nothing open, nothing standing, nothing asked");
+  const asked = b.gate.asked.length;
+  await b.grants.connected(b.uid);
+  assert.equal(b.gate.asked.length, asked, "nothing open, nothing standing, nothing asked");
 });
 
 test("(6a) a refused code blocks the code, a refused password both, and a person ends what they confirm", async (t) => {
@@ -464,6 +468,10 @@ test("(6a) a refused code blocks the code, a refused password both, and a person
   await b.outcome(await ask(59, CODE), "rejected");
   await byHand(60, CODE);
   assert.deepEqual([blocked(), !!(await ask(61, CODE))], [[null, null], true], "the code confirmed by hand is used again");
+  // The same at the browser of a person: one request, first the password, then the code.
+  await byHand(62, { purpose: "human", fields: ["code"] });
+  await b.outcome(b.gate.got.at(-1), "rejected");
+  assert.deepEqual([blocked(), !!(await ask(63))], [["yes", "code"], true], "a code a person's page refused blocks the password");
 });
 
 test("(6b) what belongs to an outcome: a number or a host, or it is left out — the outcome never is", async (t) => {
@@ -609,6 +617,17 @@ test("(7) a hostile backend gets nothing for a malformed answer, and one value p
     { fields: ["code"] }, { fields: "password" }, { purpose: "human", fields: ["password", "code"] }, { reason: { toString: 1, valueOf: 1 } }, { reason: ["a"] }, { reason: 7 }, { chatId: "\ud83d" }, { publicKey: off.toString("base64url") }, { publicKey: "" }, { chatId: "x".repeat(500) }, { projectId: { id: "p1" } }, { workspaceId: "a\nb" }]) assert.equal(openedRequest(id, { ...good, ...over }), null, JSON.stringify(over).slice(0, 80));
   for (const json of [null, [], "x", 1]) assert.equal(openedRequest(id, json), null);
   assert.ok(openedRequest(id, { ...good, purpose: "human", fields: ["code"] }));
+  // A field for a new password: alone, for a person only, with what the website says about its length — and nothing of the vault is offered for it.
+  const fresh = { ...good, purpose: "human", fields: ["new-password"] };
+  for (const [limits, read] of [[undefined, null], [null, null], [{ min: 8, max: 64 }, { min: 8, max: 64 }], [{ min: 1, max: LIMITS.password, more: 1 }, { min: 1, max: LIMITS.password }]]) assert.deepEqual(openedRequest(id, { ...fresh, limits }).limits, read);
+  assert.equal(openedRequest(id, good).limits, null);
+  for (const over of [{ purpose: "login" }, { purpose: "code" }, { fields: ["username", "new-password"] }, { fields: ["new-password", "password"] }, { limits: { min: 9, max: 8 } }, { limits: { min: 0, max: 8 } }, { limits: { min: 8 } }, { limits: { min: "8", max: 9 } }, { limits: { min: 8, max: LIMITS.password + 1 } }, { limits: "8" },
+    { fields: ["password"], limits: { min: 8, max: 64 } }]) assert.equal(openedRequest(id, { ...fresh, ...over }), null, JSON.stringify(over));
+  const made = await b.grants.openFor(b.uid, "s", b.gate.wait(requestId(3), { purpose: "human", fields: ["new-password"], limits: { min: 8, max: 64 } }));
+  assert.deepEqual([made.request.limits, made.candidates], [{ min: 8, max: 64 }, []], "the login of the website was offered for a new password");
+  assert.equal((await b.grants.approve(b.uid, "s", made.grant.id, b.seal(made, "shop", { "new-password": "placeholder-new" }), null)).code, "ENTRY");
+  assert.equal((await b.grants.approve(b.uid, "s", made.grant.id, b.seal(made, null, { "new-password": "placeholder-new" }), null)).ok, true);
+  assert.deepEqual(b.gate.got.pop().value, { "new-password": "placeholder-new" });
   // Cut between characters, never inside one: half of one makes the whole answer unreadable on iOS.
   for (const [reason, shown] of [["\ud83d\udd11".repeat(LIMITS.reason + 5), "\ud83d\udd11".repeat(LIMITS.reason)], [`${"x".repeat(LIMITS.reason - 1)}\ud83d\udd11y`, `${"x".repeat(LIMITS.reason - 1)}\ud83d\udd11`], ["a\ud83db", "a\ufffdb"], [null, ""], [undefined, ""]]) {
     assert.equal(openedRequest(id, { ...good, reason }).reason, shown);
@@ -793,7 +812,7 @@ test("(8) through the real gateway: event, fill, outcome — over a restart; the
       assert.equal(isLoginGate(p), true, p);
     }
     assert.equal(gate.opened.length, at);
-    assert.equal(gw.echo.seen.some((s) => /gate/i.test(s.url) && !s.url.startsWith("/api/login-gate/request-") && !(s.m === "GET" && s.url === "/api/login-gate" && !s.cookie)), false, "a spelling came through");
+    assert.equal(gw.echo.seen.some((s) => /gate/i.test(s.url) && !s.url.startsWith("/api/login-gate/request-") && !(s.m === "PUT" && s.url === BACKEND_ROUTES.owned.path && !s.cookie) && !(s.m === "GET" && s.url === "/api/login-gate" && !s.cookie)), false, "a spelling came through");
     assert.deepEqual(["/api/chats", "/api/login-gates", "/api/files?path=/api/login-gate/x"].map(isLoginGate), [false, false, false]);
 
     await gw.drain();

@@ -14,6 +14,8 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `users.js` | users and sessions in the gateway's own SQLite database (scrypt over the password or its proof, only token hashes stored) |
 | `sign-in.js` | signing in with a proof instead of the password, the way older apps take, the user's own password change; the one place a password is checked |
 | `vault-contract.js`, `vault-vectors.json` | the sheet of the sign-in and the password vault for gateway, backend, web, iOS and desktop, and its bytes ("Password vault" below) |
+| `vault-place-cases.json`, `vault-place-cases.mjs` | what a workspace or a project shows of the vault, as cases every client reproduces, and the reference that writes them: sections, switches, "not used here" and whose login counts instead, what can be added, and what that costs: the websites agents then sign in to again (a project) or once (a workspace), and those of which only the backend, with its list of endings, could tell (`maybe`). `forms`: the same for a login that is being typed |
+| `vault-csv-cases.json` | files of other password managers and what is read out of them, for the readers of web and desktop app; written by `web/test/fixtures/vault-csv-cases.mjs` |
 | `vault-routes.js`, `vault-store.js` | the routes under `/gw/vault` (dispatched from the sheet) and their rows in `gateway.db` |
 | `vault-grants.js`, `vault-notice.js` | a sign-in in the user's container and the one value it gets; the notification for a use without asking |
 | `vault-key.js`, `vault-wraps.js`, `vault-crypto.js` | the server's key file, the way into a vault by password, the cryptography the gateway computes itself |
@@ -24,7 +26,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `host-cpu.js` | how busy the machine's CPU is, from the kernel's counters; the backend carries the same file byte for byte |
 | `administration-contract.js` | the administration page's contract between gateway, web and iOS |
 | `public-links.js` | public file links: one file of a chat for anyone with the address, optionally behind a password |
-| `workspace-gone.js` | a person deleted a workspace: the vault's entries lose it and its projects as places, links to files of its chats end |
+| `workspace-gone.js` | a person deleted a workspace: the vault's entries lose it and its projects as places, links to files of its chats end, and the container is told anew which websites are a project's own |
 | `markdown-images.js` | which images a shared Markdown document draws — the only files next to it a link gives out; reads hostile text in one pass |
 | `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container). A request without an answer after 10 s drops the connection and is sent once more; what finally failed stands in the log and next to the device (`push-delivery.test.js`). Beside the alert it carries where a tap leads: chat, workspace, project and, for a notice about the board, its entry (`boardEntry`). A device that is offline gets it later: Apple keeps it for a day (`PUSH_KEEP_S`), but only the newest one per app. Host ports are handed out anew at every start of a container, so the port is looked up before each connection, the minute tick listens to whatever runs, and a container that names another user (`x-cbase-user`; an older image names none) is dropped (`watcher-port.test.js`) |
 | `build-info.js` | what `/gw/info` reports about the running build (`<root>/current/build.json`), and the copy of the API level |
@@ -74,10 +76,13 @@ Text is well-formed (no half of a surrogate pair), and a note holds no control c
 - A ciphertext is `v1.` + base64url(nonce ‖ ciphertext ‖ tag), AES-256-GCM. Its bound data are the lines of `BOUND`, joined with line feeds after
   the first line `cbase/vault/v1`. User name and websites are bound **exactly as they are stored**: no Unicode normalisation, or an accent written as a
   character of its own makes the entry unreadable elsewhere. An entry's plaintext is `{ "password", "note", "totp" }` as JSON (`totp` null or `{ secret, algorithm, digits, period }`),
-  filled up with spaces to a multiple of 256 bytes. The device brings a pasted `secret` into the stored form **before** it encrypts: upper case, without spaces,
+  filled up with spaces to a multiple of 256 bytes. A password set aside is `{ "password" }`, encrypted and padded like an entry, with the line `aside` of `BOUND` (`-` where it has no entry). The device brings a pasted `secret` into the stored form **before** it encrypts: upper case, without spaces,
   dashes and `=` (`totpSecrets` in the vectors); every other client and the gateway take it as it is.
 - A sealed value for a fill is `v1.` + base64url(ephemeral P-256 key ‖ nonce ‖ ciphertext ‖ tag): ECDH, then HKDF with both public keys (ephemeral first)
-  as salt. Its plaintext is `{ "username", "password" }` or `{ "code" }`, only what `fields` asks for, padded like an entry.
+  as salt. Its plaintext is `{ "username", "password" }` or `{ "code" }`, only what `fields` asks for, padded like an entry. Two more kinds have the same form, each with an info string of `INFO` and a line of
+  `BOUND` to itself, so that none passes for another: `save` (the backend to a device: `{ "password" }`, typed by a person in the streamed browser, who is asked whether to keep it) and `import` (the desktop app to the
+  backend: what one website kept in a browser of the person's, `n` numbers the parts of one import). The keys of both come from cbase's own API in the container, not from the gateway.
+
 
 ### Signing in
 
@@ -115,24 +120,27 @@ for one entry, `entry` as it is now. A refusal is `{ error, code }`, with `REV` 
 
 | Route | Needs | Body and effect |
 |---|---|---|
-| `GET /gw/vault` | session | `exists`, `userId`, `needsNewPassword`, `standing` (`key`: a state of the key file), `oldClients` (apps that still send the readable password), and with a vault `epoch`, `keyGen`, `revision`, `createdAt`, `password` (`state`, `id`, `keyGen`, `salt`, `iterations`), `wraps`, `full`, `entries`. `?since=<revision>&epoch=<epoch>`: only what changed; `full: true` = the whole state, see "What a device remembers" |
+| `GET /gw/vault` | session | `exists`, `userId`, `needsNewPassword`, `standing` (`key`: a state of the key file), `oldClients` (apps that still send the readable password), and with a vault `epoch`, `keyGen`, `revision`, `createdAt`, `password` (`state`, `id`, `keyGen`, `salt`, `iterations`), `wraps`, `full`, `entries`, `never` (origins), `aside` (below; both whole every time). `?since=<revision>&epoch=<epoch>`: only what changed; `full: true` = the whole state, see "What a device remembers" |
 | `GET /gw/vault/log` | session | `rows`, newest first; `?before=<id>&limit=` |
 | `POST /gw/vault` | proof | set up: `proof`, `vaultAuth`, `wrap` (`{ id, cipher }`, bound to `keyGen` 1). Answers `epoch` and `revision`. `NEW_PASSWORD` if the server or an admin ever knew the password |
 | `DELETE /gw/vault` | vault or proof | everything of the vault, standing copies and log included; the sign-in password stays |
 | `POST /gw/vault/password-wrap` | proof | gives out the password wrap (`id`, `keyGen`, `cipher`). The proof is the one of the password the wrap was made with: after an admin's reset the one from before |
 | `PUT /gw/vault/password-wrap` | vault and proof | `wrap` with the current sign-in password, where that was chosen without `vaultWrap` (`password.state` is `former`). **Not the way after an admin's reset**: `NEW_PASSWORD`, or the admin's password would open the vault. That way is: open the vault with a device or the former password, then `POST /gw/account/password` with `vaultWrap` |
-| `POST /gw/vault/rotate` | vault and proof | a new vault key: `keyGen` + 1, the new `vaultAuth`, `wrap`, and every entry as `{ id, rev, cipher }` with its revision unchanged. `NEW_PASSWORD` as above. All devices and passkeys have to enrol again |
+| `POST /gw/vault/rotate` | vault and proof | a new vault key: `keyGen` + 1, the new `vaultAuth`, `wrap`, every entry as `{ id, rev, cipher }` with its revision unchanged, and `aside`: everything set aside, as `{ id, cipher }`; without `aside` (an app from before) that is deleted, nobody could read it any more. `NEW_PASSWORD` as above. All devices and passkeys have to enrol again |
 | `POST /gw/vault/wraps` | vault | a device (`id`, `kind`, `keyGen`, `cipher`, `label`, `deviceId`, `platform`) or passkey (`credentialId`, `prfSalt`, `rpId`). A device that enrols again replaces its wrap; the session belongs to it from then on |
 | `POST /gw/vault/wraps/:id/used` | vault | the way in that was just used |
 | `DELETE /gw/vault/wraps/:id` | vault | takes it out, for a device with its sessions (`sessions`: how many) and the notifications to it, not your own. What it saw while it was open it keeps: offer a rotation |
 | `PUT /gw/vault/entries/:id` | vault | `rev` is the revision you replace (0 = new), the ciphertext is bound to `rev` + 1. With `rev` above 0 also `accessRev`, as the entry you changed had it (below). `sites` (exact origins), `username`, `hasPassword`, `hasTotp`, `hasNote`, `cipher`, `scopes` (at least one; none only for an entry that has none: its workspace was deleted). A standing permission ends with the old revision unless the write brings `standing` (`{ password, totp }`); an answer with `standing: "VAULT_KEY"` says that the entry is written and the permission is not. `STANDING_HTTP`: no website of the entry can use one, nothing is written |
 | `DELETE /gw/vault/entries/:id` | vault | `rev` |
 | `POST /gw/vault/import` | vault | `entries` as above, each with its new `id` and `rev` 0, without `standing`; all or none |
-| `PUT /gw/vault/entries/:id/scopes` | vault | `scopes`: `{ kind: "all", id: "" }`, `workspace` or `project` with the id of the container's database |
+| `PUT /gw/vault/entries/:id/scopes` | vault | `scopes`: `{ kind: "all", id: "" }`, `workspace` or `project` with the id of the container's database. With `accessRev` (optional) an outdated one is refused with `REV`: for a switch in a list, which writes back all places it was shown |
 | `PUT /gw/vault/entries/:id/domains` | vault | `domains`: where a sign-in with this entry has led to. The backend adds to it after a successful sign-in; never used to choose an entry |
 | `PUT /gw/vault/entries/:id/standing` | vault | the standing permission: `rev`, `password` and `totp` (or null) in readable form, the one place where the server is meant to see them. `STANDING_HTTP` when none of the websites is over https or on this machine (`STANDING_SITE`, cases in `standing_sites` of the vectors): the copy would never be used. With some of them it is, the others go on asking |
 | `DELETE /gw/vault/entries/:id/standing` | vault | off, the copy is deleted (older backups still hold it) |
 | `POST /gw/vault/exported` | vault | `count`: a note for the log |
+| `PUT /gw/vault/never` | session | `origin`, `on`: whether the person is never asked to save a login for this website. It keeps a question away and shows nothing, so a session is enough |
+| `PUT /gw/vault/aside/:id` | vault | sets a password aside, beside the entries: `kind` (`new`: suggested, the website has not taken it yet; `former`: an entry had it before), `entryId` (of the entry, or null for a `new` one), `origin`, `username`, `keyGen`, `cipher`. The same again is `ok`, another content under a known id is `REV`. At the limit the oldest `former` goes; with none, `FULL` |
+| `DELETE /gw/vault/aside/:id` | vault | the person has saved it or does not want it any more |
 | `POST /gw/vault/requests/:id/open` | session | opens a sign-in that waits in the container: `grant` (`id`, `nonce`, `expiresAt`), `request`, `candidates`. `NO_FORM`: the agent's browser shows nothing that can be filled in now, `status` says why, as on the card. `BUSY`: somebody else is answering it right now |
 | `POST /gw/vault/requests/:id/decline` | session | says no. `BUSY` as above |
 | `POST /gw/vault/grants/:id/approve` | vault, or `entryId` null | `entryId` and `sealed`. Null: a person typed into a form no entry exists for; bind `-` as the entry. `confirmed: false`: the container did not answer in time or broke off — it may have the value, so do not offer to approve again, follow the grant |
@@ -142,6 +150,10 @@ for one entry, `entry` as it is now. A refusal is `{ error, code }`, with `REV` 
 Those changes leave the ciphertext and so `rev` alone, but every write of an entry brings all places and the permission along; without the second number a device with an older list would give back, by saving a
 note, what the person has just taken away on another one. An outdated `accessRev` is refused with `REV` like an outdated `rev`, and nothing is written; `/scopes`, `/standing` and deleting do not ask for it, there the
 latest word of the person counts.
+
+`aside` in the answer of `GET /gw/vault` is `{ id, kind, entryId, origin, username, keyGen, cipher, createdAt, until }`: a `former` password goes by itself after `asideFormerDays` or with its entry, a `new` one after `asideNewDays`. It
+is not a field of the entry, because an app from before would write the entry back without it. A server from before sends no `aside` at all; a client then uses neither the three routes above nor `aside` and `accessRev` in the
+two that got them.
 
 With the cookie of a session alone nobody changes anything here; saying no is the one exception. Opening, declining, approving with `entryId` null and following a grant work without a vault.
 
@@ -180,7 +192,7 @@ value leaves, the gateway looks up the port of this user's container; an answer 
 1. The backend writes `{ type: "login-request", id }` on `/api/events` (`id`: 16 to 64 letters, digits, `-`, `_`). A client opens the request with the route above. It may announce the same
    request again at any time. After every connection of its event stream the gateway asks `GET /api/login-gate` for `requestIds`: everything that waits for an answer now, the newest first (it takes the first `waitingPerUser`).
 2. `POST /api/login-gate/:requestId/open` with a `nonce`: the backend measures the browser **now** and answers `requestId`, `purpose`, `origin` (of the form's
-   frame), `topOrigin` (of the page), `workspaceId`, `projectId`, `chatId`, `agentId` (null where there is none), `reason`, `fields` (of `username`, `password`, `code`) and a
+   frame), `topOrigin` (of the page), `workspaceId`, `projectId`, `chatId`, `agentId` (null where there is none), `reason`, `fields` (of `username`, `password`, `code`, `new-password`), `limits` and a
    fresh `publicKey` (P-256, 65 bytes). Where it finds no form it refuses with 409 `{ code: "NO_FORM", status, detail }` (`NO_FORM_STATUSES`; `detail` as below, or none), while a value is being filled in with 409
    `{ code: "BUSY" }`; the gateway passes both on, and holds `status` and `detail` to their forms first. 404 and 410 become `REQUEST_GONE`, everything else `BACKEND`. It keeps the private key in memory under this nonce. An opening does not end an earlier one; the first delivery does.
 3. The gateway makes a grant of it: bound to the session, for 90 s, for one value. `candidates` are the entries of exactly this `origin` that are active in the
@@ -189,7 +201,16 @@ value leaves, the gateway looks up the port of this user's container; an answer 
    `sealed` and `standing` (true: nobody was asked) to the backend, which answers `accepted` at once (200) and fills afterwards; 409 or 410 = too late.
 5. When the form is through, the backend writes `{ type: "login-outcome", id }`; the gateway fetches `GET /api/login-gate/:requestId/outcomes`: `outcomes` as `{ grantId, status, domains }`, one per
    delivery, with `detail` where there is something to say beside the status (below). It also asks after every connection of the event stream, a few times more where it got no answer, and before it uses the same entry again without a person. 404 = the request is unknown, the fill becomes `unknown`.
+   A sign-in may end well only after that, by a code of its own (`OUTCOMES_OPEN`). Then the backend reports the password once more, as `signed_in` with all the domains, and its entry learns them. If that news is lost, the next sign-in brings it. The domains are there so that a login can be offered at the other websites of the same sign-in; whose a sign-in is does not hang on them.
 6. `POST /api/login-gate/:requestId/decline`: a person said no. The answer names `origin` and `chatId` for the log; refusals as in 2.
+
+**What belongs to one project.** `PUT /api/login-gate/owned` brings `projects` as `{ projectId, names }`: per project the hosts of the websites whose logins are allowed for that project by name, also where the workspace or another project is named beside it. The gateway sends the whole state after every
+connection of the event stream and after every change, empty lists too; the backend answers `ok`, and from then on keeps **everything** the browsers of a project in this list change to that project, whatever website it is; the names say which websites are always and only the project's
+(`server/backend/electron/server/logins/README.md`). Before a value of a login leaves that the project of the request has by name, the state is sent once more and has to be answered with `ok`: otherwise nothing leaves, and the outcome is `failed`. A failed call is repeated after 5 s, 30 s and then every minute, as long as the event stream stands, also when docker did not name the port; no container is started for it: no
+news is never taken for an empty list. An environment that does not know the route is not asked again before the next change. Of a project it names every host. At most `ownedProjects` projects; one more says that there are more, and then a project that is not in the list counts as one that is.
+
+**The gateway's own hosts.** To everything under `/api/logins` the gateway adds the header `x-cbase-public-host` (`PUBLIC_HOST_HEADER`): the host of the request and of its public address, joined with a comma. What a client puts there is taken
+out. An import of cookies leaves these hosts out, and does not take place without the header.
 
 **What is sealed.** Exactly the `fields` that were asked for, without the empty ones: a login without a user name gives `{ password }`, and `{}` for a form that asks for the name alone. Never `""`. If the page has filled a name in
 itself, that one is kept; if it has none, nothing is typed and the outcome is `name_missing`. All white space is taken out of a one-time code ("123 456"), by the client and once more by the backend. Cases: `fillValues` of the vectors.
@@ -198,12 +219,14 @@ How long: the backend keeps a waiting request for as long as the agent waits, an
 `unknown`. The gateway opens each announcement once; what it could not answer, it tries again when it is announced again or listed after a connection.
 
 `purpose`: `login`; `code`, a request of its own for the one-time code of the same sign-in (`fields` is exactly `code`); `human`, a person clicked into a field: `username` and `password`, or exactly `code`.
-`code` never stands beside another field. A form with user name, password **and** code is two requests: `login` for the first two, which are filled in but not submitted, then `code`, then the form is submitted. Each is a
+`code` never stands beside another field.
+`new-password` does not either, and comes with `human` alone: the person has the browser put a suggested password into a form that asks for a new one. `candidates` is empty, `entryId` is null, the value is `{ "new-password" }`, nothing is submitted, and the outcome
+is `filled`. `limits` is `{ min, max }` where the website says how many characters it takes, otherwise null; with every other field it is null. An app from before does not know this field and refuses the request. A form with user name, password **and** code is two requests: `login` for the first two, which are filled in but not submitted, then `code`, then the form is submitted. Each is a
 grant, a delivery and an outcome of its own; the first one reports `code_needed`. `candidates` go by what is asked: entries with a code for `code`, entries with a password for everything else, `username` alone included.
 `status`: `signed_in`, `rejected`, `code_needed`, `captcha`, `unknown`, `page_changed`, `foreign_frame`, `ambiguous`, `unsupported`, `no_form`, `timeout`, `other_site`, `second_step` (the website wants more than the password, the person goes on in the browser), `too_long`
-(the field takes fewer characters than the value has, nothing was typed), `certificate_warning` (a warning was clicked away in that browser, nothing was typed), `name_missing` (the page asks for a user name, the login has none and the page has none filled in; nothing was typed). `other_site` stands only where the
+(the field takes fewer characters than the value has, nothing was typed), `certificate_warning` (a warning was clicked away in that browser, nothing was typed), `name_missing` (the page asks for a user name, the login has none and the page has none filled in; nothing was typed), `filled` (put in, and not sent: the person goes on in the page). `other_site` stands only where the
 form of the new website was found: `origin` of the request is the new one then; without one it is `unknown`. The gateway adds `sent` (under way, or nobody knows yet), `failed`
-(surely not taken: no connection, or a 4xx) and `declined`. No answer in time, a connection that breaks and a 5xx leave it at `sent`: the form may be filled. The first report counts, but a `rejected` counts whenever it comes. After `rejected` the entry carries `rejectedAt` and `rejectedPurpose` and is no longer used without asking — after a refused code only the code, after a refused password both — until a person confirms
+(surely not taken: no connection, or a 4xx) and `declined`. No answer in time, a connection that breaks and a 5xx leave it at `sent`: the form may be filled. The first report counts, but a `rejected` counts whenever it comes, and `signed_in` after one that had left it open (`OUTCOMES_OPEN`). After `rejected` the entry carries `rejectedAt` and `rejectedPurpose` and is no longer used without asking — after a refused code only the code, after a refused password both — until a person confirms
 what was refused, changes the entry or switches the standing permission.
 
 `detail` (optional, a text): with `too_long` how many characters the field takes (a whole number from 2 to 999999), with `certificate_warning` the host as a browser writes it (at most `detail` = 260 characters). The gateway checks length and characters
@@ -237,6 +260,9 @@ has it · `NO_FORM` nothing there that can be filled in, `status` says why · `B
 | `wraps` 20 · `label` 80 · `id` 128 (workspace, project, chat, device) · `credentialId` 1,364 · `reason` 500 · `sealed` 8 Ki | |
 | one entry 128 KiB · `importBatch` 100 entries, 8 MiB · rotation 12 MiB · anything else 64 KiB | per request |
 | `logRows` 2,000 or `logDays` 180 · `tombstoneDays` 90 | kept |
+| `never` 500 · `aside` 100 (`cipher` at most `sealed`) | websites without the question, passwords set aside |
+| `asideFormerDays` 30 · `asideNewDays` 90 | how long a password set aside is kept |
+| `ownedProjects` 2,000 | projects with logins of their own |
 | `grantMs` 90 s · `grantsPerUser` 20 | open approvals |
 | `outcomeHours` 24 | how long an outcome is asked for |
 | `waitingPerUser` 10 · `unattendedPerMinute` 10 | announcements worked through without a person |

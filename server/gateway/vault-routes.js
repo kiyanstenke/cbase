@@ -6,7 +6,7 @@
 // (guard vault-routes.test.js goes through the list). The body is read first, then the session and the vault header are checked, and
 // from there a handler runs without waiting — what was checked still holds when it writes.
 import {
-  BYTE_FIELDS, CODES, FORMAT, LIMITS, REQUEST_ID_FORM, ROUTES, SCOPE_FIELDS, SCOPE_KINDS, STANDING_FIELDS, TOTP_FIELDS, VAULT_HEADER, WRAP_KINDS,
+  ASIDE_KINDS, BYTE_FIELDS, CODES, FORMAT, LIMITS, REQUEST_ID_FORM, ROUTES, SCOPE_FIELDS, SCOPE_KINDS, STANDING_FIELDS, TOTP_FIELDS, VAULT_HEADER, WRAP_KINDS,
 } from "./vault-contract.js";
 import { exactKeys } from "./resources.js";
 import { isOldClient, validDevice } from "./sign-in.js";
@@ -16,6 +16,8 @@ import { mayStand } from "./vault-grants.js";
 import { authHash, authMatches, validAuth, validId, validWrapCipher, wrapFault } from "./vault-wraps.js";
 
 const requestId = new RegExp(REQUEST_ID_FORM);
+/** After these another project may have a login of its own, or one less. */
+const CHANGES_OWNED = new Set(["putEntry", "deleteEntry", "importEntries", "scopes", "domains", "deleteAll"]);
 
 // ── The form of what comes in ────────────────────────────────────────────────────────────────────────────────────────────────
 const line = (v, max, min = 0) => typeof v === "string" && v.length >= min && v.length <= max && v.isWellFormed() && !/\p{Cc}/u.test(v);
@@ -30,6 +32,7 @@ const list = (v, max, min, ok) => Array.isArray(v) && v.length >= min && v.lengt
 const validScope = (s) => exactKeys(s, SCOPE_FIELDS) === null && SCOPE_KINDS.includes(s.kind) && (s.kind === "all" ? s.id === "" : line(s.id, LIMITS.id, 1));
 /** A ciphertext over the limit has a refusal of its own: "not in the agreed form" would send the person looking in the wrong place. */
 const tooLong = (e) => typeof e?.cipher === "string" && e.cipher.length > LIMITS.cipher;
+const validAside = (c) => validCipher(c) && c.length <= LIMITS.sealed;
 const validCipher = (c) => typeof c === "string" && c.startsWith(FORMAT.prefix)
   && (fromBase64url(c.slice(FORMAT.prefix.length))?.length ?? 0) >= FORMAT.nonceBytes + FORMAT.padTo + FORMAT.tagBytes;
 const standingFault = (s) => exactKeys(s, STANDING_FIELDS)
@@ -82,6 +85,7 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
         ...base, epoch: vault.epoch, keyGen: vault.key_gen, revision: vault.revision, createdAt: vault.created_at,
         password: { state: wraps.state(uid), id: password?.id ?? null, keyGen: password?.key_gen ?? null, salt: password?.kdf_salt ?? null, iterations: password?.kdf_iterations ?? null },
         wraps: store.listWraps(uid), ...store.changesSince(uid, Number(url.searchParams.get("since")) || 0, url.searchParams.get("epoch")),
+        never: store.neverAsked(uid), aside: store.asideOf(uid),
       });
     },
     log({ res, url, uid }) {
@@ -116,13 +120,14 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
     rotate({ res, body, uid, vault }) {
       if (Array.isArray(body.entries) && body.entries.some(tooLong)) return refuse(res, "TOO_LARGE", TEXT.TOO_LARGE);
       const fault = wrapFault(body.wrap) || (validAuth(body.vaultAuth) ? null : "vaultAuth: 32 bytes, base64url") || formFault(body, ["keyGen"])
-        || (list(body.entries, LIMITS.entries, 0, (e) => exactKeys(e, ["id", "rev", "cipher"]) === null && validId(e.id) && count(e.rev, 1) && validCipher(e.cipher)) ? null : "entries: id, rev, cipher");
+        || (list(body.entries, LIMITS.entries, 0, (e) => exactKeys(e, ["id", "rev", "cipher"]) === null && validId(e.id) && count(e.rev, 1) && validCipher(e.cipher)) ? null : "entries: id, rev, cipher")
+        || (body.aside === undefined || (list(body.aside, LIMITS.aside, 0, (a) => exactKeys(a, ["id", "cipher"]) === null && validId(a.id) && validAside(a.cipher)) && new Set(body.aside.map((a) => a.id)).size === body.aside.length) ? null : "aside: id, cipher");
       if (fault) return refuse(res, "BODY", fault);
       if (authMatches(vault, body.vaultAuth)) return refuse(res, "BODY", "vaultAuth: this is the old key");
       const state = users.passwordState(uid);
       if (state.needsNew) return refuse(res, "NEW_PASSWORD", TEXT.NEW_PASSWORD);
       const wrap = wraps.sealed(uid, body.wrap, body.keyGen);
-      return wrap ? answer(res, store.rotate(uid, { keyGen: body.keyGen, authHash: authHash(body.vaultAuth), wrap, proof: state.wrapProof, entries: body.entries }))
+      return wrap ? answer(res, store.rotate(uid, { keyGen: body.keyGen, authHash: authHash(body.vaultAuth), wrap, proof: state.wrapProof, entries: body.entries, aside: body.aside ?? null }))
         : refuse(res, "VAULT_KEY", TEXT.VAULT_KEY);
     },
     addWrap({ req, res, body, uid }) {
@@ -175,8 +180,8 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
       return answer(res, store.putEntries(uid, body.entries.map((e) => prepared(uid, e.id, e)), "imported"));
     },
     scopes({ res, body, id, uid }) {
-      const fault = formFault(body, ["scopes"]);
-      return fault ? refuse(res, "BODY", fault) : answer(res, store.setScopes(uid, id, body.scopes));
+      const fault = formFault(body, ["scopes"]) || (body.accessRev === undefined || count(body.accessRev, 1) ? null : "accessRev: not in the agreed form");
+      return fault ? refuse(res, "BODY", fault) : answer(res, store.setScopes(uid, id, body.scopes, body.accessRev ?? null));
     },
     domains({ res, body, id, uid }) {
       const fault = formFault(body, ["domains"]);
@@ -196,6 +201,16 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
     exported({ res, body, uid, sess }) {
       return count(body.count) ? answer(res, store.logExport(uid, body.count, store.deviceLabel(uid, sess.deviceId))) : refuse(res, "BODY", "count: a number");
     },
+    never({ res, body, uid }) {
+      return validSite(body.origin) && typeof body.on === "boolean" ? answer(res, store.setNever(uid, body.origin, body.on)) : refuse(res, "BODY", "origin: a website; on: true or false");
+    },
+    putAside({ res, body, id, uid }) {
+      const fault = !ASIDE_KINDS.includes(body.kind) ? `kind: ${ASIDE_KINDS.join(" or ")}`
+        : !(body.entryId === null ? body.kind !== "former" : validId(body.entryId)) ? "entryId: of an entry, or null; a former password belongs to one"
+          : validSite(body.origin) && FORM.username(body.username) && FORM.keyGen(body.keyGen) && validAside(body.cipher) ? null : "origin, username, keyGen, cipher: not in the agreed form";
+      return fault ? refuse(res, "BODY", fault) : answer(res, store.putAside(uid, { ...body, id }));
+    },
+    dropAside: ({ res, id, uid }) => answer(res, store.dropAside(uid, id)),
     openRequest: ({ req, res, id, uid }) => grants.openFor(uid, sessionTokenOf(req), id).then((r) => passed(res, r)),
     declineRequest: ({ res, id, uid, sess }) => grants.decline(uid, id, store.deviceLabel(uid, sess.deviceId)).then((r) => passed(res, r)),
     grant: ({ res, id, uid }) => passed(res, grants.outcomeOf(uid, id)),
@@ -257,7 +272,7 @@ export function vaultRoutes({ users, key, wraps, prove, send, readBody, sessionO
     }
     const vault = store.vaultOf(uid);
     if (!vault && !r.noVault) { refuse(res, "NO_VAULT", TEXT.NO_VAULT); return true; }
-    await r.run({ req, res, url, body, id, uid, sess, vault });
+    try { await r.run({ req, res, url, body, id, uid, sess, vault }); } finally { if (CHANGES_OWNED.has(r.id)) void grants.ownedChanged(uid); }
     return true;
   };
 }

@@ -31,8 +31,16 @@ export function openEntry(vaultKey, cipher, bound) {
   return plain && JSON.parse(plain.toString("utf8"));
 }
 
-/** The backend's end of a fill: a fresh key pair per opening. */
-export function fillReceiver(privateKey = null) {
+/** A password set aside: the key of the entries, bound data of its own. `entryId` null = none. */
+const asideBound = (b) => boundData("aside", { ...b, entryId: b.entryId ?? "-" });
+export const sealAside = (vaultKey, password, bound, nonce) => text(encrypt(hkdf(vaultKey, INFO.entries), padded({ password }), asideBound(bound), nonce));
+export function openAside(vaultKey, cipher, bound) {
+  const plain = decrypt(hkdf(vaultKey, INFO.entries), bytes(cipher), asideBound(bound));
+  return plain && JSON.parse(plain.toString("utf8")).password;
+}
+
+/** The end a value is sealed for: the backend's of a fill or an import, the device's of an offer to save. A fresh key pair each time. */
+export function fillReceiver(privateKey = null, kind = "fill") {
   const pair = crypto.createECDH("prime256v1");
   if (privateKey) pair.setPrivateKey(privateKey); else pair.generateKeys();
   return {
@@ -41,7 +49,7 @@ export function fillReceiver(privateKey = null) {
     open(sealed, bound) {
       const raw = bytes(sealed);
       const ephemeral = raw.subarray(0, FORMAT.publicKeyBytes);
-      const plain = decrypt(fillKey(pair.computeSecret(ephemeral), ephemeral, pair.getPublicKey()), raw.subarray(FORMAT.publicKeyBytes), boundData("fill", bound));
+      const plain = decrypt(fillKey(pair.computeSecret(ephemeral), ephemeral, pair.getPublicKey(), kind), raw.subarray(FORMAT.publicKeyBytes), boundData(kind, bound));
       return plain && JSON.parse(plain.toString("utf8"));
     },
   };
@@ -197,6 +205,11 @@ export const newDevice = (base, headers = {}) => {
         cipher: sealEntry(d.vaultKey, { password, note, totp }, { userId: d.userId, entryId: id, keyGen: d.keyGen, rev: rev + 1, sites, username }), ...more,
       };
     },
+    /** Sets a password aside; `over`: fields of the body that differ from what was sealed. */
+    async setAside({ id = crypto.randomUUID(), kind = "new", entryId = null, origin = "https://shop.example.com", username = "ada", password = "placeholder-suggested", ...over } = {}) {
+      const cipher = sealAside(d.vaultKey, password, { userId: d.userId, id, keyGen: d.keyGen, kind, origin, entryId });
+      return { id, ...(await d.vault("PUT", `/gw/vault/aside/${id}`, { kind, entryId, origin, username, keyGen: d.keyGen, cipher, ...over })) };
+    },
     async add(fields = {}) {
       const id = fields.id ?? crypto.randomUUID();
       const { id: _drop, ...rest } = fields;
@@ -245,6 +258,23 @@ export async function vectors() {
     const bound = { grantId: "00000000-0000-4000-8000-0000000000f1", nonce: b64(seq(0xc0, 32)), origin: "https://shop.example.com", entryId: id };
     return { value, ...bound, bound: boundData("fill", bound).toString("utf8"), gcmNonce: b64(nonce), sealed: sealFill(value, receiver.publicKey, boundData("fill", bound), { ephemeralKey, nonce }) };
   });
+  // The other two kinds of a sealed value, to and from the same two keys.
+  const sealedAs = (kind, list) => list.map(([value, bound]) => ({ value, ...bound, bound: boundData(kind, bound).toString("utf8"), gcmNonce: b64(nonce), sealed: sealFill(value, receiver.publicKey, boundData(kind, bound), { ephemeralKey, nonce, kind }) }));
+  const offerId = "00000000-0000-4000-8000-0000000000c1", importId = "00000000-0000-4000-8000-0000000000d1";
+  const saves = sealedAs("save", [
+    [{ password: "placeholder-typed" }, { offerId, origin: "https://shop.example.com", username: "ada" }],
+    [{ password: " two  words \u5bc6" }, { offerId, origin: "https://example.com:8443", username: "jose\u0301 \ud83d\udd11" }],
+    [{ password: "placeholder" }, { offerId, origin: "http://localhost:3000", username: "" }],
+  ]);
+  const imports = sealedAs("import", [
+    [{ source: { browser: "chrome", profile: "Default", profileLabel: "Ada \"home\"", device: "Mac of Ada" }, cookies: [{ name: "sid", value: "placeholder-cookie", domain: ".example.com", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }],
+      storage: [{ origin: "https://www.example.com", items: [["token", "placeholder \u5bc6\n\u0001"]] }] }, { importId, n: 0, site: "example.com" }],
+    [{ source: { browser: "brave", profile: "Profile 2", profileLabel: "", device: "" }, cookies: [], storage: [] }, { importId, n: 12, site: "example.co.uk" }],
+  ]);
+  const asides = [["new", null, "https://shop.example.com", "placeholder-suggested"], ["former", entryId, "https://example.com:8443", "pl\u00e5ceholder \"quoted\" \u5bc6"]].map(([kind, entry, origin, password]) => {
+    const bound = { userId, id: "00000000-0000-4000-8000-0000000000b1", keyGen: 1, kind, origin, entryId: entry };
+    return { password, ...bound, bound: asideBound(bound).toString("utf8"), nonce: b64(nonce), cipher: sealAside(vaultKey, password, bound, nonce) };
+  });
   // RFC 6238, appendix B (eight digits), and what most sites use (six)
   const seeds = { SHA1: "12345678901234567890", SHA256: "12345678901234567890123456789012", SHA512: "1234567890123456789012345678901234567890123456789012345678901234" };
   const codes = Object.entries(seeds).flatMap(([algorithm, seed]) => [59, 1111111109, 20000000000].map((at) => {
@@ -262,6 +292,8 @@ export async function vectors() {
     // a login without a user name: never "", and a form that asks for the name alone gets an empty object
     [["username", "password"], { username: "", password: "placeholder-secret" }], [["username"], { username: "", password: "placeholder-secret" }],
     [["code"], { code: "287082" }], [["code"], { code: "287 082" }], [["code"], { code: " 28\u00a070\t82\n" }], [["password"], { username: "", password: " two  words " }],
+    // a field for a password the website does not know yet never gets the one it knows
+    [["new-password"], { "new-password": "placeholder-suggested" }], [["new-password"], { username: "ada", password: "placeholder-secret" }],
   ].map(([fields, login]) => ({ fields, login, value: fillValue(fields, login) }));
   const standingSites = ["https://shop.example.com", "https://example.com:8443", "https://[2001:db8::1]", "http://wiki.example.com", "http://192.168.0.7", "http://localhost", "http://localhost:3000", "http://app.localhost:3000",
     "http://127.0.0.1:8080", "http://127.1.2.3", "http://[::1]:3000", "http://shop.cbase", "http://cbase", "http://mycbase", "http://localhost.example.com", "http://127.0.0.1.example.com", "http://shop.cbase.example.com", "http://0.0.0.0:3000"];
@@ -298,6 +330,7 @@ export async function vectors() {
     vaultKey: b64(vaultKey), entryKey: b64(hkdf(vaultKey, INFO.entries)), vaultAuth: vaultAuthOf(vaultKey), known: knownKey(vaultKey),
     derivation, wraps, entries,
     fill: { recipientScalar: b64(recipientKey), publicKey: receiver.publicKey, ephemeralScalar: b64(ephemeralKey), values: fills },
+    save: { values: saves }, import: { values: imports }, asides,
     fillValues, standing_sites, codes, totpSecrets, signInNames, refused,
     passwordRule: {
       names, cases: rule,

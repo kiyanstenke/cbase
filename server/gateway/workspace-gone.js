@@ -12,8 +12,9 @@ const DELETE_PATH = /^\/api\/workspaces\/([0-9a-f-]{1,64})\/?$/;
 const ASKED_MAX = 50; // per user; the oldest go
 const ids = (v) => new Set((Array.isArray(v) ? v : []).filter((x) => typeof x === "string"));
 
-/** `links`: users.js publicLinkStore; `dropPlaces(userId, { workspaceId, projectIds })`: vault-store.js. */
-export function workspaceGone({ links, dropPlaces }) {
+/** `links`: users.js publicLinkStore; `dropPlaces(userId, { workspaceId, projectIds })`: vault-store.js; `placesChanged(userId)`: some went, and the container hears
+ *  which websites are a project's own now (vault-grants.js ownedChanged): a login allowed in a project that stays had its places written anew. */
+export function workspaceGone({ links, dropPlaces, placesChanged = () => {} }) {
   const asked = new Map(); // userId → the workspaces whose deletion was sent
   return {
     /** A signed-in person's request on its way to the container. */
@@ -29,7 +30,7 @@ export function workspaceGone({ links, dropPlaces }) {
     /** An event of the user's container (push.js). */
     event(userId, event) {
       if (event?.type !== "workspace_deleted" || !asked.get(userId)?.delete(event.workspaceId)) return;
-      dropPlaces(userId, { workspaceId: event.workspaceId, projectIds: [...ids(event.projectIds)] });
+      if (dropPlaces(userId, { workspaceId: event.workspaceId, projectIds: [...ids(event.projectIds)] })) placesChanged(userId);
       const chats = ids(event.chatIds), folders = ids(event.folderIds);
       for (const row of links.list(userId)) {
         let s = null;

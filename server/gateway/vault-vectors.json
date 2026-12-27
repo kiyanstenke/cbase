@@ -216,6 +216,129 @@
    }
   ]
  },
+ "save": {
+  "values": [
+   {
+    "value": {
+     "password": "placeholder-typed"
+    },
+    "offerId": "00000000-0000-4000-8000-0000000000c1",
+    "origin": "https://shop.example.com",
+    "username": "ada",
+    "bound": "cbase/vault/v1\nsave\n00000000-0000-4000-8000-0000000000c1\nhttps://shop.example.com\nada",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvHaAIeJPLwG1Xzinkcnl3AKRQ4uXIh0MLZMgwu2TS_b3zQfBwajxBF5BzRrlwu_KAL8XmcwUAg810M9rnwC62VtDQrVPDyUoC67yNdrIgUQXazSCslZpJAs-n9kuQVE5i9jvMqeLm0cgqMRPW5RtOvzCB5_IkANbXa2FKCmyZu-9nYiljGgtQwW4YXuX3DGrbh9zFeb6NfwuOXoNhOcR0Jjnv5wQEjkkWIe7YFo4m4CyXT8-j1TBJ4pQzLaTNn6pGHZSIZ8wuHUkOTR1hyhbFnPF6CQjMTykt5acU-dXzOy_xSboQScjqXecbHYdCk4zS9aq6wRdWpZU7KQlF4C6XI4ZO2EJgWwjQXsgWk-xppyQ"
+   },
+   {
+    "value": {
+     "password": " two  words 密"
+    },
+    "offerId": "00000000-0000-4000-8000-0000000000c1",
+    "origin": "https://example.com:8443",
+    "username": "josé 🔑",
+    "bound": "cbase/vault/v1\nsave\n00000000-0000-4000-8000-0000000000c1\nhttps://example.com:8443\njosé 🔑",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvHaAIeJPLwG1XzinkczkXWJVFwoXE30cPUo9rYni29MnzQfBwajxBF5BzRrlwu_KAL8XmcwUAg810M9rnwC62VtDQrVPDyUoC67yNdrIgUQXazSCslZpJAs-n9kuQVE5i9jvMqeLm0cgqMRPW5RtOvzCB5_IkANbXa2FKCmyZu-9nYiljGgtQwW4YXuX3DGrbh9zFeb6NfwuOXoNhOcR0Jjnv5wQEjkkWIe7YFo4m4CyXT8-j1TBJ4pQzLaTNn6pGHZSIZ8wuHUkOTR1hyhbFnPF6CQjMTykt5acU-dXzOy_xSboQScjqXecbHYdCk4zS9aq6wRdWpZU7KQlF4C6XI3VmpHXTdVlHzFEcV29IXpQ"
+   },
+   {
+    "value": {
+     "password": "placeholder"
+    },
+    "offerId": "00000000-0000-4000-8000-0000000000c1",
+    "origin": "http://localhost:3000",
+    "username": "",
+    "bound": "cbase/vault/v1\nsave\n00000000-0000-4000-8000-0000000000c1\nhttp://localhost:3000\n",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvHaAIeJPLwG1Xzinkcnl3AKRQ4uXIh0MLWO1V-nHC9MnzQfBwajxBF5BzRrlwu_KAL8XmcwUAg810M9rnwC62VtDQrVPDyUoC67yNdrIgUQXazSCslZpJAs-n9kuQVE5i9jvMqeLm0cgqMRPW5RtOvzCB5_IkANbXa2FKCmyZu-9nYiljGgtQwW4YXuX3DGrbh9zFeb6NfwuOXoNhOcR0Jjnv5wQEjkkWIe7YFo4m4CyXT8-j1TBJ4pQzLaTNn6pGHZSIZ8wuHUkOTR1hyhbFnPF6CQjMTykt5acU-dXzOy_xSboQScjqXecbHYdCk4zS9aq6wRdWpZU7KQlF4C6XIJq_fCnPm_DfZCFWxAQgnrA"
+   }
+  ]
+ },
+ "import": {
+  "values": [
+   {
+    "value": {
+     "source": {
+      "browser": "chrome",
+      "profile": "Default",
+      "profileLabel": "Ada \"home\"",
+      "device": "Mac of Ada"
+     },
+     "cookies": [
+      {
+       "name": "sid",
+       "value": "placeholder-cookie",
+       "domain": ".example.com",
+       "path": "/",
+       "secure": true,
+       "httpOnly": true,
+       "sameSite": "Lax"
+      }
+     ],
+     "storage": [
+      {
+       "origin": "https://www.example.com",
+       "items": [
+        [
+         "token",
+         "placeholder 密\n\u0001"
+        ]
+       ]
+      }
+     ]
+    },
+    "importId": "00000000-0000-4000-8000-0000000000d1",
+    "n": 0,
+    "site": "example.com",
+    "bound": "cbase/vault/v1\nimport\n00000000-0000-4000-8000-0000000000d1\n0\nexample.com",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvCAQt_XJVQx9PEGFcCPhiKnKpfoSHytxB2YitQv1gxR4uKp_be5bib7-dIN6HlcDdQqdGjhJlzSkygExyBlRGm6wrT5NU0u00adVAEm8tmcl49jeutkLsaQqhRuo3l1VXfkl9bhxa5Z3IVx8BM5sYOrPUi963a38R1aBsUz_E9x7HvmR3PAivNnOQNLgbZeWDQkJFbXOjMXLPr2AweBHXRTJ5OS1ujcHHweefVvYYVub_f0vR7Xk78tziqD4OigAr00pDrNwZJUtKKrLN6AjTTg-gCMi6aNMQ3t9cD10rCu1VdTSm7KHKZ7W9wB7VXz9YNXEb12NO_FwCDDh8DpiaWw66FD42p-nUfov5OLODXNAiEoYV3yEST-1QggC4aEWK9Ha_-_4pOEc1QohV3LhCQBfvR060UZZk4OLZ9WrzHvwTtc3SXjAAV1CR_Yyw6xcyqIHG_E-8zlDvgPYGxInlHcWK3YAyOv8ZcSsL8Q64GLfr2bOJcfiDKqaGXEwLj0fjTWTZREt94Z_BeuZT3l_12-9eGXmycsNzODBGVZ6mfliNyR0aw8LZQP5N8eK2OvCuprx0mfq6Nk8djBjd5G_qew169vvK96qIkNMxj5NWpJin7pdk3PCseFH_7hichO-ZvUxgVMj2tniNRi4TSD9eY6Wh6t8yQjuGy00lDtgLMF8TTY51DbSGfPWSlbKaEBpI"
+   },
+   {
+    "value": {
+     "source": {
+      "browser": "brave",
+      "profile": "Profile 2",
+      "profileLabel": "",
+      "device": ""
+     },
+     "cookies": [],
+     "storage": []
+    },
+    "importId": "00000000-0000-4000-8000-0000000000d1",
+    "n": 12,
+    "site": "example.co.uk",
+    "bound": "cbase/vault/v1\nimport\n00000000-0000-4000-8000-0000000000d1\n12\nexample.co.uk",
+    "gcmNonce": "oKGio6Slpqeoqaqr",
+    "sealed": "v1.BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSugoaKjpKWmp6ipqqvCAQt_XJVQx9PEGFcCPhiKnKpfoSHytgpleyMXsVZjRZaDqPPXoqCDndFCN6n8eWNAp9_xhoR6RUmpOjGCkhjo8xKwopg2gwoEc14E5dNmfAF1yv6rnLVRHfk-4bWYlhGMp1RIxAzwZysh9dYFo5UMto559eObkoF3chlHhrU_y7O52FGaRynXnrRBb0WcMS-c1NQJUauDE_iinQ4SBjGeAd8HBVm5cn-1IaaY7cpQt_yQn_Z3XB6943CoFYGtggb2gdWoYlQMUMje_uY_Djab17xSXWDWbcYt44VWkkbA6BQQCFryfDeb920cRu1VkqsBXhWhl4H-UEWBFGRYpGnEBNa5gK6E0ucu42zbQnhALQ"
+   }
+  ]
+ },
+ "asides": [
+  {
+   "password": "placeholder-suggested",
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "id": "00000000-0000-4000-8000-0000000000b1",
+   "keyGen": 1,
+   "kind": "new",
+   "origin": "https://shop.example.com",
+   "entryId": null,
+   "bound": "cbase/vault/v1\naside\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000b1\n1\nnew\nhttps://shop.example.com\n-",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "cipher": "v1.oKGio6SlpqeoqaqrQGW1rR18CP1ALeie3bvtuwRAHlE89Bx04dk3S3TFGmlSmS6ztDoWLUGCz2TELjEr0GzRE2cZMul_jMa929zpfSZDmWsA8CkpPE3VWT_LMnIM9it98hk5hE4meMhBOXcCaE9eXj6J_nMh5ERGW__4hN96H427qThr1K6X5uAtCscKA_aea7FGp5VfjLVYHej0WSxpiy1XO_VqpIGQTalrNiXPVzVUUrMr2Sq3tpTuxep11_JRxlc_FGN1ds8_ZreWO6bxgofrmLHYMC2FSwqJxW0mR0e7FAgGlMIAPlGASv8g5zrHsBWd56mUC7sh0Jj8L-a3-NRsEtahfWpc0OFWJFyrM2rtG4BVCMSTjDWp2Mg"
+  },
+  {
+   "password": "plåceholder \"quoted\" 密",
+   "userId": "00000000-0000-4000-8000-000000000001",
+   "id": "00000000-0000-4000-8000-0000000000b1",
+   "keyGen": 1,
+   "kind": "former",
+   "origin": "https://example.com:8443",
+   "entryId": "00000000-0000-4000-8000-0000000000e1",
+   "bound": "cbase/vault/v1\naside\n00000000-0000-4000-8000-000000000001\n00000000-0000-4000-8000-0000000000b1\n1\nformer\nhttps://example.com:8443\n00000000-0000-4000-8000-0000000000e1",
+   "nonce": "oKGio6Slpqeoqaqr",
+   "cipher": "v1.oKGio6SlpqeoqaqrQGW1rR18CP1ALeie3bvtGcJGE1Y__B1jvooeDmLVBmlSmVDstP-Zi0Pfz2TELjEr0GzRE2cZMul_jMa929zpfSZDmWsA8CkpPE3VWT_LMnIM9it98hk5hE4meMhBOXcCaE9eXj6J_nMh5ERGW__4hN96H427qThr1K6X5uAtCscKA_aea7FGp5VfjLVYHej0WSxpiy1XO_VqpIGQTalrNiXPVzVUUrMr2Sq3tpTuxep11_JRxlc_FGN1ds8_ZreWO6bxgofrmLHYMC2FSwqJxW0mR0e7FAgGlMIAPlGASv8g5zrHsBWd56mUC7sh0Jj8L-a3-NRsEtahfWpc0OFWJOqX20eevg4ecjqxn0G-1w8"
+  }
+ ],
  "fillValues": [
   {
    "fields": [
@@ -322,6 +445,27 @@
    "value": {
     "password": " two  words "
    }
+  },
+  {
+   "fields": [
+    "new-password"
+   ],
+   "login": {
+    "new-password": "placeholder-suggested"
+   },
+   "value": {
+    "new-password": "placeholder-suggested"
+   }
+  },
+  {
+   "fields": [
+    "new-password"
+   ],
+   "login": {
+    "username": "ada",
+    "password": "placeholder-secret"
+   },
+   "value": {}
   }
  ],
  "standing_sites": {
