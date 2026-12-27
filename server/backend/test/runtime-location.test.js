@@ -200,17 +200,13 @@ const MARKERS = [
 ];
 
 /**
- * The named exceptions (the login stock playwright-profiles/<wsId>/ and browser-profiles/ws-<wsId>/). Both stay FLAT, also for a
- * converted project — they belong to the workspace, not to a chat.
+ * The named exceptions. The stock playwright-profiles/<wsId>/ stays FLAT, also for a converted project: it belongs to the workspace, not to a chat (so does
+ * browser-profiles/ws-<wsId>/, which runs/runtime-location.js computes itself).
  */
 const PATH_EXCEPTIONS = [
   {
     file: "server/toolchain/playwright.js", marker: '"playwright-profiles"', count: 1,
-    reason: "loginStockRoot: the login stock `playwright-profiles/<wsId>/` stays flat, the backend copies into it and back as today.",
-  },
-  {
-    file: "server/devtools/user-browser.js", marker: '"browser-profiles"', count: 1,
-    reason: "the workspace browser profile `browser-profiles/ws-<wsId>/` (browser tab of the workspace level) stays flat — it belongs to no project.",
+    reason: "loginStockRoot: the profile of manual `claude` calls, `playwright-profiles/<wsId>/`, belongs to the workspace and stays flat.",
   },
   {
     file: "server/projectbox/relocation/plan.js", marker: '"worktrees"', count: 1,
@@ -331,10 +327,10 @@ test("(2) path guard, built-in sabotage: a fresh path in do-run.js is red, a del
     assert.equal(v.length, 1, `not recognized: ${addition}\n${v.join("\n")}`);
     assert.match(v[0], /^NEW .* in server\/runs\/do-run\.js/);
   }
-  const ws = real.find((d) => d.path === "server/devtools/user-browser.js").text;
-  const without = ws.replace(/"browser-profiles"/, '"browser-profile"');
-  assert.notEqual(without, ws, "the sabotage replaced nothing");
-  assert.deepEqual(one(including("server/devtools/user-browser.js", without)), ['entry without hit server/devtools/user-browser.js#"browser-profiles" — moved? Then delete the entry']);
+  const stock = real.find((d) => d.path === "server/toolchain/playwright.js").text;
+  const without = stock.replace(/"playwright-profiles"/, '"playwright-profile"');
+  assert.notEqual(without, stock, "the sabotage replaced nothing");
+  assert.deepEqual(one(including("server/toolchain/playwright.js", without)), ['entry without hit server/toolchain/playwright.js#"playwright-profiles" — moved? Then delete the entry']);
   const duplicate = one(including("server/toolchain/playwright.js", `${real.find((d) => d.path === "server/toolchain/playwright.js").text}\nconst k = "playwright-profiles";\n`));
   assert.equal(duplicate.length, 1);
   assert.match(duplicate[0], /: 2 instead of 1/);

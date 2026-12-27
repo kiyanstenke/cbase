@@ -116,8 +116,7 @@ export function browserSwitches({ profileDir, window, agent = false, shown = fal
     "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble", "--window-position=0,0",
     // The video is the window times this (browser-display.js DISPLAY_SCALE: sharpness against encoding cost, measured).
     ...(agent && !shown ? agentHeadless(window) : [`--window-size=${window.w},${window.h}`, `--force-device-scale-factor=${DISPLAY_SCALE}`]),
-    // Logins travel between the profiles (browser-profiles.js syncLogins) — the cookies must be encrypted with the same,
-    // profile-independent key everywhere.
+    // Nobody is asked for a keychain. The key of the cookies in the file is a public one: a resting profile has none (logins/session.js).
     "--password-store=basic", "--use-mock-keychain",
     // A page left behind must be gone: "back" would bring the same document again, with everything that was typed into it.
     "--disable-back-forward-cache",
@@ -144,7 +143,7 @@ const DISPLAY_DEADLINE_MS = 2_000; // the script says it before it starts the br
  * its size in CSS pixels. `agent`: it is an agent's own. `onProcess(proc)`: as soon as there is one, also if it never answers. The profile
  * must be free and prepared (`profilePrepare`, the logins).
  */
-export async function launchBrowser({ profileDir, instance = null, window, startUrl = "about:blank", agent = false, onProcess = null }) {
+export async function launchBrowser({ profileDir, instance = null, window, agent = false, onProcess = null }) {
   const bin = resolveChromium();
   if (!bin) throw new Error(T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
   // Headful on a display of its own (cbase-display-run: Xvfb + openbox) wherever it runs — B or the project container (both images
@@ -153,7 +152,7 @@ export async function launchBrowser({ profileDir, instance = null, window, start
   const runner = displayRunner() && (instance ? DISPLAY_RUN : displayRunner());
   // After the logins (an initial fill may bring a whole profile): no window buttons, no "Restore pages?" (browser-profiles.js).
   if (runner) prepareStreamedProfile(profileDir);
-  const args = [...browserSwitches({ profileDir, window, agent, shown: Boolean(runner) }), startUrl];
+  const args = [...browserSwitches({ profileDir, window, agent, shown: Boolean(runner) }), "about:blank"];
   // Its own process group, the death signal on Linux and the owner marker (browser-process.js) — without an instance; with one the
   // marker only rides along. With a display the script is the group's leader; Chromium, Xvfb and openbox are its children.
   const run = pipeCall(browserCall(bin, args, { stdio: ["pipe", "pipe", "pipe"] }, { instance }), bin, { runner, instance });

@@ -13,12 +13,12 @@ ignores, as `loose` what no repo knows and as `closed` what nobody may open (`nu
 volumes (`?purge=1` alone: only the volumes) and needs `seen`, the mark of the reading a person was shown; if it is another one by now, 409
 `FILES_CHANGED` with the new reading. Refused is before anything has happened; then what still runs is ended and waited for
 (`../runtime/work-ends.js`: a new kind of process that works for a chat belongs there), because it writes into the folder; then the files are compared,
-in `before` of `deleteProjectbox`: every project is locked and idle, no container is touched yet. The browser profiles and the
-folder go BEFORE the rows, so after a break the workspace is still in the list and the same request goes on (`FILES_LEFT` with `gone`, `leftBehind`);
+in `before` of `deleteProjectbox`: every project is locked and idle, no container is touched yet. The browser profiles, the kept
+sign-ins (`../logins/forget.js dropLoginsOf`) and the folder go BEFORE the rows, so after a break the workspace is still in the list and the same request goes on (`FILES_LEFT` with `gone`, `leftBehind`);
 what stayed after the rows stands in the answer and in the event (`leftBehind`). `folder.js` alone decides about the folder: only one cbase assigned itself, directly under
 `managedWsRoot`. Something new that belongs to a workspace: a row with a chat column is caught by the guard, anything outside the database belongs into
 `clearPlaces`. Events `workspace_deleted` (ids of projects, chats, folders) and `workspace_renamed`; the gateway takes the vault's places and the public
-links from the first (`server/gateway/workspace-gone.js`). Guards `server/backend/test/workspace-delete.test.js`, `workspace-delete-running.test.js`, `workspace-delete-containers.test.js`, `workspace-unsaved.test.js`.
+links from the first (`server/gateway/workspace-gone.js`). Guards `server/backend/test/workspace-delete.test.js`, `workspace-delete-logins.test.js`, `workspace-delete-running.test.js`, `workspace-delete-containers.test.js`, `workspace-unsaved.test.js`.
 
 **Accounts of a workspace (`accounts-routes.js`):** `PUT /api/workspaces/:wid/accounts { provider, account }` stores which account the workspace works
 with at a provider, tells every client (`workspace_accounts`) and lets go on what waits at the limit of the account before it

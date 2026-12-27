@@ -17,14 +17,16 @@
 //  (11) THE switch: without the browser half, or without a gateway in front, there is no tool and no request
 //  (12) the value is nowhere: not in the database, a log line, an event, a card, a notice, an answer
 //  (13) clearing, archiving, deleting and copying a chat; the history of an old app
+//  (15) a password that had left it open has worked after all, by a code: the gateway hears it of that password, with all the websites; not of one that was refused, nor of another sign-in, nor what a person says ("Done")
 //  (14) reason, account and name of an agent: one line, no control or direction characters, by the gateway's rule
+//  (5e) an answer, a mention or a task of the person on the board lifts it as well; what another chat does there, or what was before it, does not   (16) the chat moved while its agent waits
 //  (5b) the whole website, across graph workflows both ways, also at an opening and behind a filled form   (5c) the others that wait for it; five at most
 //  (5d) spellings of this machine, a no said while a form is being filled in, the copy of a chat
 //  (6b) another website or purpose ⇒ a new request with its own words   (8b) taken back and asked again ⇒ one call in ten minutes, never none
 //
-// Sabotages, each seen red: dropOpening dropped in deliver ⇒ (2) "two keys for one value"; the origin not compared ⇒ (2); fits always true ⇒ (2);
-// the state not asked in deliver ⇒ (2); follow keeps the id ⇒ (3); announce dropped in follow ⇒ (3); codeNext not passed in open ⇒ (3b); landed ends on every status ⇒ (4); answerFor without TRIED ⇒ (4b); `detail` not kept, not checked, not shown ⇒ (4c); `after_a_step` as `unsupported` ⇒ (6); `kept` not asked, "Done" taken all the same, `giveUp` left out, no look afterwards ⇒ (4d);
-// declinedBefore always false, only the own chat, a schedule's line, a start command or a copied history taken for a person ⇒ (5); mine() dropped, the browser not compared ⇒ (6);
+// Sabotages, each seen red: `settled` not called in end(), called behind letGo, or for a success ⇒ (4b); dropOpening dropped in deliver ⇒ (2) "two keys for one value"; the origin not compared ⇒ (2); fits always true ⇒ (2);
+// the state not asked in deliver ⇒ (2); follow keeps the id ⇒ (3); announce dropped in follow ⇒ (3); codeNext not passed in open ⇒ (3b); landed ends on every status ⇒ (4); answerFor without TRIED ⇒ (4b); `detail` not kept, not checked, not shown ⇒ (4c); `after_a_step` as `unsupported` ⇒ (6); `kept` not asked, "Done" taken all the same, `giveUp` left out, no look afterwards, `goesOn` always or never ⇒ (4d);
+// boardPersonSpoke not asked, or without its actor, reasons or time ⇒ (5e); the projectId of the look, or that of the row, not asked in open, or left out of the filling ⇒ (16); declinedBefore always false, only the own chat, a schedule's line, a start command or a copied history taken for a person ⇒ (5); mine() dropped, the browser not compared ⇒ (6);
 // open without change, going on for another website, not telling why ⇒ (7); noticeNow at once, `noticedAt` ignored or kept over a delivery, the reason in the body, noticeOver dropped ⇒ (8); changeLoginRequest changing what has
 // ended, the race against fillMs dropped ⇒ (9); resume leaves `filling`, holdOn dropped in open, `era` not compared ⇒ (10); loginOffered without either half, not asked in mcp-config.js ⇒ (11);
 // the error of a fill logged with its text ⇒ (12); withdrawLogins dropped in archive.js or post-run.js, deleteLogins, dropOpenLoginCards, rowsFor, the role in store/chats.js ⇒ (13);
@@ -32,11 +34,13 @@
 // at the opening or behind a filled form ⇒ (5b); the others not ended, no OPEN_MAX, or one over all chats ⇒ (5c); the old request kept, the purpose not
 // compared, measured while filling ⇒ (6b); no CALL_AGAIN_MS, never instead of later, a code that waits for it ⇒ (8b); settleLogins left out of the
 // start, or run by resumeLogins ⇒ (10); the opening of another request taken ⇒ (2); hosts of this machine told apart, `past` always false, or only for PAGE_STATUSES, or for `other_site` too, the request not followed or not announced in askLogin ⇒ (7b), (7c), (7d);
+// `succeeded` left out of landed, or called for "Done" too, its event, OUTCOMES_OPEN not asked, `sign_in` not asked ⇒ (15);
 // NO_FORM without its status, the detail not compared ⇒ (7); `other_site` kept without a form, or not looked at before the outcome ⇒ (7d); a password that is missing taken, `{}` refused, the spaces left ⇒ (7e); `standing` not compared with true, neverPush dropped ⇒ (7f); declinedBefore dropped in
 // landed, a fork without copyRowMarks or without one of its three marks ⇒ (5d); a card closed through another chat ⇒ (13); an error of measure quoted ⇒ (12); reason, account or name without oneLine ⇒ (14).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BACKEND_ROUTES, OUTCOME_FIELDS, OUTCOME_MORE, REQUEST_ID_FORM } from "../../gateway/vault-contract.js";
@@ -53,7 +57,7 @@ import { notificationForEvent } from "../../gateway/push.js";
 import { loginOffered, setLoginBrowser } from "../electron/server/vault/seam.js";
 import { json, withAgentsServer } from "./agent-harness.mjs";
 import { SECRET, SHOP, form, gatewayAt, standIn, withLogin } from "./login-harness.mjs";
-import { openStream } from "./server-harness.mjs";
+import { makeProject, openStream } from "./server-harness.mjs";
 
 const NEVER = String(24 * 3_600_000);
 /** A server, a stand-in, and the caller of the tool played by the test: `ask()` is what the tool route calls. */
@@ -239,6 +243,18 @@ test("(4b) sent, and nobody can tell what came of it: the agent looks for itself
   assert.equal(loginDone(b.chat.id, b.cards().at(-1).id).status, 200);
   assert.equal(b.open(), null);
   assert.equal(JSON.parse(wakeText(store.loginRequest(id)).split("\n")[1]).status, "taken_over");
+  assert.deepEqual(b.half.ended, [[`${b.chat.id}|`, SHOP, true, true]], "the browser hears that somebody is signed in, before it is let go");
+  // Refused: nobody is. And of a sign-in that succeeded it knows by itself.
+  b.half.seen = () => form({ browser: "b2", origin: "https://accounts.example.net", topOrigin: "https://accounts.example.net" });
+  void b.ask();
+  await b.gate.decline((await b.waitForTruthy(() => b.open(), "the next one")).id);
+  b.half.seen = () => form({ browser: "b3" });
+  b.half.outcome = () => ({ status: "signed_in", domains: [] });
+  void b.ask();
+  const last = (await b.waitForTruthy(() => b.open(), "the last one")).id;
+  await b.gate.approve(last);
+  await b.over(last);
+  assert.deepEqual(b.half.ended.slice(1), [[`${b.chat.id}|`, "https://accounts.example.net", false, true]]);
 }, { grace: NEVER }));
 
 test("(4d) a browser that waits for the code, locked: the way by hand starts anew, and Done throws nothing away", () => bench(async (b) => {
@@ -264,7 +280,19 @@ test("(4d) a browser that waits for the code, locked: the way by hand starts ane
   assert.deepEqual([anew.body.card, anew.body.card.state, anew.body.card.fields, anew.body.card.actions], [at(), "waiting", ["username", "password"], ["confirm", "decline", "done"]]);
   assert.equal((await post("done")).status, 200);
   assert.equal((await call).status, "taken_over");
+  await b.waitForTruthy(() => b.half.ended.length === 1, "the browser has heard of the end");
+  assert.deepEqual((await b.gate.outcomes(first.id)).map((o) => o.status), ["code_needed"], "the password has signed nobody in: what the person did was a sign-in of their own");
   assert.deepEqual([(await post("anew")).status, (await post("anew", "0".repeat(32))).status], [409, 404], "over, and never there");
+  // Not locked, the person goes on where the password has led. The browser hears that it has succeeded; where that was nobody saw, so the login learns nothing by it.
+  b.half.seen = (t) => page({ browser: "b2", ...(t.reopen === false && b.half.filled.length > 1 ? { fields: ["code"] } : {}) });
+  b.half.outcome = () => ({ status: "code_needed", domains: [] });
+  const again = b.ask(), second = await b.waitForTruthy(() => b.open(), "the next request");
+  await b.gate.approve(second.id);
+  await b.waitForTruthy(() => at().state === "needs_code", "asked for the code again");
+  assert.equal((await post("done")).status, 200);
+  assert.equal((await again).status, "taken_over");
+  await b.waitForTruthy(() => b.half.ended.length === 2, "the browser has heard of the end");
+  assert.deepEqual((await b.gate.outcomes(second.id)).map((o) => [o.status, o.domains]), [["code_needed", []]]);
 }, { grace: NEVER }));
 
 test("(4c) what belongs to a status reaches the card and the agent, and nothing else does", () => bench(async (b) => {
@@ -333,6 +361,56 @@ test("(5) declined: not again for this website until a person has written, in th
 const at = (origin, topOrigin = origin) => form({ origin, topOrigin, url: `${origin}/` });
 /** The same, in a browser of each agent's own. */
 const page = (...origins) => (t) => ({ ...at(...origins), browser: `${t.chatId}|${t.agentId}` });
+test("(5e) what the person says on the board counts like a message: an answer, a mention, a task", () => bench(async (b) => {
+  const child = await b.chat2(), kid = String(child.id), at = Date.now();
+  store.updateChat(child.id, { parentChatId: b.chat.id });
+  const wake = (target, reason, actor = "human", when = Date.now()) => store.addBoardWake({ rootId: b.chat.id, target, actor, logId: 1, entryId: 1, reason, at: when, held: 0 });
+  for (const [reason, target] of [["answer", b.chat.id], ["mentioned", kid], ["assigned", b.chat.id]]) {
+    assert.equal((await b.ask()).status, "waiting", `before: ${reason}`);
+    assert.equal((await b.gate.decline(b.open().id)).status, 200);
+    wake(b.chat.id, reason, kid); // another chat is no person
+    wake(b.chat.id, "watched"); // nobody said anything
+    wake(b.chat.id, reason, "human", at - 60_000); // before the decline
+    wake((await b.chat2()).id, reason); // somebody else's work
+    assert.equal((await b.ask()).status, "declined", reason);
+    wake(target, reason);
+  }
+  assert.equal((await b.ask()).status, "waiting");
+}));
+
+test("(16) a chat is moved while its agent waits: the login is chosen for whose sign-ins its browser has", () => bench(async (b) => {
+  const project = async (name) => (await makeProject(b.base, b.ws.id, path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-moved-")), name), name)).id, [p, q] = [await project("one"), await project("two")];
+  const opened = async (id) => (await b.gate.open(id)).json.projectId, move = (projectId) => store.updateChat(b.chat.id, { projectId });
+  // The browser half says it (vault-login-browser.test.js (1), (9)).
+  for (const [has, moved] of [[p, q], ["", p], [p, null]]) {
+    move(has || null);
+    b.half.seen = () => form({ projectId: has || null });
+    await b.ask();
+    const { id } = b.open();
+    move(moved);
+    assert.equal(await opened(id), has || null);
+    await b.gate.approve(id);
+    await b.over(id);
+    assert.equal(b.half.filled.at(-1).request.projectId, has, "and nothing else gets it");
+  }
+  // Its browser was closed meanwhile, and the one that came back is that of the other project.
+  move(p);
+  b.half.seen = () => form({ projectId: p });
+  await b.ask();
+  const back = b.open().id;
+  move(q);
+  b.half.seen = () => form({ projectId: q });
+  assert.equal(await opened(back), q);
+  withdrawFromRuns(b.chat.id);
+  // An older half does not: then it is where the chat was when it asked.
+  move(p);
+  b.half.seen = () => form();
+  await b.ask();
+  const { id } = b.open();
+  move(q);
+  assert.equal(await opened(id), p);
+}));
+
 test("(5b) a decline holds for the whole website, across graph workflows, and wherever the page is measured", () => bench(async (b) => {
   const { chat } = b, child = await b.chat2(), below = await b.chat2(), other = await b.chat2();
   store.updateChat(below.id, { parentChatId: child.id });
@@ -484,6 +562,11 @@ test("(7) every opening measures the page anew", () => bench(async (b) => {
   assert.deepEqual([o.json.origin, o.json.topOrigin, o.json.fields, b.cards().at(-1).origin], ["https://login.example.com", SHOP, ["password"], "https://login.example.com"], "a code beside a password comes later");
   assert.equal(b.half.measured.at(-1).reopen, true, "a person is there: a closed browser may be opened again");
   assert.equal(b.half.measured[0].reopen, false);
+  // A field for a password the website does not know yet is nothing an agent's sign-in is about: never asked for beside the others, and no form by itself.
+  b.half.seen = () => form({ fields: ["username", "password", "new-password"] });
+  assert.deepEqual((await b.gate.open(id)).json.fields, ["username", "password"]);
+  b.half.seen = () => form({ fields: ["new-password"] });
+  assert.deepEqual((await b.gate.open(id)).json, { error: "NO_FORM", code: "NO_FORM", status: "no_form" });
   b.half.seen = () => ({ code: "browser_missing" });
   // The refusal says what the card says, and only that; as soon as there is a form again, neither says it any more.
   for (const [seen, more] of [[{ code: "browser_missing" }, { status: "no_form" }], [{ code: "after_a_step" }, { status: "no_form" }], ...PAGE_STATUSES.map((code) => [{ code }, { status: code }]), [{ code: "captcha" }, { status: "no_form" }],
@@ -823,4 +906,46 @@ test("(14) an agent's words stand on the card as the gateway shows them", () => 
   assert.equal(b.cards()[0].reason, shown.reason);
   assert.equal(b.cards()[0].account, "pay the gnp.exe bill\ufffd");
   assert.deepEqual([b.cards()[0].agentName.startsWith("pay the gnp.exe bill"), [...b.cards()[0].agentName].length], [true, 160]);
+}));
+
+test("(15) the end of a sign-in, for the login it began with", () => bench(async (b) => {
+  const LED = ["example.com", "app.example.net"], page = (over = {}) => form({ browser: "b1", ...over });
+  const code = () => page({ fields: ["code"], url: `${SHOP}/code` });
+  const told = async (id) => (await b.gate.outcomes(id)).map((x) => [x.status, x.domains]);
+  const news = (id) => b.global.filter((e) => e.type === "login-outcome" && e.id === id).length;
+  // The code is typed by hand: a request of its own, without an entry.
+  await b.ask({ agentId: "a0" });
+  const other = b.open("a0");
+  b.half.outcome = () => ({ status: "code_needed", domains: [] });
+  await b.ask();
+  const first = b.open(""), o = await b.gate.open(first.id);
+  b.half.seen = code;
+  await b.gate.deliver(first.id, b.gate.sealed(o));
+  const second = await b.waitForTruthy(() => (b.open("")?.id !== first.id ? b.open("") : null), "the code is asked for");
+  await b.waitForTruthy(() => news(first.id) === 1, "the first outcome");
+  assert.deepEqual(await told(first.id), [["code_needed", []]]);
+  // Meanwhile another sign-in has got no further either.
+  b.half.seen = () => page({ browser: "b0" });
+  b.half.outcome = () => ({ status: "unknown", domains: [] });
+  await b.gate.approve(other.id);
+  await b.waitForTruthy(() => news(other.id) === 1, "the other one");
+  b.half.seen = code;
+  b.half.outcome = () => ({ status: "signed_in", domains: LED });
+  await b.gate.approve(second.id, { code: "287082" });
+  await b.waitForTruthy(() => news(first.id) === 2, "the gateway is told of the password once more");
+  assert.deepEqual([await told(first.id), await told(second.id), await told(other.id)], [[["signed_in", LED]], [["signed_in", LED]], [["unknown", []]]]);
+
+  // A person does the second step in the browser and says "Done". Where that has led nobody saw: what was said of the password stays.
+  b.half.seen = () => page();
+  for (const status of ["second_step", "unknown", "rejected"]) {
+    b.half.outcome = () => ({ status, domains: [] });
+    await b.ask();
+    const row = b.open("");
+    await b.gate.approve(row.id);
+    await b.waitForTruthy(async () => (await told(row.id)).length === 1 && b.open("")?.state === "waiting", status);
+    const n = news(row.id), ended = b.half.ended.length;
+    assert.equal(loginDone(b.chat.id, row.signIn).status, 200);
+    await b.waitForTruthy(() => b.half.ended.length === ended + 1, "the browser has heard of the end");
+    assert.deepEqual([await told(row.id), news(row.id)], [[[status, []]], n], status);
+  }
 }));

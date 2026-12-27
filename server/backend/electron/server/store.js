@@ -43,6 +43,7 @@ export * from "./store/questions.js";
 export * from "./store/notes.js";
 export * from "./store/login-requests.js";
 export * from "./store/person-rows.js";
+export * from "./store/login-lines.js";
 export { slugifyTitle } from "./store/_util.js";
 
 // ── The registration list of the schemas ─────────────────────────────────────────────────────────
@@ -86,6 +87,7 @@ import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
 import { initLoginRequestsSchema } from "./store/login-requests.js";
 import { initPersonRowsSchema } from "./store/person-rows.js";
+import { initLoginLinesSchema } from "./store/login-lines.js";
 import { initAccountsSchema } from "./store/accounts.js";
 
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
@@ -268,6 +270,10 @@ registerSchema("login-requests", initLoginRequestsSchema);
 // Which user rows no person typed: table `messages_fts_unattended` and its trigger (store/person-rows.js). AFTER "chat-search", whose
 // table it asks beside it. Without this line every line of a scheduled run would lift a person's refusal of a sign-in.
 registerSchema("person-rows", initPersonRowsSchema);
+
+// Whose sign-ins a website's are, and what was imported: tables `login_owned` and `login_imports` (store/login-lines.js), bound to no order (only
+// CREATE TABLE). Without this line deleting a project or a workspace would throw (store/workspaces.js).
+registerSchema("login-lines", initLoginLinesSchema);
 // The accounts of the providers: tables `provider_accounts`, `workspace_accounts`, `session_accounts` and the column `account` on
 // `usage_events` and `active_runs` (store/accounts.js). AFTER the base schema (it creates both tables), otherwise bound to no order.
 // Without this line every start would throw (which account does this workspace use?), every booking would fail (no such column,

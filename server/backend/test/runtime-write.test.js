@@ -19,10 +19,10 @@
 //        Chromium in B)
 //   (7)  captures.js screenshot, manifest, recording           `captures -> home/target`, `manifest.json -> home/b.json`,
 //        `video.mp4 -> home/secret.txt` (ffmpeg `-y`), `poster.jpg -> home/secret.txt` (poster of the recording)
-//   (8)  browser-profiles.js prepareChatProfile                `Default/Cookies.cbase-tmp -> home/secret.txt` (fixed temp name, no
-//        race), `Default/Local Storage -> home/target`, `chat-c2 -> home/target`
-//   (9)  browser-profiles.js saveChatLogins (way back)         `Default/Cookies -> home/secret.txt`, `…/leveldb -> home/target` — the
-//        file of B would land in the stock and on the next run in the runtime folder
+//   (8)  browser-profiles.js carrySiteData, prepareProfile, drop…   `Default/IndexedDB/loose.cbase-tmp -> home/secret.txt` (fixed temp
+//        name, no race), `Default/Local Storage -> home/target`, `chat-c2 -> home/target`, `Default -> home/b-default`
+//   (9)  browser-profiles.js carrySiteData (way back)          `Default/IndexedDB/loose -> home/secret.txt`, `…/leveldb -> home/target` —
+//        what is B's would land in the stock and on the next run in the runtime folder
 //   (10) browser-profiles.js reapUnusedChatProfiles, removeChatProfile   `playwright-profiles -> home/profile` (rm -r outwards);
 //        releaseStaleLocks (deleteLock)                     `chat-c1 -> home/wsprofile` with a dead lock
 //   (11) runs/agent-traces.js cleanUpAgent                   `playwright-profiles -> home/profile` (rm -r outwards)
@@ -57,7 +57,7 @@
 //                                             already throws (depth against the race in between; (B))
 //   captures.js manifest => (7); screenshot (folder + image) => (7); recording (`own`) => (7); poster of the recording => (7);
 //                                             prune => (20) — each red
-//   browser-profiles.js copyFileAtomic => (8)+(9) red; cloneTree => (8) red; creating the chat profile => (8) red;
+//   browser-profiles.js copyFileAtomic => (8)+(9) red; cloneTree => (8) red; creating the profile, removeTree => (8) red;
 //                                             removeChatProfile, reap, deleteLock => (10) each red; replaceTree (removeTree/renamePath)
 //                                             and the accessory files (`-journal`) alone => GREEN — the clone before it already throws,
 //                                             both only act in the race (depth; (B))
@@ -99,7 +99,7 @@ import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { profilePrepare } from "../electron/server/browser-launch.js";
 import { _tabsSave } from "../electron/server/browsers.js";
 import { initCaptures, markSent, startRecording, stopRecording, takeScreenshot } from "../electron/server/captures.js";
-import { prepareChatProfile, reapUnusedChatProfiles, releaseStaleLocks, removeChatProfile, saveChatLogins } from "../electron/server/browser-profiles.js";
+import { carrySiteData, dropCookies, dropDatabases, dropSiteData, prepareProfile, reapUnusedChatProfiles, releaseStaleLocks, removeChatProfile } from "../electron/server/browser-profiles.js";
 import { cleanUpAgent } from "../electron/server/runs/agent-traces.js";
 import { removeCopies, sessionSlug, pullClaudeSession } from "../electron/server/runs/session-transfer.js";
 import { _attachmentsCopy } from "../electron/server/workflows/graph-start.js";
@@ -501,48 +501,60 @@ const oldTime = new Date("2026-09-01T10:00:00Z");
 const newTime = new Date("2026-09-20T10:00:00Z");
 function stockWithLogin(flat) {
   const jar = path.join(flat.playwrightProfiles, "w1");
-  write(path.join(jar, "Default", "Cookies"), "STOCK-COOKIES");
+  write(path.join(jar, "Default", "IndexedDB", "loose"), "STOCK-DB");
   write(path.join(jar, "Default", "Local Storage", "leveldb", "CURRENT"), "STOCK-LEVELDB");
-  for (const p of [path.join(jar, "Default", "Cookies"), path.join(jar, "Default", "Local Storage", "leveldb", "CURRENT")]) fs.utimesSync(p, newTime, newTime);
+  for (const p of [path.join(jar, "Default", "IndexedDB", "loose"), path.join(jar, "Default", "Local Storage", "leveldb", "CURRENT")]) fs.utimesSync(p, newTime, newTime);
   return jar;
 }
 
-test("(8) prepareChatProfile: fixed temp name as a link, `Local Storage -> outside`, `chat-c2 -> outside` — nothing in B; flat as before", async () => {
-  await withLocation(({ home, location, flat }) => {
-    stockWithLogin(flat);
+test("(8) carrySiteData, prepareProfile and what is dropped: fixed temp name as a link, `Local Storage -> outside`, `chat-c2 -> outside`, `Default -> outside` — nothing in B; flat as before", async () => {
+  await withLocation(async ({ home, location, flat }) => {
+    const jar = stockWithLogin(flat);
     const profile = path.join(location.playwrightProfiles, "chat-c1");
-    fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
-    fs.symlinkSync(path.join(home, "secret.txt"), path.join(profile, "Default", "Cookies.cbase-tmp"));
+    fs.mkdirSync(path.join(profile, "Default", "IndexedDB"), { recursive: true });
+    fs.symlinkSync(path.join(home, "secret.txt"), path.join(profile, "Default", "IndexedDB", "loose.cbase-tmp"));
     reference(path.join(home, "target"), path.join(profile, "Default", "Local Storage"));
     reference(path.join(home, "target"), path.join(location.playwrightProfiles, "chat-c2"));
+    // A profile whose `Default` is one of B: what is dropped there would be B's.
+    write(path.join(home, "b-default", "Cookies"), "B-COOKIES");
+    write(path.join(home, "b-default", "IndexedDB", "https_a.example_0.indexeddb.leveldb", "1.log"), "B-DB");
+    fs.mkdirSync(path.join(location.playwrightProfiles, "chat-c4"));
+    reference(path.join(home, "b-default"), path.join(location.playwrightProfiles, "chat-c4", "Default"));
     const prior = image(home);
-    prepareChatProfile({ root: location.playwrightProfiles, stock: flat.playwrightProfiles, chatId: "c1", workspaceId: "w1" });
-    const v = attempts(() => prepareChatProfile({ root: location.playwrightProfiles, stock: flat.playwrightProfiles, chatId: "c2", workspaceId: "w1" }));
-    assert.deepEqual(image(home), prior, "the sync wrote outside");
-    assert.equal(fs.readFileSync(path.join(profile, "Default", "Cookies"), "utf8"), "STOCK-COOKIES", "the login arrived in the runtime folder");
-    assert.equal(fs.statSync(path.join(profile, "Default", "Cookies")).mtimeMs, newTime.getTime(), "with the time of the source");
-    assert.equal(v.code, "EOUTSIDE");
+    carrySiteData(jar, profile);
+    await assert.rejects(prepareProfile(path.join(location.playwrightProfiles, "chat-c2")), { code: "EOUTSIDE" });
+    for (const drop of [dropCookies, dropSiteData, (d) => dropDatabases(d, ["https://a.example"])]) attempts(() => drop(path.join(location.playwrightProfiles, "chat-c4")));
+    assert.deepEqual(image(home), prior, "something was written or deleted outside");
+    const db = path.join(profile, "Default", "IndexedDB", "loose");
+    assert.deepEqual([fs.readFileSync(db, "utf8"), fs.statSync(db).mtimeMs], ["STOCK-DB", newTime.getTime()], "it arrived in the runtime folder, with the time of the source");
+    write(path.join(profile, "Default", "Cookies"), "OWN");
+    dropCookies(profile);
+    assert.ok(!fs.existsSync(path.join(profile, "Default", "Cookies")));
     // Flat as before.
-    const fp = prepareChatProfile({ root: flat.playwrightProfiles, chatId: "c3", workspaceId: "w1" });
-    assert.equal(fs.readFileSync(path.join(fp, "Default", "Cookies"), "utf8"), "STOCK-COOKIES");
+    const fp = path.join(flat.playwrightProfiles, "chat-c3");
+    carrySiteData(jar, fp);
+    assert.equal(fs.readFileSync(path.join(fp, "Default", "IndexedDB", "loose"), "utf8"), "STOCK-DB");
     assert.equal(fs.readFileSync(path.join(fp, "Default", "Local Storage", "leveldb", "CURRENT"), "utf8"), "STOCK-LEVELDB");
   });
 });
 
-test("(9) saveChatLogins: `Default/Cookies -> B file`, `…/leveldb -> B folder` — no file of B lands in the stock, the stock stays", async () => {
-  await withLocation(async ({ home, location, flat }) => {
+test("(9) carrySiteData back: `IndexedDB/loose -> B file`, `…/leveldb -> B folder` — nothing of B lands in the stock, the stock stays", async () => {
+  await withLocation(({ home, location, flat }) => {
     const jar = stockWithLogin(flat);
-    for (const p of [path.join(jar, "Default", "Cookies"), path.join(jar, "Default", "Local Storage", "leveldb", "CURRENT")]) fs.utimesSync(p, oldTime, oldTime);
+    for (const p of [path.join(jar, "Default", "IndexedDB", "loose"), path.join(jar, "Default", "Local Storage", "leveldb", "CURRENT")]) fs.utimesSync(p, oldTime, oldTime);
     const stockPrior = image(jar);
     const profile = path.join(location.playwrightProfiles, "chat-c1");
     write(path.join(profile, "Default", "Preferences"), "{}");
-    fs.symlinkSync(path.join(home, "secret.txt"), path.join(profile, "Default", "Cookies"));
+    fs.mkdirSync(path.join(profile, "Default", "IndexedDB"));
+    fs.symlinkSync(path.join(home, "secret.txt"), path.join(profile, "Default", "IndexedDB", "loose"));
     write(path.join(home, "target", "000003.log"), "B-DATA");
     reference(path.join(home, "target"), path.join(profile, "Default", "Local Storage", "leveldb"));
     const prior = image(home);
-    await saveChatLogins({ root: location.playwrightProfiles, stock: flat.playwrightProfiles, chatId: "c1", workspaceId: "w1" });
+    carrySiteData(profile, jar);
     assert.deepEqual(image(home), prior);
-    assert.deepEqual(image(jar), stockPrior, "a file of B landed in the stock (or the stock lost its login)");
+    assert.deepEqual(image(jar), stockPrior, "a file of B landed in the stock (or the stock lost what it had)");
+    carrySiteData(profile, jar, { whole: true });
+    assert.deepEqual(image(jar), stockPrior);
   });
 });
 

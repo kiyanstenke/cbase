@@ -1,0 +1,5 @@
+{
+  "claude": ["anthropic.com", "claude.ai", "claude.com"],
+  "codex": ["chatgpt.com", "openai.com"],
+  "openrouter": ["openrouter.ai"]
+}

@@ -13,7 +13,7 @@
 //
 // WHEN A PERSON SAID NO, and how often one is asked. A decline holds for the website (site.js websiteOf) and for the whole work it was asked
 // for — the family of the chat, and every chat that works for the same origin (origin.js) — until a person has written there
-// (store/person-rows.js). It is checked wherever a page is measured, and it ends what else waits there for the same website. OPEN_MAX and
+// (store/person-rows.js), or has answered, mentioned or given it something on the board (store/board.js). It is checked wherever a page is measured, and it ends what else waits there for the same website. OPEN_MAX and
 // CALL_AGAIN_MS bound the rest.
 import crypto from "node:crypto";
 import * as store from "../store.js";
@@ -25,7 +25,7 @@ import { chatsOfTheWork, chatFamily, workOrigin } from "./origin.js";
 import { loginBrowser, loginOffered } from "./seam.js";
 import { websiteOf } from "./site.js";
 import { oneLine } from "./words.js";
-import { FIELDS, LOGIN_ROLE, LOGIN_SUBTYPE, PAGE_STATUSES, STATUSES, cardOf, stateOf } from "./wire.js";
+import { FIELDS, LOGIN_ROLE, LOGIN_SUBTYPE, OUTCOMES_OPEN, PAGE_STATUSES, STATUSES, cardOf, stateOf } from "./wire.js";
 
 export const REASON_MAX = 500; // code points, the gateway's limit
 const ACCOUNT_MAX = 120, NAME_MAX = 160;
@@ -35,23 +35,23 @@ export const OPEN_MAX = 5;
 export const CALL_AGAIN_MS = 10 * 60_000;
 /** How long the key of an opening is kept: a grant lives 90 s (vault-contract.js LIMITS.grantMs), and the way has to fit in. */
 export const OPENING_MS = 120_000;
-const OPENINGS_MAX = 10;
 export const OUTCOME_KEEP_MS = 24 * 3600_000; // at least vault-contract.js LIMITS.outcomeHours
 const DOMAINS_MAX = 30;
+export const OPENED_MAX = 10; // openings of one request at once
 export const VALUE_MAX = 1024; // LIMITS.password; login-wire.test.js binds all three
-const GRANT_FORM = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const ENTRY_FORM = /^(-|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+export const GRANT_FORM = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const ENTRY_FORM = /^(-|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 const DETAIL_FORM = /^[a-z0-9.:_\-[\]]{1,260}$/;
 const DOMAIN_FORM = /^(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 
-const knob = (name, preset) => { const v = Number(process.env[name]); return process.env[name] && Number.isFinite(v) && v >= 0 ? v : preset; };
+export const knob = (name, preset) => { const v = Number(process.env[name]); return process.env[name] && Number.isFinite(v) && v >= 0 ? v : preset; };
 /** So long the tool call waits for a delivery to BEGIN (a standing permission answers in seconds), then the agent is told to end its
  *  turn; and so long the person is not called to the phone. */
 const graceMs = () => knob("CBASE_LOGIN_GRACE_MS", 8_000);
 /** The longest a tool call waits at all. */
 const callMs = () => knob("CBASE_LOGIN_CALL_MS", 25_000);
 /** The longest a form may take. The lock of the browser ends earlier; this is for a browser half that never returns. */
-const fillMs = () => knob("CBASE_LOGIN_FILL_MS", 140_000);
+export const fillMs = () => knob("CBASE_LOGIN_FILL_MS", 140_000);
 
 // All of this belongs to one server run. A fill that returns after its end finds another `era` and writes nothing.
 let era = 0;
@@ -159,11 +159,17 @@ function end(row, how, { tellWhy = null, at = null } = {}) {
   dropOpenings(row.id);
   noticeOver(row.id);
   fills.get(row.id)?.abort();
+  if (how !== "signed_in") quiet("telling the browser", () => loginBrowser()?.settled?.(targetOf(row), row.origin, how === "taken_over")?.catch(() => {}));
   letGo(row.signIn);
   quiet("showing the card", () => publish(over));
   callsChanged(over);
   if (store.loginRequest(over.id)?.wake === "due") void tell(over.id);
   return over;
+}
+/** A sign-in that began with a password of the vault has succeeded after all, by a code: the gateway hears it of that password, whose login is offered where the sign-in has led from then on. */
+function succeeded(row, domains) {
+  const id = store.loginSucceeded(row.signIn, domainsOf(domains), OUTCOMES_OPEN);
+  if (id) broadcast({ type: "login-outcome", id });
 }
 /** The browser stays while a person is asked — also one that was opened again after a restart. */
 function holdOn(row) {
@@ -218,13 +224,13 @@ export function tellLogins(chatId, agentId) {
 }
 
 // ── The browser ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-const targetOf = (row) => ({ chatId: row.chatId, agentId: row.agentId, dynRun: row.dynRun, profile: row.profile, instance: row.instance, url: row.url });
+const targetOf = (row) => ({ chatId: row.chatId, agentId: row.agentId, dynRun: row.dynRun, profile: row.profile, instance: row.instance, url: row.url, ...(row.projectId === null ? {} : { projectId: row.projectId || null }) });
 const originForm = (o) => { try { const u = new URL(o); return (u.protocol === "https:" || u.protocol === "http:") && u.origin === o; } catch { return false; } };
 /** An address without what may stand in it: no user, no query, no fragment. */
-const plainUrl = (url) => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname}`.slice(0, 2000) : ""; } catch { return ""; } };
+export const plainUrl = (url) => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname}`.slice(0, 2000) : ""; } catch { return ""; } };
 
 /** What belongs to a status: a number or the name of a host, and nothing else gets through. */
-const detailOf = (o) => (typeof o?.detail === "string" && DETAIL_FORM.test(o.detail) ? o.detail : "");
+export const detailOf = (o) => (typeof o?.detail === "string" && DETAIL_FORM.test(o.detail) ? o.detail : "");
 
 /**
  * What stands in the agent's browser now → `{ browser, url, origin, topOrigin, purpose, fields }` or `{ code, detail }`. `codeNext`: name and password
@@ -237,11 +243,11 @@ async function look(target, { codeNext = false } = {}) {
   try { seen = await half.measure(target); } catch { console.error("[vault] measuring the page failed:", target.chatId, target.agentId); return { code: "unsupported" }; }
   if (seen?.code) return { code: ["browser_missing", "after_a_step"].includes(seen.code) || STATUSES.includes(seen.code) ? seen.code : "unsupported", detail: detailOf(seen), covered: seen.code === "no_form" && seen.covered === true };
   if (!seen || !originForm(seen.origin) || !originForm(seen.topOrigin)) return { code: "unsupported" };
-  const there = FIELDS.filter((f) => seen.fields?.includes(f));
+  const there = FIELDS.filter((f) => f !== "new-password" && seen.fields?.includes(f)); // a login is asked for here, never a password that is made up
   if (!there.length) return { code: "no_form" };
   // A code beside a password is a request of its own, after this one.
   const fields = there.length > 1 ? there.filter((f) => (f === "code") === (codeNext && there.includes("code"))) : there;
-  return { browser: String(seen.browser || ""), url: plainUrl(seen.url), origin: seen.origin, topOrigin: seen.topOrigin, purpose: fields[0] === "code" ? "code" : "login", fields };
+  return { ...(seen.projectId === undefined ? {} : { projectId: seen.projectId || "" }), browser: String(seen.browser || ""), url: plainUrl(seen.url), origin: seen.origin, topOrigin: seen.topOrigin, purpose: fields[0] === "code" ? "code" : "login", fields };
 }
 
 // ── The tool call ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -292,7 +298,10 @@ function declinedBefore({ chatId, workOrigin: origin }, seen) {
   const refused = store.declinedLogins(chatFamily(chatId), origin).filter((r) => here.includes(websiteOf(r.origin)));
   if (!refused.length) return false;
   const chats = chatsOfTheWork(chatId, origin);
-  return refused.some((r) => !store.personWrote([...new Set([...chats, r.chatId])], { after: r.cardRow, since: r.endedAt }));
+  return refused.some((r) => {
+    const all = [...new Set([...chats, r.chatId])];
+    return !store.personWrote(all, { after: r.cardRow, since: r.endedAt }) && !store.boardPersonSpoke(all, r.endedAt);
+  });
 }
 /** The person refused the website the browser stands on now: that is what the card and the agent learn. */
 const endRefused = (row, seen) => end(row, "declined", { at: seen });
@@ -338,7 +347,7 @@ export async function askLogin(who, { reason, url = "", account = "" }, { gone =
       const now = Date.now();
       const { agentId, agentName = "", dynRun = "", profile = "", instance = "" } = who;
       row = store.addLoginRequest({
-        ...work, agentId, agentName: oneLine(agentName, NAME_MAX), dynRun, profile, instance, ...seen, id: newId(), signIn: newId(), reason: words,
+        ...work, agentId, agentName: oneLine(agentName, NAME_MAX), dynRun, profile, instance, projectId: (instance ? instance.split("/")[0] : store.getChat(who.chatId).projectId) || "", ...seen, id: newId(), signIn: newId(), reason: words,
         account: oneLine(account, ACCOUNT_MAX), state: "waiting", beganAt: now, createdAt: now, updatedAt: now,
       });
       asked = true;
@@ -390,11 +399,11 @@ function inCall(signIn, unsure) {
 }
 
 // ── The gateway's side ───────────────────────────────────────────────────────────────────────────────────────────────────────
-const refuse = (status, code, more = {}) => ({ status, body: { error: code, code, ...more } });
+export const refuse = (status, code, more = {}) => ({ status, body: { error: code, code, ...more } });
 const missing = (row) => (!row ? refuse(404, "UNKNOWN") : row.state === "ended" ? refuse(410, "OVER") : null);
-const domainsOf = (list) => [...new Set((Array.isArray(list) ? list : []).filter((d) => typeof d === "string" && d.length <= 253 && DOMAIN_FORM.test(d)))].slice(0, DOMAINS_MAX);
+export const domainsOf = (list) => [...new Set((Array.isArray(list) ? list : []).filter((d) => typeof d === "string" && d.length <= 253 && DOMAIN_FORM.test(d)))].slice(0, DOMAINS_MAX);
 /** Exactly strings for fields that were asked for. A control character would press a key in the page. */
-const fits = (value, fields) => Boolean(value) && typeof value === "object" && !Array.isArray(value) 
+export const fits = (value, fields) => Boolean(value) && typeof value === "object" && !Array.isArray(value) 
   // A field is left out where the login has nothing for it, and that can only be the user name.
   && fields.every((f) => f === "username" || Object.hasOwn(value, f))
   && Object.entries(value).every(([k, v]) => fields.includes(k) && typeof v === "string" && v.length > 0 && v.length <= VALUE_MAX && !/[\u0000-\u001f\u007f]/.test(v));
@@ -425,17 +434,17 @@ export const loginGate = {
     const { origin, topOrigin, purpose, fields } = seen, now = lookedAt(row, seen);
     if (now) change(id, now);
     const mine = [...openings].filter(([, o]) => o.requestId === id);
-    if (mine.length >= OPENINGS_MAX) dropOpening(mine[0][0]);
+    if (mine.length >= OPENED_MAX) dropOpening(mine[0][0]);
     const receiver = newReceiver();
     const timer = setTimeout(() => dropOpening(nonce), OPENING_MS);
     timer.unref?.();
-    openings.set(nonce, { requestId: id, receiver, origin, topOrigin, purpose, fields, timer });
+    // Whose logins may be offered: whose sign-ins the browser has that is filled in, wherever its chat has been moved since.
+    const projectId = seen.projectId ?? row.projectId ?? (row.instance ? row.instance.split("/")[0] : store.getChat(row.chatId)?.projectId || "");
+    openings.set(nonce, { requestId: id, receiver, origin, topOrigin, purpose, fields, projectId, timer });
     const chat = store.getChat(row.chatId);
     return { status: 200, body: {
-      requestId: id, purpose, origin, topOrigin, workspaceId: chat?.workspaceId || null,
-      // The project the agent works in: that of its instance, whatever the chat has been moved to since.
-      projectId: row.instance ? row.instance.split("/")[0] : chat?.projectId || null,
-      chatId: row.chatId, agentId: row.agentId || null, reason: row.reason, fields, publicKey: receiver.publicKey,
+      requestId: id, purpose, origin, topOrigin, workspaceId: chat?.workspaceId || null, projectId: projectId || null,
+      chatId: row.chatId, agentId: row.agentId || null, reason: row.reason, fields, limits: null, publicKey: receiver.publicKey,
     } };
   },
 
@@ -458,7 +467,7 @@ export const loginGate = {
     if (standing === true) quiet("telling of a use without asking", () => usedNotice(taken));
     quiet("showing the card", () => publish(taken));
     callsChanged(taken);
-    void carry(taken, grantId, opening, value);
+    void carry(taken, grantId, opening, value, entryId !== "-");
     return { status: 200, body: { accepted: true } };
   },
 
@@ -481,8 +490,8 @@ export const loginGate = {
   },
 };
 
-/** Has the form filled in and works out what follows from it. Never throws. */
-async function carry(row, grantId, { origin, topOrigin, purpose, fields }, value) {
+/** Has the form filled in and works out what follows from it. `login`: the value is one of the vault, not typed by hand. Never throws. */
+async function carry(row, grantId, { origin, topOrigin, purpose, fields, projectId }, value, login) {
   const mine = era;
   const stop = new AbortController();
   fills.set(row.id, stop);
@@ -490,7 +499,7 @@ async function carry(row, grantId, { origin, topOrigin, purpose, fields }, value
   try {
     const overdue = new Promise((resolve) => { timer = setTimeout(() => { stop.abort(); resolve({ status: "unknown" }); }, fillMs()); timer.unref?.(); });
     // In a turn of its own: the gateway has its answer before the form is touched. From the call on only the browser half holds the value.
-    const filled = Promise.resolve().then(() => { const once = value; value = null; return loginBrowser().fill({ ...targetOf(row), id: row.id, grantId, purpose, fields, origin, topOrigin, signal: stop.signal }, once); });
+    const filled = Promise.resolve().then(() => { const once = value; value = null; return loginBrowser().fill({ ...targetOf(row), id: row.id, grantId, purpose, fields, origin, topOrigin, projectId, login, signal: stop.signal }, once); });
     out = await Promise.race([filled, overdue]);
   } catch { console.error("[vault] filling in the form failed:", row.id); } // without the reason: it could quote the value
   clearTimeout(timer);
@@ -513,6 +522,7 @@ async function landed(id, grantId, status, domains, detail) {
   store.setLoginOutcome(grantId, status, domains, detail);
   broadcast({ type: "login-outcome", id }); // before anything new is announced: the gateway books it first
   const row = store.loginRequest(id);
+  if (status === "signed_in" && row?.purpose === "code") succeeded(row, domains);
   if (!row || row.ended) return; // stopped meanwhile: the outcome counts, nobody waits
   if (status === "signed_in") return void end(row, "signed_in");
   if (declinedBefore(row, row)) return void end(row, "declined"); // said meanwhile, at another card

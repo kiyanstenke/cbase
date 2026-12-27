@@ -332,6 +332,11 @@ export const FENCE_TABLE = Object.freeze([
   Z("chat-logins", "*", "/api/chats/:chat/logins/**", "rejected", {
     reason: "the sign-in cards belong to the human's interface, never to a project container",
     withoutMcp: "sign-in card in the chat (web and iOS)" }),
+  // The sign-ins that are kept for the agents' browsers (logins/): what was imported, and imports themselves. They bring other people's sign-ins in, and name
+  // the websites of every project.
+  Z("logins", "*", "/api/logins/**", "rejected", {
+    reason: "imported sign-ins are brought in, listed and removed only by a person",
+    withoutMcp: "the import of the desktop app, and the list of imported websites (web and iOS)" }),
 
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {

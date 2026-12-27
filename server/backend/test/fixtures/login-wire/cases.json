@@ -734,6 +734,38 @@
    }
   },
   {
+   "name": "result, filled",
+   "card": {
+    "id": "000000000000000000000000000000c1",
+    "requestId": "000000000000000000000000000000a1",
+    "state": "result",
+    "status": "filled",
+    "purpose": "login",
+    "fields": [
+     "username",
+     "password"
+    ],
+    "origin": "https://shop.example.com",
+    "topOrigin": "https://shop.example.com",
+    "site": "shop.example.com",
+    "reason": "I need to read last month's invoices.",
+    "account": null,
+    "detail": null,
+    "chatId": "chat-1",
+    "agentId": null,
+    "agentName": null,
+    "open": true,
+    "actions": [
+     "confirm",
+     "decline",
+     "done"
+    ],
+    "createdAt": 1800000000000,
+    "updatedAt": 1800000000000,
+    "endedAt": null
+   }
+  },
+  {
    "name": "result, rejected, the code",
    "card": {
     "id": "000000000000000000000000000000c1",

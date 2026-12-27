@@ -6,22 +6,17 @@
 // its own per chat (flat as "chat-<chatId>"). This is also the way @playwright/mcp
 // itself names: "A persistent profile can only be used by one browser instance at a time ... point it at a distinct --user-data-dir."
 //
-// The lasting logins survive because the workspace profile serves as a shared STOCK. The exchange runs in BOTH directions, "the
-// fresher wins" per store:
-//   - before its browser starts: fresher login stores from the stock into the chat profile,
-//   - after its browser has ended: fresher login stores of the chat back into the stock.
-// One-way (only clone on creation) a login never reached an older chat, and mirroring back "all or nothing" could delete foreign
-// logins from the stock: a chat that had merely opened some page would carry its old stock over the newer one.
-//
-// Why --storage-state does NOT replace the layer (checked on @playwright/mcp 0.0.78): the file is pure INPUT. In isolated mode the
-// state is lost after closing ("all the storage state for this session is lost"), and no tool writes it back, so logins done by
-// the agent itself would be gone after every run.
+// What is kept from one browser to the next does not hang on the profile:
+//   - COOKIES go over the debugging pipe, never as a file (logins/session.js): each browser gets them at its start, a resting profile carries none
+//     (`dropCookies`). A file from a project container is never read. The one exception is a workspace's own profile from before (`copyCookies`).
+//   - LOCAL STORAGE and INDEXEDDB go as files, here: `carrySiteData` from one profile into another, "the fresher wins" per store. Between which ones, and
+//     what is left out: logins/site-data.js.
+// "All or nothing" would delete foreign logins: a chat that had merely opened some page would carry its old state over the newer one.
 //
 // IN THE RUNTIME FOLDER: the chat profile of a relocated project lives in `<data>/projects/<pid>/playwright-profiles`, mounted rw
 // in the project container, the stock flat in B. A link the container creates there would divert every path writer outside:
-// `Default/Cookies.cbase-tmp -> <B file>` made the reconciliation's `copyFileSync` overwrite any file of B (without any race), a
-// link at an intermediate folder created folders and files outside; conversely the reconciliation back into the stock read
-// `Default/Cookies -> ~/.claude-login/.credentials.json`, a file of B, and carried it into the runtime folder on the next run.
+// a link in the place of a temp file made the copying overwrite any file of B (without any race), one at an intermediate folder created folders
+// and files outside; conversely the way back into the stock read a link to a file of B and carried it into the runtime folder on the next run.
 // So when a side lies in a runtime folder, copy, clone, delete, rename and create go through runs/runtime-write.js (descriptor, no
 // link, temp O_EXCL in the pinned folder); otherwise (flat place, the local server) with exactly the calls as before. This leaf
 // imports neither store nor docker.
@@ -47,19 +42,19 @@ export const SKIP_WHEN_CLONING = new Set([
   "lockfile", "Last Version", "RunningChromeVersion",
 ]);
 
-// What makes a login. The cookies' encryption does NOT hang on the profile (Playwright starts Chromium with --use-mock-keychain or
-// --password-store=basic, both profile-independent keys), so these stores are transferable between profiles.
+// What a website keeps of a sign-in beside its cookies. Deliberately NOT here: `Login Data` and `Web Data`, the stores of Chrome's own
+// password manager and form autofill. The key of a profile here is a public one (`--password-store=basic`, `--use-mock-keychain`), so a password saved in one
+// chat would lie readable in every profile it travelled to. The manager is off besides (prepareStreamedProfile); files from before stay where they are.
 //
-// Single SQLite files, with sidecars, see copyDatabase. Deliberately NOT here: `Login Data` and `Web Data`, the stores of Chrome's own
-// password manager and form autofill. That profile-independent key is a public one, so a password saved in one chat would lie
-// readable in every profile it travelled to. The manager is off besides (prepareStreamedProfile); files from before stay where they are.
-const LOGIN_DBS = ["Default/Cookies", "Default/Trust Tokens"];
 // A LevelDB is consistent only as a WHOLE: CURRENT and MANIFEST refer to specific file numbers. Mixing files of two different
-// instances destroys it, so the unit of comparison is the database, not the file in it.
-const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
-// Folders whose CHILDREN are each a unit of their own (for IndexedDB one LevelDB per origin): merged child by child here, so
-// foreign origins are kept.
-const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
+// instances destroys it, so the unit of comparison is the database, not the file in it. (A Chromium without `--disable-field-trial-config` keeps both stores in SQLite files of
+// other names, which nothing here knows; every browser of cbase has the switch.)
+const LOCAL_STORAGE = "Default/Local Storage/leveldb";
+// The CHILDREN of this folder are each a unit of their own (one LevelDB per origin): carried one by one, so foreign origins are kept.
+const INDEXED_DB = "Default/IndexedDB";
+// Everything a website can leave in a profile, for a profile that changes sides (`dropSiteData`).
+const SITE_STORES = ["Local Storage", "LocalStorage", "IndexedDB", "WebStorage", "Session Storage", "Service Worker", "File System", "databases"].map((n) => `Default/${n}`);
+const COOKIE_FILES = ["Default/Cookies", "Default/Network/Cookies"].flatMap((f) => ["", "-journal", "-wal", "-shm"].map((end) => f + end));
 // Session Storage is deliberately left out: it only lasts for the life of a tab.
 
 // A streamed browser shows its whole window (browser-display.js), so four things of Chrome's own UI are wrong there:
@@ -70,7 +65,7 @@ const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
 //   itself (cbase-tabs.json), and --disable-session-crashed-bubble no longer suppresses the bubble. Chromium decides it from
 //   profile.exit_type / profile.exited_cleanly, which it sets to "Crashed" at every start and to "Normal" only at a clean end;
 // - it can be set to continue where one left off (its own settings, or a later version by default): then every tab would be there twice;
-// - it offers to save passwords, addresses and cards. The profile is encrypted with a public key (see LOGIN_DBS) and every agent of the
+// - it offers to save passwords, addresses and cards. The profile is encrypted with a public key (see INDEXED_DB above) and every agent of the
 //   chat drives this browser: nothing typed here may end up in it.
 // Set in the profile before every start (a profile Chromium already wrote keeps all its other preferences); a Preferences file
 // that is no JSON stays Chromium's. In a project's runtime folder through the descriptor (runs/runtime-write.js), as every other
@@ -133,24 +128,20 @@ export function profileParts(dirName) {
 // delete the lock of a LIVING browser (two Chromium on one profile). So the hostname decides:
 //   own (os.hostname(), as Chromium writes it through gethostname) => as before, `process.kill(pid, 0)`;
 //   a foreign one => the seam (`setProfileLockSeam`, set in server.js from projectbox/browser-network.js; this leaf imports neither
-//     store nor docker). It gets `{ host, pid, immediately, mtime }` (mtime: lstat of the SingletonLock link) and answers `null`
+//     store nor docker). It gets `{ host, pid, mtime }` (mtime: lstat of the SingletonLock link) and answers `null`
 //     ("not mine, as before": always without the ops marker, and for every hostname that is not a project container's: a former
 //     user container carries a different name after every deploy, and its corpses must keep falling), `false` (dead: a `cbp-<n>`
 //     without an instance row with a READABLE store, and a lock older than the last start of its container), `true` (unknown =>
-//     alive: an unreadable store, docker without a verdict, `immediately` with an instance) or a promise (docker inspect/exec <c>
+//     alive: an unreadable store, docker without a verdict) or a promise (docker inspect/exec <c>
 //     kill -0 <pid> in the instance whose hostname it is).
 // Unset, every lock is "as before" (unit tests, the local server).
 //
-// TWO WAYS, ONE VERDICT. The verdict is immediate (`true`/`false`) or a promise. The asynchronous readers (releaseStaleLocks,
-// profileLockAlive, saveChatLogins, reapUnusedChatProfiles) wait for it, without execFileSync, so the event loop does not stand (a
-// `docker exec` costs 83 ms at the median). The ONE synchronous reader is prepareChatProfile: it runs right before the start of an
-// agent's browser (devtools/agent-browser.js). There docker is not asked at all (`immediately`): a lock whose verdict only the
-// instance knows counts as alive and stays. That costs nothing: Chromium in the project container finds its own corpse (same
-// hostname, dead process) at start itself and clears it (ProcessSingleton); only a FOREIGN lock blocks it, and that is never one of
-// a project container that keeps the same name.
+// The verdict is immediate (`true`/`false`) or a promise. Every reader waits for it, without execFileSync, so the event loop does not stand (a `docker exec`
+// costs 83 ms at the median). A FOREIGN lock would block Chromium at its start; its own corpse in a project container (same hostname, dead process) it
+// clears itself (ProcessSingleton).
 let lockSeam = null;
 
-/** Sets the seam `({ host, pid, immediately }) -> null | boolean | Promise<boolean>` for foreign hostnames; `null` takes it back. */
+/** Sets the seam `({ host, pid, mtime }) -> null | boolean | Promise<boolean>` for foreign hostnames; `null` takes it back. */
 export function setProfileLockSeam(fn) {
   lockSeam = typeof fn === "function" ? fn : null;
 }
@@ -171,20 +162,15 @@ const pidAliveHere = (pid) => {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === "EPERM"; }
 };
 
-// The verdict: `{ alive, target }`; `alive` is `true`/`false` or (only without `immediately`) a promise; `target` the symlink the
-// verdict was based on (null without a lock).
-function lockVerdict(dir, { immediately = false } = {}) {
+// The verdict: `{ alive, target }`; `alive` is `true`/`false` or a promise; `target` the symlink the verdict was based on (null without a lock).
+function lockVerdict(dir) {
   const s = lockOf(dir);
   if (!s) return { alive: false, target: null };
   if (!Number.isInteger(s.pid) || s.pid <= 0) return { alive: false, target: s.target };
   if (lockSeam && s.host !== os.hostname()) {
     let u = null;
-    try { u = lockSeam({ host: s.host, pid: s.pid, immediately, mtime: s.mtime }); } catch { u = true; } // a throwing seam: unknown => alive
-    if (u !== null && u !== undefined) {
-      if (typeof u === "boolean") return { alive: u, target: s.target };
-      if (immediately) { Promise.resolve(u).catch(() => {}); return { alive: true, target: s.target }; } // contract broken: alive
-      return { alive: Promise.resolve(u).then(Boolean, () => true), target: s.target };
-    }
+    try { u = lockSeam({ host: s.host, pid: s.pid, mtime: s.mtime }); } catch { u = true; } // a throwing seam: unknown => alive
+    if (u !== null && u !== undefined) return { alive: typeof u === "boolean" ? u : Promise.resolve(u).then(Boolean, () => true), target: s.target };
   }
   return { alive: pidAliveHere(s.pid), target: s.target };
 }
@@ -192,9 +178,6 @@ function lockVerdict(dir, { immediately = false } = {}) {
 async function lockHolderAlive(dir) {
   return Boolean(await lockVerdict(dir).alive);
 }
-
-// The synchronous way (prepareChatProfile, see "TWO WAYS"): without docker; what only the instance would know counts as alive.
-const lockHolderAliveImmediately = (dir) => lockVerdict(dir, { immediately: true }).alive === true;
 
 const LOCK_FILES = ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"];
 const deleteLock = (dir) => {
@@ -221,13 +204,6 @@ export async function releaseStaleLocks(dir) {
   return true;
 }
 
-// The synchronous twin for prepareChatProfile: the same verdict, just without docker (see "TWO WAYS").
-function releaseStaleLocksImmediately(dir) {
-  if (lockHolderAliveImmediately(dir)) return false;
-  deleteLock(dir);
-  return true;
-}
-
 // ── Copying ─────────────────────────────────────────────────────────────────
 const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
 
@@ -236,11 +212,12 @@ const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0
 // changed. Some file systems are coarser anyway; real changes lie seconds apart.
 const isNewer = (src, dst) => mtimeOf(src) > mtimeOf(dst) + 1;
 
-// Newest change within a tree: the comparison value for a whole database.
+// Newest change of a FILE within a tree: the comparison value for a whole database. Not of a folder: a copy keeps the times of the files, but its folders are new, so a
+// profile that had just taken over the one stock counted as fresher than the other.
 function newestMtime(dir) {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
-  let newest = mtimeOf(dir);
+  let newest = 0;
   for (const e of entries) {
     const p = path.join(dir, e.name);
     const at = e.isDirectory() ? newestMtime(p) : mtimeOf(p);
@@ -324,119 +301,82 @@ function copyDatabase(src, dst) {
   }
 }
 
-// Reconcile login stores in one direction: per store the fresher side wins. NOTHING is deleted in the target that the source does not
-// know; foreign origins are kept.
-function syncLogins(from, to) {
-  for (const rel of LOGIN_DBS) {
-    const src = path.join(from, ...rel.split("/"));
-    if (!fs.existsSync(src)) continue;
-    const dst = path.join(to, ...rel.split("/"));
-    if (isNewer(src, dst)) copyDatabase(src, dst);
+const at = (dir, rel) => path.join(dir, ...rel.split("/"));
+/**
+ * Local Storage and IndexedDB from one profile into another: per store the fresher side wins, and NOTHING is deleted in the target that the source does not know. `whole`: Local
+ * Storage comes along even if the target's is the fresher one. The caller knows that no browser runs on either of them. → whether Local Storage came along.
+ */
+export function carrySiteData(from, to, { whole = false } = {}) {
+  const local = at(from, LOCAL_STORAGE), comes = fs.existsSync(local) && (whole || newestMtime(local) > newestMtime(at(to, LOCAL_STORAGE)) + 1);
+  if (comes) replaceTree(local, at(to, LOCAL_STORAGE));
+  let entries = [];
+  try { entries = fs.readdirSync(at(from, INDEXED_DB), { withFileTypes: true }); } catch { return comes; }
+  for (const e of entries) {
+    const src = path.join(at(from, INDEXED_DB), e.name), dst = path.join(at(to, INDEXED_DB), e.name);
+    if (e.isDirectory()) { if (newestMtime(src) > newestMtime(dst) + 1) replaceTree(src, dst); } else if (e.isFile() && isNewer(src, dst)) copyFileAtomic(src, dst);
   }
-  for (const rel of LOGIN_DB_DIRS) {
-    const src = path.join(from, ...rel.split("/"));
-    if (!fs.existsSync(src)) continue;
-    const dst = path.join(to, ...rel.split("/"));
-    if (newestMtime(src) > newestMtime(dst) + 1) replaceTree(src, dst);
-  }
-  for (const rel of LOGIN_DIR_GROUPS) {
-    const src = path.join(from, ...rel.split("/"));
-    let entries = [];
-    try { entries = fs.readdirSync(src, { withFileTypes: true }); } catch { continue; }
-    for (const e of entries) {
-      if (e.isSymbolicLink()) continue;
-      const childSrc = path.join(src, e.name);
-      const childDst = path.join(to, ...rel.split("/"), e.name);
-      if (e.isDirectory()) {
-        if (newestMtime(childSrc) > newestMtime(childDst) + 1) replaceTree(childSrc, childDst);
-      } else if (e.isFile() && isNewer(childSrc, childDst)) {
-        copyFileAtomic(childSrc, childDst);
-      }
-    }
-  }
+  return comes;
 }
+export const localStorageDir = (dir) => at(dir, LOCAL_STORAGE);
+// `https_shop.example.com_0.indexeddb.leveldb`: scheme, host, port (0: the usual one); of an address in brackets with `_` in the place of each colon (`http_[__1]_8080`).
+const DB_FOLDER = /^(https?)_(.+)_(\d+)\.indexeddb\./;
+// → the origin, or null. A program in a project container can give a folder any name, so one that is no website's is nobody's.
+function originOfFolder(name) {
+  const [, scheme, host, port] = DB_FOLDER.exec(name) || [];
+  if (!scheme) return null;
+  try {
+    const u = new URL(`${scheme}://${/^\[.*\]$/.test(host) ? host.replaceAll("_", ":") : host}${port === "0" ? "" : `:${port}`}`);
+    return u.href === `${u.origin}/` ? u.origin : null;
+  } catch { return null; }
+}
+/** The origins that have an IndexedDB in this profile. */
+export function originsWithDatabase(dir) {
+  let names = [];
+  try { names = fs.readdirSync(at(dir, INDEXED_DB)); } catch { return []; }
+  return [...new Set(names.map(originOfFolder).filter(Boolean))];
+}
+/** The IndexedDB of these origins goes, as files: `carrySiteData` never deletes one. */
+export function dropDatabases(dir, origins) {
+  let names = [];
+  try { names = fs.readdirSync(at(dir, INDEXED_DB)); } catch { return; }
+  const gone = new Set(origins);
+  for (const n of names) if (gone.has(originOfFolder(n))) removeTree(path.join(at(dir, INDEXED_DB), n));
+}
+/** Everything a website left in this profile, but for the cookies: the profile belongs to somebody else from now on. */
+export function dropSiteData(dir) { for (const rel of SITE_STORES) removeTree(at(dir, rel)); }
+/** The cookies of a profile whose browser has ended; with the file also what SQLite leaves standing in it of deleted ones. */
+export function dropCookies(dir) { for (const rel of COOKIE_FILES) removeTree(at(dir, rel)); }
+/** The folder itself: its workspace is gone. */
+export const dropWholeProfile = (dir) => removeTree(dir);
+/** The cookies of a profile from before they were kept elsewhere: `cookieFile` says whether and from when, `copyCookies` takes them into a throwaway profile. */
+export function cookieFile(dir) {
+  const rel = COOKIE_FILES.find((f) => f.endsWith("Cookies") && fs.existsSync(at(dir, f)));
+  return rel ? { rel, changedAt: mtimeOf(at(dir, rel)) } : null;
+}
+export const copyCookies = (from, to) => { const f = cookieFile(from); if (f) copyDatabase(at(from, f.rel), at(to, f.rel)); };
 
 // ── Profiles ────────────────────────────────────────────────────────────────
-// A profile is "used" as soon as Chromium has created its default files in it.
-const profileInitialized = (dir) => fs.existsSync(path.join(dir, "Default"));
+/** A profile is "used" as soon as Chromium has created its default files in it. */
+export const profileInitialized = (dir) => fs.existsSync(path.join(dir, "Default"));
 
-// Provide a profile for a chat: pull the fresher login stores from the stock. This is also the initial fill: cloning a whole profile
-// would be a waste (8.5 MB per chat, also for chats that never browse), and everything except the logins Chromium creates itself. On
-// the first run there is nothing in the target yet, so "fresher" applies to everything.
-// Safe moment: this chat's browser is not running yet.
-// Returns the profile path. `stock` is the root of the login stock if it is not `root`: the profile of a chat of a relocated project
-// lies in its runtime folder, the stock stays flat (runs/runtime-location.js).
-export function prepareChatProfile({ root, chatId, workspaceId, stock = root }) {
-  const dir = chatProfileDir(root, chatId);
+/** The folder of a profile, free of the lock of a dead browser. Nobody of cbase runs on it (browsers.js); one whose process is alive all the same keeps its lock. */
+export async function prepareProfile(dir) {
   if (!createFolderInRuntimeFolder(dir)) fs.mkdirSync(dir, { recursive: true });
-  const jar = workspaceProfileDir(stock, workspaceId);
-  // Nothing is read from a stock with a RUNNING browser: its databases are open, a copy of them would possibly be a half state.
-  // Synchronous: docker is never asked here, see "TWO WAYS" above.
-  if (profileInitialized(jar) && !lockHolderAliveImmediately(jar)) syncLogins(jar, dir);
-  releaseStaleLocksImmediately(dir);
-  return dir;
+  await releaseStaleLocks(dir);
+}
+/** `Default` in a profile nobody has browsed in: a stock that begins. */
+export function beginProfile(dir) {
+  const d = path.join(dir, "Default");
+  if (!createFolderInRuntimeFolder(d)) fs.mkdirSync(d, { recursive: true });
 }
 
-// Runs end concurrently but write into the same stock -> serialize in-process.
-let jarWrite = Promise.resolve();
-
-// After the run: fresher login stores of the chat profile back into the stock (the chat's browser has ended with the run, so its
-// databases are closed).
-export function saveChatLogins({ root, chatId, workspaceId, stock = root }) {
-  const dir = chatProfileDir(root, chatId);
-  const jar = workspaceProfileDir(stock, workspaceId);
-  if (!profileInitialized(dir)) return jarWrite;
-  jarWrite = jarWrite.then(async () => {
-    // In the stock a manual claude call may browse (writeWorkspaceMcpJson gives it the same profile). Replacing its cookie database
-    // under its feet damages it.
-    if (await lockHolderAlive(jar)) return;
-    fs.mkdirSync(path.join(jar, "Default"), { recursive: true });
-    syncLogins(dir, jar);
-  }).catch(() => {});
-  return jarWrite;
-}
-
-// ── A chat's browser ──────────────────────────────────────────────────────────────────────────────
-// Every chat has its own browser (browsers.js, scope `chat:<id>`) in which human and main agent work. Its logins come from the STOCKS
-// of its scope and go back there, with exactly the mechanics of the Playwright profiles above (syncLogins: per store the fresher one,
-// never delete): in before the start, back after the process ends. Two stocks: the profile of the own browser of its project (with
-// copy) or workspace (the logins of the browser page) and the workspace's Playwright stock (`playwright-profiles/<wid>`, from which
-// subagents and workflow agents inherit, prepareChatProfile). `initialFill` only reads a NEW profile (still without `Default`): once
-// the old Playwright profile of the main agent (`playwright-profiles/chat-<id>`, formerly its browser), never again. From a profile
-// whose browser runs nothing is read and nothing written (open databases); a login from the chat then waits in the chat profile for the
-// next end. All paths over the ONE chain `jarWrite`: a read in the middle of replacing a LevelDB (remove + rename) would see it half.
-/** Before the start: fresher login stores from `initialFill` (only into a new profile) and `stocks` into `target`. -> number read. */
-export function takeOverLogins({ target, stocks = [], initialFill = [] }) {
-  const run = jarWrite.then(async () => {
-    const sources = [...(profileInitialized(target) ? [] : initialFill), ...stocks].filter(Boolean);
-    let n = 0;
-    for (const q of sources) {
-      if (!profileInitialized(q) || (await lockHolderAlive(q))) continue;
-      syncLogins(q, target);
-      n++;
-    }
-    return n;
-  });
-  jarWrite = run.catch(() => {});
-  return run.catch(() => 0);
-}
-/** After the end: fresher login stores from `source` back into each of the `stocks`. -> number written. */
-export function mirrorLogins({ source, stocks = [] }) {
-  const run = jarWrite.then(async () => {
-    if (!profileInitialized(source)) return 0;
-    if (await lockHolderAlive(source)) return 0; // the chat's browser is still alive: its databases are open
-    let n = 0;
-    for (const v of stocks.filter(Boolean)) {
-      if (await lockHolderAlive(v)) continue;
-      const d = path.join(v, "Default");
-      if (!createFolderInRuntimeFolder(d)) fs.mkdirSync(d, { recursive: true });
-      syncLogins(source, v);
-      n++;
-    }
-    return n;
-  });
-  jarWrite = run.catch(() => {});
-  return run.catch(() => 0);
+// Browsers end concurrently and carry into the same stock, and a start in the middle of replacing a LevelDB (remove + rename) would see it half: so one after the other.
+let carrying = Promise.resolve();
+/** `fn` once everything before it is through → its promise. */
+export function inOrder(fn) {
+  const run = carrying.then(fn);
+  carrying = run.catch(() => {});
+  return run;
 }
 
 // Chat deleted -> its browser profile too. The stock (workspace profile) stays.

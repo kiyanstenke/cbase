@@ -3,31 +3,33 @@
 //
 // What is here — each exactly once:
 //   userBrowserTarget      which own browser belongs to a workspace or project (including instance/copy) —
-//                          `POST …/browser/ensure` of both levels; for a chat its profile is one of the login stocks.
+//                          `POST …/browser/ensure` of both levels; for a chat its profile is one of the stocks of Local Storage.
 //   chatBrowserTarget      the browser of a CHAT: scope `chat:<id>`, profile `chat-<id>` at the chat's location, the chat's
-//                          instance, stocks.
+//                          instance, whose sign-ins it has (logins/session.js).
 //   userBrowserApplies     whether THIS turn works in it (only the main agent of an ordinary Coding chat, no workflow step).
 //   CHAT_BROWSER_SENTENCE  the fixed sentence in the system prompt of such a turn (fixed per chat, so no cost for the cache).
 //   userBrowserForRun      at turn start: ensure the browser (starts it if it is not running), hold it, deliver the
 //                          ticket for it — or report the fallback.
 //   userBrowserChatRoutes  POST /api/chats/:id/browser/ensure (the view of the right chat rail and the code tabs).
 //   closeChatBrowser       archiving and deleting the chat; a project change closes only its own one.
+//   closeProjectBrowsers, tabProfilesOf   deleting a project: its browsers end, and the profiles of its own ones go (projectbox/erase.js).
 //
 // The agent's Playwright MCP reaches it through B with a ticket (browser-tickets.js, browsers.js cdpAccept). CLI and chat browser both
 // start via `inProject(<the chat's instance>, …)` — both in the backend or both in the same project container, so on the same loopback:
 // what the agent serves on localhost, its browser reaches.
+import fs from "node:fs";
 import path from "node:path";
-import { CHAT_BROWSER_CAP_CODE, closeAgentBrowsers, closeUserBrowser, ensureUserBrowser, holdForAgent } from "../browsers.js";
+import { CHAT_BROWSER_CAP_CODE, closeAgentBrowsers, closeUserBrowser, ensureUserBrowser, holdForAgent, readyForAgent } from "../browsers.js";
 import { chatProfileDir } from "../browser-profiles.js";
 import { issueBrowserTicket } from "../browser-tickets.js";
+import { loginsOf } from "../logins/session.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { DIRS } from "../app-state.js";
 import { recordNotice } from "../services.js";
-import { chatBrowserProfile, chatBrowserProfileElsewhere, locationForChat, playwrightProfileRoot, projectBrowserProfile } from "../runs/runtime-location.js";
+import { chatBrowserProfile, chatBrowserProfileElsewhere, locationForChat, playwrightProfileRoot, projectBrowserProfile, workspaceBrowserProfile } from "../runs/runtime-location.js";
 import { instanceIdentifierOf, instanceIsCopy, instanceOfChat } from "../runs/instance.js";
 import { depositHint } from "../runs/hints.js";
-import { playwrightProfileDir } from "../toolchain/playwright.js";
+import { workspaceProfiles } from "../logins/forget.js";
 import { NEXT, send } from "../runtime/http.js";
 
 /**
@@ -37,38 +39,39 @@ import { NEXT, send } from "../runtime/http.js";
 export function userBrowserTarget({ workspace = null, project = null, instance = null }) {
   if (project) {
     const copy = instanceIsCopy(instance) ? `@${instance.instance}` : "";
+    const profileDir = `${projectBrowserProfile(project.id)}${copy}`; // in the project's runtime folder if it is converted
     return {
       scopeKey: `proj:${project.id}${copy}`, workspaceId: project.workspaceId, label: project.name,
-      profileDir: `${projectBrowserProfile(project.id)}${copy}`, // in the project's runtime folder if it is converted
+      profileDir,
       instance, // in the project container if it is converted
+      logins: loginsOf({ workspaceId: project.workspaceId, projectId: project.id, profile: profileDir, stocks: workspaceProfiles(project.workspaceId) }),
     };
   }
-  return {
-    scopeKey: `ws:${workspace.id}`, workspaceId: workspace.id, label: workspace.name,
-    profileDir: path.join(DIRS.data, "browser-profiles", `ws-${workspace.id}`),
-    instance: null,
-  };
+  const profileDir = workspaceBrowserProfile(workspace.id);
+  return { scopeKey: `ws:${workspace.id}`, workspaceId: workspace.id, label: workspace.name, profileDir, instance: null, logins: loginsOf({ workspaceId: workspace.id, profile: profileDir }) };
 }
 
 /**
  * The browser of a chat — the arguments of `ensureUserBrowser`. Scope `chat:<id>`, profile `chat-<id>` under the browser
  * profiles of the chat's location (in the runtime folder of a converted project, runs/runtime-location.js
  * chatBrowserProfile), started in the chat's instance (project container or copy; without a project in the backend).
- * `stocks` — the profile of the own browser of its project (including copy) or workspace and the Playwright stock of the
- * workspace (subagents inherit from it); `initialFill` — the old Playwright profile of the main agent
- * (`playwright-profiles/chat-<id>` at the chat's location) and after a project change the profile at the old location,
- * read only into a new profile (browser-profiles.js).
+ * Its cookies are those of its place. Local Storage it exchanges with `stocks`: the profile of the own browser of its project (including copy) or workspace and the
+ * folder of the workspace (logins/forget.js workspaceProfiles; subagents inherit from it) — unless the project has a line of its own (logins/site-data.js). `first`, read only into a new
+ * profile: the old Playwright profile of the main agent (`playwright-profiles/chat-<id>` at the chat's location) and after a project change the profile at the old location.
  */
 export function chatBrowserTarget(chat, { instance = null } = {}) {
   const project = chat.projectId ? store.getProject(chat.projectId) : null;
   const workspace = project ? null : store.getWorkspace(chat.workspaceId);
   if (!project && !workspace) throw new Error(T("neither the chat's project nor its workspace was found"));
   const scope = userBrowserTarget({ workspace, project, instance: project ? instance : null });
+  const profileDir = chatBrowserProfile(chat);
   return {
-    scopeKey: `chat:${chat.id}`, workspaceId: chat.workspaceId, label: chat.title || scope.label,
-    profileDir: chatBrowserProfile(chat), instance: scope.instance,
-    stocks: [scope.profileDir, playwrightProfileDir(chat.workspaceId)],
-    initialFill: [...chatBrowserProfileElsewhere(chat), chatProfileDir(playwrightProfileRoot(locationForChat(chat)), chat.id)],
+    scopeKey: `chat:${chat.id}`, workspaceId: chat.workspaceId, label: chat.title || scope.label, profileDir, instance: scope.instance,
+    logins: loginsOf({
+      workspaceId: chat.workspaceId, projectId: project?.id ?? null, profile: profileDir,
+      stocks: [scope.profileDir, workspaceProfiles(chat.workspaceId)[1]],
+      first: [...chatBrowserProfileElsewhere(chat), chatProfileDir(playwrightProfileRoot(locationForChat(chat)), chat.id)],
+    }),
   };
 }
 
@@ -133,13 +136,15 @@ export async function userBrowserForRun(chat, { instance = null, toolset = "" } 
   const open = async () => {
     const b = await ensureUserBrowser({ ...(hold ? targetNow(chat.id, target) : target), replace: !hold }).catch((e) => { throw e?.code === "BROWSER_ELSEWHERE" ? new Error(ELSEWHERE) : e; });
     if (b?.error) throw new Error(String(b.error));
-    if (hold && hold.sessionId === b.id) return b.id;
+    if (hold && hold.sessionId === b.id) { await readyForAgent(b.id); return b.id; }
     const next = holdForAgent(target.scopeKey, chat.id, { instance });
     if (!next) throw new Error(T("the browser closed right after starting"));
     hold?.approve();
     hold = next;
     if (over) hold.approve();
-    return hold.sessionId;
+    const { sessionId } = hold;
+    await readyForAgent(sessionId); // held first: from then on nothing new is put there
+    return sessionId;
   };
   try {
     target = chatBrowserTarget(chat, { instance });
@@ -167,11 +172,24 @@ export async function userBrowserForRun(chat, { instance = null, toolset = "" } 
   }
 }
 
-/** Close the chat's browsers and wait (logins back in the stocks); afterwards their profiles may go. `agents`: false = only its own, not
+/** Close the chat's browsers and wait (their sign-ins are kept); afterwards their profiles may go. `agents`: false = only its own, not
  *  those of its agents (the chat moves to another project; its running agents stay where they started). Never throws. → whether its own one
  *  was running. */
 export async function closeChatBrowser(chatId, { agents = true } = {}) {
   try { return (await Promise.all([closeUserBrowser(`chat:${chatId}`), agents && closeAgentBrowsers(chatId)]))[0]; } catch { return false; }
+}
+
+/** Close every browser of a project and wait: its own with those of its copies, and those of `chatIds` and their agents. Never throws. */
+export async function closeProjectBrowsers(projectId, chatIds) {
+  const scopes = [`proj:${projectId}`, ...store.stackCopiesOf(projectId).map((k) => `proj:${projectId}@copy-${k.name}`)];
+  await Promise.all([...scopes.map((s) => closeUserBrowser(s).catch(() => {})), ...chatIds.map((id) => closeChatBrowser(id))]);
+}
+/** The profiles of a project's own browser and of those in its copies, as they lie there now. Asked while its rows stand: they say where. */
+export function tabProfilesOf(project) {
+  const own = userBrowserTarget({ project }).profileDir, front = `${path.basename(own)}@`;
+  let names = [];
+  try { names = fs.readdirSync(path.dirname(own)); } catch { /* no profile there yet */ }
+  return [own, ...names.filter((n) => n.startsWith(front)).map((n) => path.join(path.dirname(own), n))];
 }
 
 /**

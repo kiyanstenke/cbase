@@ -263,6 +263,8 @@ export function archiveFile(location, archiveId) {
 export const archiveIdFromName = (name) => ARCHIVE_NAME.exec(String(name || ""))?.[1] ?? null;
 /** The root of the Playwright profiles of the chats and their subagents. */
 export const playwrightProfileRoot = (location) => location.playwrightProfiles;
+/** The browser profile of a workspace ("Browser" tab there): flat, in B. */
+export const workspaceBrowserProfile = (workspaceId) => path.join(flatLocation().browserProfiles, `ws-${workspaceId}`);
 /** A project's browser profile ("Browser" tab at project level, devtools/routes.js). */
 export const projectBrowserProfile = (projectId) => path.join(locationForProject(projectId).browserProfiles, `proj-${projectId}`);
 /**
@@ -274,7 +276,7 @@ export const chatBrowserProfile = (chat) => path.join(locationForChat(chat).brow
 /**
  * After a project switch: the chat browser's profiles at the OTHER locations. bringAlongChat does not move them (a
  * running Chromium at the new location and merging files beneath it do not go together); the browser at the new
- * location starts with a fresh profile and reads the logins from there once. The old ones stay until the chat is
+ * location starts with a fresh profile and reads the Local Storage from there once. The old ones stay until the chat is
  * deleted (chatTraces).
  */
 export const chatBrowserProfileElsewhere = (chat) => {

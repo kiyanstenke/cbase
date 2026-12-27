@@ -66,8 +66,8 @@ The HTTP API carries its own compatibility number, the **API level**, in one pla
   sends the proof.
 
 The backend reports it at `GET /api/version` (`version`, `api`), the gateway at `GET /gw/info` (`version`, `build`, `commit`,
-`release`, `api`, `gatewayVersion`). The backend knows no build id (see section 2); the build id of a rollout comes from the
-gateway.
+`release`, `api`, `forBackends`, `gatewayVersion`). The backend knows no build id (see section 2); the build id of a rollout
+comes from the gateway.
 
 ## 5. The client header
 
@@ -131,7 +131,7 @@ version and its build number (section 9).
 
 | Where | What |
 |---|---|
-| `GET /gw/info` | version, build id, commit, deploy release id, API level, gateway version |
+| `GET /gw/info` | version, build id, commit, deploy release id, API level, gateway version, and what the gateway does for the backends behind it (`forBackends`, for the deploy tool) |
 | `GET /api/version` | the backend's product version and API level |
 | iOS settings | "App 0.3.0 (131)" and "Server 0.3.0+4.gabc1234 · API 1" |
 | web and desktop client | "About": the server's build id (from `/gw/info`; on a server without a gateway the bare version with "build unknown"), the API level, the gateway version and, in the desktop client, the app version |

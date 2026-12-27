@@ -13,6 +13,7 @@
 //   value was delivered, so a value that did not work calls them again
 //   detail  what belongs to `status` (wire.js): a number or the name of a host, never anything of a value
 //   work_origin  the chat the work began in that it was asked for (vault/origin.js); it stays when the chat goes on with something else
+//   project_id  whose sign-ins the browser had when it was asked, "" = the workspace's; NULL in a row of an older version. A chat can be moved while its agents wait, and their browsers stay whose they are
 //   asked_at  when the agent last called the tool for it: the turn that asked is not "finished", a later one is
 // `login_outcomes`: one row per DELIVERY, written BEFORE the form is touched. `status` NULL = under way; after a restart nobody
 // can know, then it becomes `unknown` and is never repeated. `detail` as above, for the device that follows its grant at the gateway.
@@ -33,6 +34,7 @@ function initLoginRequestsSchema() {
       dyn_run TEXT NOT NULL DEFAULT '',
       profile TEXT NOT NULL DEFAULT '',
       instance TEXT NOT NULL DEFAULT '',
+      project_id TEXT,
       browser TEXT NOT NULL DEFAULT '',
       url TEXT NOT NULL DEFAULT '',
       origin TEXT NOT NULL,
@@ -69,10 +71,11 @@ function initLoginRequestsSchema() {
     CREATE INDEX IF NOT EXISTS login_requests_origin ON login_requests (work_origin);
     CREATE TABLE IF NOT EXISTS login_origins (chat_id TEXT PRIMARY KEY, origin TEXT NOT NULL);
   `);
+  try { db.exec("ALTER TABLE login_requests ADD COLUMN project_id TEXT"); } catch { /* column already exists */ }
 }
 
 const COLUMNS = Object.freeze({
-  id: "id", signIn: "sign_in", chatId: "chat_id", agentId: "agent_id", agentName: "agent_name", dynRun: "dyn_run", profile: "profile", instance: "instance",
+  id: "id", signIn: "sign_in", chatId: "chat_id", agentId: "agent_id", agentName: "agent_name", dynRun: "dyn_run", profile: "profile", instance: "instance", projectId: "project_id",
   browser: "browser", url: "url", origin: "origin", topOrigin: "top_origin", purpose: "purpose", fields: "fields", reason: "reason", account: "account",
   state: "state", status: "status", detail: "detail", ended: "ended", wake: "wake", cardRow: "card_row", noticedAt: "noticed_at", askedAt: "asked_at", workOrigin: "work_origin", beganAt: "began_at", createdAt: "created_at", updatedAt: "updated_at", endedAt: "ended_at",
 });
@@ -148,6 +151,13 @@ function takeLoginDelivery(id, grantId, now) {
 }
 /** The outcome of a delivery, once: what comes later (a fill given up as `unknown` that ends after all) changes nothing. */
 const setLoginOutcome = (grantId, status, domains, detail = "") => db.prepare("UPDATE login_outcomes SET status = ?, domains = ?, detail = ? WHERE grant_id = ? AND status IS NULL").run(status, JSON.stringify(domains), detail, String(grantId)).changes > 0;
+/** The end of a sign-in is known: the last password that was given for it, if it had left that open (its status is one of `open`), has signed somebody in. → its request, or null */
+function loginSucceeded(signIn, domains, open) {
+  const last = db.prepare("SELECT o.grant_id, o.request_id, o.status FROM login_outcomes o JOIN login_requests r ON r.id = o.request_id WHERE r.sign_in = ? AND r.purpose <> 'code' ORDER BY o.delivered_at DESC, o.rowid DESC LIMIT 1").get(String(signIn));
+  if (!last || !open.includes(last.status)) return null;
+  db.prepare("UPDATE login_outcomes SET status = 'signed_in', domains = ?, detail = '' WHERE grant_id = ?").run(JSON.stringify(domains), last.grant_id);
+  return last.request_id;
+}
 /** The outcomes of a request that are known, in the order of the deliveries. */
 const loginOutcomes = (id) => db.prepare("SELECT * FROM login_outcomes WHERE request_id = ? AND status IS NOT NULL ORDER BY delivered_at, rowid").all(String(id))
   .map((r) => ({ grantId: r.grant_id, status: r.status, domains: JSON.parse(r.domains), ...(r.detail ? { detail: r.detail } : {}) }));
@@ -169,4 +179,4 @@ function deleteLogins(chatId) {
 }
 
 export { addLoginRequest, agentLoginPending, changeLoginRequest, chatsOfLoginOrigin, declinedLogins, deleteLogins, dropLoginOutcomes, dropOpenLoginCards, followLoginRequest, initLoginRequestsSchema, loginCardRow, loginDelivered, loginDeliveriesUnderWay, loginEndedWell, loginOf,
-  loginOpen, loginOrigin, loginOutcomes, loginRequest, loginTold, loginsFilling, loginsToTell, mainLoginAskedSince, mainLoginOpen, noteLoginOrigin, openLogins, setLoginOutcome, takeLoginDelivery, withdrawnCalls };
+  loginOpen, loginOrigin, loginOutcomes, loginRequest, loginSucceeded, loginTold, loginsFilling, loginsToTell, mainLoginAskedSince, mainLoginOpen, noteLoginOrigin, openLogins, setLoginOutcome, takeLoginDelivery, withdrawnCalls };

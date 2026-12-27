@@ -85,7 +85,8 @@
 //   without `converted_at` deletes as before.
 //
 // projectDelete({ workspaceId, projectId, project, purge })  → { status, body }  the way of both project delete routes:
-//   deleteProjectbox (with `sessionsToB`), with `response` back, otherwise store.deleteProject and with purge the project folder —
+//   deleteProjectbox (with `sessionsToB`; before it stops anything the browsers of the project and its chats end), with `response` back,
+//   otherwise store.deleteProject, the profiles of its own browser, and with purge the project folder —
 //   without an instance row word for word the answer from before project containers. A project of ANOTHER workspace (only the
 //   workspace sub-route can ask for it) is 404, and NOTHING is deleted: store.deleteProject(wid, pid) would otherwise delete context,
 //   agents, skills, workflows, facts and services of the foreign project — only the row in `projects` checks the workspace —, with
@@ -107,6 +108,10 @@ import { closeRuntimeFolder } from "../runs/runtime-write.js";
 import { closeCoresOfTheProject } from "../runs/agents.js";
 import { depositHint } from "../runs/hints.js";
 import { purgeProjectDir } from "../workspaces/git-auth.js";
+import { removePaths } from "../workspaces/folder.js";
+import { closeProjectBrowsers, tabProfilesOf } from "../devtools/user-browser.js";
+import { clearAtRest } from "../logins/session.js";
+import { placeOf } from "../logins/stock.js";
 import { LABEL_PROJECT, STOP_DEADLINE_S, copyInstance, volumeName } from "./creation.js";
 import { executeHelper, withHelper } from "./helper.js";
 import { projectboxOps } from "./ops.js";
@@ -662,7 +667,13 @@ export async function deleteProjectbox(projectIds, { purge = false, sessionsToB 
  */
 export async function projectDelete({ workspaceId, projectId, project = null, purge = false }) {
   if (project && String(project.workspaceId) !== String(workspaceId)) return { status: 404, body: { error: "project not found" } };
-  const box = await deleteProjectbox([projectId], { purge, sessionsToB: true, way: "project" });
+  // Its browsers end first, and what they have goes back. Its chats survive it: none of them may go on in one that is signed in as the project.
+  const before = async () => {
+    await closeProjectBrowsers(projectId, store.chatIdsInProject(projectId));
+    await clearAtRest([placeOf({ kind: "project", id: projectId })]);
+  };
+  const profiles = project ? tabProfilesOf(project) : [];
+  const box = await deleteProjectbox([projectId], { purge, sessionsToB: true, way: "project", before });
   if (box.response) return box.response;
   // Its services in B: with the rows the only handle for stopping them goes. The signals go out now, the waiting comes after the rows —
   // the lock is released already, and what woke up would begin in a project that falls.
@@ -670,8 +681,11 @@ export async function projectDelete({ workspaceId, projectId, project = null, pu
   // The running outer-loop runs of the project agents end BEFORE their rows (deleting ends them, no 409) — rows to "aborted", cores
   // silent; the rows are taken by store.deleteProject.
   abortOuterLoop({ agentIds: store.outerLoopAgentsOf(workspaceId).filter((a) => a.projectId === projectId).map((a) => a.id), reason: T("Project deleted") });
+  const chatIds = store.chatIdsInProject(projectId);
   store.deleteProject(workspaceId, projectId);
-  await ended; // before its folder goes
+  await Promise.all([ended, closeProjectBrowsers(projectId, chatIds)]); // before its folder goes; and one that was opened since
+  const left = await removePaths(profiles, { helper: projectboxOps(), id: projectId });
+  if (left.length) console.warn(`[project] ${projectId}: browser profiles stayed, the next start tries again — ${left.map((x) => x.text).join(", ")}`);
   const purged = purge && project ? purgeProjectDir(project.path) : false;
   return { status: 200, body: { ok: true, purged, note: purged ? T("Folder deleted.") : T("Folder is kept."), ...box.fields } };
 }

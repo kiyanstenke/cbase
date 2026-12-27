@@ -677,7 +677,7 @@ test("source: store.deleteProject only after deleteProjectbox, both project dele
   assert.deepEqual(past, ["server/workspaces/sabotage.js#foreign (line 3) calls deleteProject past the project container — through projectbox/erase.js projectDelete"]);
   // The path without deleteProjectbox before it.
   const l = "server/projectbox/erase.js";
-  const withoutBox = deletionPathViolations(including(l, text(l).replace('await deleteProjectbox([projectId], { purge, sessionsToB: true, way: "project" })', "{ felder: {} }")));
+  const withoutBox = deletionPathViolations(including(l, text(l).replace('await deleteProjectbox([projectId], { purge, sessionsToB: true, way: "project", before })', "{ felder: {} }")));
   assert.equal(withoutBox.length, 1, JSON.stringify(withoutBox));
   assert.match(withoutBox[0], /^server\/projectbox\/erase\.js#projectDelete:\d+ calls deleteProject without deleteProjectbox before it$/);
   // A route that no longer calls the path.

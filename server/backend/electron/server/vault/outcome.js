@@ -144,6 +144,12 @@ export function formAgain({ answers = [], texts = [], left = false, kind = "logi
   return answers.length && !left && !troubled(answers) && refused(said, kind) ? "rejected" : "unknown";
 }
 
+/** Does a page without the form say that something else was wrong: too many attempts, locked, expired? On one of the inside only its headings count. `lines`, `loud`, `heads`, `signOut`: `inPage` "text". */
+export function amiss({ lines, loud, heads, signOut }) {
+  const said = low((signOut ? heads : [...startOf(lines), ...loud]).join(" \n "));
+  return HARD.test(said) || TROUBLE.test(said);
+}
+
 /**
  * Is there a way to sign out that is evidence? `before`: the texts of the sign-in pages, `now`: those of the page; `here`: it is on the website of the form.
  * One in sight, unless it stood there before; if it stood there unseen (a page that has both menus and switches), the way in must be gone, too.

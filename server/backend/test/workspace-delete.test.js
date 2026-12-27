@@ -74,7 +74,7 @@ test("(1) the question before it counts what is in this workspace and names what
   const ask = () => ok(`${base}/api/workspaces/${ws.id}/deletion`);
   const quiet = await ask();
   assert.equal(quiet.name, "Shop");
-  assert.deepEqual(quiet.counts, { projects: 1, chats: 2, archivedChats: 1, scheduledJobs: 0, workflows: 2, credentials: 3 });
+  assert.deepEqual(quiet.counts, { projects: 1, chats: 2, archivedChats: 1, scheduledJobs: 0, workflows: 2, credentials: 3, importedWebsites: 0 });
   assert.deepEqual([quiet.running, quiet.copies], [[], []]);
   assert.equal(quiet.files.code, "NOT_MANAGED");
   assert.equal(quiet.files.path, path.join(root, "shop"));

@@ -2,8 +2,9 @@
 // combination, and both wrong ones are said BEFORE anything is changed:
 //
 //   gatewayGuard   a NEW backend at an OLD gateway (`server`/`all` without `--gateway`): agents ask for sign-ins that nobody can confirm or
-//                  decline, the routes are missing. Below API level GATEWAY_LEVEL_NEEDED, or unknown: stop, and name the call that is
-//                  right. Other code at a sufficient level: only the row of `status` as a warning.
+//                  decline, the routes are missing; or nobody says which projects have logins of their own, and the browsers of projects
+//                  keep no sign-in, in a workspace from before the update none at all. Below API level GATEWAY_LEVEL_NEEDED, without what GATEWAY_DOES_NEEDED names, or unknown: stop, and name
+//                  the call that is right. Other code at a sufficient level: only the row of `status` as a warning.
 //   pageLock       an OLD web page at a NEW gateway (`rollback server` restores the page of its release and leaves the gateway alone): that
 //                  page sends the readable password, which the gateway refuses for every account with a password vault. Stops when there
 //                  is one, or when that cannot be read, and names them; only WITH_LOCKED_OUT_TOGGLE goes on, never --force or --yes.
@@ -20,19 +21,22 @@ import { gatewayRow } from "./gateway-stand.mjs";
 
 /** What this backend needs of the gateway: the routes of the password vault and of its sign-ins (VERSIONING.md, level 3). */
 export const GATEWAY_LEVEL_NEEDED = 3;
+/** And what it has to do for it (server/gateway/build-info.js FOR_BACKENDS), with what happens without. */
+export const GATEWAY_DOES_NEEDED = Object.freeze({ "owned-logins": "it does not say which projects have logins of their own, so the browsers of projects would keep no sign-in, and none at all would in a workspace that has projects and was used before" });
 /** The address a page asks before it signs in with a proof (server/gateway/vault-contract.js SIGN_IN_ROUTES.start). */
 export const PROOF_PAGE_MARK = "/gw/login/start";
 export const WITH_LOCKED_OUT_TOGGLE = "--rollback-locks-out-vaults";
 const LABEL = "Gateway on the host";
 
-/** Pure: `{ level, from }` out of the two answers; `level` null = unknown. */
+/** Pure: `{ level, does, from }` out of the two answers; `level` null = unknown, `does` as FOR_BACKENDS. */
 export function levelFrom(info, code) {
   try {
-    const { level } = JSON.parse(info).api;
-    if (Number.isInteger(level)) return { level, from: "it answers" };
+    const { api: { level }, forBackends } = JSON.parse(info);
+    if (Number.isInteger(level)) return { level, does: Array.isArray(forBackends) ? forBackends : [], from: "it answers" };
   } catch { /* not running, or nothing this tool knows */ }
   const said = /\bAPI_LEVEL\s*=\s*Object\.freeze\(\{\s*level:\s*(\d+)/.exec(code)?.[1];
-  return said ? { level: Number(said), from: "its code, it does not answer" } : { level: null, from: "it does not answer, and its code says nothing" };
+  const does = [...(/\bFOR_BACKENDS\s*=\s*Object\.freeze\(\[([^\]]*)\]/.exec(code)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  return said ? { level: Number(said), does, from: "its code, it does not answer" } : { level: null, does, from: "it does not answer, and its code says nothing" };
 }
 export async function gatewayLevel() {
   const info = await sshProbe(`curl -sS --max-time 5 http://127.0.0.1:${config.remote.gatewayPort}/gw/info`);
@@ -44,10 +48,12 @@ export async function gatewayLevel() {
 export async function gatewayGuard({ targets, gateway, dry = false }) {
   if (!targets.includes("server")) return null;
   if (gateway) return [LABEL, "rolled out too (--gateway)", null];
-  const { level, from } = await gatewayLevel();
-  if (level === null || level < GATEWAY_LEVEL_NEEDED) {
+  const { level, does, from } = await gatewayLevel();
+  const tooLow = level === null || level < GATEWAY_LEVEL_NEEDED, missing = Object.keys(GATEWAY_DOES_NEEDED).filter((what) => !does.includes(what));
+  if (tooLow || missing.length) {
     const call = `./deploy ${["web", "server", "client"].every((t) => targets.includes(t)) ? "all" : targets.join(" ")} --gateway`;
-    const reason = `API level ${level ?? "unknown"} (${from}), this backend needs ${GATEWAY_LEVEL_NEEDED}: agents would ask for sign-ins that nobody can confirm or decline. Roll the gateway out too: ${call}`;
+    const reason = `${tooLow ? `API level ${level ?? "unknown"} (${from}), this backend needs ${GATEWAY_LEVEL_NEEDED}: agents would ask for sign-ins that nobody can confirm or decline`
+      : `too old for this backend (${from}): ${missing.map((what) => GATEWAY_DOES_NEEDED[what]).join("; ")}`}. Roll the gateway out too: ${call}`;
     if (dry) return [LABEL, `a real run would abort here: ${reason}`, "bad"];
     throw new Error(`${LABEL}: ${reason}. Nothing was built or changed; --force does not override this.`);
   }

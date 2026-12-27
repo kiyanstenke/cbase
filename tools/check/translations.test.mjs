@@ -30,10 +30,11 @@ test("counter-test: a key the German file lacks is reported on every side", () =
     put("mobile/CbaseMobile/A.swift", 'let a = L("Known")\nlet b = L("Gone")\n');
     put("client/vault/i18n-de.js", 'export const DE = {\n  "Known": "Bekannt",\n  "Nobody asks": "Niemand fragt",\n};\n');
     put("client/vault/a.js", 'const a = [t("Known"), say("Lost {x}", { x: 1 })];\n');
+    put("client/autofill/b.js", 'const b = say("At a form");\n');
     const keys = (r) => r.missing.map(([k]) => k);
     assert.deepEqual(keys(web(root)), ["Not there", "Also missing##ctx", "One", "Several"]);
     assert.deepEqual(keys(server(root)), ["Missing here", "Missing {} too", "Missing in a choice"]);
     assert.deepEqual(keys(ios(root)), ["Gone"]);
-    assert.deepEqual([keys(client(root)), client(root).unused], [["Lost {x}"], ["Nobody asks"]]);
+    assert.deepEqual([keys(client(root)), client(root).unused], [["Lost {x}", "At a form"], ["Nobody asks"]]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

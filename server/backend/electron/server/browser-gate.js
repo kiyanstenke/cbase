@@ -96,6 +96,7 @@ export class CdpGate {
     this.owners = new Map();
     this.clients = new Set();
     this.targets = new Map(); // target id -> { type, url }, as Chromium last named them
+    this.going = new Set(); // of clients that are out: the promises that Chromium has confirmed it
     this.trails = new Map(); // tag of a client that was cut -> the tabs it did something in, the last one at the end
     this.watching = null;
     this.dialogs = new Set(); // session ids that were told of a JavaScript dialog still open
@@ -114,7 +115,8 @@ export class CdpGate {
     if (method === "Target.setDiscoverTargets") this.watching = answer; // the one who asks first is asking for the gate as well
     return answer;
   }
-  onEvent(h) { this.own.handlers.add(h); }
+  /** → a function that takes it off again. */
+  onEvent(h) { this.own.handlers.add(h); return () => { this.own.handlers.delete(h); }; }
   onClose(h) { this.closeHandlers.add(h); }
   close() { this.end("closed"); }
 
@@ -407,9 +409,13 @@ export class CdpGate {
       for (const [id, o] of [...this.owners]) if (o.who === c || o.left === c) this.forget(id);
       for (const [id, p] of this.pending) if (p.client === c) this.pending.delete(id);
     })();
+    this.going.add(c.gone);
+    void c.gone.finally(() => this.going.delete(c.gone)).catch(() => {});
     this.left(c, cut);
     return c.gone;
   }
+  /** Everybody who has left can do nothing any more: Chromium has ended their sessions, and with them what they had it answer. */
+  async allGone() { while (this.going.size) await Promise.all(this.going); }
   /** End every client whose tag passes `match`. */
   dropWhere(match, code, reason) {
     for (const tag of [...this.trails.keys()]) if (match(tag)) this.trails.delete(tag);

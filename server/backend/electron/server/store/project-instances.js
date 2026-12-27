@@ -134,7 +134,8 @@ function convertedChanged() {
 //   { kind: "instance", projectId, instances: [name, …] }   the deleted instance rows (names read before the DELETE)
 //   { kind: "project", projectId }                          a deleted project (also one without an instance row)
 //   { kind: "service", projectId, serviceIds: [id, …] }     deleted services
-// A setter, not an import (store/ is domain-free) — set in server.js to preview/links.js `targetRemoved`; without a
+//   { kind: "workspace", workspaceId }                      a deleted workspace, after its projects (no link points at one; logins/forget.js listens)
+// A setter, not an import (store/ is domain-free) — set in server.js to preview/links.js `targetRemoved` and logins/forget.js; without a
 // setter nothing happens. Here instead of in a file of its own because the instance is the cause (and
 // projects.js/workspaces.js only import `reportTargetRemoved` — an edge to a leaf that itself only imports db.js).
 // A throw of the observer is only logged: a delete path never fails because of it.

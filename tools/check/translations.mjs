@@ -3,7 +3,7 @@
 //   web     t("…") / tr("…")           → web/src/lib/i18n-de.ts
 //   server  T("…") / T`… ${x}`         → server/backend/electron/server/i18n-de.js   (a template's key has "{}" per value)
 //   iOS     L("…")                     → mobile/CbaseMobile/Kit/LocDE*.swift
-//   client  t("…") / say("…")          → client/vault/i18n-de.js   (the vault window of the desktop app)
+//   client  t("…") / say("…")          → client/vault/i18n-de.js   (the vault window and the chip of the desktop app)
 //
 // Only literal first arguments can be read from the source, also as the branches of a choice (`one ? "Run" : "runs"`). Calls with a computed argument are counted
 // (`dynamic`) so that their number is visible; their keys are checked where the table they come from is literal.
@@ -81,7 +81,7 @@ export function server(root = REPO) {
 }
 export function client(root = REPO) {
   const de = objectKeys(path.join(root, "client/vault/i18n-de.js"));
-  const list = files(root, "client/vault", /\.js$/).filter((p) => !/i18n-de\.js$/.test(p));
+  const list = ["client/vault", "client/autofill"].flatMap((dir) => files(root, dir, /\.js$/)).filter((p) => !/i18n-de\.js$/.test(p));
   const { used, dynamic } = callsJs(root, list, new Set(["t", "say"]), () => ts.ScriptKind.JS);
   return { keys: de.size, used: used.length, dynamic, missing: used.filter(([k]) => /\p{L}/u.test(k) && !de.has(k)), unused: [...de].filter((k) => !used.some(([u]) => u === k)) };
 }

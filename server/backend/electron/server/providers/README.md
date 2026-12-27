@@ -43,6 +43,8 @@ contract (`contract.js`), not a byte proof.
   `DEFAULT_MODEL_FALLBACK` lives HERE — the way back from `account/providers.js` would be a cycle; that module
   re-exports it). The index does NOT hold the model catalogs: the connectors' `models` are getters onto `claudeModels()` and
   `codexModels()` from their connectors.
+- `account-sites.json` — the websites where a person has the account of each provider. A sign-in there is never imported out of a browser: this server refuses it
+  (`../logins/incoming.js`), and the desktop app, which carries the same file, never offers it (`client/import/website.js`). Guards: `../../../test/account-sites.test.js`, `logins-import-rules.test.js`.
 - `native-catalog.js` — Claude's and Codex's model lists from the CLIs' own account catalogs
   (`~/.claude/cache/model-catalog/*-cc.json`, `~/.codex/models_cache.json`): new models appear without a code change;
   disabled, hidden and too-new ones drop out, levels are cut to cbase's five. No catalog ⇒ the static `CLAUDE_MODELS` /

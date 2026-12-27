@@ -269,8 +269,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     agentTickTimer = null;
   };
   // This turn's runtime folder (runs/runtime-location.js): fixed at the turn's beginning — the location of the current
-  // project, flat as long as it is not converted. Declared here because the finally reads it (mirroring browser
-  // logins back).
+  // project, flat as long as it is not converted. Declared here because the finally reads it.
   let runLocation = null;
   let userBrowser = null; // this chat's browser for the main agent (devtools/user-browser.js), released in the finally
   try {
@@ -1661,8 +1660,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // On a resume retry do NOT clean up/send — the recursive doRun call keeps owning the run (including its own
     // active_runs row). Otherwise: delete the run marker (release crash persistence) and send the sidebar status.
     if (!handedOff) {
-      // Its way to the browser. A browser of the turn's own (not the chat's) ends with it and then puts its logins back into the
-      // workspace stock, so that later chats inherit them (devtools/agent-browser.js).
+      // Its way to the browser. A browser of the turn's own (not the chat's) ends with it; its sign-ins are
+      // kept for later chats (logins/session.js).
       expireBrowserTicket(chat.id);
       airlockExpiry(chat.id); // the run token of the Coding MCP airlock (on the retry the recursive call writes a new one)
       // Parked at the limit before the model said a word: the continuation sends the input again, so its wording goes — the look-back

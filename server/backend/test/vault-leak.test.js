@@ -12,17 +12,33 @@
 //   (5) Nobody can send it once more: whatever the outcome, there is one entry in the tab's history, and loading it and its frames again carries no
 //       password. The counter-test: a form that was sent without us is sent again by the same means.
 //
-// Sabotages, each red in the test of its number: a `console.log` of the value in fill.js, `leave` without `cleanUp` (1); no `Page.resetNavigationHistory` (4) (5); `clean` without
+//   (6) The cookie of a sign-in, kept for the next browser (server/logins/): the same search over the server with its chats finds it in the stock and, while the browser runs, in the files of Chromium,
+//       and nowhere else; not in an answer, an event, a log line or an argument either, when something fails neither.
+//
+//   (7) What an import brought (server/logins/import.js), cookies and Local Storage: the same, also when a part is refused, cannot be opened or cannot be written.
+//
+// Sabotages, each red in the test of its number: the part that was opened into a log line of logins/import.js (7); the values, or the browser's own words, into the log line of a failed reading (6); a `console.log` of the value in fill.js, `leave` without `cleanUp` (1); no `Page.resetNavigationHistory` (4) (5); `clean` without
 // the question for GET, `typedIn` without the page around a frame (5).
-// That the list of tabs is not written during the lock: browser-lock.test.js (7).
+// The same search over a person who signs in at the browser: human-leak.test.js. That the list of tabs is not written during the lock: browser-lock.test.js (7).
 //
 // Run:  node --test --test-reporter=tap server/backend/test/vault-leak.test.js
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { DatabaseSync } from "node:sqlite";
+import { DIRS } from "../electron/server/app-state.js";
+import { launchBrowser } from "../electron/server/browser-launch.js";
+import { cookieFile } from "../electron/server/browser-profiles.js";
+import { readAllLogins, takeOwned } from "../electron/server/logins/session.js";
+import { workspaceProfiles } from "../electron/server/logins/forget.js";
+import * as store from "../electron/server/store.js";
+import { filesWith as search, holds, shapes, watch } from "./leak-search.mjs";
+import { noDownloads } from "./no-downloads.mjs";
+import { boundData, sealFill } from "../../gateway/vault-crypto.js";
+import { json, makeChat, makeProject, makeWorkspace, withServer } from "./server-harness.mjs";
 import { LOGIN } from "./signin-site.mjs";
 import { marker, startBench, waitFor } from "./signin-bench.mjs";
 
@@ -31,46 +47,7 @@ const { site, B, signIn, tabAt, evaluate, agent, readable, inside, root, enterCo
 const skip = site.there ? false : "Chromium missing";
 test.after(() => bench.close());
 
-// Every way the marker can stand in a file: as it is, in UTF-16, as base64 (at each of the three offsets), as hex.
-function shapes(secret) {
-  const b = Buffer.from(secret);
-  const base64 = [0, 1, 2].map((n) => Buffer.concat([Buffer.alloc(n), b]).toString("base64").slice(n ? 4 : 0, -4)).map((x) => Buffer.from(x));
-  return [b, Buffer.from(secret, "utf16le"), Buffer.from(b.toString("hex")), ...base64];
-}
-const holds = (data, secret) => { const b = Buffer.isBuffer(data) ? data : Buffer.from(String(data)); return shapes(secret).some((x) => b.includes(x)); };
-function filesWith(folder, secret) {
-  const found = [];
-  let read = 0;
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const at = path.join(dir, e.name);
-      if (e.isDirectory()) walk(at);
-      else if (e.isFile()) { try { const data = fs.readFileSync(at); read += 1; if (holds(data, secret) || holds(e.name, secret)) found.push(path.relative(folder, at)); } catch { /* gone meanwhile */ } }
-    }
-  };
-  for (const f of [folder, path.join(root, "data"), path.join(root, "scratch")]) if (fs.existsSync(f)) walk(f);
-  return { found, read };
-}
-
-/** Watches everything of (1) until `stop` → where the marker turned up. */
-function watch(secret, s) {
-  const found = new Set();
-  const see = (where, data) => { if (holds(data, secret)) found.add(where); };
-  let over = false, samples = 0;
-  const processes = (async () => {
-    while (!over) {
-      await new Promise((r) => { execFile("ps", ["-axww", "-o", "command"], { maxBuffer: 64e6 }, (_e, out) => { see("process arguments", out); samples += 1; setTimeout(r, 20); }); });
-    }
-  })();
-  const real = [process.stdout, process.stderr].map((stream) => [stream, stream.write]);
-  for (const [stream, write] of real) stream.write = function (data, ...rest) { see("output of the server", data); return write.call(this, data, ...rest); };
-  const conn = { send: (t) => see("event of a viewer", t), sendBinary: (b) => see("event of a viewer", b), buffered: () => 0, close: () => {} };
-  const viewer = s && B.attachDisplay(s.id, conn, { w: 900, h: 700 });
-  return {
-    see, samples: () => samples,
-    stop: async () => { over = true; await processes; for (const [stream, write] of real) stream.write = write; (await viewer)?.close(); return [...found]; },
-  };
-}
+const filesWith = (folder, secret) => search(folder, secret, [path.join(root, "data"), path.join(root, "scratch")]);
 const spyOn = async (s, tab) => {
   const a = await agent(s, tab.targetId);
   for (const m of ["Page.enable", "Runtime.enable", "Network.enable", "DOM.enable", "Log.enable"]) await a.send(m, {}, a.page);
@@ -210,3 +187,85 @@ test("(5) it cannot be sent once more, whatever the outcome", { skip }, async (t
   });
   site.swap.clear();
 });
+
+test("(6) the cookie of a sign-in: only in the stock and in Chromium's own files", { skip }, () => withServer(async ({ base, wsPath }) => {
+  const secret = marker(), ws = await makeWorkspace(base, "LK", wsPath), project = await makeProject(base, ws.id, path.join(wsPath, "p"), "p");
+  const chat = await makeChat(base, ws.id);
+  store.updateChat(chat.id, { projectId: project.id });
+  const cookies = ["example.com", "example.org"].map((d) => ({ name: "sid", value: `${secret}-${d}`, url: `https://${d}/`, expires: Math.floor(Date.now() / 1000) + 86_400, httpOnly: true }));
+  // An older version left one, too: it is read out by a browser of its own.
+  const old = workspaceProfiles(ws.id)[0], start = async (of) => noDownloads(B.getBrowser((await json(`${base}${of}/browser/ensure`, { method: "POST" })).body.id));
+  fs.mkdirSync(old, { recursive: true });
+  const { proc, gate } = await launchBrowser({ profileDir: old, window: { w: 800, h: 600 } });
+  await noDownloads(gate);
+  await gate.send("Storage.setCookies", { cookies: [{ ...cookies[1], name: "old" }] });
+  const left = new Promise((r) => proc.once("exit", r));
+  await gate.send("Browser.close").catch(() => {});
+  await left;
+  const where = () => filesWith(DIRS.data, secret).found.map((f) => (f.startsWith(path.join("logins", "stock.db")) ? "stock" : /(^|\/)browser-profiles\//.test(f) ? "profile" : f)).filter((f, i, all) => all.indexOf(f) === i).sort();
+  assert.ok(cookieFile(old), "starting point: the old profile has cookies");
+
+  const eyes = watch(secret, null), chatAt = `/api/chats/${chat.id}`;
+  const answers = async () => { for (const p of ["/api/browsers", chatAt, `${chatAt}/messages`, `/api/projects/${project.id}`]) { const r = await fetch(`${base}${p}`); eyes.see(`answer of ${p}`, await r.text()); } };
+  const events = await fetch(`${base}/api/events`), reader = events.body.getReader();
+  void (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; eyes.see("event", Buffer.from(value)); } })().catch(() => {});
+  let s = await start(chatAt);
+  takeOwned([{ projectId: project.id, names: ["example.com"] }]); // not before: then nobody would read what the older version left (login-first-start.test.js)
+  await s.cdp.send("Storage.setCookies", { cookies });
+  await readAllLogins();
+  assert.deepEqual([where().includes("stock"), where().filter((f) => !["stock", "profile"].includes(f))], [true, []]);
+  await answers();
+  // Everything that can fail does: the browser's line, the stock while it is read and while it is written.
+  const send = s.cdp.send.bind(s.cdp);
+  await s.cdp.send("Storage.setCookies", { cookies: cookies.map((c) => ({ ...c, name: "more" })) });
+  for (const broken of [async () => { throw new Error(`the browser says ${secret}`); }, async () => ({ said: secret })]) { s.cdp.send = (m, ...rest) => (m === "Storage.getCookies" ? broken() : send(m, ...rest)); await readAllLogins(); }
+  s.cdp.send = send;
+  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"));
+  other.exec("CREATE TRIGGER full BEFORE INSERT ON cookies BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  await readAllLogins();
+  other.exec("DROP TRIGGER full");
+  other.close();
+  await s.logins.signedIn("example.com", { login: true });
+  await B.closeUserBrowser(`chat:${chat.id}`);
+  fs.rmSync(old, { recursive: true });
+  assert.deepEqual(where(), ["stock"], "after the end");
+  s = await start(chatAt);
+  assert.equal((await s.cdp.send("Storage.getCookies")).cookies.filter((c) => c.value.startsWith(secret)).length, 5, "the instrument: the next one is signed in, and nothing was lost over the errors");
+  await answers();
+  await B.closeUserBrowser(`chat:${chat.id}`);
+  await reader.cancel();
+  assert.deepEqual([await eyes.stop(), where()], [[], ["stock"]]);
+}));
+
+test("(7) an import: only in the stock and in Chromium's own files", { skip }, () => withServer(async ({ base, wsPath }) => {
+  const secret = marker(), ws = await makeWorkspace(base, "LM", wsPath), chat = await makeChat(base, ws.id), scope = { kind: "workspace", id: ws.id }, eyes = watch(secret, null);
+  const where = () => [...new Set(filesWith(DIRS.data, secret).found.map((f) => (f.startsWith(path.join("logins", "stock.db")) ? "stock" : /(^|\/)((browser|playwright)-profiles|logins\/workspace-data)\//.test(f) ? "profile" : f)))].sort();
+  const ask = async (method, way, body) => { const r = await fetch(`${base}/api/logins/${way}`, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) }), text = await r.text(); eyes.see(`answer of ${method} ${way}`, text); return { status: r.status, body: JSON.parse(text) }; };
+  const events = await fetch(`${base}/api/events`), reader = events.body.getReader();
+  void (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; eyes.see("event", Buffer.from(value)); } })().catch(() => {});
+  const cookies = [{ name: secret, value: secret, domain: "example.com", path: "/", secure: true, httpOnly: true }], storage = [{ origin: "https://example.com", items: [[secret, secret]] }], source = { browser: "chrome", profile: "Default", profileLabel: "", device: "" };
+  const { importId, publicKey } = (await ask("POST", "import", { scope })).body;
+  const send = (n, value, site = "example.com") => ask("POST", `import/${importId}`, { n, site, sealed: sealFill(value, publicKey, boundData("import", { importId, n, site }), { kind: "import" }) });
+  const s = await noDownloads(B.getBrowser((await json(`${base}/api/chats/${chat.id}/browser/ensure`, { method: "POST" })).body.id));
+  // Refused, not to be opened, not to be written.
+  assert.equal((await send(1, { source: { ...source, browser: `${secret}\n` }, cookies, storage })).status, 400);
+  assert.equal((await send(1, { source, cookies: secret, storage })).status, 400);
+  assert.equal((await send(1, { source, cookies, storage }, "claude.ai")).status, 403);
+  assert.equal((await ask("POST", `import/${importId}`, { n: 1, site: "example.com", sealed: secret })).status, 400);
+  assert.equal((await send(1, { source, cookies: [{ ...cookies[0], domain: "example.net" }], storage: [] })).body.cookies.refused, 1);
+  const other = new DatabaseSync(path.join(DIRS.data, "logins", "stock.db"));
+  other.exec("CREATE TRIGGER full BEFORE INSERT ON cookies BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  assert.equal((await send(2, { source, cookies, storage })).status, 500);
+  other.exec("DROP TRIGGER full");
+  other.close();
+  assert.deepEqual(where(), []);
+  assert.deepEqual((await send(2, { source, cookies, storage })).body, { site: "example.com", cookies: { set: 1, refused: 0 }, storage: { kept: 1, refused: 0 }, live: 1, waits: 0, over: 0 });
+  assert.deepEqual([where().includes("stock"), where().filter((f) => !["stock", "profile"].includes(f))], [true, []], "the instrument: it finds it in the stock");
+  for (const way of [`imports?scope=workspace&id=${ws.id}`]) assert.equal((await ask("GET", way)).body.imports.length, 1);
+  assert.equal((await s.cdp.send("Storage.getCookies")).cookies.filter((c) => c.value === secret).length, 1);
+  await ask("DELETE", "imports", { scope, site: "example.com" });
+  await B.closeUserBrowser(`chat:${chat.id}`);
+  await reader.cancel();
+  // Chromium's own files keep a value of Local Storage until it tidies them up (measured): cleared is not overwritten.
+  assert.deepEqual([await eyes.stop(), where().filter((f) => f !== "profile")], [[], []], "taken out, and it is still in the stock or elsewhere");
+}));

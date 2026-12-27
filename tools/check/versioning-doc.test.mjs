@@ -97,7 +97,7 @@ test("counter-proof: a removed link, path or a changed number in the document or
     [{ apiModule: { ...base.apiModule, DEPRECATION_WINDOW_DAYS: 60 } }, /deprecation window of 60 days/],
     [{ doc: base.doc.replace("`GET /api/version` (`version`, `api`)", "`GET /api/version` (`version`, `build`, `api`)") }, /lists version, build, api for GET \/api\/version/],
     [{ backendFields: [...base.backendFields, "schema"] }, /the code sends version, api, schema/],
-    [{ doc: base.doc.replace("`release`, `api`, `gatewayVersion`)", "`release`, `api`)") }, /for GET \/gw\/info, the code sends/],
+    [{ doc: base.doc.replace("`forBackends`, `gatewayVersion`)", "`forBackends`)") }, /for GET \/gw\/info, the code sends/],
   ];
   for (const [patch, why] of cases) {
     const out = findings({ ...base, ...patch });

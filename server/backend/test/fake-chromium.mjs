@@ -20,7 +20,7 @@ if (process.argv.includes("--remote-debugging-pipe") || process.argv.some((a) =>
     const result = /^Target\.attachTo/.test(method) ? { sessionId: `session-${++n}` }
       : method === "Target.getTargets" ? { targetInfos: [page] } : method === "Target.getBrowserContexts" ? { browserContextIds: [] }
         : method === "Target.createTarget" ? { targetId: `TAB-${++n}` } : method === "Runtime.evaluate" ? { result: { type: "object", value: [] } }
-          : method === "Browser.getVersion" ? { product: "FakeChromium/1", userAgent: profile } : {};
+          : method === "Browser.getVersion" ? { product: "FakeChromium/1", userAgent: profile } : method === "Storage.getCookies" ? { cookies: [] } : {};
     tell({ id, sessionId, result });
     if (method === "Browser.close") process.exit(0);
   };

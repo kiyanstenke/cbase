@@ -21,7 +21,7 @@ export const isOuterLoopProfile = (chatId, key) => String(key || "").startsWith(
 export const profileOf = (chatId, agentId, outerLoop = null) => (outerLoop ? outerLoopProfile(chatId, outerLoop) : profileKeyValue(chatId, agentId));
 
 // What a subagent leaves behind outside the output file: its MCP configuration (agentSpecFactory), its Chromium
-// profile with the two Playwright configs (toolchain/mcp-config.js → prepareChatProfile). One list — whoever adds a
+// profile with the two Playwright configs (toolchain/mcp-config.js, devtools/agent-browser.js). One list — whoever adds a
 // trace enters it here.
 // An agent's MCP configuration — `<chat>.agent-<id>.mcp.json`, for a workflow agent
 // `<chat>.agent-<id>.workflow.mcp.json`. The name is in the Claude CLI's command line (`--mcp-config`) and is the

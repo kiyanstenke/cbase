@@ -49,7 +49,7 @@ test("a sign-in through the real gateway and the real backend", async (t) => {
       const from = half.filled.length;
       await signIn("code");
       assert.equal((await answer("code")).status, "signed_in");
-      await booked("code", "code_needed", "signed_in");
+      await booked("code", "signed_in", "signed_in"); // the password too, once the code has shown that it works
       assert.deepEqual(half.filled.slice(from).map((f) => [f.request.purpose, Object.keys(f.value)]), [["login", ["username", "password"]], ["code", ["code"]]]);
       assert.match(half.filled.at(-1).value.code, /^\d{6}$/);
       await quiet();

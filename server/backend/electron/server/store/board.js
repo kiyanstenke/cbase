@@ -343,6 +343,9 @@ const releaseBoardWakes = (actor) => Number(db.prepare("UPDATE board_wakes SET h
 const boardWakesHeldBy = () => db.prepare("SELECT DISTINCT actor FROM board_wakes WHERE held = 1 AND delivered_at IS NULL").all().map((r) => r.actor);
 /** When `actor` last gave `target` a task or spoke to it, among what still counts; 0 = never. */
 const boardLastWord = (actor, target) => db.prepare("SELECT MAX(at) AS at FROM board_wakes WHERE actor = ? AND target = ? AND reason IN ('assigned', 'mentioned')").get(String(actor), String(target)).at || 0;
+/** Has the person answered, mentioned one of these chats or given it something on the board since `since`? */
+const boardPersonSpoke = (chatIds, since) => chatIds.length > 0 && Boolean(db.prepare(`SELECT 1 FROM board_wakes WHERE actor = 'human' AND reason IN ('answer', 'mentioned', 'assigned')
+  AND at >= ? AND target IN (${chatIds.map(() => "?").join(", ")}) LIMIT 1`).get(Number(since) || 0, ...chatIds.map(String)));
 /** What has not been delivered, oldest first: held or not (`held` null = both), for one target or by one actor. */
 const openBoardWakes = ({ target = null, actor = null, held = null } = {}) => readAll(db.prepare(`SELECT * FROM board_wakes WHERE delivered_at IS NULL
   AND (:t IS NULL OR target = :t) AND (:a IS NULL OR actor = :a) AND (:h IS NULL OR held = :h) ORDER BY id`).all({ t: target, a: actor, h: held === null ? null : held ? 1 : 0 }));
@@ -397,6 +400,6 @@ export {
   initBoardSchema, boardTransaction, boardVersion, nextBoardVersion, addBoardEntry, boardEntry, boardEntries, boardTasksOf, changeBoardEntry, takeBoardEntry, dropBoardEntry, chatsWithBoard,
   addBoardReply, boardReply, boardReplies, changeBoardReply, boardReplyCounts, addBoardAsk, boardAsks, boardAsksOf, dropBoardAsks,
   addBoardLog, boardLog, boardLogRow, boardLogSince, newestBoardLog, boardWordingAt, setBoardFollow, boardFollowsOf, boardFollowers,
-  addBoardWake, releaseBoardWakes, boardWakesHeldBy, boardLastWord, openBoardWakes, boardLeavers, dropBoardPerson, boardTargetsDue, boardWakesDelivered, dropBoardWakes, boardWokenFor, boardSeen, setBoardSeen,
+  addBoardWake, releaseBoardWakes, boardWakesHeldBy, boardLastWord, boardPersonSpoke, openBoardWakes, boardLeavers, dropBoardPerson, boardTargetsDue, boardWakesDelivered, dropBoardWakes, boardWokenFor, boardSeen, setBoardSeen,
   boardRefused, setBoardRefused,
 };

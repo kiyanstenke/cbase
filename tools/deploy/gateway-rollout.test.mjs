@@ -9,7 +9,7 @@
 //       a dry run says it in a red row. Other code at that level is a warning, the same code is not. With `--gateway`, and without `server`,
 //       nothing is asked. What the running gateway answers counts before its code
 // COUNTER-TESTS, each seen red: `cp` for VACUUM INTO, no umask ⇒ (1); the copy after the rsync ⇒ (1), (2); pruneGatewayBackups before the
-// restart, a rule that takes folders without a database ⇒ (3); gatewayGuard without its throw, or behind the gate in deploy.mjs ⇒ (4).
+// restart, a rule that takes folders without a database ⇒ (3); gatewayGuard without its throw, without `missing`, or behind the gate in deploy.mjs ⇒ (4).
 //
 // Run:  node --test --test-reporter=tap tools/deploy/gateway-rollout.test.mjs
 import assert from "node:assert/strict";
@@ -19,9 +19,10 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { API_LEVEL } from "../../server/backend/electron/server/api-level.js";
+import { FOR_BACKENDS } from "../../server/gateway/build-info.js";
 import { config } from "./config.mjs";
 import { pairsToRemove } from "./lib/gateway-db.mjs";
-import { GATEWAY_LEVEL_NEEDED, gatewayGuard, levelFrom } from "./lib/gateway-level.mjs";
+import { GATEWAY_DOES_NEEDED, GATEWAY_LEVEL_NEEDED, gatewayGuard, levelFrom } from "./lib/gateway-level.mjs";
 import { setAssumeYes } from "./lib/prompt.mjs";
 import { deployGateway } from "./targets/server.mjs";
 
@@ -45,14 +46,14 @@ test.after(() => { process.env.PATH = PATH; fs.rmSync(BASE, { recursive: true, f
 const at = (...p) => path.join(REMOTE, ...p);
 const kept = () => fs.readdirSync(at("backups")).sort();
 /** The host: an older gateway code of `level`, its database with one user that stands only in the journal (`db`). */
-function host({ level = 2, answers = null, db = true } = {}) {
+function host({ level = 2, answers = null, does = null, db = true } = {}) {
   fs.rmSync(REMOTE, { recursive: true, force: true });
   for (const d of ["gateway", "backups", "data"]) fs.mkdirSync(at(d), { recursive: true });
   fs.writeFileSync(at("gateway/index.js"), "// the code from before\n");
-  fs.writeFileSync(at("gateway/build-info.js"), level ? `export const API_LEVEL = Object.freeze({ level: ${level}, oldest: 1 });\n` : "");
+  fs.writeFileSync(at("gateway/build-info.js"), level ? `export const API_LEVEL = Object.freeze({ level: ${level}, oldest: 1 });\n${does ? `export const FOR_BACKENDS = Object.freeze(${JSON.stringify(does)});\n` : ""}` : "");
   fs.writeFileSync(STATE, "active\n");
   fs.rmSync(INFO, { force: true });
-  if (answers !== null) fs.writeFileSync(INFO, JSON.stringify({ gateway: true, api: { level: answers, oldest: 1 } }));
+  if (answers !== null) fs.writeFileSync(INFO, JSON.stringify({ gateway: true, api: { level: answers, oldest: 1 }, ...(does ? { forBackends: does } : {}) }));
   if (!db) return null;
   const d = new DatabaseSync(at("data/gateway.db"));
   d.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE users (username TEXT); INSERT INTO users VALUES ('ada')");
@@ -121,7 +122,13 @@ test("(4) a backend that needs more than the gateway on the host offers is not r
   await assert.rejects(guard(["server"]), /API level 2 \(it answers\)/, "new code that never started counted");
   host({ level: 0, db: false });
   await assert.rejects(guard(["server"]), /API level unknown/);
-  host({ level: 2, answers: 3, db: false });
+  // The level alone is not enough: the gateway before says nothing of the websites of single projects.
+  host({ level: 3, answers: 3, db: false });
+  await assert.rejects(guard(all), /too old for this backend \(it answers\): .*browsers of projects would keep no sign-in, and none at all would in a workspace that has projects and was used before\. .*\.\/deploy all --gateway/);
+  host({ level: 3, db: false });
+  await assert.rejects(guard(["server"]), /its code, it does not answer\): .*keep no sign-in/);
+  assert.equal((await guard(["server"], { dry: true }))[2], "bad");
+  host({ level: 2, answers: 3, does: Object.keys(GATEWAY_DOES_NEEDED), db: false });
   const [, text, stage] = await guard(["server"]);
   assert.deepEqual([stage, /^DEVIATES: .*--gateway/.test(text)], ["warn", true], text);
   fs.cpSync(GATEWAY, at("gateway"), { recursive: true });
@@ -129,7 +136,9 @@ test("(4) a backend that needs more than the gateway on the host offers is not r
 
   assert.deepEqual([levelFrom("{}", "").level, levelFrom("<html>", "x").level, levelFrom('{"api":{"level":"3"}}', "").level], [null, null, null]);
   assert.ok(GATEWAY_LEVEL_NEEDED <= API_LEVEL.level, "this gateway would be too old for its own backend");
-  assert.equal(levelFrom("", fs.readFileSync(path.join(GATEWAY, "build-info.js"), "utf8")).level, API_LEVEL.level, "the level is no longer read from the code");
+  const code = levelFrom("", fs.readFileSync(path.join(GATEWAY, "build-info.js"), "utf8"));
+  assert.equal(code.level, API_LEVEL.level, "the level is no longer read from the code");
+  assert.deepEqual([code.does, Object.keys(GATEWAY_DOES_NEEDED).filter((x) => !FOR_BACKENDS.includes(x))], [[...FOR_BACKENDS], []], "nor what it does for its backends");
   t.diagnostic(`needed ${GATEWAY_LEVEL_NEEDED}, this tree speaks ${API_LEVEL.level}`);
   // In the run: after the refusal of a branch or a cron window, before the gate and before the web page goes up.
   const main = fs.readFileSync(path.join(HERE, "deploy.mjs"), "utf8");

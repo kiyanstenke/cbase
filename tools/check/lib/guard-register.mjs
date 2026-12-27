@@ -22,9 +22,10 @@ import path from "node:path";
 // function below takes them as an argument. A glob is `{ suite, dir, matches }`. Which globs a plan has is held against its
 // suites by `guard-register.test.mjs` — if a suite is there and its glob is not, the register would check half.
 //
-// "Client": `client/test/*.test.mjs` run with bare node, without the real Electron. The browser tests import only the
-// leaf `client/browser-rules.js`; the Electron side of the browser (`client/browser.js`) is checked by NO bench, it is
-// inspected in the built client — which is why each of its decisions sits in the leaf next to it. In addition
+// "Client": `client/test/*.test.mjs` run with bare node, all but that one without the real Electron. The browser tests import only the
+// leaf `client/browser-rules.js`; the Electron side of the browser (`client/browser.js`) runs in ONE bench, the real
+// Electron of `client/test/autofill-electron.test.mjs` (macOS), and only for the logins at a form; the rest is inspected in the built
+// client — which is why each of its decisions sits in the leaf next to it. In addition
 // `shell-*.test.mjs` load the REAL main processes of both apps (`client/main.js` and the backend's `electron/main.js`)
 // against a FAKED Electron (`client/test/shell-harness.mjs`, `module.registerHooks`, Node >= 22.15); windows, AppKit
 // and notifications stay unchecked.

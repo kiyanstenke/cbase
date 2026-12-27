@@ -23,7 +23,7 @@ One tool rolls out every part of cbase: the web UI, the backend in the user cont
 ./deploy status          # measure only: what runs where, what deviates
 ./deploy check           # the gate, nothing is rolled out
 ./deploy all             # web → server → client
-./deploy all --gateway   # the gateway too: needed for 0.16, see "Gateway"
+./deploy all --gateway   # the gateway too: whenever its code has changed, see "Gateway"
 ```
 
 `./deploy` is a thin shell wrapper around `tools/deploy/deploy.mjs`, a Node script without dependencies. It does not replace the
@@ -471,9 +471,11 @@ The last five releases stay. Of the candidate images, `current` and the three mo
 youngest others. If the activation history cannot be read, nothing is pruned.
 
 **Gateway.** It is touched only with `--gateway`. **0.16 has to be rolled out with it** (`./deploy all --gateway`): its backend offers
-agents sign-ins that only a gateway of 0.16 can confirm or decline. `server` and `all` without `--gateway` therefore stop before the gate
-when the gateway on the host speaks an API level below 3 (`GET /gw/info`, or its code when it does not answer), and name the right call;
-where only the code differs, they warn.
+agents sign-ins that only a gateway of 0.16 can confirm or decline. A gateway of 0.16 or 0.17 in turn does not say which projects
+have logins of their own: the browsers of projects would keep no sign-in, and no browser would in a workspace that has projects and was used
+before. `server` and `all` without `--gateway` therefore stop before the gate when the gateway on the host speaks an API level below 3 or does
+not name `owned-logins` under `forBackends` (`GET /gw/info`, or its code when it does not answer), and name the right call; where only the code
+differs, they warn.
 
 Before the code is replaced, the tool puts the old code and a copy of the gateway's database aside, as one pair with one name:
 `backups/gateway-<date>-<time>/` and `backups/gateway-<date>-<time>.db` (made by SQLite while the gateway runs, readable for its owner alone).

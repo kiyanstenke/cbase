@@ -30,6 +30,12 @@
 // what can be done is to let go of it: `forget` empties the object as soon as the last field has it. It is in no error (a failure is a status, the
 // protocol's own texts are dropped), no log line, no event.
 //
+// A PAGE A PERSON STANDS IN (`request.standing`, human.js) is not loaded anew: no agent has been near it since it was loaded, nor near what it was loaded from, nobody else has a handle on it, and what a
+// person has reached in it, a second step for example, would be gone. Everything else stays: the lock, a look before each value, one submit, the verdict, the way out.
+// That it came from its server is read off what the browser says of its connection. A NEW PASSWORD (`new-password`) goes only into such a page: into the field
+// for it and the one that asks for it again, never into the one for the password there is. Nothing is sent, and the page stays as it is, for the
+// person goes on there; whoever asked for it takes the password out again before an agent gets the browser.
+//
 // A ONE-TIME CODE is a request of its own (server/gateway/README.md), and a person may need minutes for it. If the page that asks for it is a clean
 // document (new, by GET), everything ends as above and the code goes into it like any other value. If it is not — it stands in the same
 // document, or beside the password in one form — loading it anew would lose the sign-in, and handing it back would show the password. Then the
@@ -37,7 +43,7 @@
 import { LOCKED } from "../browser-gate.js";
 import { getBrowser, lockBrowser } from "../browsers.js";
 import { aboutOf, addressHolds, formAgain, formGone, newTexts, proven, readable, wayOut } from "./outcome.js";
-import { openAside, openTab } from "./page.js";
+import { openAside, openTab, pickNew } from "./page.js";
 import { cameStraight, domainsOf, originOf, sameWebsite } from "./site.js";
 
 /** How long each part may take. `whole` and `leave` together stay below the lock's own deadline. */
@@ -66,6 +72,7 @@ export const TIMES = Object.freeze({
 });
 export const CODE_WAIT_MS = 5 * 60_000;
 const CLEAN_ROUNDS = 3;
+const BUILT_MS = 1_500; // how long a page that was there already is taken to have needed for its form
 
 class Stop extends Error { constructor(status, detail = "") { super(status); this.status = status; this.detail = detail; } }
 const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -83,11 +90,13 @@ const held = new Map(); // browser id → the sign-in that waits for its code
 /**
  * Fill in the form in browser `browserId` → `{ status, domains, detail? }`; never throws, never says more. `detail` only with `certificate_warning` (the host it
  * was clicked away for) and `too_long` (how many characters the field takes). `request`: `{ purpose, fields, origin, topOrigin, url,
- * signal }`; `value`: `{ username?, password? }` or `{ code? }`, emptied afterwards. `tab`: the target id it was measured in.
+ * signal }`; `value`: `{ username?, password? }`, `{ code? }` or `{ "new-password" }`, emptied afterwards. For a page a person stands in also `standing`: `{ loaderId, from }`, its document and
+ * where the other ends of its connections were (page.js `stands`); `stays()`: may the browser still wait for a code; `put({ targetId, place, nodes })`: a new password is in these
+ * fields now. `tab`: the target id it was measured in. `domains`: the websites it has led through, named only for a sign-in that has succeeded.
  */
 export async function fillForm(browserId, request, value, { tab = "", times = TIMES, codeWaitMs = CODE_WAIT_MS } = {}) {
   const waiting = held.get(browserId);
-  if (waiting && request.purpose === "code") return waiting.goOn(request, value);
+  if (waiting && forCode(request)) return waiting.goOn(request, value);
   if (waiting) await waiting.release();
   const run = new Run(browserId, { ...TIMES, ...times }, codeWaitMs);
   return run.whole(request, value, tab);
@@ -97,9 +106,11 @@ export const releaseHeld = (browserId) => held.get(browserId)?.release() ?? Prom
 /** The form a held browser stands at, for the gateway's question what is asked for now; null when it is not held. */
 export const measureHeld = (browserId) => held.get(browserId)?.measured() ?? null;
 
+const forCode = (request) => request.purpose === "code" || request.fields?.join() === "code";
+
 class Run {
   constructor(browserId, times, codeWaitMs) {
-    Object.assign(this, { browserId, times, codeWaitMs, lock: null, page: null, start: "", home: null, windows: new Set(), beside: null, detail: "", typedIn: new Set(), typed: false, sent: false, route: [], secrets: [], carried: [], dialogs: [], requests: new Map(), lastMove: 0, spokeAt: 0, moves: 0, watched: "", places: new Set(), awaited: new Map(), meant: false, led: false, formAfter: 0, before: null, next: "", codeAt: null });
+    Object.assign(this, { browserId, times, codeWaitMs, lock: null, page: null, start: "", home: null, windows: new Set(), beside: null, detail: "", typedIn: new Set(), typed: false, sent: false, route: [], secrets: [], carried: [], dialogs: [], requests: new Map(), lastMove: 0, spokeAt: 0, moves: 0, watched: "", places: new Set(), awaited: new Map(), meant: false, led: false, formAfter: 0, before: null, next: "", codeAt: null, standing: null, stays: () => true, keeps: false });
     this.broken = new Promise((_, reject) => { this.stop = (status) => reject(new Stop(status)); });
     this.broken.catch(() => {});
   }
@@ -109,6 +120,7 @@ class Run {
 
   async whole(request, value, tab) {
     let status = "unknown";
+    if (request.stays) this.stays = request.stays;
     try {
       this.lock = await lockBrowser(this.browserId, { onDeadline: () => this.stop("unknown") });
     } catch (e) {
@@ -140,7 +152,7 @@ class Run {
 
   async finish(status) {
     clearTimeout(this.timer);
-    if (status === "code_needed" && this.codeAt && getBrowser(this.browserId) && this.lock.extend(this.codeWaitMs + this.times.whole)) {
+    if (status === "code_needed" && this.codeAt && this.stays() && getBrowser(this.browserId) && this.lock.extend(this.codeWaitMs + this.times.whole)) {
       this.hold();
       return { status, domains: [] };
     }
@@ -188,8 +200,10 @@ class Run {
     const target = tab ? this.lock.targets.find((t) => t.targetId === tab) : pickTab(this.lock.targets, request.url);
     if (!target) throw new Stop("page_changed");
     this.targetId = target.targetId;
-    this.secrets = [value.password, value.code].filter(Boolean);
+    this.secrets = [value.password, value.code, value["new-password"]].filter(Boolean);
     this.start = target.url;
+    if (request.standing) return this.inPlace(request, value);
+    if (request.fields?.includes("new-password")) throw new Stop("unsupported");
     if (!(await this.wait(this.lock.alone(target.targetId)))) {
       ({ targetId: this.targetId } = await this.wait(this.lock.cdp.send("Target.createTarget", { url: "about:blank", background: true })));
       this.home = target.targetId;
@@ -212,6 +226,37 @@ class Run {
       this.start = seen.url; // it went on by itself
       if (round === CLEAN_ROUNDS) throw new Stop("unsupported");
     }
+  }
+  /** The page is there already, and stays: the same document a person was asked about, complete, and nobody else's. */
+  async inPlace(request, value) {
+    this.standing = request.standing;
+    if (!(await this.wait(this.lock.alone(this.targetId)))) throw new Stop("page_changed");
+    this.watch();
+    this.page = await this.wait(Promise.race([openTab(this.lock.cdp, this.targetId, { watch: true }), pause(this.times.attach)]));
+    if (!this.page) throw new Stop("page_changed"); // a dialog stands open there
+    this.listen();
+    const { currentIndex, entries } = await this.wait(this.page.send("Page.getNavigationHistory"));
+    this.start = entries[currentIndex]?.url || this.start;
+    if (plain(request.url) && plain(this.start) !== plain(request.url)) throw new Stop("page_changed");
+    await this.wait(this.page.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
+    if (!(await this.wait(this.page.stands(this.standing.from)))) throw new Stop("page_changed");
+    const top = await this.wait(this.page.top());
+    if (top.loaderId !== this.standing.loaderId) throw new Stop("page_changed");
+    this.topFrame = top.frameId;
+    this.loaded = top.loaderId;
+    this.formAfter = BUILT_MS;
+    if (request.fields.includes("new-password")) this.pick = pickNew();
+    const seen = await this.form(request, this.times.form);
+    if (seen.loaderId !== this.loaded || seen.frames.get(seen.place.frameId)?.facts?.worker !== false) throw new Stop("page_changed");
+    return this.pick ? this.putNew(seen, value, request.put) : this.steps(seen, request, value);
+  }
+  async putNew(seen, value, put) {
+    const text = value["new-password"], { password, repeat } = seen.nodes;
+    fits(seen.form, seen, { password: text });
+    put?.({ targetId: this.targetId, place: seen.place, nodes: [password, repeat].filter((n) => n !== null) }); // from here on it may be in there, whatever comes
+    for (const node of [password, repeat]) if (node !== null) await this.put(seen, "new-password", node, "password", text, false, "new");
+    this.keeps = true;
+    return "filled";
   }
   /**
    * Attach to the tab. A dialog that opens between the lock and this moment belongs to nobody, and Chromium then lets nobody attach any more
@@ -362,13 +407,14 @@ class Run {
   // null: the page cannot be read at the moment, because it is just being replaced; while its server lets a new document wait, Chromium answers
   // nothing about the old one (measured), hence `until`. Without a browser it never can be read again.
   look(options, until = Date.now() + this.times.load) {
-    const seen = this.page.scan({ ...options, after: this.passed }).catch(() => { if (!getBrowser(this.browserId)) throw new Stop(this.lost()); return null; });
+    const seen = this.page.scan({ ...options, after: this.passed, ...(this.pick ? { pick: this.pick } : {}) }).catch(() => { if (!getBrowser(this.browserId)) throw new Stop(this.lost()); return null; });
     return this.wait(Promise.race([seen, pause(Math.max(0, until - Date.now())).then(() => null)]));
   }
   // Is this what was approved?
   approved(seen, request, moves) {
     if (seen.origin !== request.origin || seen.topOrigin !== request.topOrigin) throw new Stop("page_changed");
-    const wanted = request.purpose === "code" || request.fields?.join() === "code";
+    const wanted = forCode(request);
+    if (Boolean(this.pick) !== (seen.form.kind === "new")) throw new Stop("page_changed");
     if (wanted ? seen.form.kind !== "code" && !(this.goesOn && seen.form.code.length) : seen.form.kind === "code") throw new Stop("page_changed");
     this.trusted(seen);
     this.origin = seen.origin;
@@ -643,7 +689,7 @@ class Run {
           if (!this.closed) await this.throwAway();
           const to = ["other_site", "second_step", "unknown"].includes(status) && !this.secrets.some((x) => addressHolds(this.next, x)) ? this.next : "";
           if (status === "signed_in" || to) await Promise.race([this.renew(to).catch(() => {}), pause(this.times.leave)]);
-        } else if (!this.closed) {
+        } else if (!this.closed && !this.keeps) {
           const done = await Promise.race([this.cleanUp(status).catch(() => null), pause(this.times.leave)]);
           if (!done) await this.throwAway();
           else status = done;
@@ -671,7 +717,7 @@ class Run {
     for (const end = Date.now() + this.times.leave / 2; Date.now() < end && !page.settled();) await pause(this.times.look);
   }
   async cleanUp(status) {
-    if (!this.page) return status; // nothing was loaded
+    if (!this.page || (this.standing && !this.typedIn.size)) return status; // nothing was loaded, or it is the person's page and nothing secret has been in it
     const { page } = this;
     const go = async (url) => {
       const r = await page.send("Page.navigate", { url });
@@ -730,7 +776,7 @@ class Run {
 // Lets go of the values of a request: the object is the caller's, too.
 function forget(value) { for (const k of Object.keys(value || {})) value[k] = ""; }
 /** The same form in the same document? */
-const identity = (s) => (s.status ? s.status : [s.loaderId, s.url, s.place.href, s.origin, s.topOrigin, s.place.frameId, s.place.loaderId, s.form.kind, s.formAction, s.nodes.username, s.nodes.password, s.nodes.code.join(".")].join(" "));
+const identity = (s) => (s.status ? s.status : [s.loaderId, s.url, s.place.href, s.origin, s.topOrigin, s.place.frameId, s.place.loaderId, s.form.kind, s.formAction, s.nodes.username, s.nodes.password, s.nodes.repeat, s.nodes.code.join(".")].join(" "));
 // A field that takes fewer characters than the value has: the website has only ever seen the beginning of it, and what it makes of the whole nobody knows.
 // Cutting it would send something nobody has approved.
 function fits(form, seen, value) {

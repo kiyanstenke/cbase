@@ -100,6 +100,7 @@ import { promisify } from "node:util";
 import * as store from "../../store.js";
 import { profileLockAlive } from "../../browser-profiles.js";
 import { isProjectRepo } from "../../git.js";
+import { copyProfileRow } from "../../logins/stock.js";
 import { gitRun } from "../../runtime/git-run.js";
 import { renameInArea, realRoots, createFolderInArea, openInArea } from "../../runtime/real-path.js";
 import { chatTraces, removeTrace, createLocation, locationFor, worktreeRoot } from "../../runs/runtime-location.js";
@@ -672,6 +673,7 @@ function copyEntry(ctx, k, step = STEPS.runtime) {
     throw new RelocationDataError(step, `${path.dirname(k.to)}: ${e?.code || e?.message || e} — nothing copied`, { cause: e });
   }
   fs.cpSync(k.from, k.to, { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true, filter });
+  if (profile) copyProfileRow(k.from, k.to); // whose sign-ins it has
   return true;
 }
 

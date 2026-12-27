@@ -10,7 +10,7 @@
 //
 // THE ORDER of the deletion. Refused is before anything has happened: the name, a folder that may not go (409 FOLDER_KEPT), open work (409),
 // a project container that is occupied (409). Then
-//   1. what still runs for it, and the wait for its     3. the browser profiles with their logins, and with `files` the folder
+//   1. what still runs for it, and the wait for its     3. the browser profiles and the kept sign-ins, and with `files` the folder
 //      processes: they would write into the folder      4. the rows and the chats, through the ONE closing path
 //   2. the project containers (projectbox/erase.js)     5. what lies outside the rows: caches, logs, notices
 // Between 1 and 2 files that are no longer what the person was shown refuse it (409 FILES_CHANGED with the new reading): earlier, whoever
@@ -21,15 +21,14 @@
 // is in the answer and in the event (`leftBehind`). Afterwards every window hears `workspace_deleted`.
 //
 // Guards: server/backend/test/workspace-delete.test.js, workspace-delete-running.test.js, workspace-delete-containers.test.js (this file), closePath.test.js, projectbox-delete.test.js.
-import fs from "node:fs";
-import path from "node:path";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { DIRS } from "../app-state.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { broadcast } from "../runtime/sse.js";
 import { closeUserBrowser } from "../browsers.js";
-import { closeChatBrowser, userBrowserTarget } from "../devtools/user-browser.js";
+import { dropLoginsOf, loginFoldersOf, loginsLeft } from "../logins/forget.js";
+import { closeChatBrowser, tabProfilesOf, userBrowserTarget } from "../devtools/user-browser.js";
 import { playwrightProfileDir } from "../toolchain/playwright.js";
 import { countTerminalsByTag, killTerminalsByTag } from "../terminal.js";
 import { workGone, workOf } from "../runtime/work-ends.js";
@@ -110,6 +109,8 @@ export function deletionOverview(ws) {
       scheduledJobs: store.listScheduledJobs(ws.id).length,
       workflows: store.listWorkspaceWorkflows(ws.id).length + projects.reduce((n, p) => n + store.listProjectWorkflows(p.id).length, 0) + store.listDynWorkflows(ws.id).length,
       credentials: store.countVars(ws.id) + projects.reduce((n, p) => n + store.countProjectVars(p.id), 0) + store.listGitCreds(ws.id).length,
+      // Their sign-ins: the row of a website is there until somebody takes it out.
+      importedWebsites: [{ kind: "workspace", id: ws.id }, ...projects.map((p) => ({ kind: "project", id: p.id }))].reduce((n, scope) => n + store.loginImports(scope).length, 0),
     },
     running: withNames(running, projects),
     // Ended by the deletion itself.
@@ -150,15 +151,10 @@ async function endWhatRuns(wid, projects) {
 
 // Read while the rows stand: where things of the workspace lie outside the database.
 function placesOutsideTheRows(ws, projects) {
-  const profiles = [userBrowserTarget({ workspace: ws }).profileDir, playwrightProfileDir(ws.id)];
+  const profiles = [userBrowserTarget({ workspace: ws }).profileDir, playwrightProfileDir(ws.id), ...loginFoldersOf({ workspaceId: ws.id, projectIds: projects.map((p) => p.id) })];
   const logs = [];
   for (const p of projects) {
-    const own = userBrowserTarget({ project: { id: p.id, name: p.name, workspaceId: ws.id } }).profileDir;
-    profiles.push(own);
-    try {
-      const front = `${path.basename(own)}@`;
-      for (const n of fs.readdirSync(path.dirname(own))) if (n.startsWith(front)) profiles.push(path.join(path.dirname(own), n));
-    } catch { /* no profile there yet */ }
+    profiles.push(...tabProfilesOf({ id: p.id, name: p.name, workspaceId: ws.id }));
     logs.push(...store.listProjectServices(p.id).map((s) => [p.id, s.id]));
   }
   return { profiles, logs };
@@ -173,6 +169,7 @@ async function clearPlaces({ profiles, logs }, { workspaceId, projectIds, chatId
     ...logs.map(([pid, sid]) => () => removeServiceLog(pid, sid)),
     ...projectIds.map((pid) => () => dropCodemaps(pid)),
     ...projectIds.map((pid) => () => dismissProject(pid)),
+    () => { left.push(...loginsLeft()); },
     () => dropNotices((e) => e.workspaceId === workspaceId || mine.projects.has(e.projectId) || mine.chats.has(e.chatId)),
   ];
   for (const step of steps) {
@@ -288,8 +285,8 @@ async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false
       });
     };
     const places = placesOutsideTheRows(ws, projects);
-    const logins = await removePaths(places.profiles, { helper: projectboxOps(), id: wid });
-    if (logins.length) return stuck(logins.map((x) => x.text), goneSaid());
+    const logins = [...dropLoginsOf({ workspaceId: wid, projectIds: projects.map((p) => p.id) }), ...(await removePaths(places.profiles, { helper: projectboxOps(), id: wid })).map((x) => x.text)];
+    if (logins.length) return stuck(logins, goneSaid());
     if (files) {
       const r = await removeWorkspaceFolder(ws, { helper: projectboxOps() });
       if (!r.removed) return stuck(r.left, [goneSaid(), T("The other files are already gone.")].filter(Boolean).join(" "));
@@ -302,13 +299,13 @@ async function deleteTheWorkspace(ws, { name, files = false, seen, purge = false
     // ends them, no 409) — rows to "aborted", cores silent (outerloop/abort.js). The chats go through the ONE closing path: the store
     // deletes all rows in one go and reports the ids, cleanup follows from them.
     const folderIds = store.listChatFolders(wid, "normal", { archive: "including" }).map((f) => f.id);
-    const projectIds = projects.map((p) => p.id);
+    const projectIds = projects.map((p) => p.id), scopes = scopesOf(wid, projects);
     abortOuterLoop({ agentIds: store.outerLoopAgentsOf(wid).map((a) => a.id), reason: T("Workspace deleted") });
     const chatIds = closeChats([], () => store.deleteWorkspace(wid).chatIds);
     // Again: a shell or a browser somebody opened between step 2 and here.
     const tags = [`ws:${wid}`, ...projectIds.map((id) => `proj:${id}`)], late = workOf([...tags, ...chatIds.map((id) => `chat:${id}`)]);
     for (const s of tags) killTerminalsByTag(s);
-    await workGone(late);
+    await Promise.all([workGone(late), ...scopes.map((s) => closeUserBrowser(s).catch(() => {})), ...chatIds.map((id) => closeChatBrowser(id))]);
 
     // 5.
     const leftBehind = await clearPlaces(places, { workspaceId: wid, projectIds, chatIds });

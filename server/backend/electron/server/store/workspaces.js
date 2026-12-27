@@ -153,6 +153,11 @@ export function deleteProject(workspaceId, projectId) {
     db.prepare("DELETE FROM workflow_trigger_state WHERE workflow_id IN (SELECT id FROM workflows WHERE project_id = ?)").run(projectId);
     db.prepare("DELETE FROM workflows WHERE project_id = ?").run(projectId);
     db.prepare("DELETE FROM project_context_adopt WHERE project_id = ?").run(projectId);
+    // Whose sign-ins its websites' were, and what was imported for it (store/login-lines.js); the cookies go with logins/forget.js.
+    db.prepare("DELETE FROM login_owned WHERE project_id = ?").run(projectId);
+    db.prepare("DELETE FROM login_imports WHERE scope_kind = 'project' AND scope_id = ?").run(projectId);
+    // An agent's request for a sign-in stays with its chat (store/login-requests.js); whose sign-ins its browser had is not known any more.
+    db.prepare("UPDATE login_requests SET project_id = NULL WHERE project_id = ?").run(projectId);
     // The notes on the code map's functions (store/notes.js): per project, nobody would find them under a new project id.
     db.prepare("DELETE FROM code_notes WHERE project_id = ?").run(projectId);
     // The outer loop: the project agents with runs, notes and activation, plus the takeover of the workspace agents
@@ -250,6 +255,9 @@ export function deleteWorkspace(id) {
     db.prepare("DELETE FROM dyn_workflows WHERE workspace_id = ?").run(id);
     db.prepare(`DELETE FROM project_context_adopt WHERE project_id ${inProjects}`).run(id);
     db.prepare(`DELETE FROM code_notes WHERE project_id ${inProjects}`).run(id); // as in deleteProject
+    db.prepare(`DELETE FROM login_owned WHERE project_id ${inProjects}`).run(id);
+    db.prepare(`UPDATE login_requests SET project_id = NULL WHERE project_id ${inProjects}`).run(id); // as in deleteProject
+    db.prepare("DELETE FROM login_imports WHERE (scope_kind = 'workspace' AND scope_id = ?) OR (scope_kind = 'project' AND scope_id IN (SELECT id FROM projects WHERE workspace_id = ?))").run(id, id);
     db.prepare("DELETE FROM workflow_trigger_state WHERE workflow_id IN (SELECT id FROM workflows WHERE workspace_id = ?)").run(id);
     db.prepare("DELETE FROM workflows WHERE workspace_id = ?").run(id);
     db.prepare("DELETE FROM mcp_servers WHERE workspace_id = ?").run(id);
@@ -278,6 +286,7 @@ export function deleteWorkspace(id) {
   for (const vid of binIds) removeSkillTrash(vid);
   // As in deleteProject, per project of the workspace.
   for (const pid of projectIds) reportTargetRemoved({ kind: "project", projectId: String(pid) });
+  reportTargetRemoved({ kind: "workspace", workspaceId: String(id) });
   return { chatIds };
 }
 

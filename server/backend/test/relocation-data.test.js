@@ -24,7 +24,7 @@
 //   (11) A prefilled target is put aside (relocation location), the living flat version moves, step 15 deletes only what 13 copied;
 //       the return path puts the old one back; an entry without `fresh`/`aside` makes step 15 leave things alone.
 //   (12) `browser-profiles/proj-<id>` (without lock files) and `service-logs/<id>_<svc>.log` -> `main_<svc>.log` move along; a living
-//       lock keeps the flat profile in step 15; the return path removes the copies.
+//       lock keeps the flat profile in step 15; the return path removes the copies. Whose sign-ins the profile has goes along (sabotage: copyProfileRow out of copyEntry).
 //   (13) A backup that does not match its checksum is never written over the `.env` (there and back).
 //   (14) A half `git init` (before the marker) falls there and back — only with `gitPrior: false` and without objects.
 //   (15) Only the override of the registered port, only the port field of a URL (docker -p 3100:3000, ssh -p 2222, a `:3100` in the
@@ -62,6 +62,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { mock } from "node:test";
 
+import * as stock from "../electron/server/logins/stock.js";
 import * as store from "../electron/server/store.js";
 import { DIRS, setDirs } from "../electron/server/app-state.js";
 import { JournalTurned, createJournal, run, journalPlan, createRelocationLocation, relocationTime } from "../electron/server/projectbox/journal.js";
@@ -577,8 +578,13 @@ test("(12) the project's browser profile and its service logs move along (withou
   };
   const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
   await withRelocation(async (u) => {
-    const o = seedProject(u, deadPid);
+    const o = seedProject(u, deadPid), dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-stock-"));
+    stock.openStock(dir);
+    stock.setProfile(o.profile, "ws:w1", 0);
     const b = await data.relocateRuntime(u.ctx);
+    assert.deepEqual(stock.profileOf(o.newProfile), { line: "ws:w1", chore: 0 }, "whose sign-ins are in it goes along, or it would lose them (logins/site-data.js)");
+    stock.closeStock();
+    fs.rmSync(dir, { recursive: true });
     assert.equal(b.project, 2);
     assert.equal(fs.readFileSync(path.join(o.newProfile, "Default", "Cookies"), "utf8"), "cookie", "the profile with its logins where projectBrowserProfile reads after the conversion");
     assert.equal(fs.existsSync(o.newProfile) && fs.readdirSync(o.newProfile).includes("SingletonLock"), false, "without the lock of a running instance");

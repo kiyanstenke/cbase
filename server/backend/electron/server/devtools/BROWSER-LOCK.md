@@ -73,7 +73,7 @@ Checked with a real Chromium: *test* = `server/backend/test/browser-gate-chromiu
 | Windows of `devtools:` and `chrome:` | closed | `browser-lock.test.js` |
 | Service worker of the site, whoever put it there | stopped in the debugger, a new one before its first line, and going on afterwards; the holder's pages do not come from it. It could take a page over and lead it elsewhere. What it costs: a new window of any page stands still until it is told to go on, which the lock does | `browser-lock.test.js`, `vault-windows.test.js` (6) |
 | Shared workers, whoever answered for their script | ended; the pages that used one lose it until they are loaded again | `vault-windows.test.js` (6) |
-| HTTP cache, memory cache, prefetched and prerendered pages | still there; the holder's pages do not come from them | test (4); prefetch and prerender measured |
+| HTTP cache, memory cache, prefetched and prerendered pages | still there; the pages the holder loads do not come from them. A holder that types into a page that stood there before has to see to it itself: a client may have answered a script of the website, and the tab keeps that one in its memory (`clean` in `../vault/human.js`) | test (4), `human-clean.test.js` (1); prefetch and prerender measured |
 | Virtual time, frozen lifecycle | would stay, therefore refused to clients | measured, `browser-gate-methods.test.js` |
 | A certificate warning that was clicked away | the lock is refused, with the host | `vault-fill-connection.test.js` (5), `browser-warnings.test.js` |
 | A certificate warning that still stands in a tab | the tab is led to `about:blank` before the lock asks: a client can have left a timer in the page that clicks it away later | `vault-fill-connection.test.js` (5) |

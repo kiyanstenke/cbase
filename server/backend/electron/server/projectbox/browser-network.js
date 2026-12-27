@@ -1,7 +1,7 @@
 // Browser profiles in the project container, seen from B: the seam for the leaf browser-profiles.js, which imports neither the store nor
 // docker; server.js sets it.
 //
-// foreignProfileLock({ host, pid, immediately })  the seam of browser-profiles.js (setProfileLockSeam): does the process of a Chromium
+// foreignProfileLock({ host, pid, mtime })  the seam of browser-profiles.js (setProfileLockSeam): does the process of a Chromium
 //   lock `<host>-<pid>` with a FOREIGN hostname still live? The pid is valid in the namespace of the hostname.
 //     null   "not mine, as today" (`process.kill` in B): always without an ops marker, and for every hostname that does not have the
 //            form of a project container (`cbp-<n>`). A user container carries a new hostname after every deploy (the gateway assigns
@@ -9,7 +9,7 @@
 //            literally ("unknown ⇒ alive" for EVERY foreign name), every corpse of the previous B would block its chat's profile for
 //            ever (Chromium refuses a lock with a foreign hostname).
 //     true   unknown ⇒ alive: a `cbp-<n>` without an instance of this hostname, an unreadable store, a docker that reports neither
-//            0 nor 1 (cap, broken exec), `immediately` (the synchronous per-turn path never asks docker), every question during the
+//            0 nor 1 (cap, broken exec), every question during the
 //            pause after a cap (LOCK_PAUSE_MS) and a frozen or paused container (its "is paused" with exit 1 is not "dead").
 //     Promise  `docker exec <container> kill -0 <pid>` in the instance of this hostname: exit 0 ⇒ alive, exit 1 ⇒ dead (no such
 //            process — or no running container, then its Chromium is gone too).
@@ -54,7 +54,7 @@ const once = (key, text) => {
 //   - the lock is older than the last start of the container (`State.StartedAt`, lstat mtime of the link): its Chromium ran in an
 //     earlier life of the container — the same pid now belongs to another process (or the /24 with its hostname was reassigned).
 //     No readable start (docker without a verdict) ⇒ `kill -0` as before.
-export function foreignProfileLock({ host, pid, immediately = false, mtime = 0 } = {}) {
+export function foreignProfileLock({ host, pid, mtime = 0 } = {}) {
   if (!projectboxOps()) return null;
   const h = String(host || "");
   if (!PROJECT_HOSTNAME.test(h)) return null;
@@ -66,7 +66,6 @@ export function foreignProfileLock({ host, pid, immediately = false, mtime = 0 }
     return true;
   }
   if (!inst) return false; // no row with a readable store ⇒ no container ⇒ dead
-  if (immediately) return true;
   if (Date.now() < capPauseUntil) return true; // after a cap: unknown ⇒ alive, without asking (LOCK_PAUSE_MS)
   const container = containerOf(inst);
   // A frozen container answers no exec — the daemon says "is paused" with exit 1, and that used to mean "dead":

@@ -11,13 +11,14 @@ export const form = (over = {}) => ({ browser: "b1", url: `${SHOP}/sign-in?token
 
 /**
  * The stand-in. `seen(target)` → what `measure` answers (default: one form per agent); `outcome(request, value)` → what `fill` answers.
- * `measured`, `filled`: the calls so far; `held`: sign-ins whose browser is kept, as `chat|agent`.
+ * `measured`, `filled`: the calls so far; `ended`: what `settled` was told, as `[chat|agent, origin, done, was the browser still held]`; `held`: sign-ins whose browser is kept, as `chat|agent`.
  */
 export function standIn({ seen = (t) => form({ browser: `${t.chatId}|${t.agentId}` }), outcome = () => ({ status: "signed_in", domains: ["example.com"] }) } = {}) {
   const half = {
-    seen, outcome, measured: [], filled: [], held: new Set(),
+    seen, outcome, measured: [], filled: [], ended: [], held: new Set(),
     async measure(target) { half.measured.push(target); return half.seen(target); },
     async fill(request, value) { half.filled.push({ request, value: { ...value } }); return half.outcome(request, value); },
+    async settled(target, origin, done) { const key = `${target.chatId}|${target.agentId}`; half.ended.push([key, origin, done, half.held.has(key)]); },
     hold(target) { const key = `${target.chatId}|${target.agentId}`; half.held.add(key); return () => half.held.delete(key); },
   };
   return half;

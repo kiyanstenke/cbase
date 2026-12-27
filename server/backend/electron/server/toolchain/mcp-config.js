@@ -217,7 +217,7 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   // ticket for the browser of this chat, in which the main agent works together with the human (devtools/user-browser.js). Every other
   // role (subagent, workflow agent) and a main agent without one gets its own browser on its own profile, even if a caller wrongly
   // passed that ticket — never two agents on the same tabs. `runtime` is the run's runtime folder (runs/runtime-location.js): the
-  // profiles live there; the login stock stays flat. `cwd`: the run's working folder (devtools/agent-browser.js playwrightOutput).
+  // profiles live there; the workspace's stock stays flat. `cwd`: the run's working folder (devtools/agent-browser.js playwrightOutput).
   // Without a chat (workspace level) the server starts a browser itself, on the workspace profile.
   if (!toolset && allowed("playwright")) {
     const root = runtime?.playwrightProfiles || loginStockRoot();

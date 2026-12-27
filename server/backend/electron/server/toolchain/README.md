@@ -74,8 +74,8 @@ and tool primer of the coding groups → `tool-catalog.js` · approval marks →
   reachable via `/name`.
 - Whose browser does an agent use, and where is its profile? → B's (`../browsers.js`): the main agent the one of its chat, every
   other agent one of its own (`../devtools/user-browser.js`, `../devtools/agent-browser.js`); the MCP configuration carries only
-  a ticket (`../browser-tickets.js`). A `claude` the human starts by hand in the workspace starts its own, headless, on the login
-  stock (`playwright.js:playwrightProfileDir`, `loginStockRoot`). The profile of a chat or agent lives in its chat's runtime
+  a ticket (`../browser-tickets.js`). A `claude` the human starts by hand in the workspace starts its own, headless, on a profile
+  of the workspace (`playwright.js:playwrightProfileDir`, `loginStockRoot`): it keeps its sign-ins there, and no other browser gets anything of them, nor it of theirs (`../logins/`). The profile of a chat or agent lives in its chat's runtime
   folder (`runs/runtime-location.js:playwrightProfileRoot`), the Playwright configuration next to it (`playwrightConfigPath` →
   `runtime-location.js:playwrightConfigFile`).
 - Which tools does the Playwright MCP have? → `playwright-tools.js:PLAYWRIGHT_TOOLS`: the names of the pinned version with

@@ -550,6 +550,8 @@ test("checks in scope: parameter, query, fixing, body — against a test view", 
     for (const t of ["tkB", "tkInB", "missing"]) no("GET", `/api/browsers/cdp/${t}`, undefined, /not a browser ticket of this instance/);
     // The former DevTools proxy has no row any more.
     no("GET", "/api/browsers/brA/devtools/json", undefined, /no row in the fence table/);
+    // What a person at a browser is offered, and the password they typed (vault/human.js), is nothing for an agent.
+    for (const [method, path] of [["POST", "login"], ["DELETE", "login"], ["POST", "offers/0123456789abcdef0123456789abcdef/take"], ["DELETE", "offers/0123456789abcdef0123456789abcdef"]]) no(method, `/api/browsers/brA/${path}`, {}, /no row in the fence table/);
     // Fixing: if the value is missing it is added; another one is 403.
     const fixed = yes("GET", "/api/workspaces/w1/effective-skills");
     assert.equal(fixed.url.searchParams.get("projectId"), "pA");

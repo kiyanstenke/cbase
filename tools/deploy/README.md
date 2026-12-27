@@ -202,7 +202,7 @@ without the DOM library, which would make `name`, `status`, `open` "known".
   force parameter) and the build number (`ios-build`) for the iOS scripts and the client's `buildVersion`. Guard
   `build-stamp.test.mjs`.
 - **`lib/gateway-level.mjs`**: what of server and gateway goes together. `gatewayGuard`: `server`/`all` without `--gateway` stop when the
-  gateway on the host is below the API level this backend needs. `pageLock`: `rollback server` stops when the web page of the target would lock
+  gateway on the host is below the API level this backend needs, or does not name something the backend needs of it (`forBackends` on `/gw/info`). `pageLock`: `rollback server` stops when the web page of the target would lock
   out the accounts with a password vault at the gateway that stays. Guards `gateway-rollout.test.mjs`, `rollback-locks.test.mjs`.
 - **`lib/gateway-db.mjs`**: `deployGateway` puts code and database aside as one pair (`VACUUM INTO`, 0600) and keeps the last
   `remote.keepReleases` pairs. Guard `gateway-rollout.test.mjs`.

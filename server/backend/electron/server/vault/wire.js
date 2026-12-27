@@ -32,12 +32,15 @@ export const LOGIN_SUBTYPE = "login";
 export const CARD_STATES = Object.freeze(["waiting", "needs_code", "signing_in", "result", "declined", "taken_over", "withdrawn"]);
 /** How a filled form can end — the gateway's list (server/gateway/vault-contract.js OUTCOMES, bound in the test). */
 export const STATUSES = Object.freeze(["signed_in", "rejected", "code_needed", "captcha", "unknown", "page_changed", "foreign_frame", "ambiguous",
-  "unsupported", "no_form", "timeout", "other_site", "second_step", "too_long", "certificate_warning", "name_missing"]);
+  "unsupported", "no_form", "timeout", "other_site", "second_step", "too_long", "certificate_warning", "name_missing", "filled"]);
+/** These leave open whether somebody was signed in: a code that comes after them may still end it well (vault-contract.js OUTCOMES_OPEN, bound in the test). */
+export const OUTCOMES_OPEN = Object.freeze(["code_needed", "second_step", "captcha", "unknown"]);
 /** These say only what the page or the browser looked like, nothing about the login: gone from the card as soon as a look finds a form that
  *  can be filled in. The gateway passes them on when an opening finds none (vault-contract.js NO_FORM_STATUSES, bound in the test). */
 export const PAGE_STATUSES = Object.freeze(["no_form", "timeout", "certificate_warning", "ambiguous", "unsupported", "foreign_frame", "page_changed"]);
 export const PURPOSES = Object.freeze(["login", "code", "human"]);
-export const FIELDS = Object.freeze(["username", "password", "code"]);
+/** `new-password` stands alone and only with purpose `human`: a person has a suggested password put into the form of a website that does not know it yet. No agent asks for one. */
+export const FIELDS = Object.freeze(["username", "password", "code", "new-password"]);
 /** What the card offers. `confirm` opens the request at the gateway, `decline` says no there, `done` and `anew` are the routes below. `anew` gives up what was
  *  begun in the browser and hands it to the person, at the sign-in page; an open card offers either that or `done`. */
 export const ACTIONS = Object.freeze(["confirm", "decline", "done", "anew"]);
@@ -82,6 +85,33 @@ export function cardOf({ kept = false, id, requestId, state, status = null, purp
     chatId, agentId, agentName, open, actions, createdAt, updatedAt, endedAt: open ? null : endedAt ?? updatedAt,
   };
 }
+
+// ── A person at the browser (human.js) ───────────────────────────────────────────────────────────────────────────────────────
+// Beside the picture a viewer of a chat's, project's or workspace's browser hears what cbase can do for them there, as `{ event, data }` on the same socket. Only
+// while no agent is in it. A viewer that joins hears what stands.
+//   field    { id, kind, origin, topOrigin, workspaceId, projectId, rect: { x, y, w, h }, requestId }, or { id: null }: none any more. The field somebody stepped into; `rect` in CSS pixels of
+//            the window (of `display` w x h, where the pointer's coordinates are too); `requestId`: an agent already waits for this sign-in, and taking the offer answers it
+//   login    { requestId, state, status }: `filling` · `code` (the same request now asks for a one-time code: open it again) · `over` with a `status` of STATUSES, or null when it
+//            was given up, declined or took too long. Only of a request a person began here
+//   offer    { id, origin, username, kind, workspaceId, projectId, until }, or { id: null }: over. The website took what was typed; `until` in ms. Never a password
+//   cleared  {}: an agent begins to work here, and a password cbase had put into the page was taken out of it
+export const VIEWER_EVENTS = Object.freeze({
+  field: Object.freeze(["id", "kind", "origin", "topOrigin", "workspaceId", "projectId", "rect", "requestId"]),
+  login: Object.freeze(["requestId", "state", "status"]),
+  offer: Object.freeze(["id", "origin", "username", "kind", "workspaceId", "projectId", "until"]),
+  cleared: Object.freeze([]),
+});
+/** `new`: a password the website does not know yet is asked for; as an offer: one was just set there. */
+export const FIELD_KINDS = Object.freeze(["login", "code", "new"]);
+export const OFFER_KINDS = Object.freeze(["login", "new"]);
+export const LOGIN_STATES = Object.freeze(["filling", "code", "over"]);
+/** `:id`: the browser. None of them has a row in the fence: no project container gets to them. */
+export const BROWSER_ROUTES = Object.freeze({
+  login: "POST /api/browsers/:id/login", // { field } → { requestId }, for POST /gw/vault/requests/:requestId/open; 409 AGENT, LOCKED, GONE
+  cancel: "DELETE /api/browsers/:id/login", // → { ok }; the browser is given back
+  take: "POST /api/browsers/:id/offers/:offerId/take", // { publicKey } → { sealed, origin, username, kind, workspaceId, projectId }, once; 400 BODY, 410 OVER
+  discard: "DELETE /api/browsers/:id/offers/:offerId", // → { ok }
+});
 
 /** From this API level on a client knows the role `login` (VERSIONING.md, "API level"). */
 export const LOGIN_SINCE = 3;

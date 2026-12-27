@@ -11,7 +11,7 @@
 // sandboxed frame has none, an empty one that of its parent) and held against the address the browser reports. A frame of another website
 // around it, or it in one, is `foreign_frame`. The frames in between must be visible, too, at the place of the field.
 import crypto from "node:crypto";
-import { WORDS, CHALLENGE, chooseForm, inPage, openQuestion, sentWith } from "./field-detector.js";
+import { WORDS, CHALLENGE, chooseForm, chooseNew, inPage, openQuestion, sentWith } from "./field-detector.js";
 import { cameStraight, mayBeSentTo, originOf, refusedPlace, sameWebsite } from "./site.js";
 
 const WORLD = "cbase-sign-in";
@@ -57,6 +57,8 @@ function hear(line, handler) {
 /**
  * Attach to a tab → its page. `watch`: follow what it loads (for the holder of a lock); a plain look leaves the page's domains alone.
  *   scan({ hit })   the forms as they are now: see below
+ *   stands(from)    → does a complete document stand there, from its server and over a good connection? Then it counts as seen although nobody saw it coming: for a
+ *                   page that is not loaded anew. `from`: loader id → the other end of the connection, where somebody has noted it
  *   ask(place, job, data, nodes)   `inPage` in the frame `place` ({ frameId, sessionId }) with elements by their backend id
  *   documents       loader id → { url, status, method, secure, worker, from } of every document it saw arriving. `from`: the address and port at
  *                   the other end of the connection
@@ -216,9 +218,9 @@ export async function openTab(line, targetId, { watch = false } = {}) {
    *       its fields, `action` where its button sends it, `formAction` where the form itself would
    * `hit`: scrolls to the fields and asks what lies on top. `captcha`: a question for a person can be seen and is not answered.
    * `asks`: does the page want something: "", "any", "more" or "must" (field-detector.js `openQuestion`). `covered`: with `no_form`, there is
-   * one, and something lies over it. `after`: the password has just been sent.
+   * one, and something lies over it. `after`: the password has just been sent. `pick(facts, nodes, frameId)`: which form counts, instead of `chooseForm`.
    */
-  async function scan({ hit = false, after = false } = {}) {
+  async function scan({ hit = false, after = false, pick = (facts) => chooseForm(facts, { after }) } = {}) {
     const all = await frames();
     const top = [...all.values()].find((f) => f.sessionId === main && !f.parentId);
     if (!top) throw new Error("the page could not be read");
@@ -234,12 +236,12 @@ export async function openTab(line, targetId, { watch = false } = {}) {
       } catch { f.origin = null; }
     }));
     const around = (f) => { const list = []; for (let p = f.parentId; p; p = all.get(p)?.parentId) { list.push(all.get(p)?.origin ?? null); if (!all.has(p)) break; } return list; };
-    const base = { url: top.url, topOrigin: top.origin, loaderId: top.loaderId, captcha: false, asks: "", covered: false, top: { frameId: top.frameId, sessionId: top.sessionId }, frame: (id) => (all.has(id) ? { frameId: id, sessionId: all.get(id).sessionId } : null) };
+    const base = { url: top.url, topOrigin: top.origin, loaderId: top.loaderId, captcha: false, asks: "", covered: false, frames: all, top: { frameId: top.frameId, sessionId: top.sessionId }, frame: (id) => (all.has(id) ? { frameId: id, sessionId: all.get(id).sessionId } : null) };
     const found = [], reasons = new Set();
     for (const f of all.values()) {
       if (!f.facts) continue;
       const place = refusedPlace(f.origin, around(f));
-      const chosen = chooseForm(f.facts, { after });
+      const chosen = pick(f.facts, f.nodes, f.frameId);
       if (place !== "foreign_frame" && challenge(f)) base.captcha = true;
       if (place !== "foreign_frame" && openQuestion(f.facts)) base.asks = ["must", "more", "any"].find((how) => [base.asks, openQuestion(f.facts)].includes(how)) || "";
       if (chosen.status === "no_form") { base.covered ||= Boolean(chosen.covered) && !place; continue; }
@@ -249,7 +251,7 @@ export async function openTab(line, targetId, { watch = false } = {}) {
       found.push({ f, chosen });
     }
     // A password decides over a code, a code over a first step — over all frames as within one.
-    const best = ["login", "code", "username"].map((k) => found.filter((x) => x.chosen.kind === k)).find((l) => l.length) || [];
+    const best = ["login", "code", "username", "new"].map((k) => found.filter((x) => x.chosen.kind === k)).find((l) => l.length) || [];
     if (best.length !== 1) return { ...base, status: best.length ? "ambiguous" : ["ambiguous", "captcha", "unsupported", "foreign_frame"].find((s) => reasons.has(s)) || "no_form" };
     const [{ f, chosen }] = best;
     const main1 = chosen.password ?? chosen.code[0] ?? chosen.username;
@@ -264,7 +266,7 @@ export async function openTab(line, targetId, { watch = false } = {}) {
     }
     return {
       ...base, origin: f.origin, form: chosen, place: { frameId: f.frameId, sessionId: f.sessionId, loaderId: f.loaderId, url: f.url, href: f.facts.href }, action: sent?.action ?? null, formAction: chosen.form === null ? null : f.facts.forms[chosen.form].action,
-      nodes: { username: node(chosen.username), password: node(chosen.password), code: chosen.code.map(node), button: node(chosen.button), last: node(main1) },
+      nodes: { username: node(chosen.username), password: node(chosen.password), repeat: node(chosen.repeat ?? null), code: chosen.code.map(node), button: node(chosen.button), last: node(main1) },
       fact: { username: f.facts.fields[chosen.username], password: f.facts.fields[chosen.password], code: chosen.code.map((i) => f.facts.fields[i]) },
     };
   }
@@ -300,6 +302,20 @@ export async function openTab(line, targetId, { watch = false } = {}) {
     get waits() { return flying.size > 0; },
     get expectsCode() { return [...code.values()].some(({ from }) => !heard.has(from)); },
     again: (requestId) => repeated.has(requestId),
+    async stands(from = {}) {
+      for (const until = Date.now() + PATIENCE_MS; !security; await new Promise((r) => { setTimeout(r, 20); })) if (Date.now() > until) return false;
+      const { frameTree } = await send("Page.getFrameTree"), url = frameTree.frame.url;
+      const { ready, worker } = await ask({ frameId: frameTree.frame.id, sessionId: main }, "read");
+      if (!ready || worker !== false) return false;
+      const walk = ({ frame, childFrames = [] }) => {
+        if (!documents.has(frame.loaderId)) documents.set(frame.loaderId, { url: frame.url, status: 0, method: "", worker: false, from: from[frame.loaderId] || "", secure: security.securityState === "secure" });
+        childFrames.forEach(walk);
+      };
+      walk(frameTree);
+      Object.assign(watched, { url, loadedAt: Date.now(), placedAt: Date.now(), movedAt: Date.now() });
+      heard.add(originOf(url));
+      return true;
+    },
     /** The session of the page or frame a worker belongs to. */
     ownerOf: (sessionId) => workers.get(sessionId) || null,
     /** What the page says in plain sight; `null` while it cannot be read. `start`: the address of the sign-in, to which only somebody is led who is not in. */
@@ -405,4 +421,82 @@ export async function measureTab(line, targetId) {
     if (seen.topOrigin.startsWith("https:") && /^insecure/.test(page.security?.securityState || "")) return { code: "unsupported" };
     return { url: seen.url, origin: seen.origin, topOrigin: seen.topOrigin, fields: seen.form.fields };
   } finally { await page.detach(); }
+}
+
+// ── A field a person has stepped into (human.js) ─────────────────────────────────────────────────────────────────────────────
+/** The form for a new password as `scan` wants it. `node`: the element that must be in it, null for whichever there is. */
+export const pickNew = (node = null) => (facts, nodes) => {
+  const at = node === null ? -1 : nodes.findIndex((n) => n.id === node), n = node !== null && at < 0 ? null : chooseNew(facts, at < 0 ? {} : { form: facts.fields[at].form });
+  if (!n || (at >= 0 && ![n.fresh, n.repeat].includes(at))) return { status: "no_form" };
+  return { kind: "new", fields: ["new-password"], username: n.username, password: n.fresh, repeat: n.repeat, code: [], button: n.button, form: n.form, min: n.min, max: n.max };
+};
+
+/**
+ * Which field has the focus, and what is it? → null where it is none of a form, otherwise `{ kind: "login" | "code" | "new", url, origin, topOrigin, fields, limits, node, nodes, loaderId, key, rect,
+ * docs, born, worker, ready, secure }`. `node`: not the one with the focus but this one; "any": the form that is there. `scale`: of the picture of the browser; `offset`: what `viewOf` made of the last click.
+ *   key      the same form in the same document
+ *   rect     its place in the window of the browser, in CSS pixels; null while it is not in sight. `above`: how much of the window Chrome draws itself, above the page
+ *   docs     the documents it stands in, from the inside out: `{ loaderId, url }`; `born`: when the oldest of them was asked for; `worker`: whether a service worker answers for one
+ *   secure   what the browser says of the connection of the page
+ * It changes nothing in the page and does not scroll.
+ */
+export async function measureField(line, targetId, { node = null, scale = 1, offset = null } = {}) {
+  const page = await openTab(line, targetId);
+  try {
+    let seen = await page.scan();
+    const all = [...seen.frames.values()].filter((f) => f.facts && f.origin);
+    const where = (f) => (node === "any" ? -1 : f.facts.fields.findIndex((x, i) => x.kind === "input" && !x.hidden && (node === null ? x.focus : f.nodes[i].id === node)));
+    const frame = node === "any" ? null : all.find((f) => where(f) >= 0), at = frame ? where(frame) : -1;
+    if (node !== "any" && !frame) return null;
+    const its = (s) => !s.status && (node === "any" || (s.place.frameId === frame.frameId && [s.nodes.username, s.nodes.password, s.nodes.repeat, ...s.nodes.code].includes(frame.nodes[at].id)));
+    if (!its(seen)) seen = await page.scan({ pick: node === "any" ? pickNew() : (facts, nodes, id) => (id === frame.frameId ? pickNew(frame.nodes[at].id)(facts, nodes) : { status: "no_form" }) });
+    if (!its(seen)) return null;
+    const chain = [];
+    for (let f = seen.frames.get(seen.place.frameId); f; f = seen.frames.get(f.parentId)) chain.push(f);
+    const { nodes, form } = seen, field = node === "any" ? nodes.last : frame.nodes[at].id, limits = form.kind === "new" && (form.min !== null || form.max !== null) ? { min: form.min ?? 1, max: form.max ?? Infinity } : null;
+    const box = chain[0].facts.fields[chain[0].nodes.findIndex((n) => n.id === field)].box;
+    return {
+      kind: form.kind === "username" ? "login" : form.kind, url: seen.url, origin: seen.origin, topOrigin: seen.topOrigin, fields: form.fields, limits, node: field, nodes, loaderId: seen.loaderId,
+      key: [seen.loaderId, seen.place.frameId, seen.place.loaderId, form.kind, nodes.username, nodes.password, nodes.repeat, ...nodes.code].join(" "),
+      ...placeOf(chain, box, { scale, offset }), docs: chain.map(({ loaderId, url }) => ({ loaderId, url })), born: Math.min(...chain.map((f) => f.facts?.born ?? 0)), worker: chain.some((f) => f.facts?.worker !== false),
+      ready: chain.every((f) => f.facts?.ready), secure: page.security?.securityState === "secure",
+    };
+  } finally { await page.detach(); }
+}
+/**
+ * What a page shows after a form was sent (save-offer.js) → `{ origin, status, kind, covered, fresh, lines, loud, heads, signOut }`: `origin` of the page, `status` and `kind` as `scan` says, `fresh`:
+ * there is a form for a new password; the others: what it says in plain sight (`inPage` "text"). While a website checks, many a page switches its fields off: such a form is there.
+ */
+export async function shownNow(line, targetId) {
+  const page = await openTab(line, targetId);
+  try {
+    const on = (facts) => ({ ...facts, fields: facts.fields.map((f) => ({ ...f, off: false })) });
+    const seen = await page.scan({ pick: (facts) => chooseForm(on(facts)) }), fresh = !(await page.scan({ pick: (facts, nodes) => pickNew()(on(facts), nodes) })).status, text = await page.text(seen.top);
+    if (!text) throw new Error("the page could not be read");
+    return { origin: seen.topOrigin, status: seen.status || "", kind: seen.form?.kind || "", covered: seen.covered, fresh, lines: text.lines, loud: text.loud, heads: text.heads, signOut: text.signOut };
+  } finally { await page.detach(); }
+}
+// From the frame of the field outwards: each frame lies somewhere in the one around it, and the page in the window, below what Chrome draws itself.
+function placeOf(chain, box, { scale, offset }) {
+  const { view } = chain.at(-1).facts, zoom = view.dpr / scale, at = offset?.of === viewKey(view) ? offset : { x: 0, y: Math.max(0, view.oh - view.ih * zoom) };
+  const above = at.y, round = (n) => Math.round(n * 10) / 10;
+  let { x, y } = box;
+  for (const [i, f] of chain.entries()) {
+    const { iw, ih } = f.facts.view, mx = x + box.w / 2, my = y + box.h / 2;
+    if (mx < 0 || my < 0 || mx > iw || my > ih) return { rect: null, above };
+    const outer = chain[i + 1];
+    if (!outer) break;
+    const around = outer.facts?.fields[outer.nodes.findIndex((n) => n.frameId === f.frameId)]?.box;
+    if (!around) return { rect: null, above };
+    x += around.x;
+    y += around.y;
+  }
+  return { rect: { x: round(at.x + x * zoom), y: round(at.y + y * zoom), w: round(box.w * zoom), h: round(box.h * zoom) }, above };
+}
+const viewKey = (view) => Object.values(view).join(" ");
+/** Where the page lies in the window, from a click: Chromium says where it was, in the page and on the screen, whose corner is the window's. It holds while the page keeps its size (`of`). */
+export async function viewOf(line, { targetId, sessionId, contextId }, click, scale) {
+  const r = await line.send("Runtime.evaluate", { contextId, returnByValue: true, expression: "({ iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight, dpr: devicePixelRatio })" }, sessionId);
+  const view = r.result?.value, zoom = view ? view.dpr / scale : 1;
+  return view ? { targetId, of: viewKey(view), x: click.sx - click.x * zoom, y: click.sy - click.y * zoom } : null;
 }

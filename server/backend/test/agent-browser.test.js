@@ -6,7 +6,8 @@
 //   (2) A browser that crashed comes back with the next tool call.
 //   (3) `browser_close` or the end of the MCP server ends it; the agent's end (cleanUpAgent) removes its profile, and its ticket is
 //       refused from then on, also one that is still connected.
-//   (4) What a main agent signed in to in a browser of its own is there for the workspace's next chat.
+//   (4) What an agent signed in to in a browser of its own is there for the workspace's next chat, a subagent's too. Whose sign-ins it gets follows from the project of the RUN: the
+//       chat may be moved while it goes on.
 //   (5) A hold keeps the browser beyond the run, `release` ends it; without its run it counts in the cap of the chat browsers and
 //       yields there, oldest first, with `onLost`. A browser in use does not count.
 //   (6) The profile of a held browser stays until the browser ends, and stays altogether if the agent was continued.
@@ -14,7 +15,7 @@
 //
 // Sabotages (each red): `--remote-debugging-port=0` in browser-launch.js (1); agentHeadless without its frame, its screen or its scheme, AGENT_SWITCHES empty, no setFocusEmulationEnabled, no
 // `prepare` in cdpAccept (1); `settleAgent` not called in onLeft (3, hangs); expireBrowserTicket missing in cleanUpAgent, `dropWhere` missing
-// in onTicketExpired (3); `after` null (4); `parked` not in inCap, `s.holds.size` not asked in settleAgent (5); cleanUpAgent removes at once,
+// in onTicketExpired (3); `logins` null, `projectId` left out of agentBrowserTicket (4); `parked` not in inCap, `s.holds.size` not asked in settleAgent (5); cleanUpAgent removes at once,
 // removes without asking browserTicketAlive (6); the reason missing in the 503 (7).
 //
 // Waits for states, never for a deadline.
@@ -30,12 +31,14 @@ import { chatProfileDir } from "../electron/server/browser-profiles.js";
 import { getBrowser, holdBrowser, listBrowsers, resolveChromium } from "../electron/server/browsers.js";
 import { expireBrowserTicket } from "../electron/server/browser-tickets.js";
 import { agentBrowserTicket } from "../electron/server/devtools/agent-browser.js";
+import { takeOwned } from "../electron/server/logins/session.js";
 import { cleanUpAgent } from "../electron/server/runs/agent-traces.js";
+import * as store from "../electron/server/store.js";
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { loginStockRoot } from "../electron/server/toolchain/playwright.js";
 import { cdpClient } from "./cdp-client.mjs";
 import { startMcp } from "./playwright-mcp.mjs";
-import { makeChat, makeWorkspace, waitFor, withServer } from "./server-harness.mjs";
+import { makeChat, makeProject, makeWorkspace, waitFor, withServer } from "./server-harness.mjs";
 
 const skip = resolveChromium() ? false : "Chromium missing";
 const PAGE = `<!doctype html><title>Agent page</title><h1>Hello</h1>
@@ -43,7 +46,7 @@ const PAGE = `<!doctype html><title>Agent page</title><h1>Hello</h1>
 <script>addEventListener("load", () => { if (location.hash === "#popup") window.popup = open("/second", "_blank", "popup"); });</script>`;
 const web = http.createServer((req, res) => {
   if (req.url === "/file") { res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="report.txt"' }); return res.end("the report"); }
-  res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "signedin=yes; Max-Age=86400; Path=/" });
+  res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `${/^\/\?(\w+)$/.exec(req.url)?.[1] ?? "signedin"}=yes; Max-Age=86400; Path=/` });
   return res.end(PAGE);
 });
 await new Promise((r) => web.listen(0, "127.0.0.1", r));
@@ -144,20 +147,35 @@ test("(1)(2)(3) an agent browses with the real Playwright MCP server", { skip },
   } finally { mcp.kill(); }
 }));
 
-test("(4) the logins of a main agent's own browser go into the workspace stock", { skip }, () => world(async ({ base, ws, chat, open }) => {
-  const one = await open("");
-  const page = await one.line.attach((await one.line.pages())[0].targetId);
-  await one.line.send("Page.enable", {}, page);
-  await one.line.send("Page.navigate", { url: `${site}/` }, page);
-  await one.line.event((e) => e.method === "Page.loadEventFired");
-  one.line.close();
-  await one.s.end;
+test("(4) an agent's sign-ins are kept, for the project of its run", { skip }, () => world(async ({ base, root, ws, chat, open, address, ticketOf }) => {
+  for (const [agentId, name] of [["", "main"], ["s1", "sub"]]) {
+    const { line, s } = await open(agentId);
+    const page = await line.attach((await line.pages())[0].targetId);
+    await line.send("Page.enable", {}, page);
+    await line.send("Page.navigate", { url: `${site}/?${name}` }, page);
+    await line.event((e) => e.method === "Page.loadEventFired");
+    line.close();
+    await s.end;
+  }
   const next = await makeChat(base, ws.id);
+  const cookies = async (line) => (await line.send("Storage.getCookies")).cookies.map((c) => `${c.name}=${c.value}`).sort();
   const two = await open("", next.id);
-  const { cookies } = await two.line.send("Storage.getCookies");
-  assert.deepEqual(cookies.map((c) => `${c.name}=${c.value}`), ["signedin=yes"]);
+  assert.deepEqual(await cookies(two.line), ["main=yes", "sub=yes"]);
   two.line.close();
   await two.s.end;
+
+  // The project keeps this website to itself: its own state, and that also for a ticket from before the chat went elsewhere.
+  const [p, q] = [await makeProject(base, ws.id, path.join(root, "p"), "p"), await makeProject(base, ws.id, path.join(root, "q"), "q")];
+  takeOwned([{ projectId: p.id, names: ["127.0.0.1"] }]);
+  store.updateChat(chat.id, { projectId: p.id });
+  const ticket = ticketOf("");
+  store.updateChat(chat.id, { projectId: q.id });
+  const line = await cdpClient(address(ticket));
+  assert.deepEqual(await cookies(line), []);
+  const s = sessionOf(`chat-${chat.id}`);
+  assert.equal(s.logins.projectId, p.id);
+  line.close();
+  await s.end;
 }));
 
 test("(5) a hold keeps a browser beyond its run, inside the cap", { skip }, () => world(async ({ chat, open }) => {

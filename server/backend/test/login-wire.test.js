@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-import { ACTIONS, CARD_FIELDS, CARD_STATES, CLIENT_ROUTES, FIELDS, LOGIN_ROLE, LOGIN_SUBTYPE, PAGE_STATUSES, PURPOSES, STATUSES, isOver, stateOf } from "../electron/server/vault/wire.js";
+import { ACTIONS, CARD_FIELDS, CARD_STATES, CLIENT_ROUTES, FIELDS, LOGIN_ROLE, LOGIN_SUBTYPE, OUTCOMES_OPEN, PAGE_STATUSES, PURPOSES, STATUSES, isOver, stateOf } from "../electron/server/vault/wire.js";
 import { OPENING_MS, OUTCOME_KEEP_MS, VALUE_MAX } from "../electron/server/vault/requests.js";
 import * as gateway from "../../gateway/vault-contract.js";
 import { content } from "./fixtures/login-wire/write.mjs";
@@ -51,6 +51,7 @@ test("(3) a card that is over names no request and offers nothing; an open one d
 test("(4) the lists and the ways to the vault are the gateway's", () => {
   assert.deepEqual([...STATUSES], [...gateway.OUTCOMES]);
   assert.deepEqual([...PAGE_STATUSES], [...gateway.NO_FORM_STATUSES]);
+  assert.deepEqual([...OUTCOMES_OPEN], [...gateway.OUTCOMES_OPEN]);
   assert.deepEqual([...PURPOSES], [...gateway.PURPOSES]);
   // The numbers the backend has of its own: a key outlives the approval it is for, an outcome is there as long as it is asked for, and what a vault takes goes into the form.
   assert.ok(OPENING_MS > gateway.LIMITS.grantMs, `${OPENING_MS}`);

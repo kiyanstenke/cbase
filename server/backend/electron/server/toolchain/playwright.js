@@ -121,14 +121,14 @@ const playwrightConfigPath = (userDataDir, headless) => playwrightConfigFile(use
 // Whether the Playwright browser runs headless (background): ALWAYS. The setting `playwright_headless` and the column
 // `chats.browser_mode` remain but have no effect — watching and intervening goes through the browser stream.
 const playwrightHeadless = () => true;
-// Root of the login STOCK (under the app data folder, not ~/Library/Caches). It stays FLAT, also for chats of converted
-// projects (the login stock stays outside, the backend copies in and back) — the named exception of the path guard
+// Root of the profiles of manual `claude` calls, one per workspace (under the app data folder, not ~/Library/Caches). It stays FLAT, also for
+// converted projects — the named exception of the path guard
 // (server/backend/test/runtime-location.test.js). The profiles of chats and subagents live in their chat's runtime folder
 // (runs/runtime-location.js playwrightProfileRoot) — flat, the same root as here.
 const loginStockRoot = () => path.join(DIRS.data, "playwright-profiles");
-// Workspace profile: shared login STOCK (and the profile of manual claude calls in the workspace folder, see
-// writeWorkspaceMcpJson). Chats do NOT browse in it — each gets its own profile, otherwise Chromium's profile lock blocks the
-// second chat (browser-profiles.js).
+// Workspace profile: that of manual claude calls in the workspace folder or a project's below it (writeWorkspaceMcpJson). What they sign in to stays in it: nobody
+// can say for which project it was, so it exchanges nothing with the browsers of cbase (logins/forget.js byHandProfile). Chats do NOT browse in it — each gets
+// its own profile (browser-profiles.js).
 const playwrightProfileDir = (workspaceId) => workspaceProfileDir(loginStockRoot(), workspaceId);
 // The visibility per chat (column chats.browser_mode: '', 'shown', 'hidden') no longer applies; every chat is headless
 // whatever it says. `BROWSER_MODES` remains the list of values a PATCH accepts (legacy data).

@@ -6,9 +6,10 @@
 //   fill(request, value) types it in, once → { status, domains, detail? }
 //   kept(browser)        does it wait for a one-time code, locked?   giveUp(browser) ends that, → when it is unlocked
 //   hold(target)         keeps the browser of an agent whose run has ended → a function that lets go
+//   settled(target, origin, done)  the card is over; `done`: a person says they have signed in there
 //
 // `target`: { chatId, agentId ("" = the chat's main agent), profile (of its MCP server), instance, url, reopen }. `url` only chooses the tab; what counts
-// is what is measured there. `request`: the target and { purpose, fields, origin, topOrigin, signal }. `value` is emptied when it is typed.
+// is what is measured there. `request`: the target and { purpose, fields, origin, topOrigin, login, signal }. `value` is emptied when it is typed.
 //
 // A look is not locked: the agent is in its call and a person may be watching. It changes nothing, and nothing is typed because of it — the
 // fill loads the page anew and measures again under the lock. That is why the look does the same, in a tab nobody sees (page.js `measureAnew`): a form
@@ -31,7 +32,7 @@ function browserOf({ chatId, agentId = "", profile = "" }) {
   return findAgentBrowser(`chat-${agentId ? profile || `${chatId}-agent-${agentId}` : chatId}`) || (agentId ? null : findChatBrowser(chatId));
 }
 // Gone since the agent asked: the same profile again, with its sign-ins, at the page it was on.
-async function reopened({ chatId, agentId = "", profile = "", instance = "" }) {
+async function reopened({ chatId, agentId = "", profile = "", instance = "", projectId }) {
   const chat = store.getChat(chatId);
   if (!chat) return null;
   if (!agentId) {
@@ -40,9 +41,10 @@ async function reopened({ chatId, agentId = "", profile = "", instance = "" }) {
     return getBrowser((await ensureUserBrowser({ ...chatBrowserTarget(chat, { instance: row }), replace: false })).id);
   }
   const root = playwrightProfileRoot(instance ? locationForProject(instance.split("/")[0]) : locationForChat(chat));
-  return getBrowser(await openAgentBrowser({ chatId, agentId, profileKey: profile || `${chatId}-agent-${agentId}`, workspaceId: chat.workspaceId, root, instance }));
+  return getBrowser(await openAgentBrowser({ chatId, agentId, profileKey: profile || `${chatId}-agent-${agentId}`, workspaceId: chat.workspaceId, root, instance, projectId }));
 }
 
+const projectOf = (s) => s.logins?.projectId ?? null;
 const pagesOf = (s) => [...s.tabs.values()].map((t) => ({ targetId: t.targetId, type: "page", url: t.url }));
 
 async function measure(target) {
@@ -50,7 +52,7 @@ async function measure(target) {
   if (!s && target.reopen) s = await reopened(target).catch(() => null);
   if (!s) return { code: "browser_missing" };
   const waits = measureHeld(s.id);
-  if (waits) return { browser: s.id, ...waits };
+  if (waits) return { browser: s.id, projectId: projectOf(s), ...waits };
   if (s.lock) return { code: "timeout" }; // another sign-in is being filled in here
   const until = Date.now() + LOOK_MS;
   let tab = pickTab(pagesOf(s), target.url, [measuredIn.get(s.id), agentsTab(s)?.targetId, s.activeTargetId]);
@@ -81,22 +83,41 @@ async function measure(target) {
   if (anew?.code) return anew;
   if (s.lock) return { code: "timeout" }; // meanwhile
   measuredIn.set(s.id, tab.targetId);
-  return { browser: s.id, ...seen, ...anew };
+  return { browser: s.id, projectId: projectOf(s), ...seen, ...anew };
 }
 const sameAddress = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin === y.origin && x.pathname === y.pathname; } catch { return false; } };
 
 async function fill(request, value) {
   const s = browserOf(request);
-  if (!s) { for (const k of Object.keys(value)) value[k] = ""; return { status: "page_changed", domains: [] }; }
+  // Gone, or begun anew meanwhile with the sign-ins of another place: a login of this one is not for it.
+  if (!s || (request.projectId !== undefined && (request.projectId || null) !== projectOf(s))) { for (const k of Object.keys(value)) value[k] = ""; return { status: "page_changed", domains: [] }; }
   const tab = measuredIn.get(s.id);
   measuredIn.delete(s.id);
-  return fillForm(s.id, request, value, { tab });
+  return fillInto(s, request, value, tab);
 }
+/** Type `value` into tab `tab` of browser `s`, and tell the keeper of its cookies → as `fillForm`. Also for a person at the browser (human.js). */
+export async function fillInto(s, request, value, tab) {
+  const host = new URL(request.origin).hostname;
+  await s.logins?.typing(host, { login: request.login === true, code: request.purpose === "code" || request.fields.join() === "code" });
+  const out = await fillForm(s.id, request, value, { tab });
+  await s.logins?.typed(host, out.status, out.domains);
+  return out;
+}
+async function settled(target, origin, done) { await browserOf(target)?.logins?.settled(new URL(origin).hostname, done); }
 
 function hold(target) {
   const s = browserOf(target);
   const kept = s && holdBrowser(s.id);
+  // From here on a person may do it by hand, and says no more than "Done".
+  if (target.url) s?.logins?.asked?.(new URL(target.url).hostname);
   return () => { if (s) { measuredIn.delete(s.id); void releaseHeld(s.id); } kept?.release(); };
 }
 
-export const loginBrowserHalf = Object.freeze({ measure, fill, hold, kept: (browser) => measureHeld(browser) !== null, giveUp: releaseHeld });
+/** The sign-in that waits for its code in `browser` is given up, and a person begins one of their own on the fresh page: what they do there is not what the password before it came to. */
+async function giveUp(browser) {
+  const waits = measureHeld(browser);
+  if (waits) getBrowser(browser)?.logins?.startAnew(new URL(waits.origin).hostname);
+  await releaseHeld(browser);
+}
+
+export const loginBrowserHalf = Object.freeze({ measure, fill, hold, settled, kept: (browser) => measureHeld(browser) !== null, giveUp });

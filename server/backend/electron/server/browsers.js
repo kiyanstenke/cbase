@@ -1,8 +1,8 @@
 // Streamed browsers: server-side Chromium, controlled over CDP and shown as its whole display — every browser runs headful on a
 // virtual display of its own (cbase-display-run), streamed as H.264 over a WebSocket with input back (browser-display.js). Two kinds:
 //  • kind "user":  the browser tab (workspace/project). We start Chromium ourselves (headless only without a display, e.g. on a
-//    developer's Mac), with a persistent profile per scope —
-//    logins are kept. The browser runs in the same network as the hosted apps (in the container or locally), so it reaches
+//    developer's Mac), with a persistent profile per scope;
+//    its sign-ins are kept beside it (logins/session.js). The browser runs in the same network as the hosted apps (in the container or locally), so it reaches
 //    localhost services the client machine does not see.
 //  • kind "agent": the own browser of a subagent, of a workflow agent, or of a main agent that does not work in its chat's browser
 //    (devtools/user-browser.js). It starts with the agent's first browser tool call and ends with its last connection.
@@ -21,7 +21,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { mirrorLogins, profileLockAlive, profileParts, takeOverLogins } from "./browser-profiles.js";
+import { profileLockAlive, profileParts } from "./browser-profiles.js";
 import { T } from "./i18n.js";
 import { CDP_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
 import { inputArrived, insertAtFocus } from "./browser-text.js";
@@ -44,6 +44,21 @@ const RECORD_CAST = Object.freeze({ format: "jpeg", quality: 80, maxWidth: 1920,
 // ── Session registry ─────────────────────────────────────────────────────────
 const sessions = new Map(); // id -> Session
 let changed = null; // callback for the global event stream (/api/events)
+// What a person at a browser is offered to fill in or to save (vault/human.js): `changed(s)` after everything that decides whether somebody watches it, an agent is in it or it is locked,
+// in the same step; `input(s, event)`; `joined(s, tell)`, what a viewer has missed; `ready(s)`, a promise: an agent may be let in.
+let person = null;
+export function setPersonSide(side) { person = side; }
+const told = (s) => { try { person?.changed(s); } catch (e) { console.error("[browser] the side of the person failed:", e?.code || "failed"); } };
+/** Is an agent in this browser, or does a turn hold it? */
+export const agentInside = (s) => s.agentChats.size > 0 || s.cdp.clients.size > 0;
+/** To everybody who watches browser `s`. */
+export const tellViewers = (s, event, data) => broadcast(s, event, data);
+/** B's own session on a tab. */
+export const tabSession = (s, t) => connectTab(s, t);
+/** Has tab `targetId` never had anything to do with another window (lockBrowser `alone`)? Asked without a lock. */
+export const tabAlone = (s, targetId) => isAlone(s, s.cdp, targetId);
+/** Before an agent is let into browser `id`: what a person was offered is gone, and no password cbase has put there stands in a page any more (vault/human.js). */
+export const readyForAgent = async (id) => { const s = getBrowser(id); if (s) await person?.ready(s); };
 export function onBrowsersChanged(cb) { changed = cb; }
 // An agent browser carries its IDENTITY: `profile` (the profile folder, "chat-<chatId>" or "chat-<chatId>-agent-<agentId>") plus
 // `chatId`/`agentId`. The `id` is that of a SESSION — one Chromium process — and the agent starts a new one per turn or workflow step
@@ -70,10 +85,11 @@ function scheduleNotify(s) {
 // A tab = a page target (B attaches to every one for dialogs, connectTab). The viewers watch the BROWSER, not a tab: its display shows
 // Chrome with its own tab row. `display`/`instance`: where the display runs (null without one); `capture`/`input`: the shared encoder
 // and the xdotool channel while someone watches; `windowSize`: the window in CSS pixels the viewers asked for (the last one wins).
-function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, profile = "", chatId = "", agentId = "", display = null, instance = null }) {
+function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, profile = "", chatId = "", agentId = "", display = null, instance = null, logins = null }) {
   return {
     id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, // cdp: the browser's gate (browser-gate.js)
     place: placeOf(instance),
+    logins, // its cookies and Local Storage, from start to end (logins/session.js); null: it begins and ends as its profile is
     profile, chatId, agentId, // only kind "agent": the identity beyond the process (see summarize)
     activeAt: 0, agentTab: null, discovered: false, notifyTimer: null,
     tabs: new Map(), // targetId -> { targetId, title, url, sessionId|null, recorders:Set, casting:false }
@@ -86,7 +102,7 @@ function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc,
     tabCreation: null, // running createTarget of saveTab (never two replacement tabs)
     agentChats: new Map(), // only kind "user": chatId -> number of turns that hold it (holdForAgent)
     emptySince: Date.now(), // since when without viewers and hold (whoever yields first at the cap)
-    end: null, // promise — the process is gone and the logins are back in the stock (endOf)
+    end: null, // promise — the process is gone and its sign-ins are kept (endOf)
     holds: new Set(), // holdBrowser: whoever still needs the tabs
     returning: false, // only kind "agent": its client was cut by a lock and comes back with the next tool call
     parked: false, // only kind "agent": without a client, kept only by a hold (it counts in the cap then)
@@ -512,7 +528,7 @@ function viewerInput(s, v, e) {
   if (e.t === "size") { const size = clampSize(e.w, e.h); if (size) void resizeWindow(s, size); return; }
   if (e.t === "keyframe") { resync(s, v); return; }
   if (e.t === "ping") { emit(v.conn, "pong", { c: e.c, s: Date.now() }); return; }
-  if (e.t === "down" || e.t === "up" || e.t === "wheel" || e.t === "key" || e.t === "text") rememberHuman(s);
+  if (e.t === "down" || e.t === "up" || e.t === "wheel" || e.t === "key" || e.t === "text") { rememberHuman(s); person?.input(s, e); }
   s.input?.send(e);
 }
 
@@ -539,6 +555,8 @@ export async function attachDisplay(id, conn, { w, h } = {}) {
   emit(conn, "hello", { id: s.id, kind: s.kind, label: s.label, held: heldNow(s), locked: Boolean(s.lock), display: s.display ? displayInfo(s) : null });
   startCapture(s);
   resync(s, v);
+  told(s);
+  person?.joined(s, (event, data) => emit(conn, event, data));
   let left = false;
   return {
     input: (e) => viewerInput(s, v, e),
@@ -547,6 +565,7 @@ export async function attachDisplay(id, conn, { w, h } = {}) {
       left = true;
       s.viewers.delete(v);
       if (!s.viewers.size) { stopCapture(s); dialogDeadlines(s); }
+      told(s);
       armIdle(s);
     },
   };
@@ -575,12 +594,12 @@ function destroySession(s, reason) {
   clearTimeout(s.lock?.timer);
   for (const h of s.holds) { try { h.onLost?.(reason); } catch { /* the holder's business */ } }
   s.holds.clear();
+  told(s);
   notify();
 }
 
-// A browser ends through `Browser.close` — Chromium writes its databases then. Measured: a permanent cookie set via CDP was NOT in
-// the cookie database after SIGTERM (Chromium writes it bundled, about every 30 s), so mirroring the logins back (endOf) would have
-// mirrored an empty state. If it does not answer within END_GENTLE_MS, as before: kill.
+// Before it ends its cookies are read once more. It ends through `Browser.close`: Chromium writes its databases then, and the Local Storage goes back as files (endOf).
+// If it does not answer within END_GENTLE_MS, as before: kill.
 const END_GENTLE_MS = 5_000;
 function endGentle(s) {
   const hart = () => { try { s.cdp.close(); } catch {} endGroup(s.proc); };
@@ -589,7 +608,7 @@ function endGentle(s) {
   // The helpers outlive the browser process by a moment — the group is ended too (it is empty soon after, or gets KILL).
   s.proc.once("exit", () => { clearTimeout(deadline); try { s.cdp.close(); } catch {} endGroup(s.proc, { graceMs: 1_000 }); });
   // No answer is the normal case (the line closes with the browser) — the deadline decides, not the rejection.
-  Promise.resolve().then(() => s.cdp.send("Browser.close")).catch(() => {});
+  Promise.resolve().then(() => s.logins?.end()).then(() => s.cdp.send("Browser.close")).catch(() => {});
 }
 
 // ── The lock ─────────────────────────────────────────────────────────────────
@@ -646,6 +665,7 @@ export async function lockBrowser(id, { deadlineMs = LOCK_DEADLINE_MS, graceMs =
   if (s.lock) throw lockedNow();
   const lock = { size: null, timer: null, graceMs, workers: null };
   s.lock = lock; // from here on nobody new gets in
+  told(s);
   clearTimeout(s.idleTimer);
   const endsAfter = (ms) => { lock.timer = setTimeout(() => { if (s.lock === lock) destroySession(s, "lock-deadline"); }, ms); };
   const extend = (ms) => {
@@ -819,8 +839,10 @@ async function unlockBrowser(s, lock) {
     broadcast(s, "locked", { locked: false });
     if (lock.size) void resizeWindow(s, lock.size);
     if (s.viewers.size) startCapture(s);
+    told(s);
     armIdle(s);
     settleAgent(s); // the run may have ended meanwhile
+    if (!s.logins?.underWay) maybeFree(s); // a sign-in that has just been typed is told first, and that reads it out
   })();
   return lock.over;
 }
@@ -832,26 +854,27 @@ let ending = false; // the server ends (closeAllBrowsers): no browser starts any
 const endingNow = () => new Error(T("cbase is ending right now. Try again in a moment."));
 
 // The browsers whose process may still run, by profile: a new one on the same profile waits for the end of the old one.
-const ends = new Map(); // profileDir -> promise (endOf)
+const ends = new Map(); // profileDir -> promise (endOf), with the `scopeKey` of the browser
 
 // `instance`: the browser of a relocated project (`proj:<id>`) starts in the project container (runtime/inProject.js).
 // An existing session only counts if it runs where the browser should run now. If `proj:<id>` ran in B before the relocation, this
 // session is closed and the browser restarted in the instance (the relocation needs no browser teardown of its own).
 // `replace: false`: such a session stays, and the call fails with BROWSER_ELSEWHERE — an agent that comes back in the middle of its turn
 // must not end the browser a person has open at the chat's new place.
-export function ensureUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [], replace = true }) {
+// `logins`: whose sign-ins it has (logins/session.js loginsOf).
+export function ensureUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, logins = null, replace = true }) {
   const existing = [...sessions.values()].find((s) => s.kind === "user" && s.scopeKey === scopeKey && !s.closed);
   if (existing) {
-    // the same profile too — a chat that changed the project has its browser in another place.
-    if (existing.place === placeOf(instance) && existing.profileDir === profileDir) return Promise.resolve(summarize(existing));
+    // the same profile too — a chat that changed the project has its browser in another place, or the same one with the sign-ins of another project.
+    if (existing.place === placeOf(instance) && existing.profileDir === profileDir && (existing.logins?.projectId ?? null) === (logins?.projectId ?? null)) return Promise.resolve(summarize(existing));
     if (!replace) return Promise.reject(Object.assign(new Error("the browser of this scope runs in another place"), { code: "BROWSER_ELSEWHERE" }));
     destroySession(existing, "closed");
   }
   if (ensureLocks.has(scopeKey)) return ensureLocks.get(scopeKey);
   try { if (isChatScope(scopeKey)) spaceForChatBrowser(scopeKey); } catch (e) { return Promise.reject(e); }
-  // start only when the old process is gone and its profile mirrored back
+  // start only when the old process is gone and its sign-ins are kept
   const p = withDeadline(Promise.all([existing?.end, ends.get(profileDir)]), END_DEADLINE_MS)
-    .then(() => launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance, stocks, initialFill }))
+    .then(() => launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance, logins }))
     .finally(() => ensureLocks.delete(scopeKey));
   ensureLocks.set(scopeKey, p);
   return p;
@@ -896,8 +919,7 @@ function spaceForChatBrowser(scopeKey) {
 export const END_DEADLINE_MS = 20_000;
 const withDeadline = (p, ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); Promise.resolve(p).finally(() => { clearTimeout(t); r(); }); });
 // The end of the process: only when it is gone — in the project container the docker child ends before the Chromium in it (group
-// kill, runtime/inProject.js), so additionally wait for the profile lock (at most 10 s) — `after` runs: the logins are mirrored back into
-// the stock (browser-profiles.js; if the lock still lives, it leaves it).
+// kill, runtime/inProject.js), so additionally wait for the profile lock (at most 10 s) — `after` runs (logins/session.js `over`).
 function endOf(proc, profileDir, after) {
   const gone = !proc.pid || proc.exitCode !== null || proc.signalCode ? Promise.resolve() : new Promise((r) => proc.once("exit", r));
   const end = gone.then(async () => {
@@ -909,17 +931,17 @@ function endOf(proc, profileDir, after) {
   return end;
 }
 /**
- * Close the own browser `scopeKey` and wait until its process is gone and the profile mirrored back (at most END_DEADLINE_MS) —
+ * Close the own browser `scopeKey` and wait until its process is gone and its sign-ins are kept (at most END_DEADLINE_MS), also if somebody else has closed it —
  * afterwards a caller may delete the profile. One that is just starting is waited for first. → whether one was running.
  */
 export async function closeUserBrowser(scopeKey) {
   const starting = ensureLocks.get(scopeKey);
   if (starting) await starting.catch(() => {});
   const s = [...sessions.values()].find((x) => x.kind === "user" && x.scopeKey === scopeKey && !x.closed);
-  if (!s) return false;
-  destroySession(s, "closed");
-  await withDeadline(s.end, END_DEADLINE_MS);
-  return true;
+  if (s) destroySession(s, "closed");
+  // Also one that was closed a moment before: until its process is gone it writes into its profile, and gives its sign-ins back after that.
+  await withDeadline(Promise.all([...ends.values()].filter((end) => end.scopeKey === scopeKey)), END_DEADLINE_MS);
+  return Boolean(s);
 }
 
 // The main agent of a chat holds the own browser `scopeKey` for the duration of its turn — returns the session and the release
@@ -931,6 +953,7 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
   if (!s || s.place !== placeOf(instance)) return null;
   const id = String(chatId || "");
   s.agentChats.set(id, (s.agentChats.get(id) || 0) + 1);
+  told(s);
   clearTimeout(s.idleTimer);
   bringBack(s); // the agent's first command comes after the CLI started — the "normal" is long through by then
   broadcast(s, "held", { held: true });
@@ -943,47 +966,72 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
     const n = (s.agentChats.get(id) || 0) - 1;
     if (n > 0) s.agentChats.set(id, n); else s.agentChats.delete(id);
     if (s.closed) return;
+    told(s);
     if (!s.agentChats.size && s.agentTab) { s.agentTab = null; scheduleMeta(s); } // no agent in it any more: no agent marker on the tab
     if (!s.agentChats.size) broadcast(s, "held", { held: false });
+    maybeFree(s);
     armIdle(s);
     notify();
   };
   return { sessionId: s.id, approve };
 }
 
-// Start a browser and enter it in the registry — the ONE way for both kinds.
-async function openSession({ window, startUrl, after = null, ...who }) {
+// Start a browser and enter it in the registry — the ONE way for both kinds. It begins with an empty page: its sign-ins come first, then its tabs (`tabs`), and only then does anybody
+// find it. A page that was loaded before would have seen somebody who is not signed in.
+async function openSession({ window, tabs = null, ...who }) {
   // The end counts from the process on: one that never answers still sits on the profile until it is gone.
   let end = null, started = false;
   let starting = null;
-  const onProcess = (proc) => { starting = proc; startingProcs.add(proc); end = endOf(proc, who.profileDir, () => started && after?.()); };
+  const onProcess = (proc) => { starting = proc; startingProcs.add(proc); end = Object.assign(endOf(proc, who.profileDir, () => started && who.logins?.over()), { scopeKey: who.scopeKey }); };
   if (ending) throw endingNow();
-  const { proc, gate, display } = await launchBrowser({ profileDir: who.profileDir, instance: who.instance, window, startUrl, agent: who.kind === "agent", onProcess })
-    .catch((e) => { throw ending ? endingNow() : e; }).finally(() => startingProcs.delete(starting));
-  started = true;
-  const s = makeSession({ id: crypto.randomUUID(), ...who, proc, cdp: gate, display });
-  s.end = end;
+  let s = null;
+  try {
+    const { proc, gate, display } = await launchBrowser({ profileDir: who.profileDir, instance: who.instance, window, agent: who.kind === "agent", onProcess });
+    started = true;
+    s = makeSession({ id: crypto.randomUUID(), ...who, proc, cdp: gate, display });
+    s.end = end;
+    s.restoring = Boolean(tabs); // ended before they are open, the saved list stays as it is
+    if (s.logins) s.logins.free = () => nobodyIn(s);
+    wireTargets(s);
+    await gate.send("Target.setDiscoverTargets", { discover: true });
+    await s.logins?.start(gate);
+    await tabs?.(s);
+    if (s.closed || ending) throw new Error("the browser ended while it was starting");
+  } catch (e) {
+    if (s) destroySession(s, "cdp-closed");
+    throw ending ? endingNow() : e;
+  } finally { startingProcs.delete(starting); }
   sessions.set(s.id, s);
-  wireTargets(s);
-  try { await gate.send("Target.setDiscoverTargets", { discover: true }); } catch (e) { destroySession(s, "cdp-closed"); throw e; }
   return s;
 }
+// Nobody works in it and no lock holds it: only then its sign-ins may change under it (logins/session.js). An agent's own browser belongs to the agent until only a hold keeps it.
+const nobodyIn = (s) => !s.closed && !s.lock && !agentInside(s) && (s.kind === "user" || s.parked);
+/** An agent has gone, its client or a lock, in whatever order. Was it the last one, the browser gets what a person has replaced meanwhile. */
+const maybeFree = (s) => { if (s.logins?.due.size && nobodyIn(s)) void s.logins.read(); };
+// The saved tabs, in their order; the first one takes the place of the empty page.
+async function openSaved(s, urls) {
+  const empty = [...s.tabs.keys()];
+  const opened = await Promise.allSettled(urls.map((url) => s.cdp.send("Target.createTarget", { url })));
+  const i = opened.findIndex((r) => r.status === "fulfilled");
+  if (i >= 0) {
+    const { targetId: first } = opened[i].value;
+    registerTab(s, { targetId: first, url: urls[i] });
+    s.activeTargetId = first;
+    for (const targetId of empty) await s.cdp.send("Target.closeTarget", { targetId });
+  }
+  s.restoring = false;
+  s.before = null;
+  scheduleMeta(s);
+}
 
-async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [] }) {
+async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, logins = null }) {
   profilePrepare(profileDir);
-  // The logins of the stocks (and once of the old profile) in before the start — never from a running one (browser-profiles.js).
-  if (stocks.length || initialFill.length) await takeOverLogins({ target: profileDir, stocks, initialFill });
-  // Restore previously open tabs (first URL as start URL, the rest after the connect).
+  await logins?.prepare();
   let restore = { urls: [] };
   try { restore = tabsRead(profileDir); } catch {}
   const s = await openSession({
-    kind: "user", label, workspaceId, scopeKey, profileDir, instance, window: WINDOW_START, startUrl: restore.urls?.[0] || "about:blank",
-    after: stocks.length ? () => mirrorLogins({ source: profileDir, stocks }) : null,
+    kind: "user", label, workspaceId, scopeKey, profileDir, instance, logins, window: WINDOW_START, tabs: restore.urls?.length ? (session) => openSaved(session, restore.urls) : null,
   });
-  // Reopen the remaining saved tabs.
-  const more = (restore.urls || []).slice(1);
-  s.restoring = more.length > 0;
-  void Promise.allSettled(more.map((url) => s.cdp.send("Target.createTarget", { url }))).then(() => { s.restoring = false; scheduleMeta(s); });
   armIdle(s);
   notify();
   return summarize(s);
@@ -1002,19 +1050,20 @@ export function setAgentBrowserNames(fn) { agentNames = fn; }
 const agentSession = (profileDir) => [...sessions.values()].find((s) => s.kind === "agent" && s.profileDir === profileDir && !s.closed) || null;
 /**
  * The browser of an agent on `profileDir` → its session's id; started if it does not run. `prepare`: the profile before a start.
- * `downloads`: the folder its client expects downloads in. `after`: once its process is gone (the logins back into the stock).
+ * `downloads`: the folder its client expects downloads in. `logins`: whose sign-ins it has.
  */
-export function ensureAgentBrowser({ profileDir, chatId, agentId = "", workspaceId = "", instance = null, window, prepare = null, downloads = "", after = null }) {
+export function ensureAgentBrowser({ profileDir, chatId, agentId = "", workspaceId = "", instance = null, window, prepare = null, downloads = "", logins = null }) {
   const existing = agentSession(profileDir);
   if (existing) { existing.downloads = downloads; return Promise.resolve(existing.id); }
   if (ensureLocks.has(profileDir)) return ensureLocks.get(profileDir);
   const profile = path.basename(profileDir);
   const p = withDeadline(ends.get(profileDir), END_DEADLINE_MS).then(async () => {
-    prepare?.();
+    await prepare?.();
+    await logins?.prepare();
     const named = agentNames(profile) || {};
     const s = await openSession({
       kind: "agent", label: named.label || profile, workspaceId: named.workspaceId || workspaceId, scopeKey: `agent:${profile}`,
-      profileDir, profile, chatId, agentId, instance, window, after,
+      profileDir, profile, chatId, agentId, instance, window, logins,
     });
     s.downloads = downloads;
     // The already open tabs are there (targetCreated before the answer). From now on every new tab and every new address is the
@@ -1339,8 +1388,9 @@ async function cdpAccept(req, socket, head, instance) {
       // The browser of an agent hands its downloads to the agent's client, as one the client started itself: the file in its folder, the
       // events on its session. In a chat's browser they stay the person's.
       prepare: s.kind === "agent" && s.downloads ? (send) => send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: s.downloads, eventsEnabled: true }).catch(() => {}) : null,
-      onLeft: (cut) => { if (cut) { s.returning = true; entry.cut = s.id; } settleAgent(s); },
+      onLeft: (cut) => { if (cut) { s.returning = true; entry.cut = s.id; } told(s); settleAgent(s); maybeFree(s); },
     });
+    told(s);
     entry.anew = false;
   });
 }
@@ -1374,7 +1424,7 @@ export function closeBrowser(id) {
 export const SERVER_CLOSE_MS = 12_000;
 /**
  * The end of the server run (server.js: hook "serverEnd" and `server.close`): from now on none starts, one that is just starting is ended at
- * once, all others together, gently (Browser.close, the logins mirrored back), hard after the grace. → promise, fulfilled when all are gone or
+ * once, all others together, gently (Browser.close, their sign-ins kept), hard after the grace. → promise, fulfilled when all are gone or
  * after SERVER_CLOSE_MS; what is left then falls with the process (below). Never throws.
  */
 export async function closeAllBrowsers() {

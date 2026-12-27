@@ -38,7 +38,7 @@
 //   copyInRuntimeFolder(from, to, { onlyIfMissing, times, link })   → "copied" | "present" (already there) | false (no side in
 //                                        a runtime folder). If the TARGET lies in one, the above applies; if only the
 //                                        SOURCE lies in one (back into the flat store, browser-profiles.js
-//                                        saveChatLogins), the target is created in B via the path as before (temp +
+//                                        carrySiteData), the target is created in B via the path as before (temp +
 //                                        rename), but the source is opened without links (otherwise B would copy a
 //                                        login into the store through a link — and into the runtime folder on the
 //                                        next run). `from` may be `{ fd }` (already open, from a walk without links —

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gateClient } from "./cdp-client.mjs";
+import { noDownloads } from "./no-downloads.mjs";
 import { startSite } from "./signin-site.mjs";
 
 // What takes so long hangs, on any machine: then it is a red line with a name, not a run without end.
@@ -41,7 +42,7 @@ export async function startBench() {
     const profileDir = path.join(root, `profile-${++n}`);
     prepare?.(profileDir);
     const { id } = await B.ensureUserBrowser({ scopeKey: `ws:${n}`, profileDir, label: "t", workspaceId: "w" });
-    return Object.assign(B.getBrowser(id), { dir: profileDir });
+    return Object.assign(await noDownloads(B.getBrowser(id)), { dir: profileDir });
   }
   /** B's own line with the comforts of a client, on a new tab at `url`, where nobody is signed in. */
   async function tabAt(s, url, { wait = true } = {}) {

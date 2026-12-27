@@ -1,7 +1,8 @@
 // Chromium allows only ONE browser per profile (SingletonLock/ProcessSingleton). Because all chats of a workspace used to
 // share the same Playwright profile, the second chat browsing at the same time got no browser ("Failed to create a
 // ProcessSingleton for your profile directory", exit 21). These tests secure the profile split: an own profile per chat,
-// cloned from the workspace stock, logins flow back, dead locks are released — but never the lock of a LIVING process.
+// Local Storage and IndexedDB carried between them as files, dead locks released — but never the lock of a LIVING process. Which profiles exchange what, and the cookies:
+// login-lines.test.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,8 +11,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 import {
-  chatIdOfProfile, chatProfileDir, prepareChatProfile, reapUnusedChatProfiles, releaseStaleLocks,
-  removeChatProfile, saveChatLogins, workspaceProfileDir,
+  beginProfile, carrySiteData, chatIdOfProfile, chatProfileDir, cookieFile, copyCookies, dropCookies, dropDatabases, dropSiteData, inOrder, originsWithDatabase, prepareProfile,
+  profileInitialized, reapUnusedChatProfiles, releaseStaleLocks, removeChatProfile, workspaceProfileDir,
 } from "../electron/server/browser-profiles.js";
 
 const mkroot = () => fs.mkdtempSync(path.join(os.tmpdir(), "cbase-profiles-"));
@@ -34,199 +35,102 @@ function seedJar(root, wsId) {
   return jar;
 }
 
-test("a chat profile inherits ONLY the stock's login stores — not the whole profile", () => {
-  const root = mkroot();
-  seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
+const LS = ["Default", "Local Storage", "leveldb"], IDB = ["Default", "IndexedDB"];
+const cleanUp = (root) => fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
 
-  assert.equal(dir, chatProfileDir(root, "c1"));
-  assert.equal(read(path.join(dir, "Default", "Cookies")), "cookie-stock", "cookies must come along");
-  assert.equal(read(path.join(dir, "Default", "Local Storage", "leveldb", "000003.log")), "storage-stock");
-  // Chromium creates everything else itself — copying a whole profile would be 8.5 MB per chat.
-  assert.ok(!fs.existsSync(path.join(dir, "Cache")), "the cache does not belong in the profile");
-  assert.ok(!fs.existsSync(path.join(dir, "Local State")), "no all-round clone of the stock");
-  assert.ok(!fs.existsSync(path.join(dir, "DevToolsActivePort")), "DevToolsActivePort describes a running instance");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
+// Sabotage: `Login Data` or `Cookies` among what carrySiteData takes => red.
+test("only Local Storage and IndexedDB go from profile to profile as files: no cookies, no cache, nothing of Chrome's own password manager and autofill", () => {
+  const root = mkroot(), jar = seedJar(root, "ws1"), dir = chatProfileDir(root, "c1");
+  for (const name of ["Login Data", "Login Data-journal", "Web Data", "Trust Tokens"]) write(path.join(jar, "Default", name), "stock");
+  write(path.join(jar, ...IDB, "https_a.example_0.indexeddb.leveldb", "000003.log"), "db-stock");
+  carrySiteData(jar, dir);
+  const files = fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
+  assert.deepEqual(files, [path.join(...IDB, "https_a.example_0.indexeddb.leveldb", "000003.log"), path.join(...LS, "000003.log")]);
+  cleanUp(root);
 });
 
-// Sabotage: `Default/Login Data` or `Default/Web Data` back in LOGIN_DBS => red (into the chat and into the stock).
-test("the stores of Chrome's own password manager and autofill never travel — and what lies in a profile from before stays there", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const stores = ["Login Data", "Login Data-journal", "Web Data"];
-  for (const name of stores) write(path.join(jar, "Default", name), "stock");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(read(path.join(dir, "Default", "Cookies")), "cookie-stock", "the reconciliation ran");
-  for (const name of stores) assert.equal(read(path.join(dir, "Default", name)), null, `${name} travelled into the chat`);
-  for (const name of stores) { write(path.join(dir, "Default", name), "chat"); touch(path.join(dir, "Default", name), 60_000); }
-  write(path.join(dir, "Default", "Cookies"), "cookie-chat");
-  touch(path.join(dir, "Default", "Cookies"), 60_000);
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(read(path.join(jar, "Default", "Cookies")), "cookie-chat", "the reconciliation back ran");
-  for (const name of stores) {
-    assert.equal(read(path.join(jar, "Default", name)), "stock", `${name} travelled into the stock`);
-    assert.equal(read(path.join(dir, "Default", name)), "chat", `${name} of the chat is gone`);
-  }
-  fs.rmSync(root, { recursive: true, force: true });
+test("the fresher database wins, each on its own; one that only came along is not fresher; `whole` takes Local Storage all the same", () => {
+  const root = mkroot(), jar = seedJar(root, "ws1"), dir = chatProfileDir(root, "c1"), log = [...LS, "000003.log"], db = (n) => [...IDB, `https_${n}.example_0.indexeddb.leveldb`];
+  const later = touch;
+  later(path.join(jar, ...log), -60_000); // long ago: a copy is as old, although its folder is new
+  carrySiteData(jar, dir);
+  // The inode is the hard proof: a database that is replaced is a new folder.
+  const before = fs.statSync(path.join(jar, ...LS)).ino;
+  carrySiteData(dir, jar);
+  assert.equal(fs.statSync(path.join(jar, ...LS)).ino, before, "a profile that only took something over rewrote the stock");
+  // Of two stocks the fresher one, whichever is asked first.
+  const second = workspaceProfileDir(root, "ws2"), fresh = chatProfileDir(root, "c2");
+  write(path.join(second, ...log), "storage-second"); later(path.join(second, ...log), -30_000);
+  carrySiteData(jar, fresh); carrySiteData(second, fresh);
+  assert.equal(read(path.join(fresh, ...log)), "storage-second");
+  write(path.join(dir, ...log), "storage-chat"); later(path.join(dir, ...log), 5_000);
+  write(path.join(dir, ...db("a"), "1.log"), "a-chat"); write(path.join(jar, ...db("b"), "1.log"), "b-stock");
+  carrySiteData(dir, jar);
+  assert.deepEqual([read(path.join(jar, ...log)), read(path.join(jar, ...db("a"), "1.log")), read(path.join(jar, ...db("b"), "1.log"))], ["storage-chat", "a-chat", "b-stock"], "nothing the source does not know is deleted");
+  write(path.join(jar, ...log), "storage-later"); later(path.join(jar, ...log), 9_000);
+  carrySiteData(dir, jar);
+  assert.equal(read(path.join(jar, ...log)), "storage-later", "an older state went over a newer one");
+  carrySiteData(dir, jar, { whole: true });
+  assert.equal(read(path.join(jar, ...log)), "storage-chat");
+  cleanUp(root);
 });
 
-test("two chats get different profiles (otherwise the profile lock collides)", () => {
-  const root = mkroot();
-  seedJar(root, "ws1");
-  const a = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  const b = prepareChatProfile({ root, chatId: "c2", workspaceId: "ws1" });
-  assert.notEqual(a, b);
-  assert.notEqual(a, workspaceProfileDir(root, "ws1"), "chats do not browse in the stock itself");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("preparing again does NOT clone again — the chat keeps its state", () => {
-  const root = mkroot();
-  seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  write(path.join(dir, "Default", "Cookies"), "in-chat-logged-in");
-  touch(path.join(dir, "Default", "Cookies"), 5000); // fresher than the stock
-  const again = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(again, dir);
-  assert.equal(read(path.join(dir, "Default", "Cookies")), "in-chat-logged-in");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("an EXISTING chat inherits a login done later (reconciliation in both directions)", () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" }); // profile exists already
-  // Afterwards another chat logs in → the stock holds a fresher state.
-  write(path.join(jar, "Default", "Cookies"), "login-of-elsewhere");
-  touch(path.join(jar, "Default", "Cookies"), 5000);
-
-  prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(
-    read(path.join(dir, "Default", "Cookies")), "login-of-elsewhere",
-    "the existing chat must get the fresher login pulled in",
-  );
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("a chat without login does not delete a foreign login from the stock", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });   // state T1
-  write(path.join(jar, "Default", "Cookies"), "foreign-login");                  // T2, other chat
-  touch(path.join(jar, "Default", "Cookies"), 4000);
-
-  // This chat browses some page WITHOUT login — Chromium touches the cookie DB in the process.
-  prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" }); // pulls in T2
-  touch(path.join(dir, "Default", "Cookies"), 6000);              // access makes it fresher
-
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(
-    read(path.join(jar, "Default", "Cookies")), "foreign-login",
-    "the foreign login must not be replaced by old stock",
-  );
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("nothing is written into a stock with a RUNNING browser", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  write(path.join(dir, "Default", "Cookies"), "chat-login");
-  touch(path.join(dir, "Default", "Cookies"), 9000);
-
-  // In the stock a manual claude call browses (living process in the lock).
-  const child = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
-  try {
-    fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(jar, "SingletonLock"));
-    await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-    assert.equal(
-      read(path.join(jar, "Default", "Cookies")), "cookie-stock",
-      "the cookie database of a running browser must not be replaced",
-    );
-  } finally {
-    child.kill("SIGKILL");
-    // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-    // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-    catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-  }
-});
-
-test("LevelDB travels as a WHOLE — mixed files of two instances would be destroyed", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  const rel = ["Default", "Local Storage", "leveldb"];
+test("LevelDB travels as a WHOLE — mixed files of two instances would be destroyed", () => {
+  const root = mkroot(), jar = seedJar(root, "ws1"), dir = chatProfileDir(root, "c1");
   // The stock has a MANIFEST of its own that the chat does not know; the chat has a newer instance. If mixed file by file,
   // BOTH MANIFESTS would stay → destroyed database.
-  write(path.join(jar, ...rel, "MANIFEST-000001"), "old");
-  write(path.join(dir, ...rel, "CURRENT"), "MANIFEST-000004");
-  write(path.join(dir, ...rel, "MANIFEST-000004"), "fresh");
-  for (const f of ["CURRENT", "MANIFEST-000004"]) touch(path.join(dir, ...rel, f), 9000);
-
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  const target = path.join(jar, ...rel);
-  assert.ok(
-    !fs.existsSync(path.join(target, "MANIFEST-000001")),
-    "the MANIFEST of the old instance must not stay next to the new one",
-  );
-  assert.equal(read(path.join(target, "MANIFEST-000004")), "fresh");
-  assert.equal(read(path.join(target, "CURRENT")), "MANIFEST-000004");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
+  write(path.join(jar, ...LS, "MANIFEST-000001"), "old");
+  write(path.join(dir, ...LS, "CURRENT"), "MANIFEST-000004");
+  write(path.join(dir, ...LS, "MANIFEST-000004"), "fresh");
+  for (const f of ["CURRENT", "MANIFEST-000004"]) touch(path.join(dir, ...LS, f), 9000);
+  carrySiteData(dir, jar);
+  assert.deepEqual(fs.readdirSync(path.join(jar, ...LS)).sort(), ["CURRENT", "MANIFEST-000004"]);
+  assert.equal(read(path.join(jar, ...LS, "MANIFEST-000004")), "fresh");
+  cleanUp(root);
 });
 
-test("SQLite sidecars of the target do not stay next to a replaced database", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  write(path.join(jar, "Default", "Cookies-wal"), "old-wal");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  fs.rmSync(path.join(dir, "Default", "Cookies-wal"), { force: true });
-  write(path.join(dir, "Default", "Cookies"), "new-status");
-  touch(path.join(dir, "Default", "Cookies"), 9000);
+// Sabotage: the port left out of the folder's name, `gone.has` always true => red.
+test("the databases of a website: which origins there are, and only the named ones go", () => {
+  const root = mkroot(), dir = chatProfileDir(root, "c1"), folder = path.join(dir, ...IDB);
+  assert.deepEqual(originsWithDatabase(dir), []);
+  dropDatabases(dir, ["https://a.example"]); // nothing there: nothing
+  for (const n of ["https_a.example_0.indexeddb.leveldb", "https_a.example_0.indexeddb.blob", "https_a.example_8443.indexeddb.leveldb", "http_a.example_0.indexeddb.leveldb", "https_b.a.example_0.indexeddb.leveldb", "chrome-extension_x_0.indexeddb.leveldb"]) write(path.join(folder, n, "1.log"), n);
+  assert.deepEqual(originsWithDatabase(dir).sort(), ["http://a.example", "https://a.example", "https://a.example:8443", "https://b.a.example"]);
+  dropDatabases(dir, ["https://a.example", "https://a.example:8443", "https://unknown.example"]);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["chrome-extension_x_0.indexeddb.leveldb", "http_a.example_0.indexeddb.leveldb", "https_b.a.example_0.indexeddb.leveldb"]);
+  cleanUp(root);
+});
 
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(read(path.join(jar, "Default", "Cookies")), "new-status");
-  assert.ok(
-    !fs.existsSync(path.join(jar, "Default", "Cookies-wal")),
-    "a -wal of the OLD database damages the new one on opening",
-  );
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
+test("a profile that changes sides, a resting one, and one of an older version", () => {
+  const root = mkroot(), jar = seedJar(root, "ws1"), dir = chatProfileDir(root, "c1");
+  for (const f of ["Service Worker/x", "WebStorage/1", "Session Storage/x", "File System/x", "Preferences", "Cookies-journal", "Network/Cookies"]) write(path.join(jar, "Default", f), "x");
+  // With its sidecars, and none of the target's: a journal of the OLD database would damage the new one on opening.
+  write(path.join(dir, "Default", "Cookies-wal"), "old-wal");
+  assert.equal(cookieFile(dir), null, "a sidecar alone is no cookie database");
+  assert.equal(cookieFile(jar).rel, "Default/Cookies");
+  copyCookies(jar, dir);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "Default")).sort(), ["Cookies", "Cookies-journal"]);
+  dropSiteData(jar);
+  assert.deepEqual(fs.readdirSync(path.join(jar, "Default")).sort(), ["Cookies", "Cookies-journal", "Network", "Preferences"]);
+  dropCookies(jar);
+  assert.deepEqual([fs.readdirSync(path.join(jar, "Default")).sort(), cookieFile(jar)], [["Network", "Preferences"], null]);
+  cleanUp(root);
 });
 
 test("long unused chat profiles are discarded, young and running ones are not", async () => {
   const root = mkroot();
   seedJar(root, "ws1");
-  const prev = prepareChatProfile({ root, chatId: "old", workspaceId: "ws1" });
-  const recent = prepareChatProfile({ root, chatId: "recent", workspaceId: "ws1" });
-  const running = prepareChatProfile({ root, chatId: "running", workspaceId: "ws1" });
+  const used = (id) => { const dir = chatProfileDir(root, id); write(path.join(dir, "Default", "Preferences"), "{}"); return dir; };
+  const prev = used("old");
+  const recent = used("recent");
+  const running = used("running");
   const child = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
   try {
     fs.symlinkSync(`${os.hostname()}-${child.pid}`, path.join(running, "SingletonLock"));
     // Date "old" and "running" to 40 days ago.
     const old = new Date(Date.now() - 40 * 24 * 3600 * 1000);
     for (const dir of [prev, running]) {
-      for (const p of [dir, path.join(dir, "Default"), path.join(dir, "Default", "Cookies"), path.join(dir, "Default", "Preferences")]) {
+      for (const p of [dir, path.join(dir, "Default"), path.join(dir, "Default", "Preferences")]) {
         if (fs.existsSync(p)) fs.utimesSync(p, old, old);
       }
     }
@@ -246,15 +150,27 @@ test("long unused chat profiles are discarded, young and running ones are not", 
   }
 });
 
-test("without a stock an empty profile arises (first run of a fresh workspace)", () => {
-  const root = mkroot();
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws-new" });
-  assert.ok(fs.existsSync(dir));
-  assert.ok(!fs.existsSync(path.join(dir, "Default")), "nothing to clone → Chromium creates the profile itself");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
+test("a profile is prepared: its folder is there, free of a dead browser's lock, and not yet \"used\"", async () => {
+  const root = mkroot(), dir = chatProfileDir(root, "c1");
+  await prepareProfile(dir);
+  assert.deepEqual([fs.existsSync(dir), profileInitialized(dir)], [true, false], "Chromium creates everything else itself");
+  fs.symlinkSync(`${os.hostname()}-999999`, path.join(dir, "SingletonLock"));
+  await prepareProfile(dir);
+  assert.ok(!linkExists(path.join(dir, "SingletonLock")));
+  beginProfile(dir);
+  assert.ok(profileInitialized(dir));
+  cleanUp(root);
+});
+
+test("one after the other: a carrying that fails does not hold up the next", async () => {
+  const order = [];
+  let go;
+  const first = inOrder(async () => { await new Promise((r) => { go = r; }); order.push(1); throw new Error("the disk is full"); }), second = inOrder(async () => { order.push(2); return "through"; });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(order, []);
+  go();
+  await assert.rejects(first, /full/);
+  assert.deepEqual([await second, order], ["through", [1, 2]]);
 });
 
 test("an orphaned lock of a dead process is released", async () => {
@@ -292,68 +208,11 @@ test("the lock of a LIVING process stays — otherwise two browsers damage the p
   }
 });
 
-test("a login from a chat travels into the stock and thus into the next chat", async () => {
-  const root = mkroot();
-  seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  // The chat logged in: cookie DB is younger than the stock's.
-  write(path.join(dir, "Default", "Cookies"), "fresh-logged-in");
-  touch(path.join(dir, "Default", "Cookies"), 5000);
-
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(read(path.join(workspaceProfileDir(root, "ws1"), "Default", "Cookies")), "fresh-logged-in");
-
-  const next = prepareChatProfile({ root, chatId: "c2", workspaceId: "ws1" });
-  assert.equal(read(path.join(next, "Default", "Cookies")), "fresh-logged-in", "a new chat inherits the login");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("a chat without browser use does not overwrite the stock", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  // Meanwhile ANOTHER chat has updated the stock; this profile is old stock.
-  write(path.join(jar, "Default", "Cookies"), "new-stock");
-  touch(path.join(jar, "Default", "Cookies"), 5000);
-
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-  assert.equal(read(path.join(jar, "Default", "Cookies")), "new-stock");
-  assert.equal(read(path.join(dir, "Default", "Cookies")), "cookie-stock", "the chat stays untouched");
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
-test("a chat that only pulled in does NOT rewrite the stock", async () => {
-  const root = mkroot();
-  const jar = seedJar(root, "ws1");
-  const cookies = path.join(jar, "Default", "Cookies");
-  // The inode is the hard proof: writing goes via tmp + rename, so mirroring back replaces the file with a NEW one. The
-  // mtime alone would not show it — it is carried along on copying and survives only to the millisecond.
-  const before = fs.statSync(cookies).ino;
-
-  // Run without any browsing: prepare (pulls in), then run end.
-  prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
-  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
-
-  assert.equal(
-    fs.statSync(cookies).ino, before,
-    "the stock must stay untouched — otherwise every run would constantly rewrite it",
-  );
-  // A test must not fail because its temp directory does not go away (a child process still writing causes ENOTEMPTY);
-  // it is not kept quiet either — otherwise garbage piles up unnoticed in /tmp.
-  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
-  catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
-});
-
 test("a deleted chat takes its profile along, the stock stays", () => {
   const root = mkroot();
   seedJar(root, "ws1");
-  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
+  const dir = chatProfileDir(root, "c1");
+  write(path.join(dir, "Default", "Preferences"), "{}");
   removeChatProfile({ root, chatId: "c1" });
   assert.ok(!fs.existsSync(dir));
   assert.ok(fs.existsSync(workspaceProfileDir(root, "ws1")));
@@ -381,9 +240,7 @@ test("chatIdOfProfile separates chat profiles from workspace profiles", () => {
 //        container (the fake docker maps `kill` to a script whose process table only the test knows: a pid that is dead in
 //        B lives "inside");
 //   (S4) docker without a verdict (neither 0 nor 1) => unknown => alive;
-//   (S5) prepareChatProfile — the ONE synchronous reader, per turn in writeMcpConfig — never asks docker: a lock that only
-//        the instance could judge stays there (Chromium in the container clears its own corpse at start);
-//        releaseStaleLocks clears it afterwards;
+//   (S5) prepareProfile, before every start of an agent's browser, asks as well: the corpse falls, a living one keeps its lock;
 //   (S6) reapUnusedChatProfiles asks the instance: a profile whose browser lives only inside stays;
 //   (S7) the chain is asynchronous — no execFileSync/spawnSync/execSync in browser-profiles.js and browser-network.js;
 //   (S9) a hanging dockerd costs ONE cap per pause (LOCK_PAUSE_MS): the remaining locks count as alive without asking,
@@ -571,19 +428,16 @@ test("lock check (S4): a docker without a verdict (neither 0 nor 1) means unknow
   } finally { fd.cleanUp(); way(root); }
 });
 
-test("lock check (S5): prepareChatProfile (synchronous, per turn) never asks docker — the lock of an instance stays there", async () => {
+test("lock check (S5): prepareProfile asks the instance — the corpse falls before the start, a living browser keeps its lock", async () => {
   const root = mkroot();
   const aux = mkroot();
   const fd = await fakeDocker({ programs: { kill: killWithin(aux) } });
   try {
     await withOpsS14(fd, async () => {
       instanceWithContainer(fd, "cbp-204");
-      const dir = lockIn(root, "s5", `cbp-204-${TOT_WITHIN}`);
-      assert.equal(profile.prepareChatProfile({ root, chatId: "s5", workspaceId: "ws1" }), dir);
-      assert.ok(linkExists(lockOf(dir)), "per turn without docker: what only the instance would know counts as alive");
-      assert.deepEqual(killCalls(fd), [], "no docker in the synchronous path");
-      assert.equal(await profile.releaseStaleLocks(dir), true, "the asynchronous path asks and clears");
-      assert.ok(!linkExists(lockOf(dir)));
+      const tot = lockIn(root, "s5", `cbp-204-${TOT_WITHIN}`), alive = lockIn(root, "s5-alive", `cbp-204-${ALIVE_ONLY_WITHIN}`);
+      await profile.prepareProfile(tot); await profile.prepareProfile(alive);
+      assert.deepEqual([linkExists(lockOf(tot)), linkExists(lockOf(alive))], [false, true]);
     });
   } finally { fd.cleanUp(); way(root); way(aux); }
 });

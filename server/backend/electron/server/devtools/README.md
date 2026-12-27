@@ -41,14 +41,15 @@ subagent (`store.readSubagent`: description, else name) or the workflow agent (`
 
 **`user-browser.js`:** the browser of a chat — human and main agent work in it. `userBrowserTarget` computes scope, profile
 and instance of the own browser of the pages (workspace `ws:<id>`; project `proj:<id>[@copy-<name>]` in the instance) for
-`POST …/browser/ensure` of both levels — for a chat its profile is one of the login stocks. `chatBrowserTarget` the browser of
-a chat (`chat:<id>`, profile `chat-<id>` at the chat's location, the chat's instance, stocks and initial fill).
+`POST …/browser/ensure` of both levels — for a chat its profile is one of the stocks of Local Storage. `chatBrowserTarget` the browser of
+a chat (`chat:<id>`, profile `chat-<id>` at the chat's location, the chat's instance). Whose sign-ins each of them has is `../logins/session.js`, given to `../browsers.js` as `logins`.
 `userBrowserApplies` (ordinary Coding chat, full toolset, no open graph workflow), `CHAT_BROWSER_SENTENCE` (the fixed
 sentence in the system prompt), `userBrowserForRun` (at turn start in `runs/do-run.js`: ensure — starts it if it is not
 running —, hold via `browsers.js:holdForAgent` against the idle timeout, issue the ticket for `writeMcpConfig`; its `open` brings back a
 browser that crashed or was closed, but never replaces one that runs at another place because the chat was moved during the turn — the
 agent hears why; if the start fails: a hint to the model in the same turn and a notification in the bell,
 the turn gets a browser of its own), `closeChatBrowser` (archiving and deleting with the agents' browsers; a project change only the chat's own) and the route
+A turn gets the browser only when no password cbase has put into a page for the person stands there any more (`../browsers.js:readyForAgent`, `../vault/README.md`).
 `POST /api/chats/:id/browser/ensure` (`userBrowserChatRoutes`, sub-slice of `chats/routes.js`; 429 at the cap, 403 for the
 token of an instance). Guards `server/backend/test/agent-user-browser.test.js`, `server/backend/test/chat-browser.test.js`,
 `web/test/chat-browser.test.mjs`, `web/test/browser-choice.test.mjs`.

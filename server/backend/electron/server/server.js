@@ -12,7 +12,7 @@ import path from "node:path";
 import { setStartGate } from "./providers/index.js";
 import { warmupEmbeddings } from "./embeddings.js";
 import { warmContextIndex } from "./retrieval.js";
-import { attachBrowserUpgrades, closeAllBrowsers, onBrowsersChanged, setAgentBrowserNames } from "./browsers.js";
+import { attachBrowserUpgrades, closeAllBrowsers, onBrowsersChanged, setAgentBrowserNames, setPersonSide } from "./browsers.js";
 import { sweepOrphanedBrowsers } from "./browser-process.js";
 import { chatProfileDir, reapUnusedChatProfiles, setProfileLockSeam } from "./browser-profiles.js";
 import { initCaptures } from "./captures.js";
@@ -70,6 +70,9 @@ import { startAmountTick } from "./account/openrouter-inquiry.js";
 import { migrateRetiredModels } from "./account/model-migration.js";
 import { migrateAutoChats, migrateRoleLevelsLater } from "./chats/auto-gone.js";
 import { haltAutoArchive, autoArchiveCycle, autoArchiveTickMs } from "./chats/auto-archive.js";
+import { forgetGoneLogins, initLogins, sweepLogins } from "./logins/forget.js";
+import { forgetGoneImports } from "./logins/import.js";
+import { beginLogins, forgetGoneBrowsers, readAllLogins, READ_MS } from "./logins/session.js";
 import { sweepAgendaArchive, agendaSweepTickMs, agendaSweepFirstMs } from "./agenda/auto-archive.js";
 import { seedMissingAgendaKeeper, seedMissingTimelineAgents, seedMissingSummarizer } from "./outerloop/seed.js";
 import { migrateProfilesIntoInstructions } from "./workspaces/instructions-migration.js";
@@ -196,9 +199,11 @@ import { servicesSeam, nativeServicesStatus } from "./projectbox/services.js";
 import { setBackendAccess } from "./runs/backend-access.js";
 import { childWorktreeClosed } from "./chats/child-chats.js";
 import { waitsForPerson, setLoginVerbs } from "./runs/logins.js";
+import { importRoutes } from "./logins/routes.js";
 import { loginRoutes } from "./vault/routes.js";
 import { originAtTurn } from "./vault/origin.js";
 import { endLoginWait, loginAgentAlive, wakeLogin } from "./vault/waking.js";
+import { endPersonRequests, personSide } from "./vault/human.js";
 import { loginBrowserHalf } from "./vault/login-browser.js";
 import { loginBrowser, setLoginBrowser } from "./vault/seam.js";
 import { endLogins, loginsChatClosed, observeLogins, resumeLogins, setLoginWake, settleLogins, tellLogins } from "./vault/requests.js";
@@ -295,6 +300,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // until then instead of deciding on an earlier start's list. Only with the ops marker; never throws.
   gitProjectsIncomplete();
   store.initStore(DIRS.data);
+  // The kept sign-ins of the agents' browsers, in a database of their own. Broken, it costs sign-ins and not the server; never the reason, it could quote a value.
+  beginLogins();
+  try { initLogins(DIRS.data); } catch (e) { console.error("[logins] the kept sign-ins cannot be opened:", e?.code || "unknown"); }
   // The queue from the DB: BEFORE the first access of any path — the stream delivers it in the `connected` event, the delivery
   // paths queue behind it. Starting from it only after resumeInterruptedWork (runInputsRestartGrace, see there).
   loadRunInputs();
@@ -521,6 +529,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // The sign-ins agents wait for (vault/): who is woken with the answer, who sees that a chat waits, and what ends the waiting. runs/,
   // workflows/ and scheduled/ do not import the domain. With the browser half the tool is offered, behind a gateway (vault/seam.js).
   if (!loginBrowser()) setLoginBrowser(loginBrowserHalf);
+  setPersonSide(personSide); // what a person at a browser is offered there
   setLoginWake(wakeLogin);
   observeLogins((chatId) => { settleSoon(); stepWithoutTurn(chatId); });
   observeBackgroundOfAll((chatId) => { settleSoon(); stepWithoutTurn(chatId); });
@@ -606,7 +615,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // Preview links: every delete path of the data layer (instance, project, workspace, service) reports SYNCHRONOUSLY what dropped —
   // a public ngrok listener on the IP of a removed instance closes before the IP can be reassigned (projectbox/creation.js
   // chooseSubnet). A setter, no import (store/ is domain-free); the tick is only the fallback net.
-  store.setTargetRemovedObserver(targetRemoved);
+  // The kept sign-ins of what was deleted go in the same step (logins/forget.js).
+  store.setTargetRemovedObserver((event) => { try { targetRemoved(event); } finally { if (event.kind === "project" || event.kind === "workspace") { forgetGoneBrowsers(); forgetGoneImports(); forgetGoneLogins(); } } });
   // Every `hint` row written outside the chat's own turn stream (subagent at the limit, dynamic workflow, graph background,
   // migrations, instance switch …) goes as `{ type: "row", row }` to the open streams of its chat. The observer sits in the data
   // layer (store/chats.js addMessage), not at the write sites; a client appends the row if `row.id` is above its state
@@ -939,6 +949,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     scheduleNextRoute, // the scheduled jobs' wake-up (scheduled/routes.js)
     chatCreateRoute,
     loginRoutes, // /api/login-gate…, /api/chats/:id/login, /api/chats/:id/logins… (vault/routes.js) — before chatRoutes
+    importRoutes, // /api/logins/import…, /api/logins/imports (logins/routes.js)
     chatRoutes,
     accountsRoutes,
     accountRoutes,
@@ -1142,6 +1153,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // ended, no sandbox timer remains.
       try { const n = dynWorkflowsAtStart(); if (n) console.log(`[dynworkflow] ${n} run(s) from the last server run interrupted`); } catch (e) { console.error("[dynworkflow] start:", e?.message || e); }
       atClose(dynWorkflowsAtServerEnd);
+      atClose(endPersonRequests);
       atClose(endLogins); // what waits stays in the table, only keys and clocks fall
       // The outer loop: a run an earlier process left as `running` has no core any more — SYNCHRONOUSLY `aborted` (until the
       // restart grace `busy` would stand on it); `parked` stays, the restart grace sets the wakeup. At the end everything goes
@@ -1174,6 +1186,13 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       }, SCHEDULED_CHECK_MS());
       scheduledTimer.unref?.();
       atClose(() => clearInterval(scheduledTimer));
+      // What is over of the kept sign-ins (logins/forget.js): once at the start, then every hour.
+      const loginsTimer = setInterval(() => { try { sweepLogins(); } catch (e) { console.error("[logins] sweep:", e?.code || "unknown"); } }, 3_600_000);
+      loginsTimer.unref?.();
+      atClose(() => clearInterval(loginsTimer));
+      const readTimer = setInterval(() => { void readAllLogins(); }, READ_MS);
+      readTimer.unref?.();
+      atClose(() => clearInterval(readTimer));
       // The agenda's sweep (agenda/auto-archive.js): finished top-level points go to the archive after a week — once shortly after
       // the start (a legacy agenda is cleaned up right away), then hourly; on the server run like the ticks above.
       const agendaSweep = () => { try { const n = sweepAgendaArchive(); if (n) console.log(`[agenda] ${n} finished subtree(s) archived`); } catch (e) { console.error("[agenda] sweep:", e?.message || e); } };

@@ -1,9 +1,12 @@
-// The sign-in form of a page: what it consists of, and how a value gets into it. Two halves, both plain functions:
+// The sign-in form of a page: what it consists of, and how a value gets into it. Plain functions, in two halves:
 //
 //   inPage       runs INSIDE the page (its text is sent there), in a world of its own: the page's scripts see neither it nor its results, and
 //                what they put on `document`, `window` and the prototypes it does not see. It is handed the elements and reads facts, or puts a
 //                value into one of them. It stands alone: no import, no name from outside.
 //   chooseForm   decides here, from the facts, which fields are a sign-in form. No guess: two forms are `ambiguous`.
+//   chooseNew    the same for a password the website does not know yet, for a person alone: an agent never gets such a form.
+//   LISTEN       the text of what waits in the page a person works in (human.js): it says that a field was stepped into, that the page has moved and
+//                that a form was sent. With the last one go the name and the password that were typed, and with nothing else.
 //
 // A page can still lie with what is in the document itself, so `inPage` never asks a form by name (`<input name=action>` hides
 // `form.action`) but through the prototype's own getters.
@@ -22,6 +25,11 @@ export const WORDS = Object.freeze({
   optional: "optional|\\bif (you|enabled|set|configured|activated)|only if|falls |nur wenn|\\bwenn |freiwillig|facultati|opcional|facoltativ|si vous|si tiene|optioneel",
   notCode: "zip|post|promo|coupon|country|voucher|discount|gift|plz|captcha|area.?code|referral|invit",
   newPassword: "new.?pass|confirm.?pass|repeat.?pass|pass\\w*.?(confirm|repeat|again|new)|neues.?pass|wiederhol",
+  // The field for the password there is, beside one for another; and the one that asks for the new one once more.
+  current: "(\\b|_)(current|old|existing|previous|present)|aktuell|alt(es)?.?(pass|kenn)|bisherig|derzeitig|actuel|ancien|actual\\b|antigu|anterior|attuale|vecchi|huidig|oud.?wacht|atual",
+  repeat: "confirm|repeat|again|verify|re-?(type|enter)|wiederhol|best(ae|\\u00e4)tig|erneut|noch ?mal|r\u00e9p\u00e9t|repet|ripeti|herhaal|powt(o|\u00f3)rz|gentag|upprepa",
+  // What sends a form with a new password.
+  keeps: "sign.?up|regist|create|join|save|change|update|reset|set\\b|(\\b|_)(speicher|(ae|\\u00e4)nder|erstell|anleg)|crear|cr\u00e9er|enregistrer|guardar|cambiar|salva|opslaan",
   register: "sign.?up|regist|create.{0,14}(account|profile)|join.?(now|us|free)|konto.{0,5}(erstellen|anlegen|er\\u00f6ffnen)|inscri|reset.?pass|change.?pass|forgot",
   newsletter: "subscri|newsletter|abonn",
   signIn: "log.?in|sign.?in|log.?on|sign.?on|anmeld|einlogg|connexion|connecter|iniciar|acceder|entrar|accedi|inloggen|aanmelden|logga",
@@ -41,13 +49,16 @@ export const CHALLENGE = /recaptcha\/(api2|enterprise)\/(anchor|bframe)|hcaptcha
 
 /**
  * Runs in the page. `job`:
- *   "read"    data { hit } → { origin, href, title, fields: [fact per element], forms: [fact per form] }. `hit`: scroll to an element and
- *             ask what lies on top of it (moves the page: only while nobody watches it).
+ *   "read"    data { hit } → { origin, href, title, ready, born, worker, view, fields: [fact per element], forms: [fact per form] }. `hit`: scroll to an element and
+ *             ask what lies on top of it (moves the page: only while nobody watches it). `ready`: it is complete; `born`: when this document was asked for, by the
+ *             browser's clock; `worker`: a service worker answers for it, null where that is not said; `view`: its window, to find the place of a field in the picture of the browser
  *   "at"      one field: scrolls to it → its middle inside the frame
  *   "seen"    data { at }, one element (a frame): can the point `at` inside it be seen? → null, or why not
  *   "put"     data { value, origin, href, type, action, like, part, last }, one field: checks everything again and sets the value, with the events a
  *             keyboard makes around it, but without saying which key; `last`: then the field is left → "ok", "same", "refused" (it was in, the page has
  *             thrown it away), or why it was never in
+ *   "clear"   data { all }, the fields: empties them, with `all` every password field of the document as well → "cleared", "empty" (there was nothing in them), "full" (still), or
+ *             "moved": one of the fields is not there any more or not shown, so the page has gone a step on, and may have kept what was in it
  *   "submit"  data { button, origin, action }, [button (if `button`), field] → "ok", "enter" (press the key), "disabled", "invalid", or why not
  *   "text"    data { signOut, place, never, offer, entrance, start } → what can be seen: { lines: the title and the text from the top, loud: warnings, lang,
  *             heads: the title, the headings of the first order and the first of the second; prose: the text without what links and buttons say; links: how many of those are in sight,
@@ -129,6 +140,8 @@ export function inPage(job, data, ...els) {
   const near = (el, label) => { let n = el, text = ""; while ((n = parentOf(n)) && text.length < label.length + 15) text = line(n.innerText, 300); return text.toLowerCase(); };
   const words = (el) => line([attr(el, "name"), attr(el, "id"), attr(el, "data-testid")].filter(Boolean).join(" ")).toLowerCase();
 
+  // A frame without an origin may not even ask.
+  const answered = () => { try { return Boolean(view.navigator.serviceWorker?.controller); } catch { return null; } };
   switch (job) {
     case "read": {
       const forms = [];
@@ -143,19 +156,22 @@ export function inPage(job, data, ...els) {
         }
         if (kind === "token" || fact.type === "hidden") return { ...fact, words: words(el), hidden: "hidden" };
         fact.hidden = hidden(el, { hit: data.hit && kind === "input", ...(kind === "frame" ? { least: [100, 40] } : kind === "button" || ["checkbox", "radio"].includes(el.type) ? { least: [8, 8] } : el.maxLength === 1 ? { least: [10, 8] } : {}) });
-        if (kind === "frame") return { ...fact, src: String(el.src || "").slice(0, 500), hidden: fact.hidden === "covered" || fact.hidden === "outside" ? null : fact.hidden };
+        const box = rectOf(el), at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        if (kind === "frame") return { ...fact, box: { x: box.left + el.clientLeft, y: box.top + el.clientTop, w: el.clientWidth, h: el.clientHeight }, src: String(el.src || "").slice(0, 500), hidden: fact.hidden === "covered" || fact.hidden === "outside" ? null : fact.hidden };
         fact.words = words(el);
         fact.label = labelOf(el).toLowerCase();
         fact.off = Boolean(el.disabled) || attr(el, "aria-disabled") === "true";
         if (kind === "button") {
           return { ...fact, type: tag === "input" || tag === "button" ? el.type : "button", text: line([el.innerText, tag === "input" ? el.value : "", fact.label].filter(Boolean).join(" ")).toLowerCase(), sends: form ? sends(form, el) : null };
         }
-        const box = rectOf(el);
-        return { ...fact, tokens: (attr(el, "autocomplete") || "").toLowerCase().split(/\s+/).filter(Boolean), role: attr(el, "role") || "", max: el.maxLength, mode: attr(el, "inputmode") || "", fixed: el.readOnly, required: el.required || attr(el, "aria-required") === "true",
-          picture: beside(el), near: near(el, fact.label), at: { x: box.left + box.width / 2, y: box.top + box.height / 2 } };
+        const root = Node.prototype.getRootNode.call(el);
+        return { ...fact, focus: own((root instanceof ShadowRoot ? ShadowRoot : Document).prototype, "activeElement").call(root) === el && Document.prototype.hasFocus.call(document), box: { x: box.left, y: box.top, w: box.width, h: box.height },
+          tokens: (attr(el, "autocomplete") || "").toLowerCase().split(/\s+/).filter(Boolean), role: attr(el, "role") || "", min: el.minLength, max: el.maxLength, mode: attr(el, "inputmode") || "", fixed: el.readOnly, required: el.required || attr(el, "aria-required") === "true",
+          picture: beside(el), near: near(el, fact.label), at };
       });
       const path = [location.pathname, location.hash].join(" ").toLowerCase().slice(0, 300);
-      return { origin: view.origin, href: document.URL, page: `${line(document.title).toLowerCase()} ${path}`, fields,
+      return { origin: view.origin, href: document.URL, ready: document.readyState === "complete", born: view.performance.timeOrigin, worker: answered(),
+        view: { iw: view.innerWidth, ih: view.innerHeight, ow: view.outerWidth, oh: view.outerHeight, dpr: view.devicePixelRatio }, page: `${line(document.title).toLowerCase()} ${path}`, fields,
         forms: forms.map((f) => ({ ...sends(f, null), words: line([attr(f, "id"), attr(f, "name"), attr(f, "class"), attr(f, "action"), attr(f, "aria-label")].filter(Boolean).join(" "), 300).toLowerCase() })) };
     }
     case "at": { Element.prototype.scrollIntoView.call(els[0], { block: "center", inline: "center", behavior: "instant" }); const box = rectOf(els[0]); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }
@@ -187,6 +203,14 @@ export function inPage(job, data, ...els) {
       const bare = (s) => (data.like === "code" ? s.replace(/[\s-]/g, "") : data.like === "name" ? s.toLowerCase().replace(/[\s()[\]{}.-]/g, "") : s);
       if (own(Node.prototype, "isConnected").call(el) && bare(value.call(el)) !== bare(data.value)) { set.call(el, ""); changed("input"); return "refused"; }
       return "ok";
+    }
+    case "clear": {
+      const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      const full = (el) => own(Node.prototype, "isConnected").call(el) && value.get.call(el) !== "";
+      const these = () => [...els, ...(data.all ? document.querySelectorAll("input[type=password]") : [])].filter(full);
+      const there = these();
+      for (const el of there) { value.set.call(el, ""); for (const type of ["input", "change"]) EventTarget.prototype.dispatchEvent.call(el, new Event(type, { bubbles: true, composed: true })); }
+      return these().length ? "full" : els.some((el) => ["gone", "hidden"].includes(hidden(el))) ? "moved" : there.length ? "cleared" : "empty";
     }
     case "submit": {
       const [button, field] = data.button ? els : [null, els[0]];
@@ -351,6 +375,127 @@ export function chooseForm(facts, { after = false } = {}) {
 }
 
 /**
+ * The fields of a form for a password the website does not know yet, among the same facts → `{ current, fresh, repeat, username, min, max, button, form }`: places in `facts.fields`, null for what is
+ * not there; `min`, `max`: how many signs the website lets it have, null where it says nothing. Null as a whole: there is no such form, more than one, or it is not clear which field is
+ * which; then nothing is suggested. `form`: only that one counts. No agent ever gets one: to `chooseForm` it stays `unsupported`.
+ */
+export function chooseNew(facts, { form: only } = {}) {
+  const inputs = facts.fields.map((f, i) => ({ ...f, i })).filter((f) => f.kind === "input" && !f.hidden && !f.off && (only === undefined || f.form === only));
+  const found = [];
+  for (const form of new Set(inputs.map((f) => f.form))) {
+    const all = inputs.filter((f) => f.form === form), mine = facts.fields.map((f, i) => ({ ...f, i })).filter((f) => f.kind === "button" && !f.hidden && f.form === form);
+    const sending = mine.filter((b) => form !== null && (b.type === "submit" || b.type === "image")), says = (sending.length ? sending : mine).filter((b) => has("keeps", b.text));
+    const button = says[0] ?? (sending.length === 1 ? sending[0] : null) ?? mine.find((b) => b.i === theButton(mine, form)) ?? null;
+    const words = `${form === null ? "" : facts.forms[form].words} ${button?.text ?? ""} ${facts.page}`;
+    const passwords = all.filter((f) => f.type === "password" && f.max !== 1 && !f.fixed && !f.tokens.includes("one-time-code"));
+    const which = newAmong(passwords, has("register", words) && !has("signIn", `${form === null ? "" : facts.forms[form].words} ${button?.text ?? ""}`));
+    if (!which) continue;
+    const before = all.filter((f) => TEXT.includes(f.type) && f.role !== "searchbox" && f.i < passwords[0].i && !f.tokens.includes("one-time-code"));
+    const username = before.findLast(isName) || before.findLast((f) => f.type === "email" || has("user", about(f))) || null;
+    const asked = [which.fresh, which.repeat].filter(Boolean), most = asked.map((f) => f.max).filter((n) => n > 0), least = asked.map((f) => f.min).filter((n) => n > 0);
+    found.push({ current: which.current?.i ?? null, fresh: which.fresh.i, repeat: which.repeat?.i ?? null, username: username?.i ?? null,
+      min: least.length ? Math.max(...least) : null, max: most.length ? Math.min(...most) : null, button: button?.i ?? null, form });
+  }
+  return found.length === 1 ? found[0] : null;
+}
+// Which of the password fields of one form is which. A form that says nothing about them is none: into the field for the password there is, a new one must not go.
+function newAmong(passwords, registers) {
+  const [a, b, c] = passwords, token = (f, t) => f.tokens.includes(t);
+  const current = (f) => token(f, "current-password") || (!token(f, "new-password") && has("current", about(f)));
+  const again = (f) => !token(f, "current-password") && has("repeat", about(f));
+  const fresh = (f) => !current(f) && (token(f, "new-password") || (has("newPassword", about(f)) && !again(f)));
+  if (passwords.length === 1) return !current(a) && (fresh(a) || (registers && !again(a))) ? { current: null, fresh: a, repeat: null } : null; // "Confirm your password" alone asks for the one there is
+  if (passwords.length === 2) {
+    if (current(a)) return current(b) || (again(b) && !fresh(b)) ? null : { current: a, fresh: b, repeat: null };
+    return !current(b) && !again(a) && (again(b) || (fresh(a) && fresh(b))) ? { current: null, fresh: a, repeat: b } : null;
+  }
+  if (passwords.length !== 3 || current(b) || current(c) || fresh(a) || again(a) || again(b)) return null;
+  return (current(a) || fresh(b)) && (again(c) || fresh(c)) ? { current: a, fresh: b, repeat: c } : null;
+}
+
+// Runs in the page, once per document and in a world of its own; what it says goes to whoever asks for it (`cbaseNext()` → a promise of the next messages, null once it is over), so
+// nothing has to be switched on in the page that its scripts could notice. `cbaseHolds()`: does the password field that was sent last still stand in the document, in sight or not? `what`:
+//   "press"  the pointer went down; `at`: where, in the page and on the screen, only from the page itself, not from a frame
+//   "focus"  somebody stepped into a field; `mine`: right after a key or a click in this document
+//   "blur", "moved"  the field was left, or the page is no longer the one in front; the page was scrolled, or its window has another size
+//   "sent"   a form was sent, or is about to be: `kind` "login", "username" (a first step) or "new", `username`, `password`, `by` "submit", "button" or "enter"; `own`: the password was typed here
+//            by hand since this listener is there, in a field that was empty at the start; `origin`, `around`: of the frame, and of those around it
+// Read when the button goes DOWN: a page may empty the field in its own handler, or be gone by the time it is up.
+function listen() {
+  const { document, location, performance, setTimeout, Node, Element, HTMLInputElement, HTMLFormElement } = globalThis;
+  const NEAR_MS = 1_000, SCROLL_MS = 120, LONGEST = 1_024;
+  const top = globalThis.parent === globalThis.self, stop = new AbortController();
+  let queue = [], tell = null, over = false, near = -NEAR_MS, moving = false;
+  const say = (m) => { queue.push(m); tell?.(); };
+  globalThis.cbaseNext = () => new Promise((heard) => {
+    const go = () => { const all = queue; queue = []; heard(over ? null : all); };
+    if (over || queue.length) go(); else tell = () => { tell = null; queueMicrotask(go); };
+  });
+  let went = null; // the password field of the form that was sent last
+  globalThis.cbaseHolds = () => Boolean(went?.isConnected);
+  globalThis.cbaseStop = () => { stop.abort(); over = true; queue = []; went = null; tell?.(); };
+  const on = (type, fn) => globalThis.addEventListener(type, (e) => { try { fn(e); } catch { /* the page may have put anything there */ } }, { capture: true, passive: true, signal: stop.signal });
+  const isField = (el) => el instanceof HTMLInputElement && /^(text|email|tel|number|url|password)$/.test(el.type);
+  const elements = () => {
+    const all = [];
+    const walk = (root) => { for (const el of root.querySelectorAll("*")) { if (all.length >= 400) return; if (/^(input|button)$/.test(el.localName) || Element.prototype.getAttribute.call(el, "role") === "button") all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+    walk(document);
+    return all;
+  };
+  // What stood in a field when this began is nobody's of whom it is known here: an agent's perhaps.
+  const typed = new WeakSet(), secret = new WeakSet(), foreign = new WeakSet(elements().filter((el) => isField(el) && el.value));
+  const focused = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
+
+  function sent(el, by) {
+    const els = elements(), i = els.indexOf(el);
+    if (i < 0) return;
+    const facts = inPage("read", { hit: false }, ...els), { form } = facts.fields[i];
+    facts.fields.forEach((f, n) => { if (secret.has(els[n])) f.type = "password"; }); // shown in clear just now
+    const login = chooseForm(facts), fits = login.kind && login.kind !== "code" && login.form === form, fresh = fits ? null : chooseNew(facts, { form });
+    const chosen = fits ? login : fresh && { ...fresh, kind: "new", password: fresh.fresh };
+    if (!chosen || (by === "button" && i !== chosen.button)) return;
+    const value = (n) => (n === null ? "" : String(els[n].value));
+    const username = value(chosen.username).trim(), password = value(chosen.password), field = chosen.password === null ? null : els[chosen.password];
+    if ((!username && !password) || username.length > LONGEST || password.length > LONGEST) return;
+    went = field;
+    say({ what: "sent", by, kind: chosen.kind, username, password, own: field !== null && typed.has(field) && !foreign.has(field), origin: facts.origin, around: [...(location.ancestorOrigins || [])] });
+  }
+
+  on("pointerdown", (e) => {
+    if (!e.isTrusted) return;
+    near = performance.now();
+    say({ what: "press", at: top ? { x: e.clientX, y: e.clientY, sx: e.screenX, sy: e.screenY } : null });
+    const button = e.composedPath().find((n) => n instanceof Element && (/^button$/.test(n.localName) || (n instanceof HTMLInputElement && /^(submit|image|button)$/.test(n.type)) || Element.prototype.getAttribute.call(n, "role") === "button"));
+    if (button) sent(button, "button");
+  });
+  on("click", (e) => { const [el] = e.composedPath(); if (e.isTrusted && isField(el) && focused() === el) say({ what: "focus", mine: true }); }); // it had the focus already
+  on("keydown", (e) => {
+    if (!e.isTrusted) return;
+    near = performance.now();
+    const [el] = e.composedPath();
+    if (e.key === "Enter" && isField(el)) sent(el, "enter");
+  });
+  on("input", (e) => {
+    const [el] = e.composedPath();
+    if (!isField(el)) return;
+    if (el.type === "password") secret.add(el);
+    if (!e.isTrusted) return;
+    typed.add(el);
+    if (!el.value) foreign.delete(el);
+  });
+  on("submit", (e) => { const form = e.composedPath()[0], el = form instanceof HTMLFormElement && [...form.elements].find(isField); if (el) sent(el, "submit"); });
+  on("focusin", (e) => { if (isField(e.composedPath()[0])) say({ what: "focus", mine: performance.now() - near < NEAR_MS }); });
+  const left = () => { setTimeout(() => { if (!isField(focused()) || !document.hasFocus()) say({ what: "blur" }); }, 0); };
+  on("focusout", left);
+  on("blur", (e) => { if (e.target === globalThis.self) left(); });
+  on("visibilitychange", () => { if (document.visibilityState === "hidden") say({ what: "blur" }); });
+  const moved = () => { if (moving || !/^(input|iframe)$/.test(focused()?.localName)) return; moving = true; setTimeout(() => { moving = false; say({ what: "moved" }); }, SCROLL_MS); };
+  on("scroll", moved);
+  on("resize", moved);
+  if (document.hasFocus() && isField(focused())) say({ what: "focus", mine: false }); // the page has put it there meanwhile
+}
+
+/**
  * Does the page of these facts still want something: an empty field anybody can see, or a choice nobody has made, with a way to send it? Only a search does
  * not count. → "" nothing; "more": it asks for a code, a number to call, the answer to a question, another password, a confirmation, so whoever has just signed in may
  * not be through yet; "must": a code, a password, an answer about security, which nobody asks who is in; "any": something else, as on the first page of many a program.
@@ -388,3 +533,9 @@ function theButton(buttons, form) {
 
 /** Where a chosen form goes, from the facts: `{ method, action, elsewhere }` (method null: none is written down; `elsewhere`: into another window), null without a form. */
 export const sentWith = (facts, chosen) => (chosen.form === null ? null : (chosen.button !== null && facts.fields[chosen.button].sends) || facts.forms[chosen.form]);
+
+/** `listen` with everything it needs, as text for a world of its own; evaluated twice in one it does nothing more. */
+export const LISTEN = `(() => { if (globalThis.cbaseNext) return;
+const WORDS = ${JSON.stringify(WORDS)}, TEXT = ${JSON.stringify(TEXT)}, has = ${has}, about = ${about}, isName = ${isName};
+${[inPage, chooseForm, chooseNew, newAmong, theButton, listen].join("\n")}
+listen(); })()`;

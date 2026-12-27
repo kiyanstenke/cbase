@@ -259,7 +259,7 @@ export function setupLockOf(proj) {
 export async function codeProjectRoutes(ctx) {
   const { req, res, url, p, m, pid, sub, proj } = ctx;
 
-        // Browser tab (project level): its own profile per project (separate logins/sessions).
+        // Browser tab (project level): its own profile per project; its sign-ins are those of its place (logins/session.js).
         // Stays here and does NOT move into codeRoute: that only knows a folder, the profile depends on
         // the project (scopeKey, profileDir per proj.id).
         if (sub === "/browser/ensure" && m === "POST") {
