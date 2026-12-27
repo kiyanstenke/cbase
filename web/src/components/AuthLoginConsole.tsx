@@ -28,9 +28,11 @@ const liveTheme = (): Record<string, string> => {
   return xtermWithAccent(THEMES[mode], mode, getAccent());
 };
 
+type Session = { id: string; available: boolean; error?: string };
 /** `account`: a further account signs in, in its own place; without it the first one. `code`: with a code to type in instead of the browser
- *  coming back to this computer (Codex). */
-export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect", title = "Claude sign-in", account, code = false }: { onExit: () => void; connectPath?: string; title?: string; account?: string; code?: boolean }) {
+ *  coming back to this computer (Codex). `connectBody`: what another route wants to know (a sign-in on a connected machine: whose). `elsewhere`: it does
+ *  not run on this server, so the hint at the terminal of this server is left out. */
+export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect", connectBody, title = "Claude sign-in", account, code = false, elsewhere = false }: { onExit: () => void; connectPath?: string; connectBody?: Record<string, string | boolean>; title?: string; account?: string; code?: boolean; elsewhere?: boolean }) {
   const t = useT();
   const holder = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"init" | "ready" | "unavailable">("init");
@@ -64,9 +66,10 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
     let tid = "";
 
     (async () => {
-      let sess: { id: string; available: boolean; error?: string };
+      let sess: Session;
       try {
-        sess = await api(connectPath, { method: "POST", body: JSON.stringify({ ...(account ? { account } : {}), ...(code ? { device: true } : {}) }) });
+        const r = await api<Session & { terminal?: Session | string }>(connectPath, { method: "POST", body: JSON.stringify({ ...(connectBody ?? {}), ...(account ? { account } : {}), ...(code ? { device: true } : {}) }) });
+        sess = typeof r.terminal === "string" ? { id: r.terminal, available: true } : r.terminal ?? r;
       } catch (e) { if (!disposed) { setErr(String((e as Error).message)); setStatus("unavailable"); } return; }
       if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
       if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
@@ -115,9 +118,10 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
   if (status === "unavailable") {
     return (
       <div className="rounded-2xl border border-edge bg-bg p-4 text-[12.5px] text-dim">
+        {elsewhere ? err || t("Login not available") : <>
         {t("Login not available")}{err ? `: ${err}` : ""}.{" "}
         {/* Typed in a terminal it would sign in the first account. */}
-        {!account && <>{t("Alternatively, sign in from the terminal with")}{" "}<code className="rounded bg-panel px-1 font-mono text-[11px]">claude auth login</code>{t(".")}</>}
+        {!account && <>{t("Alternatively, sign in from the terminal with")}{" "}<code className="rounded bg-panel px-1 font-mono text-[11px]">claude auth login</code>{t(".")}</>}</>}
       </div>
     );
   }

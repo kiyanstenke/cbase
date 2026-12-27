@@ -11,6 +11,7 @@ export { NotificationBell } from "@/components/NotificationBell";
 export { ServiceToasts } from "@/components/ServiceToasts";
 export { rememberWorkspace } from "@/lib/active-scope";
 export { codingChatAddress } from "@/lib/chat-jump";
+export { GatewayContext } from "@/lib/gateway-user";
 export { ChatPane } from "@/components/chat/ChatPane";`;
 export const PANE = "components/chat/ChatPane.tsx", AROUND = "components/chat/chatAround.ts", CACHE = "components/chat/chatCache.ts",
   BUBBLES = "components/chat/chatBubbles.ts", FILES = "components/chat/chatAttachments.ts", PLACES = "components/chat/chatPlaces.ts", TOLD = "lib/told.ts";
@@ -25,7 +26,8 @@ export const wait = (more = {}) => ({ chatId: "A", kind: "run", provider: "claud
   resetsAt: Date.now() + 3_600_000, dueAt: Date.now() + 3_600_000, attempts: 0, probes: 0, createdAt: 1, updatedAt: 10, ...more });
 export const request = (requestId, command) => ({ requestId, toolName: "Bash", input: { command }, toolUseId: null, suggestedRule: "Bash(ls:*)" });
 
-async function start(replace) {
+/** `chats`: { A: { … } } more of a chat; `projects` of the workspace; `gateway`: behind one, signed in; `prepare(b)`: more answers before the mount. */
+async function start(replace, { chats = {}, projects = [], gateway = false, prepare = () => {} } = {}) {
   const b = await bench({ entry: ENTRY, replace, url: "http://localhost/workspaces/" });
   const rows = { A: [{ id: 1, chatId: "A", role: "user", text: "question in A", ts: 1 }], B: [{ id: 2, chatId: "B", role: "user", text: "question in B", ts: 1 }] };
   const state = (id) => ({ total: rows[id].length, lastId: rows[id].at(-1)?.id ?? 0 });
@@ -34,8 +36,8 @@ async function start(replace) {
   b.on("GET", /^\/api\//, () => ({ status: 404, json: { error: "not found" } }));
   b.on("GET", /^\/api\/providers/, () => [{ id: "claude", label: "Claude", connected: true, models: [{ id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["medium"] }], caps: { effort: true } }]);
   b.on("GET", /^\/api\/chat-folders/, () => []);
-  b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B")]);
-  b.on("GET", /^\/api\/chats\/(\w+)$/, (m) => chat(m[1]));
+  b.on("GET", /^\/api\/chats\?/, () => ["A", "B"].map((id) => chat(id, chats[id])));
+  b.on("GET", /^\/api\/chats\/(\w+)$/, (m) => chat(m[1], chats[m[1]]));
   b.on("GET", /^\/api\/chats\/\w+\/(workflows|skills|artifacts)$/, () => []);
   b.on("GET", /^\/api\/chats\/\w+\/workflow$/, () => ({ run: null }));
   b.on("GET", /^\/api\/chats\/\w+\/auto-continue$/, () => ({ wait: null }));
@@ -60,7 +62,8 @@ async function start(replace) {
       await b.settle();
     },
     /** The same ChatPane for another workspace, as the header's switch does it: not mounted anew. */
-    mountWorkspace: (id) => b.render(b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id, name: "WS", path: "/w", createdAt: 1, projects: [] } }))),
+    mountWorkspace: (id) => b.render(b.h(b.M.GatewayContext.Provider, { value: gateway ? { user: { username: "ada", role: "user" }, logout() {}, info: {} } : null },
+      b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id, name: "WS", path: "/w", createdAt: 1, projects } })))),
     mount: async () => {
       s.mountWorkspace("w1");
       await b.until(() => /Chat A/.test(text()) && /Chat B/.test(text()), "the chat list");
@@ -80,6 +83,7 @@ async function start(replace) {
     /** The names of the waiting attachments above the field. */
     waiting: () => [...b.doc.querySelectorAll('form button[title="Remove"]')].map((x) => x.parentElement.textContent.trim()),
   };
+  prepare(b);
   await s.mount();
   return s;
 }
@@ -91,4 +95,4 @@ export function cases(test, assert, all) {
     test(`counter-test ${name}`, () => assert.rejects(check(sabotage), caught));
   }
 }
-export const run = (check) => async (replace) => { const s = await start(replace); try { await check(s, s.b); } finally { await s.b.close(); } };
+export const run = (check, world) => async (replace) => { const s = await start(replace, typeof world === "function" ? world() : world); try { await check(s, s.b); } finally { await s.b.close(); } };

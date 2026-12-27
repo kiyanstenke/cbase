@@ -263,7 +263,7 @@ test("(j) empty is not unknown: a silently failed retrieval yields no options an
 test("(i) Binding: the bar goes through the computation — git state and panel read the same target, the browser stays with the chat", () => {
   const raw = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatRightSidebar.tsx"), "utf8");
   const bar = raw.split("\n").filter((z) => !/^\s*\/\//.test(z)).join("\n");
-  assert.ok(/const raw = barGitChoice\(/.test(bar) && /const target = raw\.target;/.test(bar), "ChatRightSidebar.tsx: the target does not come from barGitChoice");
+  assert.ok(/const raw = barGitChoice\(/.test(bar) && /const target = there \? \{ chatId: null, instance: chatInstance \} : raw\.target;/.test(bar), "ChatRightSidebar.tsx: the target does not come from barGitChoice");
   assert.ok(/useGitState\(gitApiBase, target\.chatId, target\.instance\)/.test(bar), "the bar's git state does not read the choice's target");
   const startAt = bar.search(/<GitSidebar\s+key=/);
   const el = bar.slice(startAt, bar.indexOf("/>", startAt));

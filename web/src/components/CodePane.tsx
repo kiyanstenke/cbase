@@ -26,8 +26,9 @@ import { loadLanguage } from "@/components/codeLang";
 import { editorExtensions, usePaletteHost } from "@/components/code/lsp-extension";
 import { useLayoutAndProblems } from "@/components/code/layout-problems";
 import { formattedText } from "@/components/code/lsp-format";
+import { FolderTrust } from "@/components/code/FolderTrust";
 import { LspStatusLine } from "@/components/code/LspStatusLine";
-import { lspLanguageOf } from "@/lib/api";
+import { lspLanguageOf, lspOnMachine } from "@/lib/api";
 import { TerminalPanel } from "@/components/TerminalPanel";
 import { terminalTitle } from "@/lib/terminal-list";
 import { DebugView, DebugConsole } from "@/components/DebugPanel";
@@ -1401,7 +1402,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     // No "Open Preview" on a Markdown file: the editor draws it itself (ops spec 2026-12-21 "Live-Editor").
     const md = false, change = gid ? changeOf(p) : null;
     return {
-      dirty: Boolean(bufferOf(p)?.dirty), deleted: Boolean(a.deleted), debug: lspLanguageOf(p)?.language === "ts", blameOn,
+      dirty: Boolean(bufferOf(p)?.dirty), deleted: Boolean(a.deleted), debug: !lspOnMachine({ apiBase }) && lspLanguageOf(p)?.language === "ts", blameOn,
       onBlame: () => setBlameOn((v) => !v), onSave: () => saveFile(p), onDebug: () => void startDebug(p),
       preview: !md ? null : gid ? { kind: "beside", open: (old) => { if (old) { applyGroups((x) => G.activateGroup(x, gid)); previewToggle(); } else previewBeside(gid); } }
         : { kind: "here", open: previewToggle },
@@ -1532,6 +1533,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     const activePath = E.fileTab(g.active), active = tabs.find((x) => x.path === activePath) ?? null, pa = activePath ? bufferOf(activePath) : null;
     const textFront = Boolean(!controlled?.content && active?.loaded && !active.binary && !active.tooLarge && !active.error && pa?.status.state === "loaded");
     return (<>
+        {textFront && pa && <FolderTrust target={pa.target} path={pa.path} />}
         {/* The file changed under own changes: nothing is silently overwritten, the human chooses. */}
         {active && pa?.readonly && !controlled?.content && <WriteProtectionRow path={active.path} notUtf8={!pa.outside} />}
         {active && pa?.status.inquiry?.kind === "deleted" && !controlled?.content && (
@@ -1657,7 +1659,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
             status={debugStatus} paused={paused} watches={watches} breakpoints={breakpoints}
             onCmd={debugCmd} onStop={stopDebug} onJump={(f, line) => openFile(f, line)}
             onAddWatch={addWatch} onRemoveWatch={removeWatch}
-            onStart={activePath && lspLanguageOf(activePath)?.language === "ts" ? () => void startDebug(activePath) : null}
+            onStart={activePath && !lspOnMachine({ apiBase }) && lspLanguageOf(activePath)?.language === "ts" ? () => void startDebug(activePath) : null}
           />
         )}
         {mode === "references" && <ReferencesBar result={nav.result} connection={nav.connection} onClear={nav.empty} />}

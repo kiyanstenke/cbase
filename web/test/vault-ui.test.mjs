@@ -8,9 +8,10 @@
 //   (5) in the Mac app: no password field on any of these pages, the app's window is asked for by its name, afterwards the server is asked
 //       Changing the password, choosing one after an admin's reset and deleting the account open that window as well
 //   (6) administration, own password and deleting the account through their sheets: no readable password in any request
+//       Locking an account says first what ends on its machines, and nothing is locked before that is confirmed; unlocking asks nothing
 //   (7) an address without https says so and offers neither set-up nor opening
 // Sabotages (in memory, each red): a controlled field (`value`) for secrets · the values kept when the vault closes · everything selected in the
-// preview · the app's window ignored · the set-up sheet in two places.
+// preview · the app's window ignored · the set-up sheet in two places · an account locked without the question.
 //
 // Run:  node --test web/test/vault-ui.test.mjs
 import { test } from "node:test";
@@ -282,6 +283,27 @@ test("(6) administration, own password, deleting the account: no readable passwo
   } finally { await c.end(); }
 });
 
+async function locking(options) {
+  const w = await world(options, ["root", "carl"]);
+  const { b, v } = w;
+  try {
+    const carl = w.gw.users.listUsers().find((u) => u.username === "carl").id, active = () => w.gw.users.isActive(carl);
+    await inside(w, "AdministrationSettings", "root");
+    await v.press(`[data-administration-row="${carl}"] button`);
+    await v.press('[data-administration-action="lock"]');
+    const said = await b.until(() => b.doc.querySelector('[role="dialog"]'), "the question");
+    assert.match(said.textContent, /Lock “carl”\?.*What runs on its connected machines ends, on a machine that is not connected at the next contact\./);
+    await b.settle();
+    assert.equal(active(), true, "locked before the question was answered");
+    await v.press('[data-administration-action="lock-confirm"]');
+    await b.until(() => !active(), "locked");
+    await b.until(() => /Unlock/.test(b.doc.querySelector('[data-administration-action="lock"]')?.textContent ?? ""), "the page knows it");
+    await v.press('[data-administration-action="lock"]');
+    await b.until(active, "unlocked at once");
+  } finally { await w.end(); }
+}
+test("(6) locking an account says before what ends on its machines", () => locking());
+
 test("(7) an address without https says so and offers nothing", async () => {
   const w = await world({ secure: false });
   try {
@@ -303,5 +325,6 @@ test("sabotages: each wrong page is noticed", async () => {
     ["components/settings/EnvironmentSettings.tsx", ["(inApp ? void openShellVault(window, \"password\")", "(false ? void openShellVault(window, \"password\")"], noField],
     ["components/settings/EnvironmentSettings.tsx", [".then(reloadIfOver)", ""], noField],
     ["components/settings/EnvironmentSettings.tsx", ["(inApp ? void openShellVault(window, \"delete-account\")", "(false ? void openShellVault(window, \"delete-account\")"], noField],
+    ["components/settings/AdministrationSettings.tsx", ["(locked ? setLockFor(n) : ", "(false ? setLockFor(n) : "], locking],
   ]) await noticed(() => work({ replace: { [file]: [change] } }), change[0]);
 });

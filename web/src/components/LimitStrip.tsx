@@ -109,9 +109,11 @@ const ClockIcon = () => (
  * buttons while one of them runs. `queued`: messages sit behind the waiting continuation, and
  * the strip then says they run AFTER it (parked counts as running; a second message does not
  * displace the first, it waits behind it).
+ * `machine`: the turn waits for a connected machine and not for a limit; the sentence says for what (lib/machines.ts waitText).
+ * There is no time to it: what wakes it is a place that becomes free or the machine that comes back.
  */
 export function LimitStrip({
-  wait, threshold, onNow, onAnyway, onAbort, onAccount, queued = false,
+  wait, threshold, onNow, onAnyway, onAbort, onAccount, queued = false, machine = null,
 }: {
   wait: LimitWait | null;
   threshold: number;
@@ -121,6 +123,7 @@ export function LimitStrip({
   /** Another account of the provider for the whole workspace; everything that waits at its limit goes on with it. */
   onAccount: (id: string) => void | Promise<void>;
   queued?: boolean;
+  machine?: string | null;
 }) {
   const t = useT();
   const [running, setRunning] = useState(false);
@@ -153,17 +156,17 @@ export function LimitStrip({
   return (
     <div className={`cb-kit-pane flex items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 text-[12px]${others.length ? " flex-wrap gap-y-1" : ""}`} data-limit-strip>
       <span className="shrink-0 text-dim"><ClockIcon /></span>
-      <span className="shrink-0 text-fg/75">{wait.limitText}</span>
+      <span className={machine ? "min-w-0 text-fg/75" : "shrink-0 text-fg/75"} data-limit-machine={machine ? "" : undefined}>{machine ?? wait.limitText}</span>
       <span className="min-w-0 flex-1 truncate text-dim">
-        {gate
+        {machine ? "" : gate
           ? `${t("Credit gate: no new turn is started above {pct}%.", { pct: threshold })} · ${gateTime}`
           : wait.reason === "probe"
           ? t("Reset time unknown — checking back regularly.")
           : wait.kind === "compact"
             ? t("Compacting at {time}", { time: clockTime(wait.dueAt) })
             : t("Continuing at {time}", { time: clockTime(wait.dueAt) })}
-        {!gate && wait.dueAt > now ? ` · ${countdown(wait.dueAt - now)}` : ""}
-        {wait.attempts > 0 ? ` · ${t("Attempt {n}", { n: wait.attempts + 1 })}` : ""}
+        {!gate && !machine && wait.dueAt > now ? ` · ${countdown(wait.dueAt - now)}` : ""}
+        {wait.attempts > 0 && !machine ? ` · ${t("Attempt {n}", { n: wait.attempts + 1 })}` : ""}
         {queued ? ` · ${t("Queued — runs after the waiting continuation")}` : ""}
       </span>
       {others.length === 1 && (
@@ -197,7 +200,7 @@ export function LimitStrip({
           onClick={() => perform(onNow)}
           disabled={running}
           data-limit-now
-          title={t("Try again right away instead of waiting for the reset")}
+          title={machine ? undefined : t("Try again right away instead of waiting for the reset")}
           className="shrink-0 rounded-full border border-edge px-2 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg disabled:opacity-40"
         >
           {t("Try now")}

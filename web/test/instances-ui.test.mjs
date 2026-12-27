@@ -197,7 +197,7 @@ test("chat: choice only with options, switch with `null` for main, preselection 
   assert.ok(/!activeChat && preselection !== MAIN && instanceOptions\.some\(\(o\) => o\.name === preselection\) \? \{ instance: preselection \} : \{\}/.test(hook),
     "the preselection goes into the POST for main or a vanished copy");
   const choice = withoutComments(read("src/components/chat/ChatInstanceChoice.tsx"));
-  assert.ok(/if \(!options\.length\) return null;/.test(choice), "the choice is there even without options");
+  assert.ok(/if \(!options\.length && !rows\.length && !on\) return null;/.test(choice), "the choice is there even without options and without a machine");
   // Below the options a separator and "Create copy …" — into the "Instances" tab, the current instance as base.
   assert.ok(/<MenuSeparator \/>\s*<MenuEntry\s+label=\{t\("Create copy …"\)\}[\s\S]*?onClick=\{onCopyCreate\}/.test(choice),
     "the choice does not offer \"Create copy …\" under a separator");

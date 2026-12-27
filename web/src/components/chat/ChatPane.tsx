@@ -43,6 +43,8 @@ import { agendaEvent } from "@/components/chat/chatAgenda";
 import { useArchive } from "@/components/chat/chatArchive";
 import { useChatLists } from "@/components/chat/chatLists";
 import { useChatInstance } from "@/components/chat/chatInstance";
+import { useChatPlace } from "@/components/machines/chatPlace";
+import { heardAtChat } from "@/lib/machines-store";
 import { chatDeleted, rememberCreationFromDraft, useChatTabs } from "@/components/chat/chatTabs";
 import { useChatBoard } from "@/components/chat/chatBoard";
 import { useBoardFate, type FateChat } from "@/components/chat/BoardFate";
@@ -617,6 +619,7 @@ export function ChatPane({
     graphEvent(evt); // graph workflow starts (connected loads the route, the graph run event updates it): chat/chatGraphRuns.ts
     aroundEvent(evt); // approvals, workflow strip, wait at the limit (connected replaces them): chat/chatAround.ts
     agendaEvent(evt); // agenda of the right bar (connected reloads, agenda updates it): chat/chatAgenda.ts
+    heardAtChat(evt); // the turn on a connected machine that cannot be reached: lib/machines-store.ts
     if (evt.type === "harness") {
       if (evt.subtype === "connected") {
         // From here this stream is registered with the server: waiting senders may send.
@@ -781,7 +784,7 @@ export function ChatPane({
         }
       } else if (evt.subtype === "limit_line") {
         // Row about the usage limit → reducer.
-      } else if (evt.subtype === "artifact_changed") {
+      } else if (evt.subtype === "artifact_changed" || evt.subtype === "outputs") { // `outputs`: some came from a connected machine
         const id = activeIdRef.current;
         if (id) loadArtifacts(id).catch(console.error);
       } else if (evt.subtype === "chat_settings") {
@@ -1514,6 +1517,9 @@ export function ChatPane({
   const { describeModel, providers, providersRead, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen, currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel, currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation } = useModelChoice({ wsId, activeId, activeChat, activeIdRef, loadList });
   // Instance of the chat (chat/chatInstance.ts): choice in the empty chat next to the project choice, switch in the header via PATCH.
   const { instanceOptions, activeInstance, pickInstance, instanceForCreation, copyCreate, selectInstancePreselection } = useChatInstance({ workspace, projectId: activeChat ? activeChat.projectId : newChatProjectId(), activeChat, setChats, pushInfo });
+  // Where the chat works, and the ways to a connected machine and back (components/machines/chatPlace.tsx).
+  const currentPerm = activeId ? (activeChat?.permissionMode ?? "") : permSel;
+  const machinePlace = useChatPlace({ workspace, projectId: activeChat ? activeChat.projectId : newChatProjectId(), activeChat, turn: busy, provider: currentProvider, mode: { now: currentPerm, pick: pickPerm }, ensureChat: () => ensureChat(), setChats, pushInfo, tellAgent: (text) => void send(text) });
   // Code tabs in the chat (chat/chatTabs.ts): tab bar, code area, shortcuts; the stage gets the state as ONE prop.
   const chatTabs = useChatTabs({ activeId, activeChat, workspaceId: wsId, projectId: activeChat ? focusProjectId ?? activeChat.projectId : newChatProjectId(), activeInstance, busy, bubbles, openLogins, permReqs, chats, taRef });
   const { tabView } = chatTabs;
@@ -1570,7 +1576,6 @@ export function ChatPane({
       setSwitching(false);
     }
   }
-  const currentPerm = activeId ? (activeChat?.permissionMode ?? "") : permSel;
   // Show old chats without a set mode ('') as full access (profiles no longer carry permissions).
   const currentPermLabel = PERM_MODES.find((m) => m.id === (currentPerm || "bypassPermissions"))?.label ?? currentPerm;
   async function pickPerm(id: string) {
@@ -1795,6 +1800,7 @@ export function ChatPane({
         instanceOptions={instanceOptions}
         activeInstance={activeInstance}
         pickInstance={pickInstance}
+        machinePlace={machinePlace}
         copyCreate={copyCreate}
         currentProvider={currentProvider}
         providerDefault={providerDefault}
@@ -1919,6 +1925,7 @@ export function ChatPane({
         />
       )}
 
+      {machinePlace.sheet}
       {/* Provider switch warning modal (ProviderSwitchModal.tsx): confirm → compact → switch. */}
       {providerSwitch && (
         <ProviderSwitchModal

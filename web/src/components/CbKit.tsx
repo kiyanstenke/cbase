@@ -576,8 +576,8 @@ export function MenuEntry({
   icon?: React.ReactNode;
 }) {
   const choice = selected !== undefined;
-  // The note of a locked row says why it is locked: only the label fades then.
-  const faded = disabled && right !== undefined;
+  // The note or the hint of a locked row says why it is locked: only the label fades then.
+  const faded = disabled && (right !== undefined || Boolean(hint));
   // The checkmark's place is reserved for an unchosen entry too — else `right` and the checkmark would sit differently per row.
   const checkMark = choice ? (
     <span aria-hidden data-menu-check-mark={selected ? "1" : "0"} className={`grid h-3.5 w-3.5 shrink-0 place-items-center text-accent ${selected ? "" : "invisible"}`}>
@@ -598,7 +598,7 @@ export function MenuEntry({
       {icon && <span aria-hidden className={`${menuSymbol}${hint ? " mt-px" : ""}`}>{icon}</span>}
       <span className="block min-w-0 flex-1">
         {right === undefined && !choice
-          ? <span className="block">{label}</span>
+          ? <span className={`block${faded ? " opacity-45" : ""}`}>{label}</span>
           : <span className="flex items-center gap-2"><span className={`min-w-0 flex-1 truncate${faded ? " opacity-45" : ""}`}>{label}</span>{right}{checkMark}</span>}
         {hint && <span className="mt-0.5 block text-[11px] leading-snug text-dim">{hint}</span>}
       </span>

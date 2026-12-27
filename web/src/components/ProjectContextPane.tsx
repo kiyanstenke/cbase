@@ -222,10 +222,11 @@ export function ProjectContextPane({
       links: Object.keys(links).length ? links : null,
     };
     try {
-      if (d.editing) await api(`/api/projects/${projectId}/context/${d.editing}`, { method: "PUT", body: JSON.stringify(payload) });
-      else await api(`/api/projects/${projectId}/context`, { method: "POST", body: JSON.stringify({ ...payload, force: true }) });
+      const saved = d.editing ? await api<{ hint?: string }>(`/api/projects/${projectId}/context/${d.editing}`, { method: "PUT", body: JSON.stringify(payload) })
+        : await api<{ hint?: string }>(`/api/projects/${projectId}/context`, { method: "POST", body: JSON.stringify({ ...payload, force: true }) });
       setDraft(null);
       await refresh();
+      if (saved?.hint) alert(saved.hint); // saved, but not all of it: nobody can check it against its code
     } catch (e) {
       alert(t("Error: {msg}", { msg: (e as Error).message }));
     }

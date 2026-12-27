@@ -9,8 +9,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { subscribeGlobalEvents } from "./api/events.js";
 import {
-  LSP_DIAGNOSTIC_EVENT, LSP_SEMANTICS_EVENT, LSP_STATUS_EVENT, isNotSupported, lspEventAffects, lspCalls, lspLanguageOf,
-  type LspCapability, type LspNotSupported, type LspLanguage, type LspLanguageStatus, type LspTarget,
+  LSP_DIAGNOSTIC_EVENT, LSP_SEMANTICS_EVENT, LSP_STATUS_EVENT, isNotSupported, lspErrorCode, lspEventAffects, lspCalls, lspLanguageOf,
+  type FolderTrust, type LspCapability, type LspNotSupported, type LspLanguage, type LspLanguageStatus, type LspTarget,
 } from "./api/lsp.js";
 
 export type LspStatusState = Readonly<{
@@ -21,11 +21,15 @@ export type LspStatusState = Readonly<{
   /** The server says: this file has no service (e.g. `no_project` at workspace level). */
   not: LspNotSupported | null;
   error: string | null;
+  /** Why the folder on a connected machine cannot be worked in now (its machine is away, nobody has allowed it …): `error` is the sentence, this its code. */
+  refused: string | null;
+  /** It is refused because no person has called the folder trusted. */
+  trust: FolderTrust | null;
   features: ReadonlySet<LspCapability>;
 }>;
 
 const EMPTY_FEATURES: ReadonlySet<LspCapability> = new Set();
-const WITHOUT: LspStatusState = { loaded: false, language: null, status: null, not: null, error: null, features: EMPTY_FEATURES };
+const WITHOUT: LspStatusState = { loaded: false, language: null, status: null, not: null, error: null, refused: null, trust: null, features: EMPTY_FEATURES };
 type Entry = { target: LspTarget; path: string; status: LspStatusState; subscribers: Set<() => void>; running: Promise<void> | null; again: boolean };
 const ENTRIES = new Map<string, Entry>();
 const key = (target: LspTarget, path: string) => JSON.stringify([target.apiBase, target.instance ?? "", path]);
@@ -55,11 +59,11 @@ async function read(e: Entry): Promise<void> {
       e.again = false;
       try {
         const r = await lspCalls(e.target, "status", { file: e.path });
-        if (isNotSupported(r)) { set(e, { loaded: true, status: null, not: r, error: null, features: EMPTY_FEATURES }); continue; }
+        if (isNotSupported(r)) { set(e, { loaded: true, status: null, not: r, error: null, refused: null, trust: null, features: EMPTY_FEATURES }); continue; }
         const s = (r.languages ?? []).find((x) => x.language === e.status.language) ?? r.languages?.[0] ?? null;
-        set(e, { loaded: true, status: s, not: null, error: null, features: new Set(s?.features ?? []) });
+        set(e, { loaded: true, status: s, not: null, error: null, refused: null, trust: null, features: new Set(s?.features ?? []) });
       } catch (err) {
-        set(e, { loaded: true, status: null, not: null, error: String((err as Error)?.message ?? err), features: EMPTY_FEATURES });
+        set(e, { loaded: true, status: null, not: null, error: String((err as Error)?.message ?? err), refused: lspErrorCode(err).startsWith("MACHINE_") ? lspErrorCode(err) : null, trust: (err as { trust?: FolderTrust } | null)?.trust ?? null, features: EMPTY_FEATURES });
       }
     } while (e.again);
   })().finally(() => { e.running = null; });

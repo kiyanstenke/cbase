@@ -6,7 +6,8 @@
 // Two paths, as in the server: instructions and cadence are fields of the JOB (PATCH …/scheduled/:id), name and run values live on
 // the CHAT (PATCH /api/chats/:id with its rules — 400 for an unknown effort level or provider, a provider switch starts a new
 // session). When editing only what changed goes out ("a missing field means unchanged"). The instance of an existing job is
-// switched by the instance choice in its chat's header (the same as in Coding → Chats), not by this dialog.
+// switched by the instance choice in its chat's header (the same as in Coding → Chats), not by this dialog; so is the connected machine
+// it works on, which a new job of a project may be given here.
 // Cadence and plan go out (and are validated) when editing only if the repetition was touched (`jobChange`); if the chat does not
 // load, "Advanced" shows no run values and only instructions and repetition are saved. A new job runs in the browser's time zone;
 // a differing zone of an existing one is shown under the time of day.
@@ -19,6 +20,7 @@ import {
   type Chat, type ScheduledJob, type Project, type Workspace,
   SCHEDULED_INSTRUCTIONS_MAX, changeScheduledJob, api, setUpScheduledJob, deleteScheduledJob,
 } from "@/lib/api";
+import { placeMachines } from "@/lib/api/machines";
 import { Chevron, Hint, Loading, Modal, ModalTitle, Toggle, Unread, field, ghost, primary, quietDanger, select } from "@/components/CbKit";
 import { ProviderModel, LevelChoice } from "@/components/ProviderModel";
 import { useConfirm } from "@/components/Prompts";
@@ -27,6 +29,7 @@ import { instanceTitle } from "@/components/projects/InstanceDialogs";
 import { chatInstanceOptions, MAIN, type InstanceOption } from "@/lib/instances-tree";
 import { effortDefaultLevel, effortChoiceBody } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
+import { cliMissing, missingText, placeRow, situationText } from "@/lib/machines";
 import type { Room } from "@/lib/modal-room";
 import { useDiscard } from "@/components/useDiscard";
 import { useRead } from "@/lib/useRead";
@@ -38,15 +41,15 @@ import {
 
 const lab = "text-[11px] font-semibold uppercase tracking-wider text-dim";
 
-type RunValues = { name: string; projectId: string; instance: string; permissionMode: string; provider: string; model: string; effort: string; notification: boolean };
+type RunValues = { name: string; projectId: string; instance: string; /** The id of a connected machine; "" is the server. */ machine: string; permissionMode: string; provider: string; model: string; effort: string; notification: boolean };
 
 const preset = (projectId: string | null): RunValues => ({
-  name: "", projectId: projectId ?? "", instance: MAIN, permissionMode: "bypassPermissions", provider: "", model: "", effort: "", notification: true,
+  name: "", projectId: projectId ?? "", instance: MAIN, machine: "", permissionMode: "bypassPermissions", provider: "", model: "", effort: "", notification: true,
 });
 
 function fromChat(c: Chat): RunValues {
   return {
-    name: c.title || "", projectId: c.projectId ?? "", instance: c.instance || MAIN, permissionMode: c.permissionMode || "default",
+    name: c.title || "", projectId: c.projectId ?? "", instance: c.instance || MAIN, machine: "", permissionMode: c.permissionMode || "default",
     provider: c.provider || "", model: c.model || "", effort: c.effort || "", notification: c.notify?.schedule !== "off",
   };
 }
@@ -97,6 +100,9 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   const instancesRead = useRead<InstanceOption[]>(fresh && converted ? values.projectId : null, async () =>
     chatInstanceOptions((await api<Project[]>("/api/projects")).find((p) => p.id === values.projectId)?.instance ?? null));
   const instances = instancesRead.value ?? [];
+  // The connected machines, for a new job of a project: its code is what goes there. What stands against one is said at it.
+  const machinesRead = useRead(fresh && values.projectId ? `job-machines:${values.projectId}` : null, () => placeMachines({ projectId: values.projectId }));
+  const machines = machinesRead.value ?? [];
 
   // Changed is what differs from the opening; the run values from the chat's, which come later.
   const untouched = JSON.stringify(values) === JSON.stringify(chatState ? fromChat(chatState) : preset(projectId));
@@ -120,6 +126,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
           ...(values.name.trim() ? { name: values.name.trim() } : {}),
           ...(values.projectId ? { projectId: values.projectId } : {}),
           ...(values.projectId && values.instance !== MAIN ? { instance: values.instance } : {}),
+          ...(values.projectId && values.machine ? { machine: values.machine } : {}),
           ...(values.provider ? { provider: values.provider } : {}),
           ...(values.model ? { model: values.model } : {}),
           ...(values.effort ? { effort: values.effort } : {}),
@@ -174,6 +181,9 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   // A new job runs in the browser's time zone; an existing one in its own — if it differs it is shown under the time of day.
   const zone = fresh ? null : foreignZone(job.timeZone);
   const provider = values.provider || active;
+  const scope = { workspaceId: workspace.id, projectId: values.projectId || null };
+  const machine = machines.find((m) => m.id === values.machine) ?? null;
+  const missing = machine && cliMissing(machine.checks, provider);
   return (
     <Modal own={own} onClose={close} width={600} label={fresh ? t("New task") : t("Edit task")}>
       <div className="flex min-h-0 flex-col gap-4" data-scheduled-dialog={fresh ? "fresh" : job.id}>
@@ -260,7 +270,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="flex min-w-0 flex-col gap-1">
                 <span className={lab}>{t("Project")}</span>
-                <select value={values.projectId} onChange={(e) => setValues((w) => ({ ...w, projectId: e.target.value, instance: MAIN }))} className={select} data-scheduled-project>
+                <select value={values.projectId} onChange={(e) => setValues((w) => ({ ...w, projectId: e.target.value, instance: MAIN, machine: "" }))} className={select} data-scheduled-project>
                   <option value="">{t("No project")}</option>
                   {workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
@@ -274,13 +284,32 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
                 </label>
               )}
             </div>
-            <Unread of={[instancesRead, providersRead]} name="job-choices" className="px-0" />
-            {!fresh && <p className="-mt-1 text-[12px] text-dim">{t("You switch the instance in the chat's header.")}</p>}
+            {fresh && machines.length > 0 && (
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className={lab}>{t("Where it works")}</span>
+                <select value={values.machine} onChange={(e) => set("machine", e.target.value)} className={select} data-scheduled-machine>
+                  <option value="">{t("On the server")}</option>
+                  {machines.map((m) => {
+                    const why = situationText(placeRow(m, null, scope), scope, t);
+                    return <option key={m.id} value={m.id} disabled={Boolean(why)}>{why ? `${m.name} (${why})` : m.name}</option>;
+                  })}
+                </select>
+                {machine && (
+                  <span className="text-[12px] leading-[1.45] text-dim" data-scheduled-machine-note>
+                    {t("It works in a copy of the project on {name}. A run that is due while {name} is not connected waits for it; what it changes comes back as a branch.", { name: machine.name })}
+                  </span>
+                )}
+                {missing && <span className="text-[12px] leading-[1.45] text-warn" data-scheduled-machine-missing>{missingText(missing, t)}</span>}
+              </label>
+            )}
+            <Unread of={[instancesRead, machinesRead, providersRead]} name="job-choices" className="px-0" />
+            {!fresh && <p className="-mt-1 text-[12px] text-dim">{t("You switch the instance or the machine in the chat's header.")}</p>}
             <label className="flex min-w-0 flex-col gap-1">
               <span className={lab}>{t("Permission mode")}</span>
               <select value={values.permissionMode} onChange={(e) => set("permissionMode", e.target.value)} className={select} data-scheduled-mode>
                 {modes.map((m) => <option key={m.id} value={m.id} title={t(provider === "codex" && m.codexHint ? m.codexHint : m.hint)}>{t(m.label)}</option>)}
               </select>
+              {machine && values.permissionMode === "bypassPermissions" && <span className="text-[12px] leading-[1.45] text-warn" data-scheduled-machine-mode>{t("Runs without asking, as you: it can read and change what you can.")}</span>}
             </label>
             <ProviderModel provider={values.provider} model={values.model} providers={providers}
               onChange={(p, m) => setValues((w) => ({ ...w, provider: p, model: m, effort: "" }))} />

@@ -67,7 +67,7 @@ export function SaveBoardFirst({ chat, hold, title, as }: { chat: SavedChat; hol
     hold(false);
   };
   const toProject = async () => {
-    const target = chatTarget({ workspaceId: chat.workspaceId, projectId: chat.projectId, instance: chat.instance }), path = await save(chat.id, target, as);
+    const target = chatTarget({ workspaceId: chat.workspaceId, projectId: chat.projectId, instance: chat.instance, chatId: chat.id }), path = await save(chat.id, target, as);
     return path ? savedAs(path, target, t) : "";
   };
   return (

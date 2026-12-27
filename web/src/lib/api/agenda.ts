@@ -93,10 +93,20 @@ export interface Agenda {
   archived: number;
 }
 
+/** The agenda keeper does not get through on this chat (server agenda/keeper-trouble.js): it fails, or it waits for a limit. */
+export interface AgendaKeeperTrouble {
+  state: "error" | "parked";
+  /** The start of the first run that did not get through (ms). */
+  since: number;
+  reason: string;
+}
+
 export interface AgendaState {
   agenda: Agenda;
   /** false: the chat keeps no agenda (not a Coding chat) — the bar says so instead of showing "none yet". */
   keepsAgenda: boolean;
+  /** `null` = it gets through, is switched off, or an older server. */
+  keeper: AgendaKeeperTrouble | null;
 }
 
 const isStatus = (v: unknown): v is AgendaStatus => typeof v === "string" && (AGENDA_STATUS as readonly string[]).includes(v);
@@ -150,6 +160,14 @@ function normStep(raw: unknown): AgendaStep | null {
   };
 }
 
+/** An unknown state (a newer server) rather shows nothing than something wrong. */
+export function normKeeper(raw: unknown): AgendaKeeperTrouble | null {
+  if (!raw || typeof raw !== "object") return null;
+  const k = raw as Record<string, unknown>;
+  if (k.state !== "error" && k.state !== "parked") return null;
+  return { state: k.state, since: count(k.since) > 0 ? count(k.since) : 0, reason: text(k.reason) };
+}
+
 /** An agenda from a response or event — `chatId` is the chat that was asked for (if the response lacks it, it applies). */
 export function normAgenda(raw: unknown, chatId: string): Agenda {
   const a = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -167,7 +185,7 @@ export function normAgenda(raw: unknown, chatId: string): Agenda {
 /** A chat's agenda. Throws like every call (`api`); `keepsAgenda` is missing only on an older server — then "yes" applies. */
 export async function loadAgenda(chatId: string): Promise<AgendaState> {
   const r = await api<Record<string, unknown>>(`/api/chats/${encodeURIComponent(chatId)}/agenda`);
-  return { agenda: normAgenda(r?.agenda, chatId), keepsAgenda: r?.keepsAgenda !== false };
+  return { agenda: normAgenda(r?.agenda, chatId), keepsAgenda: r?.keepsAgenda !== false, keeper: normKeeper(r?.keeper) };
 }
 
 // ── The archive ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

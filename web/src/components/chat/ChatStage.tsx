@@ -37,11 +37,15 @@ import type { TaskItem } from "@/lib/running-tasks";
 import type { Bubble, QueuedMessage } from "@/components/chat/chatBubbles";
 import { BASE_VEIL_PX, lastResponseIdx, type AgentState } from "@/lib/history-state";
 import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
+import type { ChatPlace } from "@/components/machines/chatPlace";
+import { MachineNotice } from "@/components/machines/MachineNotice";
+import { MachineIcon } from "@/components/machines/parts";
+import { waitText } from "@/lib/machines";
 import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
 import { CodemapView } from "@/components/codemap/CodemapView";
 import { BoardView } from "@/components/chat/BoardView";
 import type { ChatBoard } from "@/components/chat/chatBoard";
-import { ARTIFACTS, CHAT, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
+import { ARTIFACTS, CHAT, onMachine, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
 import { FilesBeside } from "@/components/viewer/FilesBeside";
 import type { InstanceOption } from "@/lib/instances-tree";
 import { CaretDown, CheckIcon, CompressIcon, FolderIcon, KebabIcon, PinIcon } from "@/components/chat/ChatIcons";
@@ -196,6 +200,7 @@ export type ChatStageProps = {
   instanceOptions: InstanceOption[]; // the project's selectable instances (chat/chatInstance.ts); empty: no choice
   activeInstance: string; // the current one: the open chat's, else the preselection of the next
   pickInstance: (name: string) => void; // choice in the hero (preselection) or switch in the head (PATCH { instance })
+  machinePlace: ChatPlace; // where the chat works, and the ways to a connected machine and back (components/machines/chatPlace.tsx)
   copyCreate: () => void; // "Create copy ..." under the choice: the project's "Instances" tab, dialog with the current instance as base
   currentProvider: string; // context window of the current model
   providerDefault: (prov: string) => string;
@@ -235,7 +240,7 @@ export function ChatStage(props: ChatStageProps) {
     open, addFiles, pushInfo, retryLimitNow, continueWithAccount, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
     copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
     control, dismissQueued, decidePermission, showRequest, answerAsk, renameChat, togglePin, deleteChat, activeChat,
-    pickHeroProject, instanceOptions, activeInstance, pickInstance, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
+    pickHeroProject, instanceOptions, activeInstance, pickInstance, machinePlace, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
     archived, archive, restore, draftFolder, chatTabs, board, children,
   } = props;
   const flat = useFlat();
@@ -322,7 +327,8 @@ export function ChatStage(props: ChatStageProps) {
     if (el) setHeaderH(el.getBoundingClientRect().height);
   }, [codeFront, chatTabs.mapVisible, chatTabs.boardVisible, chatTabs.tabView.kind]);
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
-  const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
+  const thereRoot = onMachine(chatTabs.chatTarget) ? machinePlace.on?.copy?.root ?? null : null; // the folder there, as its agent names paths
+  const fileRoot = thereRoot ?? targetRoot(workspace, chatTabs.chatTarget);
   // A sign-in card may jump to the browser of its agent; the right bar shows it (ChatRightSidebar listens).
   const loginHost = useMemo<LoginHost>(() => ({
     take: takeLoginCard,
@@ -330,7 +336,7 @@ export function ChatStage(props: ChatStageProps) {
   }), [takeLoginCard]);
   const chatGone = (chatId: string) => chatId !== activeId && !chats.some((c) => c.id === chatId);
   const loginCards = useMemo(() => [...bubbles.flatMap((b) => (b.login ? [b.login] : [])), ...openLogins], [bubbles, openLogins]);
-  const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path, target: chatTabs.chatTarget }), [chatTabs.chatKey, fileRoot, workspace.path, chatTabs.chatTarget]);
+  const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: thereRoot ?? workspace.path, target: chatTabs.chatTarget }), [chatTabs.chatKey, fileRoot, thereRoot, workspace.path, chatTabs.chatTarget]);
   // The code map's agent marks: the files this chat's write tools wrote (lib/chat-tabs.ts `writtenFiles`, relative to the target like
   // the file buttons above) with the bubble that holds each call. Only while the map is mounted; the same list keeps its identity, so
   // a streaming answer does not redraw the map. "Show it in the chat" brings the chat to the front and scrolls to that bubble.
@@ -548,8 +554,15 @@ export function ChatStage(props: ChatStageProps) {
                 )}
               </div>
             )}
+            {machinePlace.here && (
+              <button type="button" onClick={machinePlace.here.go} disabled={machinePlace.here.busy} data-machine-here title={machinePlace.here.name ? t("Continue on {name}", { name: machinePlace.here.name }) : t("Continue on this machine")}
+                className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[11.5px] text-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-50">
+                <MachineIcon size={13} />
+                <span className="hidden max-w-[200px] truncate @xl/kit:block">{machinePlace.here.name ? t("Continue on {name}", { name: machinePlace.here.name }) : t("Continue on this machine")}</span>
+              </button>
+            )}
             {focusProject && activeChat && (
-              <span className="ml-auto flex min-w-0 shrink items-center gap-1 truncate pl-2 text-[11.5px] text-dim" title={t("Focus · {name}", { name: focusProject.name })}>
+              <span className={`${machinePlace.here ? "" : "ml-auto "}flex min-w-0 shrink items-center gap-1 truncate pl-2 text-[11.5px] text-dim`} title={t("Focus · {name}", { name: focusProject.name })}>
                 <FolderIcon />
                 <span className="truncate">{focusProject.name}</span>
               </span>
@@ -559,8 +572,10 @@ export function ChatStage(props: ChatStageProps) {
           {/* The fixed hints in the same column as the dock: the reading column itself, 784 px minus its own side padding (2 x 24 px) = 736;
               on a narrow stage the same width as the dock. They belong to the conversation: they are not shown in the code area
               (the chat tab carries the mark). */}
-          {!codeFront && activeId && (limitWait || wfRun) && (
-            <div className="relative mx-auto flex w-full max-w-[784px] flex-col gap-1.5 px-4 pb-2 sm:px-6">
+          {!codeFront && activeId && (limitWait || wfRun || machinePlace.on || machinePlace.moving) && (
+            <div className="relative mx-auto flex w-full max-w-[784px] flex-col gap-1.5 px-4 pb-2 empty:hidden sm:px-6">
+        {/* The machine this chat works on is away or stopped, or a copy is being made for it. */}
+        <MachineNotice place={machinePlace} chatId={activeId} busy={busy} provider={currentProvider} />
         {/* Run parked at the usage limit: reason, time, countdown and the buttons. It stands ABOVE everything else, as the answer to
             "why is nothing happening?". `queued`: what was sent while parked waits BEHIND the continuation. */}
         {activeId && (
@@ -572,6 +587,7 @@ export function ChatStage(props: ChatStageProps) {
             onAbort={cancelLimitWait}
             onAccount={continueWithAccount}
             queued={queued.length > 0}
+            machine={limitWait?.reason === "machine" ? waitText(limitWait.evidence ?? "", machinePlace.on?.machine ?? machinePlace.moving, t) : null}
           />
         )}
         {/* Running workflow: progress as a fixed head above the history, with Skip and Cancel. Finished/aborted runs stay as a quiet
@@ -658,9 +674,9 @@ export function ChatStage(props: ChatStageProps) {
         {/* The code map of the chat's instance (the bar's + menu): brings its own head; once shown it stays mounted (hidden), per target. */}
         {chatTabs.mapMounted && (
           <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.mapVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="codemap">
-            <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} workspaceId={workspace.id} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
+            {onMachine(chatTabs.chatTarget) ? <p className="px-4 py-3 text-[12.5px] text-dim">{t("There is no code map of a machine yet.")}</p> : <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} workspaceId={workspace.id} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
               visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt}
-              agentWrites={agentWrites} onShowInChat={showInChat} onDraft={archived ? undefined : draftToChat} />
+              agentWrites={agentWrites} onShowInChat={showInChat} onDraft={archived ? undefined : draftToChat} />}
           </div>
         )}
         {/* The board of the chat's tree: like the map it brings its own head and stays mounted, per chat. */}
@@ -961,7 +977,7 @@ export function ChatStage(props: ChatStageProps) {
             )}
             {/* The instance beside the project choice: for every converted project (also without a copy: then main and "Create copy ...").
                 */}
-            <ChatInstanceChoice t={t} location="hero" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} />
+            <ChatInstanceChoice t={t} location="hero" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} place={machinePlace} />
             {/* The draft's folder: "New chat in folder" no longer creates at once; without this label the click would look like any other
                 empty chat. Display only: the choice is made via the list's folder menu. */}
             {draftFolder && (
@@ -1004,20 +1020,23 @@ export function ChatStage(props: ChatStageProps) {
                composer glass (z-[1]); without its own z-index it lay UNDER it, both lists covered (autocompact.mjs measures the hit). */
             <div className="relative z-[2] mb-2 flex w-full items-center gap-2 px-4 opacity-70 transition-opacity duration-200 hover:opacity-100">
               {/* The open chat's instance: switch from the next turn on; without focus the button names the project itself. */}
-              <ChatInstanceChoice t={t} location="line" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} preamble={focusProject ? undefined : heroProject?.name} />
-              {/* `relative` without overflow-hidden: the threshold mark protrudes 2 px beyond the track. */}
-              <div className="relative h-[2px] flex-1 rounded-full bg-edge">
-                <div
-                  className={`h-full rounded-full transition-[width] duration-500 ${
-                    frac > 0.85 ? "bg-danger" : frac > 0.6 ? "bg-warn" : "bg-accent"
-                  }`}
-                  style={{ width: ctxTokens > 0 ? `${Math.max(1, Math.min(100, frac * 100))}%` : "0%" }}
-                />
-                <ThresholdsMarker chatValue={markerShare} chatMax={markerCap} window={win} denominator={display.denominator} />
+              <ChatInstanceChoice t={t} location="line" options={instanceOptions} active={activeInstance} onPick={pickInstance} onCopyCreate={copyCreate} place={machinePlace} preamble={focusProject ? undefined : heroProject?.name} />
+              {/* Track and count give way before the place of the chat does, their gap included. */}
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {/* `relative` without overflow-hidden: the threshold mark protrudes 2 px beyond the track. */}
+                <div className="relative h-[2px] flex-1 rounded-full bg-edge">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-500 ${
+                      frac > 0.85 ? "bg-danger" : frac > 0.6 ? "bg-warn" : "bg-accent"
+                    }`}
+                    style={{ width: ctxTokens > 0 ? `${Math.max(1, Math.min(100, frac * 100))}%` : "0%" }}
+                  />
+                  <ThresholdsMarker chatValue={markerShare} chatMax={markerCap} window={win} denominator={display.denominator} />
+                </div>
+                <span className="min-w-0 truncate text-[10.5px] tabular-nums text-dim" title={contextTitleText(display, t, fmtTokens) || undefined}>
+                  {t("Context")} {fmtTokens(ctxTokens)} / {fmtTokens(display.denominator)}{display.provider ? ` · ${display.provider}` : ""} · {display.percent} %
+                </span>
               </div>
-              <span className="shrink-0 text-[10.5px] tabular-nums text-dim" title={contextTitleText(display, t, fmtTokens) || undefined}>
-                {t("Context")} {fmtTokens(ctxTokens)} / {fmtTokens(display.denominator)}{display.provider ? ` · ${display.provider}` : ""} · {display.percent} %
-              </span>
               {/* Compact context (like /compact): only useful if there is already context. */}
               {ctxTokens > 0 && (
                 <button

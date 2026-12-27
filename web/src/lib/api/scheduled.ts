@@ -177,6 +177,8 @@ export type ScheduledCreationBody = {
   timeZone?: string;
   projectId?: string;
   instance?: string;
+  /** The id of a connected machine the job's chat begins on, in a copy of the project there. */
+  machine?: string;
   provider?: string;
   model?: string;
   effort?: string;

@@ -114,11 +114,19 @@ export function targetEqual(a: TabTarget, b: TabTarget): boolean {
 }
 export const targetKey = (z: TabTarget): string => JSON.stringify([z.apiBase, z.instance ?? ""]);
 
+/** The code view of a chat on a connected machine: its route names the chat, its instance the folder there (`machine-<copy>`), so a tab of a folder
+ *  the chat has left stays one of that folder, and the server refuses it. */
+const MACHINE = /^\/api\/chats\/[^/?#\s]+\/code$/, MACHINE_FOLDER = /^machine-[^/\s]+$/;
+/** Does this target lie on a connected machine? There is no language server, no code map and no browser of the server for it. */
+export const onMachine = (z: { apiBase: string }): boolean => MACHINE.test(z.apiBase);
+
 /**
  * The chat's target: its project in its instance (`instance` = the name as chat/chatInstance.ts `activeInstance` carries it: “main” or
- * “copy-k1”), without a project the workspace root.
+ * “copy-k1”), without a project the workspace root. A chat on a machine (`machine-<copy>`), with a project or without: its own code view.
  */
-export function chatTarget(e: { workspaceId: string; projectId: string | null | undefined; instance: string | null | undefined }): TabTarget {
+export function chatTarget(e: { workspaceId: string; projectId: string | null | undefined; instance: string | null | undefined; chatId?: string | null }): TabTarget {
+  const there = typeof e.instance === "string" ? e.instance.trim() : "";
+  if (e.chatId && MACHINE_FOLDER.test(there)) return { apiBase: `/api/chats/${e.chatId}/code`, instance: there };
   if (!e.projectId) return { apiBase: `/api/workspaces/${e.workspaceId}`, instance: null };
   const name = typeof e.instance === "string" ? e.instance.trim() : "";
   return { apiBase: `/api/projects/${e.projectId}`, instance: name && name !== "main" ? `${e.projectId}/${name}` : null };
@@ -165,7 +173,9 @@ export function pathValid(p: unknown): p is string {
 function checkTarget(x: unknown): TabTarget | null {
   if (!isObj(x)) return null;
   const apiBase = text(x.apiBase);
-  if (!apiBase || !ROUTE.test(apiBase)) return null;
+  if (!apiBase) return null;
+  if (onMachine({ apiBase })) { const folder = text(x.instance); return folder && MACHINE_FOLDER.test(folder) ? { apiBase, instance: folder } : null; }
+  if (!ROUTE.test(apiBase)) return null;
   // Empty is not unknown: the instance stands explicitly (null = main); a missing one is no statement, the row falls.
   if (x.instance === null) return { apiBase, instance: null };
   const instance = text(x.instance);
@@ -735,14 +745,18 @@ export function cleanupCandidates(keys: readonly string[], known: ReadonlySet<st
 
 // ── Tool paths (the file name of an Edit/Write row opens the file as a tab) ──────────────────────────────────────────────────
 
+const DRIVE = /^[A-Za-z]:[\\/]/;
+const slashed = (p: string) => { const s = p.replace(/\\/g, "/"); return DRIVE.test(s) ? `/${s[0].toUpperCase()}${s.slice(1)}` : s; };
 /**
  * A tool's path relative to the target's root; null if it lies outside (a worktree in the runtime folder, another project, home) or
  * is no valid path. Tools report absolute paths as the run sees them, and it sees them like B: the project container's mounts are
  * source = target (projectbox mount rules), and a copy lays its layers over the project folder at ITS original path, so `root` is the
  * project path in every instance (without a project the workspace path). A relative path (Codex) is taken against `cwd`, the runs'
- * working directory (the workspace root); without `cwd` it is none.
+ * working directory (the workspace root); without `cwd` it is none. The folder of a connected machine is its own root and `cwd`; a path with
+ * a drive (`C:\\work\\a.ts`) is read as that system writes it.
  */
 export function relativeToRoot(path: unknown, root: string, cwd: string): string | null {
+  if (typeof path === "string" && DRIVE.test(root)) return relativeToRoot(slashed(path), slashed(root), slashed(cwd));
   if (typeof path !== "string" || !path || path.includes("\u0000") || path.startsWith("~")) return null;
   const abs = path.startsWith("/") ? path : cwd.startsWith("/") ? `${cwd}/${path}` : null;
   if (!abs || !root.startsWith("/")) return null;

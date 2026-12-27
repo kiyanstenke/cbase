@@ -26,6 +26,7 @@ export type AroundDeps = {
 const requestOf = (r: ChatEvent): PermReq => ({
   requestId: String(r.requestId), toolName: String(r.toolName || ""), input: (r.input ?? {}) as Record<string, unknown>,
   toolUseId: r.toolUseId ?? null, suggestedRule: String(r.suggestedRule || ""), inputTruncated: Number(r.inputTruncated) || 0,
+  ...(typeof r.machine === "string" ? { machine: r.machine } : {}),
 });
 const text = (e: unknown) => String((e as Error)?.message || e);
 

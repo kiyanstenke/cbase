@@ -129,7 +129,7 @@ const SOURCE_CHECKS = {
     assert.ok(one.includes("case \"debug.run\": return { id, symbol: \"run\", title: t(\"Run or Debug…\"), data: { \"data-title-debug\": \"\" }, execute: () => d.onDebug() };"),
       "\"Run or Debug…\" is not the icon button with the codicon run (or does not start the Node debug)");
     assert.ok(withoutComments(q.pane).includes("onBlame: () => setBlameOn((v) => !v), onSave: () => saveFile(p), onDebug: () => void startDebug(p),")
-      && withoutComments(q.pane).includes("debug: lspLanguageOf(p)?.language === \"ts\", blameOn,"), "Debug, Save or Blame lost their effect");
+      && withoutComments(q.pane).includes("debug: !lspOnMachine({ apiBase }) && lspLanguageOf(p)?.language === \"ts\", blameOn,"), "Debug, Save or Blame lost their effect");
     // The glyph: play.svg of the codicons (Codicon.run is the same code point).
     assert.ok(q.symbols.includes("  run: \"M4.74514 3.06414C4.41183 2.87665 4 3.11751 4 3.49993V12.5002C4 12.8826 4.41182 13.1235 4.74512 12.936L12.7454 8.43601C13.0852 8.24486"), "the \"run\" glyph is not play.svg of the codicons");
   },

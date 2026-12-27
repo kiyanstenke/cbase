@@ -83,6 +83,9 @@ const SABOTAGES = {
   "a jump without target does not take the chat's": { old: "const target = s.target ?? chatTargetNow;", fresh: "const target = s.target ?? { apiBase: \"/api/workspaces/w\", instance: null };", catches: "jump" },
   "relative: a sibling folder with the same prefix": { old: "w.some((g, i) => a[i] !== g)", fresh: "!a.join(\"/\").startsWith(w.join(\"/\"))", catches: "relative" },
   "relative: .. beyond the root": { old: "if (g === \"..\") { if (!out.length) return null; out.pop(); }", fresh: "if (g === \"..\") { out.pop(); }", catches: "relative" },
+  "relative: a system with drives": { old: "DRIVE.test(root)", fresh: "false", catches: "relative" },
+  "target: a chat on a machine": { old: "if (e.chatId && MACHINE_FOLDER.test(there))", fresh: "if (false)", catches: "onMachine" },
+  "target: a machine without its folder": { old: "return folder && MACHINE_FOLDER.test(folder) ? { apiBase, instance: folder } : null;", fresh: "return { apiBase, instance: folder };", catches: "onMachine" },
   "relative: a relative path without cwd": { old: "cwd.startsWith(\"/\") ? `${cwd}/${path}` : null", fresh: "`/${path}`", catches: "relative" },
   "a tool error counts as written": { old: "if (!b.id || !b.done || b.resultIsError || ", fresh: "if (!b.id || !b.done || ", catches: "followUps" },
   "sub-agents write invisibly": { old: "      if (b.children?.length) go(b.children);\n", fresh: "", catches: "followUps" },
@@ -180,6 +183,8 @@ const CHECKS = {
     assert.equal(m.relativeToRoot("a.ts", "/w/till", ""), null, "a relative path without cwd has no place");
     for (const broken of [null, 3, "", "~/a.ts", "/w/till/a\u0000.ts"]) assert.equal(r(broken), null, JSON.stringify(broken));
     assert.equal(m.relativeToRoot("/w/till/a.ts", "w/till", "/w"), null, "a relative root is none");
+    const drive = (p) => m.relativeToRoot(p, "C:\\work\\till", "C:\\work\\till");
+    assert.deepEqual([drive("c:\\work\\till\\src\\a.ts"), drive("C:/work/till/src/a.ts"), drive("src\\a.ts"), drive("C:\\work\\till2\\a.ts"), drive("D:\\work\\till\\a.ts")], ["src/a.ts", "src/a.ts", "src/a.ts", null, null], "a system with drives");
   },
   open(m) {
     const k = (t) => m.key(t);
@@ -475,6 +480,14 @@ const CHECKS = {
     assert.deepEqual(m.chatTarget({ workspaceId: "w1", projectId: "p1", instance: "copy-k1" }), K);
     assert.deepEqual([m.copyOf(K), m.copyOf(Z), m.projectIdOf(K), m.projectIdOf({ apiBase: "/api/workspaces/w1", instance: null })], ["k1", null, "p1", null]);
   },
+  onMachine(m) {
+    const there = { apiBase: "/api/chats/c1/code", instance: "machine-m9" };
+    for (const projectId of ["p1", null]) assert.deepEqual(m.chatTarget({ workspaceId: "w1", projectId, instance: "machine-m9", chatId: "c1" }), there, "through the chat, with a project and without");
+    assert.deepEqual(m.chatTarget({ workspaceId: "w1", projectId: "p1", instance: "copy-k1", chatId: "c1" }), K);
+    assert.deepEqual([m.onMachine(there), m.onMachine(Z), m.copyOf(there), m.projectIdOf(there)], [true, false, null, null]);
+    const kept = (target) => m.readStatus(JSON.stringify({ v: 1, tabs: [{ kind: "file", target, path: "a.ts" }], active: "chat" })).tabs.length;
+    assert.deepEqual([kept(there), kept({ ...there, instance: null }), kept({ ...there, instance: "copy-k1" })], [1, 0, 0], "a tab of there names its folder");
+  },
   rename(m) {
     const k = (t) => m.key(t);
     const s = { tabs: [d("src/a.ts"), d("src/b.ts"), d("src/a.ts", K), d("x.ts"), d("lib/a.ts")], active: k(d("src/a.ts")), preview: k(d("src/b.ts")), views: [m.FILES] };
@@ -558,7 +571,7 @@ const SOURCE_CHECKS = {
     assert.equal((pane.match(/setInterval\(/g) ?? []).length, 1, "CodePane has a second tick");
     assert.match(pane, /if \(!isActive \|\| isControlled\) return;\s*refreshGit\(\);[\s\S]{0,240}setInterval\(refreshGit, 8000\)/, "the own tick also runs when controlled");
     assert.ok(pane.includes("if (stRef.current) { await gitRefresh.current(); return; }"), "refreshGit queries itself when controlled instead of the store");
-    assert.ok(withoutComments(q.area).includes("gitChat: tabs.chatId && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,"),
+    assert.ok(withoutComments(q.area).includes("gitChat: tabs.chatId && !onMachine(z) && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,"),
       "the chat's target does not ask WITH the chat: a different store than the right bar (second fetch)");
   },
   oneTabList(q) {
@@ -577,7 +590,7 @@ const SOURCE_CHECKS = {
     assert.match(stage, /<ChatTabBar\s+t=\{t\}\s+tabs=\{chatTabs\}/, "the stage does not show the tab bar");
     assert.ok(stage.includes("<ChatCodeArea key={chatTabs.chatKey} t={t} tabs={chatTabs} workspace={workspace} />"), "the code area is not re-mounted per chat");
     assert.ok(stage.includes("if (el) el.inert = codeFront;"), "history and dock stay reachable under the code area");
-    assert.ok(/\{!codeFront && activeId && \(limitWait \|\| wfRun\) && \(/.test(stage), "the conversation's banners stand above the code");
+    assert.ok(/\{!codeFront && activeId && \(limitWait \|\| wfRun \|\| machinePlace\.on \|\| machinePlace\.moving\) && \(/.test(stage), "the conversation's banners stand above the code");
     const pane = withoutComments(q.pane);
     assert.equal((pane.match(/useChatTabs\(/g) ?? []).length, 1, "ChatPane does not call useChatTabs exactly once");
     assert.match(pane, /^\s{8}chatTabs=\{chatTabs\}$/m, "chatTabs does not go into the stage under its own name");
@@ -671,7 +684,7 @@ const SOURCE_SABOTAGES = {
   "CodeArea controlled": { file: "codeArea", old: "<CodePane", fresh: "<CodePane controlled={null}", catches: "pageUncontrolled" },
   "tick also when controlled": { file: "codePane", old: "if (!isActive || isControlled) return;", fresh: "if (!isActive) return;", catches: "gitWithoutTick" },
   "git state also when hidden": { file: "codePane", old: "useGitState(controlled && isActive ? apiBase : null,", fresh: "useGitState(controlled ? apiBase : null,", catches: "gitWithoutTick" },
-  "chat target without chat": { file: "area", old: "gitChat: tabs.chatId && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,", fresh: "gitChat: null,", catches: "gitWithoutTick" },
+  "chat target without chat": { file: "area", old: "gitChat: tabs.chatId && !onMachine(z) && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,", fresh: "gitChat: null,", catches: "gitWithoutTick" },
   "tab row also when controlled": { file: "codePane", old: "{g.paths.length > 0 && !controlled && (", fresh: "{g.paths.length > 0 && (", catches: "oneTabList" },
   "title row with copied buttons": { file: "codePane", old: "const actionsButtons = buttonsFor(activePath);", fresh: "const actionsButtons = null;", catches: "oneTabList" },
   "area not per chat": { file: "stage", old: "<ChatCodeArea key={chatTabs.chatKey} ", fresh: "<ChatCodeArea ", catches: "wired" },

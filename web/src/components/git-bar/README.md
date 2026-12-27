@@ -22,7 +22,7 @@ window); counter-tests in `web/test/git-card.test.mjs`.
 Data (server `electron/server/git.js`, whitelisted reads in `lib/api/git.ts`):
 - `POST …/git/log` with `graph: "all" | "current"` (`gitGraphLog`), read only via `normGitGraphLog`.
 - The files of a commit and the diff per file are OPTIONS of `POST …/git/show` (no new route): `{ repo, hash, files: true }` and `{ repo, hash, file, old? }`, read only via `normGitCommitFiles` / `normGitCommitFileDiff`. An old server answers both with the whole commit (`{hash, diff}`): then "not available" shows, never an empty list.
-- The card asks the same route with `{ repo, hash, info: true }`; the answer fields are ONE list `COMMIT_INFO_FIELDS` in `git.js` (server test: the route sends exactly these; `web/test/git-card.test.mjs`: the web reads exactly these), read only via `normGitCommitInfo`. An old server is "unknown": the card shows what the graph knows, without the counts line, and the bar stops asking.
+- The card asks the same route with `{ repo, hash, info: true }`; the answer fields are ONE list `COMMIT_INFO_FIELDS` in `git-commit-read.js` (server test: the route sends exactly these; `web/test/git-card.test.mjs`: the web reads exactly these), read only via `normGitCommitInfo`. An old server is "unknown": the card shows what the graph knows, without the counts line, and the bar stops asking.
 
 Colors: the lane of the HEAD branch is cobalt (`--color-accent`), the others `--git-lane-0…4` (`app/globals.css`, light and dark).
 

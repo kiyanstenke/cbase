@@ -20,9 +20,10 @@ import { ChatTooltipCard, useRowsTooltip, type TooltipContent } from "@/componen
 import { patchChat } from "@/components/chat/chatPatch";
 import { told } from "@/lib/told";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
-import { copyText, lastActivity, stateSet } from "@/lib/chat-tooltip";
+import { placeText, lastActivity, stateSet } from "@/lib/chat-tooltip";
 import { useBoardFate, type FateChat } from "@/components/chat/BoardFate";
 import { rowReport } from "@/lib/chat-report";
+import { useMachineNames } from "@/lib/machines-store";
 import { chatCopyLocation } from "@/lib/chat-location";
 import { normChatJob } from "@/lib/api";
 import { jobClock } from "@/lib/scheduled";
@@ -353,6 +354,7 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   // The row tooltip (components/chat/ChatTooltip.tsx): ONE store for dock and preview, outside React, so hovering does not
   // re-render the list. While a menu or the notification sheet is open, none appears: it would sit exactly where the ⋯ menu opens.
+  const machineNames = useMachineNames(chats.map((c) => c.instance));
   const short = useRowsTooltip(Boolean(menu || folderMenu || notifyFor));
   const tooltipContent = (id: string, runs: ActiveRun[] | null, now: number, fresh: ChatFresh | null): TooltipContent | null => {
     const c = chats.find((x) => x.id === id);
@@ -374,7 +376,7 @@ export function ChatListPane(props: ChatListPaneProps) {
       time: live ? null : lastActivity(newer.updatedAt, now, t, dateLocale()),
       model: describeModel(c, t),
       // The copy the chat works IN (`chats.instance`), not the one it created (lib/chat-location.ts).
-      location: [project, copyText(chatCopyLocation(c), t)].filter(Boolean).join(" · ") || null,
+      location: [project, placeText(c.instance, machineNames(c.instance), chatCopyLocation(c), t)].filter(Boolean).join(" · ") || null,
       state: stateSet({ live, unread: unreadChats.has(id), runs, now, t }),
       report: rowReport(c, chatWorking(id, runningChats, workflowChats)),
       board: c.board === true && !c.parentChatId,

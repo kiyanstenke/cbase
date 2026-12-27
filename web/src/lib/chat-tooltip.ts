@@ -71,6 +71,10 @@ export function stateSet({ live, unread, runs, now, t }: {
   return null;
 }
 
+/** Where a chat works: the name of its machine (null: not known yet), else its copy; null in main. */
+export function placeText(instance: string | null | undefined, machine: string | null, copy: { name: string; state: string } | null | undefined, t: Translator): string | null {
+  return (instance ?? "").startsWith("machine-") ? machine ?? t("Machine") : copyText(copy, t);
+}
 /** The line of the copy the chat works in (lib/chat-location.ts `chatCopyLocation`): “Copy k1”, on its way with its state; null in main.
  *  The build phase reads like on the apps page: a copy in `build` has the instance row `create` in the same step (stacks/state.js,
  *  `coupleInstance`), so both say “being created”. */

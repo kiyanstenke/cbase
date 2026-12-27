@@ -194,7 +194,7 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
           requestId, toolName: String(f.toolName || ""), server: String(f.server || ""), tool: String(f.tool || f.toolName || ""),
           description: String(f.description || ""), writing: typeof f.writing === "boolean" ? f.writing : null,
           input: (f.input ?? {}) as Record<string, unknown>, at: Number(f.at) || Number(e.ts) || Date.now(), ruling: null, open: true,
-          coding: Boolean(f.coding),
+          coding: Boolean(f.coding), ...(typeof f.machine === "string" ? { machine: f.machine } : {}),
         };
         approvalByRequest.set(requestId, card);
         bs.push({ role: "approval", blocks: [], approval: card });
@@ -766,7 +766,7 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       bubbles = pushApproval(bubbles, st, {
         requestId: String(evt.requestId || ""), toolName: String(evt.toolName || ""), server: "", tool: String(evt.toolName || ""),
         description: "", writing: null, input: (evt.input ?? {}) as Record<string, unknown>, at: Number(evt.at) || ctx.now,
-        ruling: null, open: true, coding: true,
+        ruling: null, open: true, coding: true, ...(typeof evt.machine === "string" ? { machine: evt.machine } : {}),
       });
     } else if (evt.subtype === "approval_ruling") {
       bubbles = markApprovalDecided(bubbles, String(evt.requestId || ""), {

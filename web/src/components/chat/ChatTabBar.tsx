@@ -26,7 +26,7 @@ import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
-  VIEWS, ARTIFACTS, BOARD, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
+  VIEWS, ARTIFACTS, BOARD, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, onMachine, projectIdOf, key as keyName, tabKey, inTarget,
   type View, type CodeTab, type DiffSource, type TabTarget,
 } from "@/lib/chat-tabs";
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
@@ -49,6 +49,7 @@ type T = (key: string, params?: Record<string, string | number>) => string;
 
 /** The name of a target: the project, else the workspace. */
 export function targetName(workspace: Workspace, z: TabTarget): string {
+  if (onMachine(z)) return rootName(z);
   const pid = projectIdOf(z);
   return pid ? workspace.projects.find((p) => p.id === pid)?.name ?? pid : workspace.name;
 }
@@ -68,6 +69,7 @@ export function tabName(tab: CodeTab, t: T): string {
 /** The root of a target on disk: the project path (in EVERY instance: a copy lies at its original path while running),
  *  without a project the workspace path; null if the project is not (any more) in the list. Tool paths are relativised instead. */
 export function targetRoot(workspace: Workspace, z: TabTarget): string | null {
+  if (onMachine(z)) return null; // the paths there are none of the server
   const pid = projectIdOf(z);
   return pid ? workspace.projects.find((p) => p.id === pid)?.path ?? null : workspace.path || null;
 }
@@ -306,7 +308,7 @@ export function ChatTabBar({ t, tabs, chatName, noBoard = false }: { t: T; tabs:
           data: { "data-chat-tab-more": "" },
         }}
       >
-        {VIEWS.filter((a) => a !== BOARD || !noBoard).map((a) => (
+        {VIEWS.filter((a) => (a !== BOARD || !noBoard) && !(onMachine(tabs.chatTarget) && (a === BROWSER || a === CODEMAP))).map((a) => (
           <MenuEntry key={a} icon={VIEW_ICON[a]()} label={viewName(a, t)} onClick={() => tabs.openView(a)} data={{ "data-chat-view-open": a }} />
         ))}
       </Menu>
@@ -319,7 +321,7 @@ export function ChatTabBar({ t, tabs, chatName, noBoard = false }: { t: T; tabs:
 export function ChatTabTitle({ t, tabs, workspace }: { t: T; tabs: ChatTabsState; workspace: Workspace }) {
   const tab = tabs.activeTab;
   const target = (tab && inTarget(tab) ? tab.target : null) ?? tabs.chatTarget;
-  const instance = tab && !inTarget(tab) ? null : tabs.foreignInstance(target);
+  const instance = (tab && !inTarget(tab)) || onMachine(target) ? null : tabs.foreignInstance(target);
   const path = tab ? (tab.kind === "diff" ? diffPath(tab.source) : tab.kind === "view" ? tab.source.path : tab.path) : null;
   const parts = path ? breadcrumbs(path) : [];
   return (

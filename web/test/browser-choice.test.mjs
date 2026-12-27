@@ -268,8 +268,8 @@ test("(g) the extra window: agent as profile (survives the restart), own as scop
   const page = read("web/src/app/browser/page.tsx");
   assert.ok(/windowTarget\(window\.location\.search\)/.test(page) && /resolveProfile\(profile, browsers, loaded\)/.test(page), "the page /browser does not read the address through windowTarget/resolveProfile");
   assert.ok(/<BrowserPane key=\{`agent:\$\{state\.browser\.id\}`\} browserId=\{state\.browser\.id\} active \/>/.test(page), "the page does not re-attach the pane per session (key) — it would stay on the old one");
-  // The shell: the child window of the same origin is allowed (client).
-  assert.ok(/setWindowOpenHandler\(\(\{ url \}\) => \{\s*if \(sameOrigin\(url\)\) return \{ action: "allow" \};/.test(read("client/main.js")), "client/main.js no longer allows a child window of the same origin — button and pill would open nothing");
+  // The shell: the child window of the same origin is allowed (client), except beside a question of the app about this machine.
+  assert.ok(/setWindowOpenHandler\(\(\{ url \}\) => \{\s*(?:if \(sameOrigin\(url\) && machineWindow\?\.stands\(\)\) return \{ action: "deny" \};[^\n]*\s*)?if \(sameOrigin\(url\)\) return \{ action: "allow" \};/.test(read("client/main.js")), "client/main.js no longer allows a child window of the same origin — button and pill would open nothing");
 });
 
 test("(h) browser of the chat: /api/chats/<id>, the server's stream, window with chat:<id>, \"controls right now\" from agentChat — no switch any more", () => {

@@ -11,6 +11,7 @@ export const ACCOUNT_FIELDS = ["id", "provider", "first", "name", "label", "addr
 export const CHOICE_FIELDS = ["claude", "codex", "openrouter"] as const;
 export const OTHER_FIELDS = ["id", "label"] as const;
 export const IN_USE_FIELDS = ["workspaces", "running"] as const;
+export const REFUSED_FIELDS = ["account", "error"] as const;
 export const ACCOUNT_NAME_MAX = 80;
 export const ACCOUNT_CODES = {
   known: "KEY_KNOWN", first: "FIRST_ACCOUNT", inUse: "ACCOUNT_IN_USE", unknown: "UNKNOWN_ACCOUNT", signedOut: "SIGNED_OUT",
@@ -34,6 +35,8 @@ export type Account = {
 export type AccountChoice = Record<Provider, string>;
 /** Another account the person can choose while a chat waits (`others` of the wait view). */
 export type OtherAccount = { id: string; label: string };
+/** A sign-in the server has ended, because that account is connected already: whose, and the sentence with the name it is connected under. */
+export type RefusedSignIn = { account: string; error: string };
 /** Why an account is not removed yet (409 ACCOUNT_IN_USE). */
 export type AccountInUse = { workspaces: { id: string; name: string }[]; running: { chatId: string; title: string }[] };
 
@@ -69,11 +72,14 @@ export function inUseOf(e: unknown): AccountInUse | null {
 export const furtherAccount = (id: string | null | undefined): string | undefined => (!id || PROVIDER.includes(id as Provider) ? undefined : id);
 
 const notThere = (e: unknown): boolean => (e as { httpStatus?: number })?.httpStatus === 404;
-/** An older server has no list: then there is nothing to choose. */
-export async function loadAccounts(): Promise<Account[]> {
-  try { return rows((await api<{ accounts?: unknown }>("/api/accounts")).accounts).map(normAccount).filter((a): a is Account => !!a); }
-  catch (e) { if (notThere(e)) return []; throw e; }
+/** The accounts and the sign-ins that were refused. An older server has no list: then there is nothing to choose. */
+export async function loadSignIns(): Promise<{ accounts: Account[]; refused: RefusedSignIn[] }> {
+  try {
+    const r = await api<{ accounts?: unknown; refused?: unknown }>("/api/accounts");
+    return { accounts: rows(r.accounts).map(normAccount).filter((a): a is Account => !!a), refused: rows(r.refused).map((x) => ({ account: str(x.account), error: str(x.error) })).filter((x) => x.account && x.error) };
+  } catch (e) { if (notThere(e)) return { accounts: [], refused: [] }; throw e; }
 }
+export const loadAccounts = async (): Promise<Account[]> => (await loadSignIns()).accounts;
 const one = async (path: string, method: string, body: object): Promise<Account | null> =>
   normAccount((await api<{ account?: unknown }>(path, { method, body: JSON.stringify(body) })).account);
 export const addAccount = (body: { provider: Provider; name?: string; apiKey?: string }) => one("/api/accounts", "POST", body);

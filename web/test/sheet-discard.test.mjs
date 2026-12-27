@@ -3,6 +3,7 @@
 //       "Cancel" ask before they throw away what was typed; "Cancel" at the question goes back to it, the yes closes; an untouched sheet
 //       closes at once
 //   (2) what comes from the server is no change: the settings of a task's chat, a newer version of a section that was loaded
+//   (4) what the server says to a saved context entry (saved without an anchor) is shown
 //   (3) two clicks on "Save" are one save (context entry, subagent, credential); after an error it can be pressed again
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
@@ -36,7 +37,8 @@ const start = async (kind, replace) => {
   const b = await bench({ replace, entry: `export { PromptProvider } from "@/components/Prompts";\nexport { ${name} } from "@/components/${file.replace(".tsx", "")}";` });
   const s = { b, closes: 0, saves: [], answer: null, closed: () => { s.closes++; }, section: SECTION };
   s.save = async (d) => { s.saves.push(d); if (s.answer) await s.answer.promise; };
-  b.w.alert = globalThis.alert = () => {};
+  s.said = [];
+  b.w.alert = globalThis.alert = (text) => { s.said.push(text); };
   b.on("GET", /^\/api\//, () => []);
   b.on("GET", /^\/api\/providers$/, () => ({ active: "claude", providers: [] }));
   b.on("GET", /^\/api\/chats\/c1$/, () => ({ id: "c1", workspaceId: "w1", projectId: "p9", title: "Inbox", permissionMode: "default", provider: "claude", model: "x", effort: "" }));
@@ -110,6 +112,16 @@ const once = (kind) => run(kind, async (s, b) => {
   await b.until(() => s.saves.length === 2, "the next try");
 });
 
+const hinted = run("entry", async (s, b) => {
+  for (const f of s.sheet().querySelectorAll("input")) if (f.type !== "checkbox") b.type(f, "NAME");
+  await b.settle();
+  s.reply = { id: "e1", hint: "Saved, but without an anchor." };
+  b.click([...s.sheet().querySelectorAll("button")].find((x) => x.textContent.trim() === "Save"));
+  await b.until(s.gone, "saved");
+  await b.until(() => s.said.length, "the word of the server");
+  assert.equal(s.said.join(), "Saved, but without an anchor.");
+});
+
 const all = {};
 for (const kind of Object.keys(SHEETS)) {
   all[`(1) ${kind}: what was typed is not thrown away without a word`] = [asks(kind), { [HOOK]: [["if (!dirty) return onClose();", "return onClose();"]] }];
@@ -119,6 +131,7 @@ cases(test, assert, {
   ...all,
   "(2) a newer version that was loaded is no change": [newer, { [`${C}AgentInstructions.tsx`]: [["{ restart(); set(", "{ set("]] }],
   "(3) context entry: two clicks, one entry": [once("entry"), { [`${C}ProjectContextPane.tsx`]: [["if (saves.current) return;", ""], ["disabled={busy ||", "disabled={"]] }],
+  "(4) context entry: saved, but without an anchor": [hinted, { [`${C}ProjectContextPane.tsx`]: [["if (saved?.hint) alert(saved.hint);", ""]] }],
   "(3) subagent: two clicks, one save": [once("subagent"), { [`${C}AgentDialog.tsx`]: [["if (saves.current) return;", ""], ["disabled={busy}", "disabled={false}"]] }],
   "(3) credential: two clicks, one save": [once("credential"), { [`${C}VarsPane.tsx`]: [["if (!draft || saves.current) return;", "if (!draft) return;"], ["disabled={busy ||", "disabled={"]] }],
 });

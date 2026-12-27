@@ -7,6 +7,9 @@ import { AgentModelSettings } from "@/components/settings/AgentModelSettings";
 import { AgentHooksSettings } from "@/components/settings/AgentHooksSettings";
 import { UsageSettings } from "@/components/settings/UsageSettings";
 import { VaultSettings } from "@/components/settings/VaultSettings";
+import { MachinesSettings } from "@/components/settings/MachinesSettings";
+import { MachineIcon } from "@/components/machines/parts";
+import { NewMachine } from "@/components/machines/NewMachine";
 import { WorkflowsSettings } from "@/components/settings/WorkflowsSettings";
 import { LanguageSettings } from "@/components/settings/LanguageSettings";
 import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
@@ -166,6 +169,8 @@ const SECTIONS: Section[] = [
   { key: "integrations", label: "Integrations", icon: <IntegrationsIcon />, render: (under) => <IntegrationsSettings start={under} /> },
   // Gateway mode only: the password vault.
   { key: "logins", label: "Logins", icon: <LoginsIcon />, render: () => <VaultSettings /> },
+  // Gateway mode only: the connected machines, one of them with `machines:<id>`.
+  { key: "machines", label: "Your machines", icon: <MachineIcon size={17} />, render: (under) => <MachinesSettings at={under} /> },
   // Gateway mode only (client/server): the own server environment (memory, status).
   { key: "environment", label: "Environment", icon: <ServerIcon />, render: () => <EnvironmentSettings /> },
   { key: "models", label: "Models", icon: <ModelsIcon />, render: () => <AgentModelSettings /> },
@@ -196,14 +201,14 @@ const HINTS: Section = { key: "hints", label: "Third-Party Notices", icon: <Hint
  * The same set, the same sequence stand on mobile in `Settings/SettingsView.swift`.
  */
 export const SETTINGS_GROUPS: { title: string; keys: string[] }[] = [
-  { title: "Account & connections", keys: ["provider", "usage", "integrations", "logins", "environment"] },
+  { title: "Account & connections", keys: ["provider", "usage", "integrations", "logins", "machines", "environment"] },
   { title: "Behavior", keys: ["models", "hooks", "browser", "chats", "workflows"] },
   { title: "Appearance & device", keys: ["appearance", "notify", "language"] },
   // A group of its own at the end: it belongs to the server, not to the own account or device — and exists only for admins.
   { title: "Admin", keys: ["administration"] },
 ];
 
-const GATEWAY_ONLY = new Set(["logins", "environment"]);
+const GATEWAY_ONLY = new Set(["logins", "machines", "environment"]);
 
 // `start`: the page the modal opens with (jump from outside through `openSettings`, lib/settings-jump.ts) — `page` or
 // `page:under` (e.g. `integrations:ngrok`).
@@ -211,7 +216,7 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
   const t = useT();
   const gw = useGateway();
 
-  // "Logins" and "Environment" are in the list only in gateway mode, "Admin" only for a gateway admin; a group without entries drops
+  // "Logins", "Your machines" and "Environment" are in the list only in gateway mode, "Admin" only for a gateway admin; a group without entries drops
   // out entirely. Both conditions are the named exceptions in web/test/settings-form.test.mjs.
   const groups = useMemo(
     () =>
@@ -269,6 +274,7 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
       >
         <span className={on ? "text-accent" : ""}>{s.icon}</span>
         {t(s.label)}
+        {s.key === "machines" && <NewMachine className="md:ml-auto" />}
       </button>
     );
   };

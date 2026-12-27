@@ -16,6 +16,9 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
+/** Ends the bundler, a process of its own; the next bench starts another one. For who ends every process below the test. */
+export { stop as endBundler } from "esbuild";
+
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const srcDir = path.join(webDir, "src");
 

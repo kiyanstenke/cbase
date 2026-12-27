@@ -142,6 +142,18 @@ test("(W2, iOS) Settings/AdministrationSettings.swift: a draft arises only in `s
   assert.equal((s.match(/setDraft\(AdministrationResources\(/g) ?? []).length, 3, "RAM, priority and upper limit go through setDraft");
 });
 
+test("(iOS) locking an account asks first and says what ends on its machines; unlocking asks nothing", () => {
+  const holds = (s) => s.includes("if n.locked { Task { await lock(n.id, false) } } else { lockQuestion = true }")
+    && /isPresented: \$lockQuestion[\s\S]{0,160}Button\(L\("Lock"\), role: \.destructive\) \{ Task \{ await lock\(n\.id, true\) \} \}[\s\S]{0,260}L\("What runs on its connected machines ends, /.test(s)
+    && s.split(".setLocked(").length === 2;
+  const s = readIos("Settings/AdministrationSettings.swift");
+  assert.ok(holds(s));
+  for (const [from, to] of [["else { lockQuestion = true }", "else { Task { await lock(n.id, true) } }"], ['L("What runs on its connected machines ends, ', 'L("']]) {
+    assert.ok(s.includes(from));
+    assert.ok(!holds(s.replace(from, to)), `unnoticed: ${from}`);
+  }
+});
+
 // ── W4 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // The piece of DOM at stake: React listens on `document` (Next.js `hydrateRoot(document)`, registered first), the kit

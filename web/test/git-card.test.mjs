@@ -12,7 +12,7 @@
 // - The position: left of the bar at the height of the row, otherwise below/above, NEVER out of the window and never wider than
 //   it — checked over a grid of windows, bars and rows.
 // - The allowlist: an old server (the whole commit) is "unknown", a foreign answer too; the four numbers are ONE block.
-// - The seam: `normGitCommitInfo` reads EXACTLY the fields of server git.js `COMMIT_INFO_FIELDS` (that the route sends exactly
+// - The seam: `normGitCommitInfo` reads EXACTLY the fields of server git-commit-read.js `COMMIT_INFO_FIELDS` (that the route sends exactly
 //   these is held by server/backend/test/git-commit-files.test.js) — no field the server never sends, none that gets lost.
 // - The translations: every `t("…")` key of the card is in i18n-de.ts.
 // - The binding: loaded only through the path builder of the bar, with `info: true`, through the allowlist, once per hash (again
@@ -284,17 +284,16 @@ test("translations: every t(\"…\") key of the card is in i18n-de.ts (with coun
 });
 
 // ── The seam to the server: the fields of the answer ────────────────────────────────────────────────────────────────────────────────────
-// The ONE list lives in the server (git.js `COMMIT_INFO_FIELDS`); that the route sends exactly these fields is held by
+// The ONE list lives in the server (git-commit-read.js `COMMIT_INFO_FIELDS`); that the route sends exactly these fields is held by
 // server/backend/test/git-commit-files.test.js. Here the other half: `normGitCommitInfo` reads EXACTLY these fields (no field the
 // server never sends — it would stay silently `null`; none that it sends and that gets lost here), and each survives the
-// normalisation. Read by path as a literal (git.js is not a leaf — it would pull the starters along); the anchor throws instead
-// of delivering an empty list.
-const gitJs = fs.readFileSync(path.resolve(webDir, "..", "server", "backend", "electron", "server", "git.js"), "utf8");
+// normalisation. Read by path as a literal; the anchor throws instead of delivering an empty list.
+const gitJs = fs.readFileSync(path.resolve(webDir, "..", "server", "backend", "electron", "server", "git-commit-read.js"), "utf8");
 function infoFields(src) {
   const m = /^export const COMMIT_INFO_FIELDS = \[([^\]]*)\];$/m.exec(src);
-  if (!m) throw new Error("server git.js: `export const COMMIT_INFO_FIELDS = [ … ];` not found");
+  if (!m) throw new Error("server git-commit-read.js: `export const COMMIT_INFO_FIELDS = [ … ];` not found");
   const fields = [...m[1].matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]);
-  if (fields.length < 5) throw new Error(`server git.js: COMMIT_INFO_FIELDS read with only ${fields.length} fields`);
+  if (fields.length < 5) throw new Error(`server git-commit-read.js: COMMIT_INFO_FIELDS read with only ${fields.length} fields`);
   return fields;
 }
 function normBody(api) {
@@ -314,7 +313,7 @@ function checkSeam(fields, apiSrc, norm) {
   assert.ok(w, "an answer made of exactly the fields of the server is discarded");
   for (const f of fields) assert.deepEqual(COUNT_FIELDS.includes(f) ? w.counts?.[f] : w[f], PROBE[f], `the field "${f}" gets lost in the normalisation`);
 }
-test("seam: normGitCommitInfo reads exactly the fields the server sends (COMMIT_INFO_FIELDS in git.js, with counter-proof)", (t) => {
+test("seam: normGitCommitInfo reads exactly the fields the server sends (COMMIT_INFO_FIELDS in git-commit-read.js, with counter-proof)", (t) => {
   const fields = infoFields(gitJs);
   checkSeam(fields, apiSource, apiGit.normGitCommitInfo);
   t.diagnostic(`${fields.length} fields: ${fields.join(", ")}`);

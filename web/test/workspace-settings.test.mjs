@@ -6,6 +6,9 @@
 //   · what was read is what is deleted: read again with every change of a chat, nothing goes before the newest question is answered, the mark
 //     of the reading goes with the request, and a refusal shows what it is now
 //   · what the deletion ends itself is said before; what stayed on the server is said afterwards, until it is closed
+//   · what stays on the connected machines, and where a permission ends, is said before; the notice afterwards names the folders there
+//   · the copies cbase made there go to the trash only when ticked; what is only in them and which machine is away stands at the tick, and what became of it
+//     in the notice; a folder of the person's own offers no tick
 //   · what holds it up is named, leads to its chat, and is read again when a run ends; a refusal is shown and the state read again; an answer
 //     that got lost is no failure once the workspace is gone
 //   · afterwards another workspace is open, or the invitation to create one; any other window leaves by itself and says so, also when it

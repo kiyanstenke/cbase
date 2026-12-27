@@ -152,17 +152,18 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const barValues = barW >= 600; // the values (the level, "Auto", "Visible", …); below that only the icons
   const barPerm = barW >= 520;   // the permission level as a word next to the shield
 
-  // @ mention: with an active @token, load the matching workspace files (debounced).
+  // @ mention: with an active @token, load the matching workspace files (debounced). The chat goes along: one that works in a folder of a connected
+  // machine means the files there.
   useEffect(() => {
     if (!mention) { setMentionItems([]); return; }
     clearTimeout(mentionTimer.current);
     mentionTimer.current = setTimeout(() => {
-      api<{ results: string[] }>(`/api/workspaces/${wsId}/file-search?q=${encodeURIComponent(mention.query)}`).then((r) => r.results || [])
+      api<{ results: string[] }>(`/api/workspaces/${wsId}/file-search?q=${encodeURIComponent(mention.query)}${activeId ? `&chat=${activeId}` : ""}`).then((r) => r.results || [])
         .then((items) => { setMentionItems(items); setMentionIdx(0); })
         .catch(() => setMentionItems([]));
     }, 160);
     return () => clearTimeout(mentionTimer.current);
-  }, [mention, wsId]);
+  }, [mention, wsId, activeId]);
 
   // The graph workflows selectable in the chat, for the slash picker's workflow group (scope of the chat or, while it does not
   // exist yet, of the workspace/project). Called on EVERY opening of the palette (`updateSlash`), never on chat switch: otherwise

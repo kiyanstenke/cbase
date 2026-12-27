@@ -26,7 +26,7 @@ export function LayoutContent({ t, active, layout, view, choice, onJump }: {
   const cursor = useCursorSituation(view)?.lsp ?? null;
   // VS Code (outlinePane): without an editor or without a language service "The active editor cannot provide outline information.",
   // without symbols "No symbols found in document '{0}'".
-  if (!active || !lspLanguageOf(active)) return <div className="px-3 py-2 text-[12px] text-dim" data-layout-empty>{t("The active editor cannot provide outline information.")}</div>;
+  if (!active || !lspLanguageOf(active) || (layout?.path === active && layout.unknown)) return <div className="px-3 py-2 text-[12px] text-dim" data-layout-empty>{t("The active editor cannot provide outline information.")}</div>;
   if (!layout || layout.path !== active) return <div className="px-3 py-2 text-[12px] text-dim">{t("Loading…##inline")}</div>;
   if (layout.symbols.length === 0) return <div className="px-3 py-2 text-[12px] text-dim" data-layout-empty>{t("No symbols found in document '{name}'", { name: active.slice(active.lastIndexOf("/") + 1) })}</div>;
   // The tree as in VS Code: coloured kinds, expandable, follows the cursor.

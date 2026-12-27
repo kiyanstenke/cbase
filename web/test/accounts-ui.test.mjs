@@ -3,6 +3,7 @@
 //   (1) one account per provider: no list in the settings, only "Add account" at a connected one; no section in the workspace settings
 //   (2) a sign-in belongs to the account it was opened for: it stays open while another account of the provider is connected and closes when its
 //       own is; cancelled, the new account goes again; if that fails it stands in the list as "Not signed in"
+//       An account that is connected already: the sign-in closes with the server's sentence, which stays through later readings, and nothing is asked away
 //   (3) an OpenRouter key is added with a name; a key that is known is refused with the server's sentence, and what was typed stays
 //   (4) signing out one of several asks first and names the workspaces and what runs; the request names the account; a failed one is said
 //   (5) a refused removal shows the server's sentence, and each workspace is the way to its settings
@@ -49,7 +50,7 @@ const run = (check, list = FIRST) => async (replace) => {
   const s = { list: structuredClone(list), choice: { w1: { ...FIRSTS }, w2: { ...FIRSTS } }, made: 0 };
   const changed = () => b.stream("/api/events")?.emit({ type: ACCOUNTS_EVENT });
   b.on("GET", /^\/api\//, () => ({ status: 404, json: { error: "not found" } }));
-  b.on("GET", /^\/api\/accounts$/, () => ({ accounts: s.list }));
+  b.on("GET", /^\/api\/accounts$/, () => ({ accounts: s.list, refused: s.refused }));
   b.on("POST", /^\/api\/accounts$/, (_m, body) => { const a = account(`${body.provider}-0000000${++s.made}`, { name: body.name ?? "", label: body.name || "New", connected: body.provider === "openrouter" }); s.list.push(a); changed(); return { status: 201, json: { account: a } }; });
   b.on("PATCH", /^\/api\/accounts\/(.+)$/, (m, body) => { const a = s.list.find((x) => x.id === m[1]); a.name = a.label = body.name; changed(); return { account: a }; });
   b.on("DELETE", /^\/api\/accounts\/(.+)$/, (m) => { s.list = s.list.filter((a) => a.id !== m[1]); changed(); return { ok: true }; });
@@ -119,6 +120,26 @@ const cancelFails = run(async (s, b) => {
   b.click(await b.until(() => waiting(s), "the sign-in"));
   await b.until(() => /restarting/.test(b.doc.body.textContent), "the reason");
   assert.match((await b.until(() => s.q('[data-account="claude-00000001"]'), "the account that stayed")).textContent, /Not signed in/);
+});
+
+const twice = run(async (s, b) => {
+  s.refused = [{ account: "claude-0000000a", error: "of another sign-in" }];
+  await s.settings();
+  b.click(s.q("[data-account-add=claude]"));
+  await b.until(() => waiting(s) && s.sent("POST", /connect$/).length, "the sign-in");
+  await s.poll();
+  assert.ok(waiting(s), "closed by somebody else's refusal");
+  s.list.pop();
+  s.refused.push({ account: "claude-00000001", error: "This account is already connected as “anna@example.com”." });
+  await s.poll();
+  await b.until(() => !waiting(s), "it is over");
+  s.changed();
+  await b.settle();
+  assert.match(s.q("[data-sign-in-refused]")?.textContent ?? "", /already connected as “anna@example\.com”/);
+  assert.deepEqual([removed(s), s.all("[data-accounts]").length], [[], 0]);
+  b.click(s.q("[data-account-add=claude]"));
+  await b.until(() => waiting(s), "the next one");
+  assert.equal(s.q("[data-sign-in-refused]"), null, "said of the one before");
 });
 
 const addKey = run(async (s, b) => {
@@ -412,7 +433,7 @@ const choiceUnread = run(async (s, b) => {
 
 const WORKS = {
   "(1) one account per provider: only the button, no list and no section": single, "(1) no second account before the first is signed in": signedOutFirst,
-  "(2) a sign-in closes for its own account only": signIn, "(2) a cancelled sign-in takes the new account away": cancelled, "(2) if that fails it stands in the list": cancelFails,
+  "(2) a sign-in closes for its own account only": signIn, "(2) a cancelled sign-in takes the new account away": cancelled, "(2) if that fails it stands in the list": cancelFails, "(2) an account that is connected already": twice,
   "(3) a key is added with a name, a known one refused": addKey, "(3) renaming": rename,
   "(4) signing out asks, names who works with it, and says a failure": signOut,
   "(5) a refused removal leads to each workspace": refusal, "(5) the first account has no Remove": firstStays,
@@ -429,6 +450,8 @@ const SABOTAGES = [
   ["(1) the list and the section stand with one account as well", single, { [HOOKS]: [["mine.length > 1 ?", "mine.length > 0 ?"]] }],
   ["(1) a second account is offered to a provider nobody is signed in to", signedOutFirst, { [PAGE]: [["add: several.length || one?.connected ?", "add: several.length || one ?"]] }],
   ["(2) `connected` of the provider ends the sign-in", signIn, { [PAGE]: [["mine ? mine.connected : !furtherAccount(connecting.account) && ", ""]] }],
+  ["(2) nobody hears of the refusal", twice, { [PAGE]: [["if (no) { setConnecting(null); setRefused(no.error);", "if (no) { setConnecting(null);"]] }],
+  ["(2) any refusal ends it", twice, { [PAGE]: [["now?.refused.find((r) => r.account === connecting.account)", "now?.refused[0]"]] }],
   ["(2) the cancelled account stays", cancelled, { [PAGE]: [["if (!c?.fresh) return;\n    try {", "return;\n    try {"]] }],
   ["(2) a removal that failed is not said", cancelFails, { [PAGE]: [["try { await letGo(c); } catch (e) { setError(String((e as Error).message)); }", "try { await letGo(c); } catch { /* nobody hears it */ }"]] }],
   ["(3) a key without a name", addKey, { [LIST]: [['const nameNeeded = deed === "add" || ', "const nameNeeded = "]] }],

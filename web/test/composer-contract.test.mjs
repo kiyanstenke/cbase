@@ -616,7 +616,7 @@ const IN_REDUCER = {
   stream_event: ["content_block_delta", "content_block_start"],
 };
 const ONLY_WRAPPER = {
-  harness: ["compacting", "message_queue", "title", "run_waiting", "run_busy", "background", "workflow_run", "limit_wait", "artifact_changed", "folder_context_changed", "provider", "chat_settings", "target"], // provider: the provider of the last response (context bar only); chat_settings: instance switch — chat list and reloading, no bubble; target: goal or pause changed via PATCH — row, cache and list, no bubble
+  harness: ["compacting", "message_queue", "title", "run_waiting", "run_busy", "background", "workflow_run", "limit_wait", "artifact_changed", "outputs", "folder_context_changed", "provider", "chat_settings", "target"], // outputs: some came from a connected machine — the list only; provider: the provider of the last response (context bar only); chat_settings: instance switch — chat list and reloading, no bubble; target: goal or pause changed via PATCH — row, cache and list, no bubble
   types: ["system"],
   stream_event: ["message_start", "message_delta"],
 };

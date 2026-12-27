@@ -129,8 +129,8 @@ function checkButton(q) {
   assert.equal(count(q.blocks, "openFileTab("), 1, "openFileTab is not there exactly once (in the button)");
   assert.match(q.blocks, /onClick=\{\(e\) => \{ e\.stopPropagation\(\); if \(k\) openFileTab\(k\.chatKey, rel\); \}\}/, "the button does not open the relative path in the context's chat");
   assert.match(q.summary, /export const FILE_TOOLS: readonly string\[\] = \["Edit", "MultiEdit", "Write"\];/, "the tools with a file name button are not Edit/MultiEdit/Write");
-  assert.match(q.stage, /const fileRoot = targetRoot\(workspace, chatTabs\.chatTarget\);/, "the stage does not take the root from the chat's target");
-  assert.match(q.stage, /\{ chatKey: chatTabs\.chatKey, root: fileRoot, cwd: workspace\.path, target: chatTabs\.chatTarget \}/, "the context does not carry chat, root, cwd of the workspace and target");
+  assert.match(q.stage, /const fileRoot = thereRoot \?\? targetRoot\(workspace, chatTabs\.chatTarget\);/, "the stage does not take the root from the chat's target");
+  assert.match(q.stage, /\{ chatKey: chatTabs\.chatKey, root: fileRoot, cwd: thereRoot \?\? workspace\.path, target: chatTabs\.chatTarget \}/, "the context does not carry chat, root, cwd of the workspace and target");
   assert.match(q.stage, /<FileTabContext\.Provider value=\{fileTab\}>/, "the stage does not set the context around the history");
 }
 
@@ -167,7 +167,7 @@ const SABOTAGES = {
   "useFileTab without relativizing": ["blocks", "return k?.root && path ? relativeToRoot(path, k.root, k.cwd) : null;", "return k && path ? path : null;", "button"],
   "the button opens the display text": ["blocks", "if (k) openFileTab(k.chatKey, rel);", "if (k) openFileTab(k.chatKey, String(children));", "button"],
   "NotebookEdit gets a button": ["summary", `["Edit", "MultiEdit", "Write"];`, `["Edit", "MultiEdit", "Write", "NotebookEdit"];`, "button"],
-  "the root is the workspace instead of the chat's target": ["stage", "const fileRoot = targetRoot(workspace, chatTabs.chatTarget);", "const fileRoot = workspace.path;", "button"],
+  "the root is the workspace instead of the chat's target": ["stage", "const fileRoot = thereRoot ?? targetRoot(workspace, chatTabs.chatTarget);", "const fileRoot = workspace.path;", "button"],
 };
 
 test("code tab ways: counter-tests, every sabotage hits exactly one spot and is caught", (t) => {

@@ -37,6 +37,8 @@ const ON_PURPOSE = {
   "components/code/Breadcrumbs.tsx:CrumbsSheet:on": BESIDE,
   "components/code/DiffTab.tsx:MultiFileDiff:closed": BESIDE,
   "components/code/DiffTab.tsx:MultiFileDiff:list": "only the commit's head line may be missing; the files say their failure",
+  "components/machines/MachineServices.tsx:MachineServiceList:list": LATER,
+  "components/machines/MoveChat.tsx:MoveToMachine:chosen": "its reason is kept in `unread`, and the sheet says what goes along without a choice",
   "components/pills/ActiveRunsPill.tsx:ActiveRunsPill:view": LATER,
   "components/pills/AgentBrowsersPill.tsx:AgentBrowsersPill:browsers": LATER,
   "components/pills/ServicesPill.tsx:ServicesPill:all": LATER,
@@ -52,7 +54,6 @@ const ON_PURPOSE = {
   "components/settings/UsageSubscription.tsx:UsageSubscription:known": BESIDE,
   "components/settings/UsageSubscription.tsx:Limits:limits": OWN_STATE,
   "components/workflow/WorkflowEditor.tsx:WorkflowEditor:flow": "a refresh after a test, the workflow stands",
-  "lib/accounts.ts:useAccounts:read": "only a 404 becomes empty: a server without the route has one account per provider",
   "lib/gateway.tsx:GatewayGate:info": "without the gateway's answer the app runs as a local one",
 };
 

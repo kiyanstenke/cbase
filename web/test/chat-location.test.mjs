@@ -95,8 +95,8 @@ test("(c) `removed` stays as a state and has a word in the tooltip (and in Germa
 
 test("(d) the callers: list via chatCopyLocation, event via applyCopyEvent, no instance choice in the child chat", () => {
   const list = read("components", "chat", "ChatListPane.tsx");
-  assert.match(list, /copyText\(chatCopyLocation\(c\), t\)/, "the short info does not compute the location via chatCopyLocation");
-  assert.doesNotMatch(list, /copyText\(c\.copy/, "the short info reads the raw `copy` field again");
+  assert.match(list, /placeText\(c\.instance, machineNames\(c\.instance\), chatCopyLocation\(c\), t\)/, "the short info does not compute the location via chatCopyLocation");
+  assert.doesNotMatch(list, /(?:placeText\([^)]*\)[^)]*|copyText\()c\.copy/, "the short info reads the raw `copy` field again");
   const pane = read("components", "chat", "ChatPane.tsx");
   const i = pane.indexOf('msg.type === "project/copy"');
   assert.ok(i > 0, "ChatPane no longer listens to `project/copy`");

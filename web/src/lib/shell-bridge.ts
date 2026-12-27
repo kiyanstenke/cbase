@@ -33,6 +33,12 @@ export type CbaseShell = {
   // "logins" opens at the whole list.
   // `importsChanged`: an imported website was taken out, and the app compares its own browser with the list of the server.
   vault?: { open: (what: { page: ShellVaultPage } & ShellVaultAt) => Promise<unknown>; pages?: readonly string[]; importsChanged?: () => unknown };
+  // Since the client of 0.19: the service of the connected machines on THIS machine. `connect` and `allow` open a window of the app and take no
+  // argument: a page can neither name a pairing nor a permission. What became of them, the web asks the server.
+  machine?: {
+    status?: () => Promise<unknown>; connect?: () => Promise<unknown>; allow?: () => Promise<unknown>; phone?: () => Promise<unknown>;
+    stop?: () => Promise<unknown>; start?: () => Promise<unknown>; pickFolder?: () => Promise<unknown>;
+  };
 };
 /** What a page of that window is about. "confirm": the sign-in an agent waits for, or one begun at a field of the streamed browser. "logins": at most one of a login and a place.
  *  "import": a place, and with it one website this app may have taken over there before. "keep": an offer to save of a streamed browser, by both its ids and nothing else; what it
@@ -144,4 +150,25 @@ export function importsChanged(w: unknown): void {
 /** Opens it and waits until it is closed. A throw of the bridge counts as closed: the caller asks the server in any case. */
 export async function openShellVault(w: unknown, page: ShellVaultPage, at: ShellVaultAt = {}): Promise<void> {
   try { await shellBridge(w)?.vault?.open({ page, ...at }); } catch { /* closed */ }
+}
+
+export type ShellMachineAction = "connect" | "allow" | "phone" | "stop" | "start";
+/** Can the shell do this on the machine it runs on? */
+export const shellMachineCan = (w: unknown, action: ShellMachineAction | "pickFolder"): boolean => typeof shellBridge(w)?.machine?.[action] === "function";
+/** The machine this page runs on, by its id at the gateway; null: not connected to `origin`; `undefined`: no shell that could say it. */
+export async function shellMachineId(w: unknown, origin: string): Promise<string | null | undefined> {
+  const m = shellBridge(w)?.machine;
+  if (typeof m?.status !== "function") return undefined;
+  try {
+    const s = (await m.status()) as { id?: unknown; server?: unknown } | null;
+    return typeof s?.id === "string" && s.id && (typeof s.server !== "string" || s.server.replace(/\/+$/, "") === origin) ? s.id : null;
+  } catch { return undefined; }
+}
+/** Runs it and waits until its window is closed. A throw is the reason why it did not go. */
+export async function shellMachine(w: unknown, action: ShellMachineAction): Promise<void> { await shellBridge(w)?.machine?.[action]?.(); }
+/** The dialog of the system for a folder; null: none chosen. */
+export async function shellPickFolder(w: unknown): Promise<string | null> {
+  const r = await shellBridge(w)?.machine?.pickFolder?.();
+  const path = typeof r === "string" ? r : (r as { path?: unknown } | null | undefined)?.path;
+  return typeof path === "string" && path ? path : null;
 }

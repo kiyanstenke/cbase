@@ -53,6 +53,8 @@ const SABOTAGES = {
     "instance missing from the address": { old: "`${target.apiBase}/lsp/${action}${target.instance ? `?instance=${encodeURIComponent(target.instance)}` : \"\"}`", fresh: "`${target.apiBase}/lsp/${action}`", catches: "reconcile" },
     "character not clamped": { old: "return Math.min(l.from + ch, l.to);", fresh: "return l.from + ch;", catches: "positions" },
     "event of every project": { old: "if (String(evt.projectId ?? \"\") !== project) return false;", fresh: "", catches: "event" },
+    "a machine's news passed over": { old: "if (lspOnMachine(target) && evt.instance != null) {", fresh: "if (lspOnMachine(target)) {", catches: "event" },
+    "every folder of a machine": { old: "return !target.instance || name === target.instance || name.endsWith(`/${target.instance}`);", fresh: "return true;", catches: "event" },
     "main only without identifier": { old: "const name = inst.startsWith(`${project}/`) ? inst.slice(project.length + 1) : inst;", fresh: "const name = inst;", catches: "event" },
   },
   change: {
@@ -210,6 +212,9 @@ function event(L) {
   assert.equal(L.lspEventAffects(e("p2", "main"), P1), false, "an event of a foreign project affects this one");
   assert.equal(L.lspEventAffects(e("p2", "main"), W), true, "at workspace level every one counts (only the server says the file)");
   assert.equal(L.lspEventAffects({ type: "project/instance", projectId: "p1" }, P1), false);
+  const there = { apiBase: "/api/chats/c1", instance: "machine-k1" };
+  assert.deepEqual([[null, "~/machine-k1"], ["p1", "p1/machine-k1"], ["p1", "p1/machine-k2"], ["p1", "main"], [null, null]].map((x) => L.lspEventAffects(e(...x), there)), [true, true, false, false, true],
+    "a chat on a machine: its folder, and what concerns no folder (the machine itself has changed)");
 }
 
 test("(1) reconciliation per buffer: text only for an unknown state, TEXT_MISSING exactly once, close on renaming and closing; status event (with counter-tests)", async () => {

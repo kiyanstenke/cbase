@@ -5,6 +5,7 @@ import { NoticeMark } from "@/components/NoticeMark";
 import { API_BASE, subscribeGlobalEvents } from "@/lib/api";
 import { openCodingChat } from "@/lib/chat-jump";
 import { boardEntryOf } from "@/lib/chat-tabs";
+import type { LeftOnMachine } from "@/lib/api/workspace-deletion";
 import { useT, dateLocale } from "@/lib/i18n";
 import { readActiveScope } from "@/lib/active-scope";
 import { importsChanged } from "@/lib/shell-bridge";
@@ -96,8 +97,8 @@ export function ServiceToasts() {
   }, [dismiss]);
 
   // A workspace was deleted: whoever had it open is told, once, however this window found out (lib/workspace-gone.ts). The notice stays until
-  // it is closed — on another device nobody may be looking — except in the window it was deleted from. What stayed on the server is said
-  // everywhere and stays; the event that names it may come after the list.
+  // it is closed — on another device nobody may be looking — except in the window it was deleted from. What stayed on the server or on a
+  // machine is said everywhere and stays; the event that names it may come after the list.
   const said = useRef(new Map<string, number>());
   useEffect(() => {
     const tell = (gone: WorkspaceGone, open: boolean) => {
@@ -105,16 +106,19 @@ export function ServiceToasts() {
       importsChanged(window); // the desktop app's own browser has the cookies that were imported for it
       // Notices that lead into it lead nowhere any more.
       setToasts((prev) => prev.filter((e) => e.workspaceId !== gone.workspaceId));
-      const left = gone.leftBehind ?? [], before = said.current.get(gone.workspaceId);
-      if (!open || (before !== undefined && !left.length)) return;
+      const server = gone.leftBehind ?? [], machines = gone.onMachines ?? [], before = said.current.get(gone.workspaceId), left = server.length + machines.length > 0;
+      if (!open || (before !== undefined && !left)) return;
       const id = before ?? -(said.current.size + 1); // the server's notices count up from 1
       said.current.set(gone.workspaceId, id);
       clearTimeout(timersRef.current.get(id));
       setToasts((prev) => [...prev.filter((e) => e.id !== id), {
-        id, at: Date.now(), kind: "workspace", projectId: null, projectName: null, workspaceId: null, port: null, native: false, left: left.length > 0,
-        title: gone.name || t("Workspace"), body: left.length ? t("The workspace was deleted. Left on the server: {names}", { names: left.join(", ") }) : t("The workspace was deleted."),
+        id, at: Date.now(), kind: "workspace", projectId: null, projectName: null, workspaceId: null, port: null, native: false, left,
+        title: gone.name || t("Workspace"), body: [
+          server.length ? t("The workspace was deleted. Left on the server: {names}", { names: server.join(", ") }) : t("The workspace was deleted."),
+          ...stayedOn(machines, t),
+        ].join("\n"),
       }].slice(-4));
-      if (deletedHere.has(gone.workspaceId) && !left.length) timersRef.current.set(id, setTimeout(() => dismiss(id), AUTO_DISMISS_MS));
+      if (deletedHere.has(gone.workspaceId) && !left) timersRef.current.set(id, setTimeout(() => dismiss(id), AUTO_DISMISS_MS));
     };
     const off = subscribeGlobalEvents((evt) => {
       const gone = workspaceGoneOf(evt);
@@ -152,7 +156,7 @@ export function ServiceToasts() {
                 <span className="truncate text-[13px] font-semibold">{e.title}</span>
                 <span className="ml-auto shrink-0 text-[10px] tabular-nums text-dim">{fmtTime(e.at)}</span>
               </div>
-              <div data-toast-body className={`mt-0.5 text-[12.5px] text-dim ${e.left ? "[overflow-wrap:anywhere]" : "truncate"}`}>{e.body}</div>
+              <div data-toast-body className={`mt-0.5 text-[12.5px] text-dim ${e.left ? "whitespace-pre-line [overflow-wrap:anywhere]" : "truncate"}`}>{e.body}</div>
             </div>
             <button
               onClick={(ev) => {
@@ -170,6 +174,17 @@ export function ServiceToasts() {
       <style>{`@keyframes cb-toast-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}`}</style>
     </div>
   );
+}
+
+/** One line per machine: its folders, whether work in them exists only there, and what became of the way to the trash. */
+function stayedOn(left: LeftOnMachine[], t: ReturnType<typeof useT>): string[] {
+  return [...new Set(left.map((x) => x.machine))].map((machine) => {
+    const names = left.filter((x) => x.machine === machine).map((x) => {
+      const holds = x.trash === "data" ? t("in the trash, its databases stay in Docker: {names}", { names: x.data.join(", ") }) : [x.trash === "later" ? t("goes to the trash at the next contact") : x.trash === "left" ? t("could not be moved to the trash") : "", x.unfetched ? t("with work that is not on the server") : "", x.data.length ? t("with databases in Docker: {names}", { names: x.data.join(", ") }) : ""].filter(Boolean).join("; ");
+      return `${x.root ?? t("a copy that is not finished")}${holds ? ` (${holds})` : ""}`;
+    }).join(", ");
+    return t("Still on {machine}: {names}", { machine, names });
+  });
 }
 
 const fmtTime = (ms: number) =>

@@ -25,6 +25,8 @@ export interface PermReq {
   suggestedRule?: string;
   /** Length of the whole input if `input` is shortened (server runs/permissions.js), otherwise 0: then nothing can be allowed yet. */
   inputTruncated?: number;
+  /** The connected machine it would be done on; none: this server. */
+  machine?: string;
 }
 
 export interface PermExtras {
@@ -104,11 +106,12 @@ export function PermissionPrompt({ req, onDecide, onShowAll }: {
   return (
     // In the card form of the history (chat/StatusLine.tsx): no warning or accent surface, the main button in
     // text colour; the same card as the approval in the history (ApprovalCard), only transient above the input.
-    <div className={CARD}>
+    <div data-permission={req.requestId} className={CARD}>
       <div className={CARDS_HEADER}>
         {isPlan ? <PlanIcon /> : <ShieldQ />}
         <span className="font-medium text-fg">{isPlan ? t("Plan for approval") : t("Approval required")}</span>
         {!isPlan && <span className="rounded-full bg-bg px-2 py-0.5 font-mono text-[11px]">{t(formatToolName(req.toolName))}</span>}
+        {req.machine && <span className="rounded-full bg-bg px-2 py-0.5 text-[11px] text-fg/80" data-approval-machine>{t("on {name}", { name: req.machine })}</span>}
       </div>
       <div className="mb-2.5">
         {isPlan ? (

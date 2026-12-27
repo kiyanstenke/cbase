@@ -18,7 +18,7 @@ import { NEXT, json, workspaceId } from "../../mobile/test-fixtures/chat-gateway
 import { bench } from "./fixtures/component-bench.mjs";
 
 const FILE = "lib/api/accounts.ts", request = globalThis.fetch; // the bench puts its own there
-const MIRROR = ["ACCOUNT_FIELDS", "CHOICE_FIELDS", "OTHER_FIELDS", "ACCOUNT_NAME_MAX", "ACCOUNT_CODES", "IN_USE_FIELDS", "CHOICE_EVENT", "ACCOUNTS_EVENT"];
+const MIRROR = ["ACCOUNT_FIELDS", "CHOICE_FIELDS", "OTHER_FIELDS", "ACCOUNT_NAME_MAX", "ACCOUNT_CODES", "IN_USE_FIELDS", "REFUSED_FIELDS", "CHOICE_EVENT", "ACCOUNTS_EVENT"];
 const ONLY_SERVER = { ACCOUNT_IN_BODY: "the paths stand at their buttons: accounts-ui.test.mjs (2), (4)", ACCOUNT_IN_QUERY: "held in (d)", CHOICE_EVENT_FIELDS: "read off the event: accounts-ui.test.mjs (6), (8)" };
 const EXAMPLE = { id: "claude-1a2b3c4d", provider: "claude", first: false, name: "Work", label: "Work!", address: "team@example.com", plan: "team", connected: true, workspaces: ["w1"], running: 2 };
 /** The example as this contract names its fields: a renamed one arrives under its new name. */
@@ -65,6 +65,9 @@ test("(c) paths, methods and bodies", () => web(async (M, b) => {
   for (const [m, re] of all) b.on(m, re, () => ({ status: 404, json: { error: "unknown route" } }));
   b.on("GET", /^\/api\/providers$/, () => ({ providers: ["the first ones"] }));
   assert.deepEqual([await M.loadAccounts(), await M.loadChoice("gone"), await M.loadProviders("gone")], [[], { claude: "claude", codex: "codex", openrouter: "openrouter" }, { providers: ["the first ones"] }]);
+  const no = Object.fromEntries(V.REFUSED_FIELDS.map((f) => [f, `the ${f}`]));
+  b.on("GET", /^\/api\/accounts$/, () => ({ accounts: [], refused: [no, {}] }));
+  assert.deepEqual(await M.loadSignIns(), { accounts: [], refused: [no] });
   b.on("GET", /^\/api\/accounts$/, () => ({ status: 503, json: { error: "restarting" } }));
   await assert.rejects(M.loadAccounts(), /restarting/, "a failure is no empty list");
 }));
@@ -81,6 +84,9 @@ test("(e) the fixture server says what the contract says", async () => {
   try {
     await ask("POST", "/fixture/accounts", { several: true, running: { "codex-9f8e7d6c": [{ chatId: "c1", title: "Nightly" }] }, connected: { "claude-1a2b3c4d": false } });
     const [, { accounts }] = await ask("GET", "/api/accounts");
+    await ask("POST", "/fixture/accounts", { twice: (await ask("POST", "/api/accounts", { provider: "claude" }))[1].account.id });
+    const { refused, accounts: after } = (await ask("GET", "/api/accounts"))[1];
+    assert.deepEqual([refused.map((r) => Object.keys(r)), after.length], [[[...V.REFUSED_FIELDS]], accounts.length]);
     assert.deepEqual(accounts.map((a) => Object.keys(a)), accounts.map(() => [...V.ACCOUNT_FIELDS]));
     assert.deepEqual(accounts.map((a) => a.id), ["claude", "claude-1a2b3c4d", "codex", "codex-9f8e7d6c", "openrouter", "openrouter-0a1b2c3d"]);
     const [, workspace] = await ask("GET", `/api/workspaces/${workspaceId}`);

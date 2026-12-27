@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { permissionRule } from "@/lib/machines";
+import { useMachines } from "@/lib/machines-store";
 import { RemoveButton, field, ghost, primary, select } from "@/components/CbKit";
 import { Group } from "@/components/settings/SettingsKit";
 import { useStored } from "@/components/settings/useStored";
@@ -260,6 +262,7 @@ function WebSearchSettings() {
 function PermissionRulesSettings() {
   const t = useT();
   const [rules, setRules] = useState<string[]>([]);
+  const { own, here } = useMachines();
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
@@ -296,12 +299,16 @@ function PermissionRulesSettings() {
     >
       {failed}
       {/* The rules as rows with hairlines — the surface belongs to the group, not to the rule. */}
-      {rules.map((r) => (
-        <div key={r} className="flex items-center gap-2 px-3.5 py-2">
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{r}</span>
-          <RemoveButton label={t("Remove")} disabled={locked} onClick={() => { void put(rules.filter((x) => x !== r)); }} />
-        </div>
-      ))}
+      {rules.map((r) => {
+        const { call, where } = permissionRule(r, own, here, t);
+        return (
+          <div key={r} className="flex items-center gap-2 px-3.5 py-2">
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={call}>{call}</span>
+            {where && <span className="max-w-[45%] shrink-0 truncate text-[12px] text-dim" title={where}>{where}</span>}
+            <RemoveButton label={t("Remove")} disabled={locked} onClick={() => { void put(rules.filter((x) => x !== r)); }} />
+          </div>
+        );
+      })}
       {loaded && !rules.length && (
         <p className="px-3.5 py-2.5 text-[12.5px] text-dim">{t("None yet.")}</p>
       )}

@@ -68,6 +68,7 @@ import {
   Hint, Loading, Menu, MenuEntry, MenuSeparator, Point, Spinner, SplitBackButton, SplitPane, Word, RowsArrow, ghostSm, primary, quietDangerSm,
 } from "@/components/CbKit";
 import { Section, SELECTED, Tile, S, ROW, ROW_INSIDE, instanceColor, textOf } from "@/components/projects/ProjectForm";
+import { ProjectMachine } from "@/components/machines/ProjectMachine";
 import { BranchSwitch, ChatList, CopyCreate, CopyDelete, instanceTitle } from "@/components/projects/InstanceDialogs";
 
 type Translator = ReturnType<typeof useT>;
@@ -399,6 +400,7 @@ export function InstancesPage({ projectId, projectName, workspaceId, onTab, onCo
                 {tree.instances.map((i) => (
                   <InstanceRow key={i.name} i={i} active={i.name === selected.name} t={t} onSelect={() => select(i.name)} />
                 ))}
+                <ProjectMachine projectId={projectId} />
               </div>
             }
             detail={detailOpen ? detail(selected) : null}

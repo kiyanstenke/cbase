@@ -15,7 +15,9 @@
 // computes the rows of open operations (`uploads`).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribeGlobalEvents, type Project } from "@/lib/api";
+import { machineCopies } from "@/lib/api/machines";
 import { useT } from "@/lib/i18n";
+import { staysText } from "@/lib/machines";
 import { useConfirm } from "@/components/Prompts";
 import { FolderDialog } from "@/components/FolderDialog";
 import { ProjectServicesPane } from "@/components/ProjectServicesPane";
@@ -281,7 +283,9 @@ export function ProjectsPane({
     // Gateway mode: the server created the folder — removing deletes it with its contents.
     // Local: conservative, the folder on the own disk stays.
     const msg = gw ? t("Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs.") : t("Remove project? (folder is kept)");
-    if (!(await question(msg, { ok: t("Remove"), danger: true }))) return;
+    // Nothing on a connected machine is deleted, and afterwards nobody here can: so it is named before. Unread it is not claimed either.
+    const stays = staysText(await machineCopies().catch(() => []), pid, t);
+    if (!(await question(stays ? `${msg}\n\n${stays}` : msg, { ok: t("Remove"), danger: true }))) return;
     abortRun(runs[pid]);
     retro.abortAll(pid);
     // Every rejection of the server must reach the person (otherwise it left the click as an unhandled exception and the list

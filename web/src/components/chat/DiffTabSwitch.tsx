@@ -30,7 +30,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useGitState } from "@/lib/git-state";
-import { pathMatches, targetEqual, type FileDraft, type TabDiff, type TabTarget } from "@/lib/chat-tabs";
+import { onMachine, pathMatches, targetEqual, type FileDraft, type TabDiff, type TabTarget } from "@/lib/chat-tabs";
 import { followUpLocations } from "@/lib/diff-tab";
 import { sameFileInWindow, useLeftSaved } from "@/components/code/comparison-connection";
 import type { TabNudge } from "@/components/chat/chatTabs";
@@ -63,7 +63,7 @@ export type DiffTabProps = {
 function DiffTabAdapter({ tab, active, actions, draft, saved, reportUnsaved, keep, nudge, openFile, editor = null, chatId, chatTarget, location }: DiffTabProps) {
   const t = useT();
   const { source } = tab;
-  const withChat = chatId && targetEqual(tab.target, chatTarget) ? chatId : null;
+  const withChat = chatId && !onMachine(tab.target) && targetEqual(tab.target, chatTarget) ? chatId : null; // on a machine the route names the chat
   const target = useMemo<TabTarget>(() => (withChat ? { apiBase: tab.target.apiBase, instance: null } : tab.target), [withChat, tab.target]);
   const follows = useMemo(() => followUpLocations(source, tab.target), [source, tab.target]);
   // "Open file" (VS Code `git.openFile`) on a commit diff too: the file in the working tree (the same button as in the groups).

@@ -9,6 +9,7 @@
 //   (6) usage, at the limit: a switch whose state could not be read is unknown — no switch to press, the reason, "Try again"; it used
 //       to stand on "on" and "off" and could be operated. The two are read independently
 //   (7) voice: one the account no longer has stands in the list as such, not as the first one there; choosing another can be saved
+//   (8) a rule that holds on a connected machine is shown with the name of the machine, not with its id; one of a removed machine says so
 // Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
 // fieldsets without `disabled` => (3).
 //
@@ -26,9 +27,11 @@ async function page(replace) {
   const b = await bench({ entry: ENTRY, replace: replace ? (Array.isArray(replace) ? { [PAGE]: replace } : replace) : {} });
   b.on("GET", /^\/api\/agent-hooks$/, () => ({ hooks: [], events: ["PreToolUse"] }));
   b.on("GET", /^\/api\/tts\/config$/, () => ({ hasKey: false, voiceId: "own-voice" }));
+  b.on("GET", /^\/api\/machines$/, () => ({ machines: [MACHINE] }));
   b.on("GET", /^\/api\/web-search$/, () => ({ provider: "searxng", baseUrl: "https://searx.example.org", hasKey: false }));
   return b;
 }
+const MACHINE = { id: "m1", name: "Workbench", connected: true };
 const puts = (b, path) => b.calls.filter((c) => c.method === "PUT" && c.path === path);
 const ruleField = (b) => b.doc.querySelector('input[placeholder^="Bash("]');
 
@@ -215,6 +218,26 @@ async function missingVoice(replace) {
   } finally { await b.close(); }
 }
 
+async function rulesOfMachines(replace) {
+  const b = await page(replace);
+  try {
+    const rules = ["Bash(npm test:*)", "Bash(git status) @machine:m1", "WebFetch @machine:gone"], list = held();
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules }));
+    b.on("PUT", /^\/api\/permission-rules$/, (_m, body) => ({ rules: body.rules }));
+    b.on("GET", /^\/api\/machines$/, () => list.promise);
+    b.render(b.h(b.M.AgentHooksSettings));
+    const rows = () => [...b.doc.querySelectorAll('button[aria-label="Remove"]')].map((x) => [...x.parentElement.querySelectorAll("span[title]")].map((s) => s.textContent).join(" | "));
+    await b.until(() => rows().length === 3, "the list");
+    assert.deepEqual(rows(), ["Bash(npm test:*)", "Bash(git status) | Only on a connected machine", "WebFetch | Only on a connected machine"], "not read: nobody is called removed");
+    list.give({ machines: [MACHINE] });
+    await b.until(() => rows()[1].endsWith("Workbench"), "the name");
+    assert.deepEqual(rows(), ["Bash(npm test:*)", "Bash(git status) | Only on Workbench", "WebFetch | Only on a machine that was removed"]);
+    b.click(b.doc.querySelectorAll('button[aria-label="Remove"]')[2]);
+    await b.until(() => puts(b, "/api/permission-rules").length, "the PUT");
+    assert.deepEqual(puts(b, "/api/permission-rules")[0].body, { rules: rules.slice(0, 2), base: rules }, "what is stored keeps the id");
+  } finally { await b.close(); }
+}
+
 test("(1) a rule is not saved before the list was read", () => unread());
 test("(2) a rule added meanwhile is not dropped", () => meanwhile());
 test("(3) voice, web search and hooks are locked until read", () => others());
@@ -222,6 +245,7 @@ test("(4) hooks saved elsewhere are not dropped, nor the changes made here", () 
 test("(5) a search key belongs to its provider", () => searchKeys());
 test("(6) a switch at the limit that could not be read is unknown", () => unknownSwitches());
 test("(7) a voice that is gone is named as such", () => missingVoice());
+test("(8) a rule that holds on a machine names it, one of a removed machine says so", () => rulesOfMachines());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -232,6 +256,9 @@ test("counter-tests: each sabotage is caught", async () => {
     ["hooks without a base", hooksMeanwhile, [["{ hooks: clean, base }", "{ hooks: clean }"]]],
     ["the next save is made on the list before the last one", hooksMeanwhile, [["      setBase(r.hooks || []);\n", ""]]],
     ["the 409's hooks replace the own changes", hooksMeanwhile, [["withOwnChanges(conflict.hooks, base, hooks)", "conflict.hooks"]]],
+    ["the rule as it is stored", rulesOfMachines, [["permissionRule(r, own, here, t)", '{ call: r, where: "" }']]],
+    ["a list that was not read counts as empty", rulesOfMachines, [["permissionRule(r, own, here, t)", "permissionRule(r, own, here ?? [], t)"]]],
+    ["the shown call is saved instead of the rule", rulesOfMachines, [["void put(rules.filter((x) => x !== r))", "void put(rules.filter((x) => x !== r).map((x) => permissionRule(x, own, here, t).call))"]]],
     ["one hasKey for all providers", searchKeys, [["placeholder={hasKeys[provider] ?", "placeholder={hasKeys.brave ?"]]],
     ["the typed key follows the choice", searchKeys, [['setProvider(e.target.value); setApiKey("");', "setProvider(e.target.value);"]]],
     ["a failed read counts as read", others, { [STORED]: [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']] }],

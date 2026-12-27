@@ -17,7 +17,7 @@
 // the row, the work mark stays, and the page reloads until the state shows it — otherwise a second press on "Restart" would start a
 // second time.
 //
-// The sheets (create, password, delete) sit by portal on the body at z-70 — the settings modal stands at z-60, a kit modal with its
+// The sheets (create, password, lock, delete) sit by portal on the body at z-70 — the settings modal stands at z-60, a kit modal with its
 // default z-50 would lie behind it. `useConfirm` does not work here for the same reason (its sheet stands at z-60 in the tree and
 // thus under the modal's portal).
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -83,6 +83,7 @@ export function AdministrationSettings() {
   const [create, setCreate] = useState(false);
   const [passwordFor, setPasswordFor] = useState<AdministrationUser | null>(null);
   const [deleteFor, setDeleteFor] = useState<AdministrationUser | null>(null);
+  const [lockFor, setLockFor] = useState<AdministrationUser | null>(null);
 
   // Only the LATEST answer counts: a reload from the tick that started before an action would arrive after it and show the
   // state before. Returns: the state if THIS answer was the latest (otherwise `null`) — the reload after an action without an answer reads it.
@@ -248,7 +249,7 @@ export function AdministrationSettings() {
                       n={n}
                       work={work[n.id]}
                       onRole={(role) => manualAction(n.id, "role", () => setUserRole(n.id, role))}
-                      onLock={(locked) => manualAction(n.id, "lock", () => setLocked(n.id, locked))}
+                      onLock={(locked) => (locked ? setLockFor(n) : void manualAction(n.id, "lock", () => setLocked(n.id, false)))}
                       onContainer={(action) => manualAction(n.id, action, () => containerAction(n.id, action))}
                       onPassword={() => setPasswordFor(n)}
                       onDelete={() => setDeleteFor(n)}
@@ -263,6 +264,7 @@ export function AdministrationSettings() {
 
       {create && <CreateSheet onClose={() => setCreate(false)} onFinished={() => { setCreate(false); void load(); }} />}
       {passwordFor && <PasswordSheet n={passwordFor} onClose={() => setPasswordFor(null)} />}
+      {lockFor && <LockSheet n={lockFor} onClose={() => setLockFor(null)} onLock={() => { setLockFor(null); void manualAction(lockFor.id, "lock", () => setLocked(lockFor.id, true)); }} />}
       {deleteFor && (
         <DeleteSheet
           n={deleteFor}
@@ -645,6 +647,21 @@ function PasswordSheet({ n, onClose }: { n: AdministrationUser; onClose: () => v
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+/** What locking ends is said before: the account's machines stop with it, and only their owner starts them again. */
+function LockSheet({ n, onClose, onLock }: { n: AdministrationUser; onClose: () => void; onLock: () => void }) {
+  const t = useT();
+  return (
+    <Modal onClose={onClose} width={460} label={t("Lock “{name}”?", { name: n.username })} z="z-[70]">
+      <ModalTitle hint={t("The account is signed out everywhere and can no longer sign in.")}>{t("Lock “{name}”?", { name: n.username })}</ModalTitle>
+      <Hint tone="warn">{t("What runs on its connected machines ends, on a machine that is not connected at the next contact. After unlocking, the person has to start each machine again; what was allowed there stays allowed.")}</Hint>
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
+        <button type="button" className={`${primary} bg-danger!`} onClick={onLock} data-administration-action="lock-confirm">{t("Lock")}</button>
+      </div>
     </Modal>
   );
 }

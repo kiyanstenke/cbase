@@ -52,7 +52,7 @@ export const LSP_EDITOR_ACTIONS = [
 ] as const;
 export type LspAction = (typeof LSP_EDITOR_ACTIONS)[number];
 export const LSP_FORMATTER = ["prettier", "ruff", "black", "server"] as const;
-export const LSP_INTERPRETER_SOURCES = ["venv", "container", "chosen"] as const;
+export const LSP_INTERPRETER_SOURCES = ["venv", "container", "path", "chosen"] as const;
 export const LSP_CODES = ["TEXT_MISSING", "OUTSIDE", "UNKNOWN_ACTION", "STALE_ACTION", "NOT_NAMED"] as const;
 export type LspCode = (typeof LSP_CODES)[number];
 export const LSP_STATUS_EVENT = "lsp/status";
@@ -80,13 +80,25 @@ export type LspWorkspaceEdit = { changes: { file: string; edits: LspTextEdit[]; 
  *  of this symbol; `unchecked`: it cannot know them. At most 20 names each, the number above that in `…Total`. */
 export type LspRenameRest = { alsoContains?: string[]; alsoContainsTotal?: number; unchecked?: string[]; uncheckedTotal?: number; searchIncomplete?: true };
 /** 200 with `supported: false`: the file has (currently) no service; `reason` from LSP_REASONS. */
-export type LspNotSupported = { supported: false; reason: LspReason; language?: string; state?: LspState };
+export type LspNotSupported = { supported: false; reason: LspReason; language?: string; state?: LspState; machine?: LspMachine };
+/** Of a folder on a connected machine: which one, and how the language servers come to be there. `offered`: its service brings the list to load them
+ *  from; `download`: bytes, null while unknown; `setup`: what is being set up there, or how the last one ended (lib/api/machines.ts). */
+export type LspMachine = {
+  id: string; name: string; offered: boolean; download: number | null;
+  setup: { what: string; state: "running" | "done" | "failed"; error: string } | null;
+};
+/** Of a folder on a connected machine in which nothing may start, because no person has called it trusted: `answer` null = never asked, or taken back. In the
+ *  body of the refusal MACHINE_UNTRUSTED. */
+export type FolderTrust = { answer: "no" | null; name: string; folder: string };
 /** The server's trigger characters (from its capabilities; VS Code reads them there, not from a fixed list): suggestions, parameter
  *  hints and their re-asking while they are open. Only a ready server reports them. */
 export type LspTrigger = { completion: string[]; signature: string[]; signatureRetrigger: string[] };
 export type LspLanguageStatus = {
   language: LspLanguage; state: LspState; features: LspCapability[]; triggers?: LspTrigger;
-  version?: string; error?: string; interpreter?: string; formatter?: string;
+  /** `interpreter` null: there is no Python on the machine. */
+  version?: string; error?: string; interpreter?: string | null; formatter?: string; machine?: LspMachine;
+  /** Of a folder on a connected machine: a person trusts it, and this is the one. */
+  trusted?: string;
 };
 export type LspDiagnostic = { range: LspRange; severity: 1 | 2 | 3 | 4; message: string; source?: string; code?: string | number };
 /** `labelDetail`/`description`: LSP `labelDetails` (VS Code: dimmed after the name or right in the row); `resolve`: the identifier for
@@ -229,6 +241,10 @@ export function flatLayout(symbols: readonly LspSymbol[] | null | undefined, dep
   return out;
 }
 
+/** Is this the folder of a chat on a connected machine (`/api/chats/<id>/code`, lib/chat-tabs.ts `onMachine`)? Its language servers run there; the
+ *  debugger and the code map do not exist there. */
+export const lspOnMachine = (target: { apiBase: string }) => /^\/api\/chats\//.test(target.apiBase);
+
 /** Does an `lsp/status` event concern this target? On the workspace level always (the server says only later which file); on a project
  *  route when project and instance match. The server names the instance as the identifier `<projectId>/<instance>` (lsp/sessions.js
  *  `identifierOf`; null without relocation), the web carries NO parameter for the main (lib/code-instance.ts), so `null` here means null,
@@ -236,6 +252,10 @@ export function flatLayout(symbols: readonly LspSymbol[] | null | undefined, dep
 export function lspEventAffects(evt: { type?: unknown; projectId?: unknown; instance?: unknown }, target: LspTarget, kind: string = LSP_STATUS_EVENT): boolean {
   if (evt?.type !== kind) return false;
   const pid = /^\/api\/projects\/([^/?#]+)$/.exec(target.apiBase)?.[1];
+  if (lspOnMachine(target) && evt.instance != null) { // null: something about a machine has changed, whichever
+    const name = String(evt.instance);
+    return !target.instance || name === target.instance || name.endsWith(`/${target.instance}`);
+  }
   if (!pid) return true;
   const project = decodeURIComponent(pid);
   if (String(evt.projectId ?? "") !== project) return false;

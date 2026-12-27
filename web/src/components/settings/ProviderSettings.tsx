@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  api, addAccount, furtherAccount, loadAccounts, removeAccount, removeOpenRouterKey, loadOpenRouterAccess, loadConsumption, setOpenRouterAccess, OPENROUTER_ID,
+  api, addAccount, furtherAccount, loadAccounts, loadSignIns, removeAccount, removeOpenRouterKey, loadOpenRouterAccess, loadConsumption, setOpenRouterAccess, OPENROUTER_ID,
   type Account, type AccountStatus, type OpenRouterAccess, type Provider,
 } from "@/lib/api";
 import { severalOf, useAccounts } from "@/lib/accounts";
@@ -138,6 +138,8 @@ export function ProviderSettings() {
   // Who is signing in: the account, whether it was created for this sign-in (then it goes again when that does not get through), and whether
   // Codex shows a code instead of waiting for the browser to come back to this computer.
   const [connecting, setShown] = useState<SignIn | null>(null);
+  // Why the server has ended a sign-in; stands until the next one, whatever is read meanwhile.
+  const [refused, setRefused] = useState("");
   // `open`: the same at once, for the moment the page goes.
   const open = useRef<SignIn | null>(null), here = useRef(true);
   const setConnecting = useCallback((c: SignIn | null) => { open.current = c; setShown(c); }, []);
@@ -171,8 +173,11 @@ export function ProviderSettings() {
     if (!connecting) return;
     let over = false;
     const iv = setInterval(async () => {
-      const [d, all] = await Promise.all([load(), loadAccounts().catch(() => null)]);
+      const [d, now] = await Promise.all([load(), loadSignIns().catch(() => null)]), all = now?.accounts;
       if (over) return;
+      // Connected already under another name: the server has ended it and cleared away what was made for it.
+      const no = now?.refused.find((r) => r.account === connecting.account);
+      if (no) { setConnecting(null); setRefused(no.error); void loadAll(); return; }
       // Closed when THIS account is connected; that the provider is says nothing about a second one. Without a list (an older server)
       // there is only the first.
       const mine = all?.find((a) => a.id === connecting.account);
@@ -187,7 +192,7 @@ export function ProviderSettings() {
   }, []);
 
   const signIn = (provider: Provider, account: string, fresh = false) => {
-    setError("");
+    setError(""); setRefused("");
     if (open.current && open.current.account !== account) void endSignIn();
     setConnecting({ provider, account, fresh, code: false });
   };
@@ -385,6 +390,7 @@ export function ProviderSettings() {
 
       <Unread of={{ value: data, reason: error, again: () => { setError(""); void load(); } }} name="providers" className="px-0" />
       <Unread of={accountsRead} name="accounts" className="px-0" />
+      {refused && <p role="alert" data-sign-in-refused className="mt-3 text-[12.5px] text-danger">{refused}</p>}
       {data && error && !connecting && <p className="mt-3 text-[12.5px] text-danger">{error}</p>}
     </div>
   );

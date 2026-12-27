@@ -25,6 +25,8 @@ import { BrowserPane } from "@/components/BrowserPane";
 import { nextStale, PRESENCE_CHANNEL, presenceStep, readMessage, windowKey, windowOpen, type PresenceMessage } from "@/lib/browser-window-presence";
 import { dateLocale } from "@/lib/i18n";
 import { useGitState } from "@/lib/git-state";
+import { machineBase } from "@/lib/machines";
+import { useChatMachine } from "@/lib/machines-store";
 import { ownCopySaid } from "@/lib/chat-instance";
 import type { InstanceField, ListSituation } from "@/lib/code-instance";
 import type { ProjectWithInstance } from "@/lib/services-status";
@@ -236,7 +238,12 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   // Git scope: the entered project, else the chat's project. ONE poller (lib/git-state.ts) for the icon's badge AND the git
   // panel; two `git status` every six seconds would be double the load.
   const gitProjectId = focusProjectId ?? activeProject?.id ?? null;
-  const gitApiBase = gitProjectId ? `/api/projects/${gitProjectId}` : null;
+  // A chat on a connected machine: git is its folder there, through the chat (`/api/chats/<id>/code`, `instance` names the folder), with a project or
+  // without. It is one folder, so nothing is chosen. Another project that was entered shows its own, as ever.
+  const onIt = useChatMachine(chatInstance);
+  const there = activeId && onIt && (!focusProjectId || focusProjectId === activeProject?.id) ? onIt : null;
+  const thereName = there?.machine?.name || t("the machine");
+  const gitApiBase = there && activeId ? machineBase(activeId) : gitProjectId ? `/api/projects/${gitProjectId}` : null;
   // The instances of the git project (`/api/projects`, `instance.copies[]`): fresh on open, on every `project/instance` and
   // `project/copy` of this project (move-in and move-out, state change) and when the window returns; pattern CodeArea.tsx. A
   // list read once stays as it was on failure (empty is not unknown).
@@ -287,13 +294,13 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     });
   }, [instanceList]);
   // The target NEVER hangs on the tree (without a choice the chat, with a choice the choice with its remembered own instance); hence first without it.
-  const choiceInput = { projectId: gitProjectId, field: instanceField, situation: instanceSituation, chatId: activeId, binding: chatInstance, choice: rememberedChoice };
+  const choiceInput = { projectId: there ? null : gitProjectId, field: instanceField, situation: instanceSituation, chatId: activeId, binding: chatInstance, choice: rememberedChoice };
   const raw = barGitChoice({ ...choiceInput, ownFromServer: undefined });
-  const target = raw.target;
+  const target = there ? { chatId: null, instance: chatInstance } : raw.target;
   // Without a choice: the server reads THIS chat's instance (its copy). With a choice: EXACTLY the chosen instance; the state is one per
   // target (lib/git-state.ts); the main without a chat shares it with the code tab, one poller.
   const git = useGitState(gitApiBase, target.chatId, target.instance);
-  const inChatMode = target.chatId !== null;
+  const inChatMode = there !== null || target.chatId !== null;
   // The own copy as the server last NAMED it (also at the 409 of a locked copy); only the chat-bound tree knows it. Empty is not
   // unknown: `git.read` is read, never `git.tree`; a silent failure (network, 502/504 on restart of B) is an empty tree WITHOUT
   // `instance`, and "no answer" would read as "the main": in a copy chat's menu "Main - this chat", and a choice froze the wrong main
@@ -354,6 +361,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       {t("Copy {name}", { name })}
     </span>
   );
+  const machineMark = (copyId: string, name: string) => (
+    <span data-bar-machine={copyId} title={t("This chat works on {name}.", { name })} className="min-w-0 shrink truncate rounded-full bg-hover px-2 py-0.5 text-[10px] font-medium text-dim">{name}</span>
+  );
   // The instance in the git section's head: a choice button as soon as there are at least two instances; otherwise the mark as before
   // (the own copy), or, while the list reloads after a choice, the chosen instance as a mark (foreign, not clickable).
   const shownLabel = instanceLabel(gitChoice.shownName);
@@ -410,7 +420,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     >
       {shownLabel}
     </span>
-  ) : copy ? copyMarker(copy) : null;
+  ) : there ? machineMark(there.copyId, thereName) : copy ? copyMarker(copy) : null;
 
   // Panel width: global per user (one handle, one preference), from 280 up to whatever leaves the conversation STAGE_MIN
   // (lib/chat-bar.ts widthMax). `room` is that upper limit, measured on the conversation's card (`.cb-kit-stage`, the row's flex-1
@@ -511,6 +521,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     <TerminalsPane
       key={terminalScope(activeId)}
       variant="bar"
+      mark={onIt ? machineMark(onIt.copyId, onIt.machine?.name || t("the machine")) : undefined}
       apiBase={activeProject ? `/api/projects/${activeProject.id}` : `/api/workspaces/${wsId}`}
       scopeKey={terminalScope(activeId)}
     />
@@ -521,7 +532,13 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       <EmptyHint>{archived ? t("Archived — no shell. Restore it to open a terminal.") : t("Open a chat to see its terminal.")}</EmptyHint>
     </>
   );
-  const browserContent = (active: boolean) => (
+  // The browser of the scope runs on the server and would show the pages of the server.
+  const browserContent = (active: boolean) => there ? (
+    <>
+      <Header title={t("Browser")} />
+      <EmptyHint>{t("This chat works on {name}. The browser there cannot be shown here yet.", { name: thereName })}</EmptyHint>
+    </>
+  ) : (
     <BrowserSection
       t={t}
       activeId={activeId}
@@ -769,7 +786,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               )}
               {gitApiBase ? (
                 <GitSidebar
-                  key={`chat-git:${gitProjectId}:${activeId ?? ""}:${target.chatId ? "chat" : target.instance ?? "main"}`}
+                  key={`chat-git:${there ? gitApiBase : gitProjectId}:${activeId ?? ""}:${target.chatId ? "chat" : target.instance ?? "main"}`}
                   apiBase={gitApiBase}
                   chatId={target.chatId}
                   instance={target.instance}

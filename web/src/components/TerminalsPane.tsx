@@ -77,7 +77,7 @@ function loadLayout(scopeKey: string): Layout {
   return { groups: [], active: "" };
 }
 
-export function TerminalsPane({ apiBase, scopeKey, variant = "page" }: { apiBase: string; scopeKey: string; variant?: "page" | "bar" }) {
+export function TerminalsPane({ apiBase, scopeKey, variant = "page", mark }: { apiBase: string; scopeKey: string; variant?: "page" | "bar"; /** Beside the title in the bar: where the shells run, if not on the server. */ mark?: React.ReactNode }) {
   const t = useT();
   const [layout, setLayout] = useState<Layout>(() => loadLayout(scopeKey));
   const shown = useRef({ layout, scopeKey });
@@ -170,6 +170,7 @@ export function TerminalsPane({ apiBase, scopeKey, variant = "page" }: { apiBase
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <header data-bar-header className={BAR_HEADER_CLASS}>
           <h2 className={`${BAR_TITLE_CLASS} flex-none`}>{t("Terminal")}</h2>
+          {mark}
           <div role="tablist" className="cb-strip flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
             {groups.map((g) => {
               const on = g.gid === activeGroup?.gid;

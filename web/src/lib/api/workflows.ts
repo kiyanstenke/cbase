@@ -233,7 +233,7 @@ export interface LimitWait {
   limitText: string;    // finished text from the server (translated)
   // reset = the window's clock runs out · probe = reset unknown, it is checked · credit = the credit gate refused the START (99 %
   // reached, credit would apply). Read via the `gate` mark below (`isGateWaitRow` in lib/credit.ts); the string stands here only as evidence.
-  reason: "reset" | "probe" | "credit";
+  reason: "reset" | "probe" | "credit" | "project" | "serverEnd" | "machine";
   /** Explicit mark of the server (autoContinueView): the credit gate parked, nothing failed. Label and button hang on this, never on
    *  a text comparison. */
   gate: boolean;

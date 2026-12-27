@@ -5,7 +5,7 @@
 // PROBLEMS_PAUSE_MS), on open and on file switch immediately; only the answer of the latest run counts (run number), so a late answer
 // never overwrites a newer one.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { flatLayout, isNotSupported, lspLanguageOf, severityOf, type LspSymbol, type LspTarget } from "@/lib/api";
+import { flatLayout, isNotSupported, lspLanguageOf, lspOnMachine, severityOf, type LspSymbol, type LspTarget } from "@/lib/api";
 import { subscribeDiagnosticRefresh } from "@/lib/lsp-status";
 import { setDiagnostics, countSeverity } from "@/lib/diagnostic-status";
 import type { Buffer } from "@/lib/buffer";
@@ -17,7 +17,8 @@ import { LAYOUT_PAUSE_MS } from "@/components/code/lsp-layout";
 export const PROBLEMS_PAUSE_MS = 500;
 export type OutlineItem = { name: string; kind: string; line: number; level: number };
 /** The outline as a tree (the server's symbols as they come) — `items` stays the flat list for the other readers. */
-export type Layout = { path: string; items: OutlineItem[]; symbols: LspSymbol[] };
+/** `unknown`: nobody could say (a connected machine that is away or has no language servers): not the same as a file without symbols. */
+export type Layout = { path: string; items: OutlineItem[]; symbols: LspSymbol[]; unknown?: boolean };
 /** Plus column (1-based), source ("ts") and code (2304) — the Problems view shows them like VS Code. */
 export type Problem = { file: string; line: number; message: string; severity: string; column?: number; source?: string; code?: string | number };
 type Tab = { path: string; loaded: boolean; binary?: boolean; tooLarge?: boolean };
@@ -46,8 +47,8 @@ export function useLayoutAndProblems(o: {
       h = setTimeout(() => {
         h = null;
         questionBuffer(pa, "outline")
-          .then((r) => { if (alive) setOutline({ path: activePath, items: isNotSupported(r) ? [] : flatLayout(r.symbols), symbols: isNotSupported(r) ? [] : r.symbols ?? [] }); })
-          .catch(() => { if (alive) setOutline({ path: activePath, items: [], symbols: [] }); });
+          .then((r) => { if (alive) setOutline({ path: activePath, items: isNotSupported(r) ? [] : flatLayout(r.symbols), symbols: isNotSupported(r) ? [] : r.symbols ?? [], unknown: isNotSupported(r) && lspOnMachine(pa.target) }); })
+          .catch(() => { if (alive) setOutline({ path: activePath, items: [], symbols: [], unknown: lspOnMachine(pa.target) }); });
       }, ms);
     };
     const immediately = layoutFor.current !== activePath; // other tab or just opened: do not wait
@@ -64,21 +65,23 @@ export function useLayoutAndProblems(o: {
   const loadProblems = useCallback(async () => {
     const seq = ++run.current;
     const all: Problem[] = [];
+    let unasked = false; // a file on a connected machine that nobody could check (away, not set up) has not been found without problems
     const counts: [string, ReturnType<typeof countSeverity>][] = []; // into the store only if this run is the latest
     await Promise.all(tabsRef.current.filter((t) => t.loaded && !t.binary && !t.tooLarge && lspLanguageOf(t.path)).map(async (t) => {
       const p = bufferOf(t.path);
       if (p?.status.state !== "loaded") return;
       try {
         const r = await questionBuffer(p, "diagnostics");
-        if (!isNotSupported(r)) {
+        if (isNotSupported(r)) unasked ||= lspOnMachine(p.target);
+        else {
           for (const d of r.diagnostics ?? []) all.push({ file: t.path, line: d.range.start.line + 1, message: d.message, severity: severityOf(d.severity), column: d.range.start.character + 1, source: d.source, code: d.code });
           counts.push([p.key, countSeverity(r.diagnostics ?? [])]); // tab colour and status bar counter
         }
-      } catch { /* ignore */ }
+      } catch { unasked ||= lspOnMachine(p.target); }
     }));
     if (seq !== run.current) return;
     for (const [k, z] of counts) setDiagnostics(k, z);
-    setProblems(all);
+    setProblems(unasked && !all.length ? null : all);
   }, [bufferOf]);
   const problemsOpen = useRef(false);
   const tabsKey = tabs.map((t) => `${t.path}:${t.loaded ? 1 : 0}`).join("\n");

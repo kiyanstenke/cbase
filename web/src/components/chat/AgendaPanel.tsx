@@ -37,7 +37,7 @@ import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
 import { Chevron, Hint, Unread, useFlat } from "@/components/CbKit";
 import { agendaProgress, agendaEmpty, upkeepExplanation, sinceText, visibleRows, doneLeaves, revealPoint, searchSteps, AGENDA_STAGES, type AgendaRow } from "@/lib/agenda";
-import { proofsPerItem, loadTimelineProofs, subscribeGlobalEvents, loadAgendaPoint, type AgendaStep, type AgendaArchiveEntry, type AgendaArchiveHit, type TimelineEvent } from "@/lib/api";
+import { proofsPerItem, loadTimelineProofs, subscribeGlobalEvents, loadAgendaPoint, type AgendaKeeperTrouble, type AgendaStep, type AgendaArchiveEntry, type AgendaArchiveHit, type TimelineEvent } from "@/lib/api";
 import { dateLocale } from "@/lib/i18n";
 import { TIMELINE_SYMBOL, clockTime } from "@/components/timeline/TimelineForm";
 import { openChatRow } from "@/lib/rows-jump";
@@ -449,8 +449,17 @@ function ArchiveSection({ chatId, count, version, open, setOpen, opened, setOpen
   );
 }
 
+/** Why nobody brings this agenda up to date at the moment — one quiet line, no error: the agenda itself is right as it stands. */
+function keeperLine(k: AgendaKeeperTrouble, now: number, t: T): string {
+  const since = sinceText(k.since, now);
+  const when = since ? t(since.key, { n: since.n }) : "";
+  return k.state === "parked"
+    ? t("The agenda keeper is waiting, stopped {when}: {reason}", { when, reason: k.reason })
+    : t("The agenda keeper is failing here, first {when}: {reason}", { when, reason: k.reason });
+}
+
 export function AgendaPanel({ t, chatId, projectId = null }: { t: T; chatId: string; projectId?: string | null }) {
-  const { agenda, loaded, keepsAgenda, error } = useAgenda(chatId);
+  const { agenda, loaded, keepsAgenda, keeper, error } = useAgenda(chatId);
   const [deviations, flip, replaceFold] = useAgendaFold(chatId);
   const [showDone, setShowDone] = useAgendaDone(chatId);
   const now = useMinutesClock();
@@ -522,6 +531,9 @@ export function AgendaPanel({ t, chatId, projectId = null }: { t: T; chatId: str
           <div aria-hidden className="mt-2 h-[3px] overflow-hidden rounded-full bg-hover">
             <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${share}%` }} />
           </div>
+        )}
+        {keeper && (
+          <p data-agenda-keeper={keeper.state} title={keeper.reason} className="mt-2 line-clamp-2 text-[11.5px] leading-snug text-dim">{keeperLine(keeper, now, t)}</p>
         )}
         {searchOpen && (
           <input ref={searchField} type="search" data-agenda-search value={query} onChange={(e) => setQuery(e.target.value)}

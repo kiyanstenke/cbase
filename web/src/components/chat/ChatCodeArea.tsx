@@ -33,7 +33,7 @@ import { NavContext } from "@/components/code/navigation-connection";
 import { fileDownloadUrl } from "@/lib/api";
 import { targetName } from "@/components/chat/ChatTabBar";
 import { chatIsDeleted, type ChatTabsState } from "@/components/chat/chatTabs";
-import { nudgeFor, fileKey, copyOf, key as keyName, targetEqual, targetKey, inTarget, type TabFile, type TabPreview, type TabTarget } from "@/lib/chat-tabs";
+import { nudgeFor, fileKey, copyOf, key as keyName, onMachine, targetEqual, targetKey, inTarget, type TabFile, type TabPreview, type TabTarget } from "@/lib/chat-tabs";
 import { ViewTab } from "@/components/viewer/ViewTab";
 import { FilesBeside } from "@/components/viewer/FilesBeside";
 import { findInView, inView, coordinatesOf } from "@/lib/buffer-coordinates";
@@ -112,7 +112,7 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
       actions: targetK === treeKey && !diff && !preview ? tabs.actions : null,
       // The chat's target asks for its git state WITH the chat — the same stock as the right bar (lib/git-state.ts), no
       // second poller; a foreign target asks its instance.
-      gitChat: tabs.chatId && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,
+      gitChat: tabs.chatId && !onMachine(z) && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,
       // "Open in code" from the code map: only the pane of the jump's target carries it out.
       jump: tabs.jump && targetEqual(tabs.jump.target, z) ? tabs.jump : null,
       // An entry of the timeline opens its commit's diff as a diff tab of this target (as a preview, like a click in the tree).

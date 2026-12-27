@@ -64,7 +64,7 @@ import {
   openPreview as previewOpen, toggleLock as lockToggle, toSource as sourceBack, switchPreview as previewSwitch,
   asPreview as asPreviewOpen,
   queue, writeDraft, writeStatus, storageKey, tabShortcut, tabOf, rename, dismissesDeletedChat, migrateDrafts, waitingForHuman, targetEqual, targetKey,
-  ARTIFACTS, BOARD, BOARD_OPEN_EVENT, takeWaitingBoard, CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
+  onMachine, ARTIFACTS, BOARD, BOARD_OPEN_EVENT, takeWaitingBoard, CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
   type View, type ChatSign, type CodeTab, type FileDraft, type TabState, type TabTarget,
 } from "@/lib/chat-tabs";
 import { writeFile } from "@/lib/diff-tab";
@@ -72,7 +72,7 @@ import { isMarkdown } from "@/lib/md-preview";
 import { shortcutText, menuShortcut, closeSet, reorder as reorderList, type CloseKind } from "@/lib/tab-bar";
 import type { Buffer } from "@/lib/buffer";
 import { saveLocation } from "@/components/code/view-locations";
-import { findInView, coordinatesOf } from "@/lib/buffer-coordinates";
+import { findInView, coordinatesOf, rootName } from "@/lib/buffer-coordinates";
 import { takeFocus } from "@/lib/modal-room";
 import { mapInWindow, useFileFollowUp } from "@/components/code/comparison-connection";
 import { registerCodemapCommand } from "@/components/code/codemap-command";
@@ -328,7 +328,7 @@ export function useChatTabs(e: {
   // The chat's target follows the git bar (ChatRightSidebar `gitProjectId`): the entered project before the chat's, the chat's
   // instance only in ITS project; no choice of its own. ChatPane already passes `projectId` that way (entered project first).
   const ownProject = !activeChat || (activeChat.projectId ?? null) === (e.projectId ?? null);
-  const chatTarget = useMemo(() => computeChatTarget({ workspaceId, projectId: e.projectId, instance: ownProject ? e.activeInstance : null }), [workspaceId, e.projectId, e.activeInstance, ownProject]);
+  const chatTarget = useMemo(() => computeChatTarget({ workspaceId, projectId: e.projectId, instance: ownProject ? e.activeInstance : null, chatId: activeChat?.id }), [workspaceId, e.projectId, e.activeInstance, ownProject, activeChat?.id]);
   const activeTab = tabOf(state, state.active);
   const treeTarget = (activeTab && inTarget(activeTab) ? activeTab.target : null) ?? chatTarget;
   // An unlocked preview follows the Markdown file in front (VS Code: the dynamic preview shows the active Markdown editor;
@@ -351,10 +351,13 @@ export function useChatTabs(e: {
   useEffect(() => { if (codeVisible) setMounted(chatKey); }, [codeVisible, chatKey]);
   const foreignInstance = useCallback((z: TabTarget): string | null => {
     // Only the instance of the same project is named; a tab of another target carries its path, not "Main".
-    if (targetEqual(z, chatTarget) || z.apiBase !== chatTarget.apiBase) return null;
+    if (targetEqual(z, chatTarget)) return null;
+    if (onMachine(z)) return rootName(z);
+    // Seen from a machine the tabs that stayed open belong to the server.
+    if (onMachine(chatTarget) ? z.apiBase !== `/api/projects/${activeChat?.projectId}` : z.apiBase !== chatTarget.apiBase) return null;
     const m = /\/copy-([^/]+)$/.exec(z.instance ?? "");
-    return m ? t("Copy {name}", { name: m[1] }) : t("Main");
-  }, [chatTarget, t]);
+    return m ? t("Copy {name}", { name: m[1] }) : onMachine(chatTarget) ? t("Server") : t("Main");
+  }, [chatTarget, activeChat?.projectId, t]);
 
   // ── Unsaved text ──
   const [paneDirty, setPaneDirty] = useState<{ k: string; byPane: Record<string, string[]> }>({ k: chatKey, byPane: {} });

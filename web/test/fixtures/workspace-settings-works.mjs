@@ -95,7 +95,7 @@ const deletion = run(async (s, b) => {
   assert.equal(s.q("[data-workspace-confirm]").closest("label").querySelector('[class*="uppercase"]'), null, "capitals show another name than the one to type");
   await s.confirm();
   await b.until(() => /Beta/.test(s.name()), "another workspace is open");
-  assert.deepEqual(s.sent("DELETE"), [["/api/workspaces/w1", { name: "Alpha", files: false }]]);
+  assert.deepEqual(s.sent("DELETE"), [["/api/workspaces/w1", { name: "Alpha", machineCopies: false, files: false }]]);
   assert.equal(b.calls.some((c) => c.path.endsWith("/deletion/files")), false, "asked about files nobody wants to delete");
   await b.until(() => !s.q('[role="dialog"]'), "the question closes");
   await b.until(() => /Alpha.*The workspace was deleted/.test(s.toast()), "it is said");
@@ -141,7 +141,7 @@ const withFiles = run(async (s, b) => {
   assert.match(s.q("[data-workspace-files]").textContent, /their files stay: Elsewhere/);
   await s.confirm();
   await b.until(() => s.sent("DELETE").length, "the request");
-  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", files: true, seen: "s1" });
+  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", machineCopies: false, files: true, seen: "s1" });
 });
 // "Everything git tracks is committed and pushed" only where a repo was read and nothing else is there.
 const nothingLost = run(async (s, b) => {
@@ -185,7 +185,7 @@ const looked = run(async (s, b) => {
   await b.until(() => !s.now().disabled && /2 commits not pushed/.test(s.q('[data-only-here="some"]')?.textContent ?? ""), "what it is now");
   s.now().form.requestSubmit();
   await b.until(() => s.sent("DELETE").length, "the request");
-  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", files: true, seen: "s3" });
+  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", machineCopies: false, files: true, seen: "s3" });
 });
 // Something changed between the last look and the click: the server says what, and the next request stands for that.
 const changedMeanwhile = run(async (s, b) => {
@@ -213,7 +213,7 @@ const unreadable = run(async (s, b) => {
   assert.equal(s.q("[data-only-here]"), null);
   await s.confirm();
   await b.until(() => s.sent("DELETE").length, "it goes all the same");
-  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", files: true, seen: null });
+  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", machineCopies: false, files: true, seen: null });
 });
 const ends = run(async (s, b) => {
   await s.ask();
@@ -254,6 +254,68 @@ const leftWithoutEvent = run(async (s, b) => {
   await b.until(() => /Alpha.*Left on the server: \/srv\/alpha\/cache \(EACCES\)$/.test(s.toast()), "what stayed");
   await b.until(() => /Beta/.test(s.name()), "it left");
   assert.equal(b.doc.querySelectorAll('[data-toast="workspace"]').length, 1);
+});
+const MACHINES = [
+  { id: "m1", name: "MacBook", connected: true, allowed: true, folders: [{ root: "/m/shop/cart", kind: "copy", projectName: "Shop", state: "ready", unfetched: true, data: ["db", "cache"] }, { root: "/m/own", kind: "folder", projectName: null, state: "ready", unfetched: null }] },
+  { id: "m2", name: "Tower", connected: false, allowed: false, folders: [{ root: null, kind: "copy", projectName: "Shop", state: "building", unfetched: false }] },
+  { id: "m3", name: "Desk", connected: true, allowed: true, folders: [] },
+];
+const machines = run(async (s, b) => {
+  await s.ask();
+  assert.equal(s.q("[data-workspace-machines]"), null, "nothing is there, nothing is said");
+  s.deletion.machines = MACHINES.slice(2);
+  s.emit({ type: "chat_updated", chatId: "c7" });
+  const said = await b.until(() => s.q("[data-workspace-machines]"), "what ends there");
+  assert.equal(said.textContent, "The permission to work for this workspace ends on: Desk");
+  s.deletion.machines = MACHINES;
+  s.emit({ type: "chat_updated", chatId: "c7" });
+  await b.until(() => s.q("[data-workspace-machines] li"), "what stays there");
+  assert.deepEqual([...s.q("[data-workspace-machines]").querySelectorAll("li")].map((x) => x.textContent), ["Shop: /m/shop/cart · with work that is not on the server · with databases in Docker: db, cache", "Your own folder: /m/own", "Shop: a copy that is not finished"]);
+  assert.match(s.q("[data-workspace-machines]").textContent, /^Stays on your machinesMacBookShop.*Tower · not connectedShop.*Nothing is deleted there\..* ends on: MacBook, DeskMove the copies/);
+  await s.confirm(); // it holds nothing up
+  await b.until(() => s.sent("DELETE").length, "the request");
+});
+// The copies cbase made go to the trash there: only when ticked, and what that means is said before.
+const trash = run(async (s, b) => {
+  s.deletion.machines = [{ ...MACHINES[0], folders: MACHINES[0].folders.slice(1) }];
+  await s.ask();
+  assert.equal(s.q("[data-workspace-trash]"), null, "only a folder of the person's own: nothing to tick");
+  s.deletion.machines = MACHINES;
+  s.emit({ type: "chat_updated", chatId: "c7" });
+  const at = await b.until(() => s.q("[data-workspace-trash]"), "the tick"), tick = at.querySelector("input");
+  assert.equal(tick.checked, false, "nobody chose it");
+  assert.deepEqual([...at.querySelectorAll("p")].map((x) => x.textContent), ["With work in them that is not on the server: Shop (MacBook)", "Their databases in Docker are deleted, they do not go to the trash: db, cache", "Not connected, it happens at the next contact: Tower"]);
+  b.click(tick);
+  await b.until(() => s.q("[data-workspace-trash] input").checked, "ticked");
+  assert.match(s.q("[data-workspace-machines]").textContent, /^On your machinesMacBook.*Your own folders stay as they are\./);
+  assert.doesNotMatch(s.q("[data-workspace-machines]").textContent, /Nothing is deleted there/);
+  await s.confirm();
+  await b.until(() => s.sent("DELETE").length, "the request");
+  assert.deepEqual(s.sent("DELETE")[0][1], { name: "Alpha", machineCopies: true, files: false });
+});
+const trashAfter = run(async (s, b) => {
+  await s.ask();
+  await s.confirm();
+  s.emit({ type: "workspace_deleted", workspaceId: "w1", name: "Alpha", projectIds: [], chatIds: [], folderIds: [], onMachines: [
+    { machine: "Tower", root: "/m/a", unfetched: true, data: [], trash: "later" }, { machine: "MacBook", root: "/m/b", unfetched: false, data: ["db"], trash: "left" }, { machine: "MacBook", root: "/m/c", unfetched: true, data: ["db"], trash: "data" }] });
+  await b.until(() => /\nStill on Tower: \/m\/a \(goes to the trash at the next contact; with work that is not on the server\)\nStill on MacBook: \/m\/b \(could not be moved to the trash; with databases in Docker: db\), \/m\/c \(in the trash, its databases stay in Docker: db\)$/.test(s.toast()), "what became of it");
+});
+const STAYS = [{ machine: "MacBook", root: "/m/shop/cart", unfetched: true }, { machine: "Tower", root: null, unfetched: false }, { machine: "MacBook", root: "/m/own", unfetched: null, data: ["db"] }];
+const STILL = /The workspace was deleted\.\nStill on MacBook: \/m\/shop\/cart \(with work that is not on the server\), \/m\/own \(with databases in Docker: db\)\nStill on Tower: a copy that is not finished$/;
+const machinesAfter = run(async (s, b) => {
+  await s.ask();
+  await s.confirm();
+  await b.until(() => /The workspace was deleted\.$/.test(s.toast()), "said from the list first");
+  s.emit({ type: "workspace_deleted", workspaceId: "w1", name: "Alpha", projectIds: [], chatIds: [], folderIds: [], onMachines: STAYS });
+  await b.until(() => STILL.test(s.toast()), "what stayed there");
+  assert.equal(s.q("[data-toast-body]").className.split(" ").includes("truncate"), false, "what stayed is cut off");
+  assert.equal(s.stopped(), true, "what stayed goes by itself after a moment");
+});
+const machinesWithoutEvent = run(async (s, b) => {
+  await s.ask();
+  s.answer = () => { s.list = [B]; return { ok: true, onMachines: STAYS }; };
+  await s.confirm();
+  await b.until(() => STILL.test(s.toast()), "what stayed there");
 });
 const kept = run(async (s, b) => {
   s.deletion.files = { ...s.deletion.files, deletable: false, code: "LINK", reason: "The folder is a link." };
@@ -383,9 +445,16 @@ export const CASES = {
   "with the files: changed since it was looked": [changedMeanwhile, { [SHEET]: [["if (f.unsaved) unsaved.change(normUnsavedWork(f.unsaved));", ""]] }],
   "with the files: nobody could look": [unreadable, { [SHEET]: [["withFiles ? unsaved.value?.seen ?? null : undefined", "withFiles ? unsaved.value?.seen : undefined"]] }],
   "what is stopped with it": [ends, { [SHEET]: [["{d.stops.length + d.terminals > 0 && (", "{false && ("], ["{d.terminals > 0 && <li>", "{false && <li>"]] }],
-  "what stayed on the server, before the page finds out by itself": [leftElsewhere, { [TOASTS]: [["|| (before !== undefined && !left.length)) return;", ") return;"]] }],
-  "what stayed on the server": [leftBehind, { [TOASTS]: [["(before !== undefined && !left.length)", "before !== undefined"], ["      clearTimeout(timersRef.current.get(id));\n", ""], ["...prev.filter((e) => e.id !== id), {", "...prev, {"], ["&& !left.length) timers", ") timers"], ["left: left.length > 0", "left: false"], ['e.left ? "[overflow-wrap:anywhere]" : "truncate"', '"truncate"']], [GONE]: [[", leftBehind: strings(evt.leftBehind)", ""]] }],
-  "what stayed on the server, from the answer alone": [leftWithoutEvent, { [SHEET]: [["if (leftBehind.length) sayWorkspaceGone", "if (false) sayWorkspaceGone"]], [API]: [["?.leftBehind)", "?.ok)"]] }],
+  "what stayed on the server, before the page finds out by itself": [leftElsewhere, { [TOASTS]: [["|| (before !== undefined && !left)) return;", ") return;"]] }],
+  "what stayed on the server": [leftBehind, { [TOASTS]: [["(before !== undefined && !left)", "before !== undefined"], ["      clearTimeout(timersRef.current.get(id));\n", ""], ["...prev.filter((e) => e.id !== id), {", "...prev, {"], ["&& !left) timers", ") timers"], ["native: false, left,", "native: false, left: false,"], ['e.left ? "whitespace-pre-line [overflow-wrap:anywhere]" : "truncate"', '"truncate"']], [GONE]: [["leftBehind: strings(evt.leftBehind), ", ""]] }],
+  "what stayed on the server, from the answer alone": [leftWithoutEvent, { [SHEET]: [["if (leftBehind.length + onMachines.length) sayWorkspaceGone", "if (false) sayWorkspaceGone"]], [API]: [["leftBehind: rows(a?.leftBehind)", "leftBehind: []"]] }],
+  "what stays on the machines": [machines, { [SHEET]: [["{d.machines.length > 0 && <OnMachines", "{false && <OnMachines"], ['{x.unfetched && <span', '{false && <span'], ["{!m.connected && <span", "{false && <span"], ["filter((m) => m.allowed)", "filter((m) => m.folders.length)"], ["{holding.length > 0 && <Overline>", "{<Overline>"]],
+    [API]: [["machines: rows<WorkspaceMachine>(d.machines)", "machines: rows<WorkspaceMachine>([])"], ["unfetched: truth(x.unfetched), data", "unfetched: null, data"], ["data: names(x.data) ?? [] })),", "data: [] })),"]] }],
+  "the copies on the machines to the trash there": [trash, { [SHEET]: [["useState(false), [trash, setTrash] = useState(false)", "useState(false), [trash, setTrash] = useState(true)"], ["{copies.length > 0 && (", "{("], ['m.folders.filter((x) => x.kind === "copy")', "m.folders"],
+    ["{unfetched.length > 0 && <p", "{false && <p"], ["{data && <p", "{false && <p"], ["{away && <p", "{false && <p"], ["undefined, withCopies);", "undefined, false);"], ['{trash ? t("On your machines") : ', "{"]], [API]: [["{ name, machineCopies, ...", "{ name, ..."]] }],
+  "what became of the way to the trash": [trashAfter, { [TOASTS]: [['x.trash === "data" ? t(', "false ? t("], ['[x.trash === "later" ?', "[false ?"], ['x.trash === "left" ? t(', "false ? t("]], [API]: [['x?.trash === "data" ? x.trash : null', 'x?.trash === "data" ? null : null']] }],
+  "what stayed on the machines": [machinesAfter, { [TOASTS]: [["server.length + machines.length > 0", "server.length > 0"], ["          ...stayedOn(machines, t),\n", ""], ["left.filter((x) => x.machine === machine)", "left"], ["x.data.length ?", "false ?"]], [GONE]: [[", onMachines: leftOnMachines(evt.onMachines)", ""]] }],
+  "what stayed on the machines, from the answer alone": [machinesWithoutEvent, { [SHEET]: [["leftBehind.length + onMachines.length", "leftBehind.length"], ["leftBehind, onMachines });", "leftBehind });"]], [API]: [["onMachines: leftOnMachines(a?.onMachines)", "onMachines: []"]] }],
   "a folder that stays says why": [kept, { [SHEET]: [["disabled={!f.deletable || busy}", "disabled={busy}"], [": f.reason}", ": null}"]] }],
   "what holds it up, with the way there": [holding, { [SHEET]: [["!d.running.length && ", ""], ["Promise.all([load(), loadFiles()])", "Promise.all([loadFiles()])"], ["if (r.chatId) openCodingChat(r.chatId, workspace.id);", "if (r.chatId) void 0;"], ['if (evt.type === "run" ||', 'if (evt.type === "x" ||']] }],
   "a refusal is shown, the state read again": [refused, { [SHEET]: [["      void look();\n", ""], ["f.message || String(err));", '"");'], ["if (named) { setHeld(false); setError(\"\"); }", ""]] }],
@@ -393,7 +462,7 @@ export const CASES = {
   "deleted elsewhere: this window leaves, says so and forgets": [elsewhere, {
     [PAGE]: [["if (gone) changeList((l) => l.filter((w) => w.id !== gone.workspaceId));", "if (gone) void 0;"], ['for (const k of ["ws", "chat", "board"]) u.searchParams.delete(k);', ""], ["useEffect(() => { forgetAllGone(); }, [activeId]);", ""]],
     [GONE]: [['key.split(/[:@|/]/).some((part) => ids.has(part))', "false"], ['key.split(/[:@|/]/).some((part) => ids.has(part))', "true"], ["...strings(gone.chatIds), ", ""]],
-    [TOASTS]: [["if (deletedHere.has(gone.workspaceId) && !left.length) timersRef", "if (!left.length) timersRef"], ["      importsChanged(window);", ""]],
+    [TOASTS]: [["if (deletedHere.has(gone.workspaceId) && !left) timersRef", "if (!left) timersRef"], ["      importsChanged(window);", ""]],
   }],
   "with another workspace open only the entry goes": [bystander, { [TOASTS]: [["readActiveScope().workspaceId === gone.workspaceId || deletedHere.has(gone.workspaceId)", "true"]] }],
   "an event that was missed": [missed, { [PAGE]: [['else if (evt.type === "init") void load();', ""]] }],

@@ -1,18 +1,18 @@
 // "Python: Select Interpreter": the project's candidates (`.venv`/`venv`, the Pythons of the project container, the chosen one) as a
-// command-palette pick, plus "Automatic" (`set: null` — detection) and "Enter path …". It is stored per PROJECT on the server (holds for
+// command-palette pick, plus "Automatic" (`set: null` — detection) and "Enter path …". It is stored per PROJECT on the server, on a connected machine per folder there (holds for
 // editor and agents, copies inherit) — therefore the choice always goes to the project level: on the workspace level to the project under
 // whose folder the file lies (the same rule as the server, lib/commandPalette.ts `projectOfTheFile`); if it belongs to none, there is no
 // choice (`interpreterPossible`, status line and command). Opened by the command table (palette-host.ts, command `python.setInterpreter`)
 // and by the interpreter in the status line (LspStatusLine.tsx). Afterwards the status re-reads — the status line shows the new interpreter
 // as soon as the server reports it.
-import { api, isNotSupported, lspCalls, lspLanguageOf, type LspTarget, type Workspace } from "@/lib/api";
+import { api, isNotSupported, lspCalls, lspLanguageOf, lspOnMachine, type LspTarget, type Workspace } from "@/lib/api";
 import { refreshLspStatus, lspStatusOf } from "@/lib/lsp-status";
 import { projectOfTheFile } from "@/lib/commandPalette";
 import { tr } from "@/lib/i18n";
 import { openPalette } from "@/components/code/CommandPalette";
 import type { PaletteSelection, PaletteRow } from "@/components/code/palette-modes";
 
-const SOURCE_WORD: Readonly<Record<string, string>> = { venv: "project virtual environment", container: "in the project container", chosen: "chosen by hand" };
+const SOURCE_WORD: Readonly<Record<string, string>> = { venv: "project virtual environment", container: "in the project container", path: "in the PATH there", chosen: "chosen by hand" };
 
 /** Is there a choice here? A Python file whose status does not say "no project". */
 export function interpreterPossible(target: LspTarget, path: string | null | undefined): boolean {
@@ -22,7 +22,7 @@ export function interpreterPossible(target: LspTarget, path: string | null | und
 
 /** The choice's project level: the project route itself, on the workspace level that of the file's project — null: none. */
 export async function projectTargetFor(target: LspTarget, path: string | null): Promise<LspTarget | null> {
-  if (/^\/api\/projects\/[^/]+$/.test(target.apiBase)) return target;
+  if (/^\/api\/projects\/[^/]+$/.test(target.apiBase) || lspOnMachine(target)) return target;
   const wid = /^\/api\/workspaces\/([^/]+)$/.exec(target.apiBase)?.[1];
   if (!wid || !path) return null;
   const ws = (await api<Workspace[]>("/api/workspaces")).find((w) => w.id === decodeURIComponent(wid));

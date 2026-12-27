@@ -19,7 +19,7 @@
 // afresh whenever the count from the stream (`agenda.archived`) changes. `useAgendaSearch` asks the same route with `q`
 // (debounced 250 ms) for the hits in the archive; the active tree is searched in the client (lib/agenda.ts searchSteps).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadAgenda, loadAgendaArchive, type Agenda, type AgendaArchiveEntry, type AgendaArchiveHit, type AgendaStep } from "@/lib/api";
+import { loadAgenda, loadAgendaArchive, subscribeGlobalEvents, type Agenda, type AgendaKeeperTrouble, type AgendaArchiveEntry, type AgendaArchiveHit, type AgendaStep } from "@/lib/api";
 import { agendaFromEvent, effectiveAgenda, toggleFold, foldKey, doneKey, readDeviations, readShowDone, type AgendaDeviations, type AgendaRow } from "@/lib/agenda";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,10 +37,12 @@ export interface AgendaState {
   /** false until the first answer: "no agenda yet" only shows AFTER loading (empty is not unknown). */
   loaded: boolean;
   keepsAgenda: boolean;
+  /** The agenda keeper does not get through here; read with the agenda and after each of its runs. */
+  keeper: AgendaKeeperTrouble | null;
   error: string;
 }
 
-const BEGINNING: AgendaState = { agenda: null, loaded: false, keepsAgenda: true, error: "" };
+const BEGINNING: AgendaState = { agenda: null, loaded: false, keepsAgenda: true, keeper: null, error: "" };
 
 export function useAgenda(chatId: string | null): AgendaState {
   const [state, setState] = useState<AgendaState>(BEGINNING);
@@ -54,7 +56,7 @@ export function useAgenda(chatId: string | null): AgendaState {
       loadAgenda(chatId)
         .then((s) => {
           if (chatRef.current !== chatId) return;
-          setState((z) => ({ agenda: effectiveAgenda(z.agenda, s.agenda, chatId), loaded: true, keepsAgenda: s.keepsAgenda, error: "" }));
+          setState((z) => ({ agenda: effectiveAgenda(z.agenda, s.agenda, chatId), loaded: true, keepsAgenda: s.keepsAgenda, keeper: s.keeper, error: "" }));
         })
         // Failed is not empty: an already shown state stays, plus the error; the next reconnect asks again.
         .catch((e: unknown) => {
@@ -69,7 +71,8 @@ export function useAgenda(chatId: string | null): AgendaState {
     };
     listeners.add(listen);
     load();
-    return () => { listeners.delete(listen); };
+    const off = subscribeGlobalEvents((evt) => { if (evt.type === "outer_loop" && evt.state !== "running" && String(evt.chatId ?? "") === chatId) load(); });
+    return () => { listeners.delete(listen); off(); };
   }, [chatId]);
 
   return state;

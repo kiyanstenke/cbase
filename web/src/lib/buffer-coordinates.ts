@@ -220,6 +220,9 @@ function rememberNames(w: WorkspaceRow | null | undefined): void {
   if (typeof w.name === "string" && w.name) NAMES.set(`/api/workspaces/${w.id}`, w.name);
   for (const p of Array.isArray(w.projects) ? w.projects : []) if (p && typeof p.id === "string" && typeof p.name === "string" && p.name) NAMES.set(`/api/projects/${p.id}`, p.name);
 }
+/** The folder of a chat on a connected machine: whoever knows the machine says its name (components/machines/chatPlace.tsx). `otherwise` only
+ *  stands until somebody knows it: a tab may outlive the stay of its chat there. */
+export function nameRoot(apiBase: string, name: string | null | undefined, otherwise: string): void { if (name || !NAMES.has(apiBase)) NAMES.set(apiBase, name || otherwise); }
 /** What a root is called: the name of the project or workspace (a copy with its name in brackets); before the first read the identifier. */
 export function rootName(z: BufferTarget): string {
   const n = NAMES.get(z.apiBase);

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Chevron, Hint, Loading, Menu, MenuEntry, Modal, ModalTitle, Overline, Unread, field, ghost, ghostSm, primary, quietDanger } from "@/components/CbKit";
-import { PROVIDER, SUBPAGE_LABEL, chooseAccount, deleteWorkspace, loadUnsavedWork, loadWorkspaceDeletion, normUnsavedWork, renameWorkspace, subscribeGlobalEvents, type UnsavedPlace, type UnsavedRepo, type Account, type Provider, type UnsavedWork, type Workspace, type WorkspaceDeletion } from "@/lib/api";
+import { PROVIDER, SUBPAGE_LABEL, chooseAccount, deleteWorkspace, loadUnsavedWork, loadWorkspaceDeletion, normUnsavedWork, renameWorkspace, subscribeGlobalEvents, type UnsavedPlace, type UnsavedRepo, type Account, type Provider, type UnsavedWork, type Workspace, type WorkspaceDeletion, type WorkspaceMachine } from "@/lib/api";
 import { severalOf, useAccountChoice, useAccounts } from "@/lib/accounts";
 import { openCodingChat } from "@/lib/chat-jump";
 import { useT } from "@/lib/i18n";
@@ -184,13 +184,13 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
 }) {
   const t = useT();
   const [typed, setTyped] = useState("");
-  const [files, setFiles] = useState(false);
+  const [files, setFiles] = useState(false), [trash, setTrash] = useState(false);
   const [error, setError] = useState("");
   const [held, setHeld] = useState(false); // refused because of work: said until that is named above, and not again when it ends
   const d = read.value;
   const named = held && !!d?.running.length;
   useEffect(() => { if (named) { setHeld(false); setError(""); } }, [named]);
-  const withFiles = files && !!d?.files.deletable;
+  const withFiles = files && !!d?.files.deletable, withCopies = trash && !!d?.machines.some((m) => m.folders.some((x) => x.kind === "copy"));
   const unsaved = useRead(withFiles ? `workspace-unsaved:${workspace.id}` : null, () => loadUnsavedWork(workspace.id));
   const goneNow = useRef(gone);
   goneNow.current = gone;
@@ -222,9 +222,9 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
     deletes.current = true;
     deletedHere.add(workspace.id);
     try {
-      const leftBehind = await deleteWorkspace(workspace.id, typed, withFiles ? unsaved.value?.seen ?? null : undefined);
+      const { leftBehind, onMachines } = await deleteWorkspace(workspace.id, typed, withFiles ? unsaved.value?.seen ?? null : undefined, withCopies);
       // The event that names it may be missed while the stream reconnects.
-      if (leftBehind.length) sayWorkspaceGone({ workspaceId: workspace.id, name: workspace.name, leftBehind });
+      if (leftBehind.length + onMachines.length) sayWorkspaceGone({ workspaceId: workspace.id, name: workspace.name, leftBehind, onMachines });
       onDeleted();
     } catch (err) {
       if (goneNow.current) return onDeleted();
@@ -298,6 +298,8 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
         <Hint tone="warn">{t("Copies of the stack are cleared away first: {names}. Delete again after that.", { names: d.copies.map((k) => `${k.projectName} · ${k.name}`).join(", ") })}</Hint>
       )}
 
+      {d.machines.length > 0 && <OnMachines machines={d.machines} trash={withCopies} onTrash={setTrash} busy={busy} />}
+
       {(f.exists || f.containers || !f.deletable) && (
         <div data-workspace-files>
           <label className={`flex items-start gap-2 text-[13px] ${f.deletable ? "cursor-pointer" : "text-dim"}`}>
@@ -331,6 +333,54 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
         </button>
       </div>
     </form>
+  );
+}
+
+/** What the workspace has on the connected machines: it stays there, and nobody here can bring it back afterwards. The copies cbase made go to the trash
+ *  there if that is ticked, never a folder of the person; what that means is said at the tick before it is set. */
+function OnMachines({ machines, trash, onTrash, busy }: { machines: WorkspaceMachine[]; trash: boolean; onTrash: (on: boolean) => void; busy: boolean }) {
+  const t = useT();
+  const copies = machines.flatMap((m) => m.folders.filter((x) => x.kind === "copy").map((x) => ({ ...x, on: m })));
+  const named = (some: typeof copies) => [...new Set(some.map((x) => `${x.projectName || t("Workspace")} (${x.on.name})`))].join(", ");
+  const unfetched = copies.filter((x) => x.unfetched), data = [...new Set(copies.flatMap((x) => x.data))].join(", "), away = [...new Set(copies.filter((x) => !x.on.connected).map((x) => x.on.name))].join(", ");
+  const holding = machines.filter((m) => m.folders.length), allowed = machines.filter((m) => m.allowed).map((m) => m.name).join(", ");
+  return (
+    <div className="text-[13px]" data-workspace-machines>
+      {holding.length > 0 && <Overline>{trash ? t("On your machines") : t("Stays on your machines")}</Overline>}
+      {holding.map((m) => (
+        <div key={m.id} className="mb-1.5">
+          <div>{m.name}{!m.connected && <span className="text-dim">{" · "}{t("not connected")}</span>}</div>
+          <ul className="space-y-0.5 text-[12px] text-dim [overflow-wrap:anywhere]">
+            {m.folders.map((x, i) => (
+              <li key={`${x.root}:${i}`}>
+                {x.kind === "folder" ? t("Your own folder") : x.projectName || t("Workspace")}
+                {": "}{x.root ? <span className="font-mono text-[11px]">{x.root}</span> : t("a copy that is not finished")}
+                {x.unfetched && <span className="text-warn">{" · "}{t("with work that is not on the server")}</span>}
+                {x.data.length > 0 && <span>{" · "}{t("with databases in Docker: {names}", { names: x.data.join(", ") })}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p className="text-[12px] leading-relaxed text-dim">
+        {holding.length > 0 && (trash ? t("Your own folders stay as they are. cbase can no longer open or fetch anything there afterwards.") : t("Nothing is deleted there. cbase can no longer open these folders or fetch from them afterwards."))}
+        {holding.length > 0 && allowed && " "}
+        {allowed && t("The permission to work for this workspace ends on: {names}", { names: allowed })}
+      </p>
+      {copies.length > 0 && (
+        <div className="mt-2" data-workspace-trash>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input type="checkbox" checked={trash} disabled={busy} onChange={(e) => onTrash(e.target.checked)} className="mt-[3px] h-3.5 w-3.5 shrink-0 accent-accent" />
+            <span>{t("Move the copies on your machines to the trash there")}</span>
+          </label>
+          <div className="mt-1 space-y-1 pl-[22px] text-[12px] leading-relaxed text-dim [overflow-wrap:anywhere]">
+            {unfetched.length > 0 && <p className="text-warn">{t("With work in them that is not on the server: {names}", { names: named(unfetched) })}</p>}
+            {data && <p className="text-warn">{t("Their databases in Docker are deleted, they do not go to the trash: {names}", { names: data })}</p>}
+            {away && <p>{t("Not connected, it happens at the next contact: {names}", { names: away })}</p>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
