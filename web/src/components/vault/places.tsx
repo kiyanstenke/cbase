@@ -14,14 +14,13 @@ const isAll = (s: Scope[]) => s.some((x) => x.kind === "all");
 const has = (s: Scope[], kind: Scope["kind"], id: string) => s.some((x) => x.kind === kind && x.id === id);
 export const sameScopes = (a: Scope[], b: Scope[]): boolean => a.length === b.length && a.every((x) => has(b, x.kind, x.id));
 
+/** The name of a workspace or a project; undefined while it is not known, and for one that is gone. */
+export const placesName = (s: Scope, places: Workspace[] | null): string | undefined => (s.kind === "workspace" ? places?.find((x) => x.id === s.id) : places?.flatMap((x) => x.projects).find((x) => x.id === s.id && s.kind === "project"))?.name;
 /** In words: "Everywhere", "Nowhere", the names, or how many there are. */
 export function placesText(scopes: Scope[], places: Workspace[] | null, t: ReturnType<typeof useT>): string {
   if (isAll(scopes)) return t("Everywhere");
   if (!scopes.length) return t("Nowhere"); // its workspaces and projects were deleted
-  const names = scopes.flatMap((s) => {
-    const w = places?.find((x) => x.id === s.id && s.kind === "workspace") ?? places?.flatMap((x) => x.projects).find((x) => x.id === s.id && s.kind === "project");
-    return w ? [w.name] : [];
-  });
+  const names = scopes.flatMap((s) => placesName(s, places) ?? []);
   return names.length === scopes.length && names.length <= 2 ? names.join(", ") : scopes.length === 1 ? t("One place") : t("{n} places", { n: scopes.length });
 }
 

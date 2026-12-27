@@ -1,7 +1,7 @@
 // What the web computes for the sign-in and the vault (web/src/lib/vault/{crypto,web-way,plain-way,totp,bytes}.ts), EXECUTED against the
 // gateway's vectors (server/gateway/vault-vectors.json) — in both ways: WebCrypto, and the plain JavaScript that takes its place on a page
 // without a secure context.
-//   (1) derivation, wraps, entries, sealed values, one-time codes: the bytes of the file, in both ways; nothing opens under other bound data;
+//   (1) derivation, wraps, entries, sealed values, offers to save, passwords set aside, one-time codes: the bytes of the file, in both ways; nothing opens under other bound data;
 //       which fields are sealed for a form, and which websites a standing permission is for
 //   (2) what is refused: salt and rounds outside the sheet, public keys that are none, base64url in another spelling
 //   (3) pasted secrets come into the stored form; an otpauth link is read, a counter-based one is not
@@ -9,12 +9,13 @@
 //   (5) ids and draws: lower-case UUIDs, every value below n and none above
 //   (6) keys that are not needed any more are overwritten
 // Sabotages (in memory, each red): NFKC out of the derivation · the sort of the sites · another padding · the recipient's key out of the
-// salt of a fill · the reduction of the plain GCM · no lowest number of rounds · the plain way without its pause.
+// salt of a fill · an offer to save opened like a fill · the kind out of the lines of a password set aside · the reduction of the plain GCM · no lowest number of rounds · the plain way without its pause.
 //
 // Run:  node --test web/test/vault-crypto.test.mjs
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { boundData, sealFill } from "../../server/gateway/vault-crypto.js";
 import { fillReceiver } from "../../server/gateway/vault-device.mjs";
 import { vaultLib, VECTORS as V } from "./fixtures/vault-lib.mjs";
 
@@ -54,6 +55,21 @@ async function deviations(m, ways, { long = true } = {}) {
       same(await m.sealFill(f.value, V.fill.publicKey, f, way, fixed), f.sealed, `${name}: sealed value`);
       const receiver = fillReceiver();
       same(receiver.open(await m.sealFill(f.value, receiver.publicKey, f, way), f), f.value, `${name}: a value with a key of its own`);
+    }
+    // What comes back from the container: opened by the page alone, for one offer.
+    for (const f of V.save.values) {
+      const end = await m.saveReceiver(way, { scalar: raw(V.fill.recipientScalar), publicKey: raw(V.fill.publicKey) });
+      same([end.publicKey, await end.open(f.sealed, f)], [V.fill.publicKey, f.value], `${name}: offer to save`);
+      for (const other of [{ offerId: "x" }, { origin: "https://evil.example" }, { username: `${f.username}x` }]) same(await end.open(f.sealed, { ...f, ...other }), null, `${name}: offer opens with ${Object.keys(other)} changed`);
+      const own = await m.saveReceiver(way);
+      same(await own.open(sealFill(f.value, own.publicKey, boundData("save", f), { kind: "save" }), f), f.value, `${name}: offer to a key of its own`);
+      same(await own.open(f.sealed, f), null, `${name}: offer to another key`);
+      for (const p of [...V.refused.publicKeys.map((k) => `v1.${b64(Buffer.concat([Buffer.from(k, "base64url"), raw(f.sealed.slice(3)).slice(65)]))}`), "", "v1.AAAA"]) same(await own.open(p, f), null, `${name}: offer from no key`);
+    }
+    for (const a of V.asides) {
+      same(await m.sealAside(vaultKey, a.password, a, way, raw(a.nonce)), a.cipher, `${name}: set aside as ${a.kind}`);
+      same(await m.openAside(vaultKey, a.cipher, a, way), a.password, `${name}: ${a.kind} opened`);
+      for (const other of [{ id: a.userId }, { keyGen: 2 }, { kind: a.kind === "new" ? "former" : "new" }, { origin: "https://evil.example" }, { entryId: a.id }]) same(await m.openAside(vaultKey, a.cipher, { ...a, ...other }, way), null, `${name}: ${a.kind} opens with ${Object.keys(other)} changed`);
     }
     for (const f of V.fillValues) same(m.picked(f.fields, f.login), f.value, `${name}: what is sealed for ${f.fields} of ${JSON.stringify(f.login)}`);
     for (const c of V.codes) same(await m.totpCode(c, way, c.at * 1000), c.code, `${name}: ${c.algorithm} at ${c.at}`);
@@ -159,6 +175,8 @@ test("sabotages: each wrong client is told from the right one", async () => {
     ["crypto.ts", [["[...(values.sites ?? [])].sort()", "[...(values.sites ?? [])]"]], {}, /entry/],
     ["contract.ts", [["padTo: 256", "padTo: 128"]], {}, /entry|sealed value/],
     ["crypto.ts", [["INFO.fill, joined(mine, theirs)", "INFO.fill, mine"]], {}, /sealed value/],
+    ["crypto.ts", [["INFO.save, joined(theirs, own.publicKey)", "INFO.fill, joined(theirs, own.publicKey)"]], {}, /offer to save/],
+    ["contract.ts", [['["aside", "userId", "id", "keyGen", "kind", "origin", "entryId"]', '["aside", "userId", "id", "keyGen", "origin", "entryId"]']], {}, /set aside/],
     ["plain-way.ts", [["0xe1n << 120n", "0xe1n << 119n"]], {}, /plain/],
   ];
   for (const [file, changes, { long = false }, what] of cases) {

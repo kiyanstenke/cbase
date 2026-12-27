@@ -22,12 +22,12 @@ const { M, drop } = await vaultLib({ more: 'export { DE } from "@/lib/i18n-de"; 
 after(drop);
 
 const WHOLE = ["ID_FORM", "BYTE_FIELDS", "TOTP_SECRET_FORM", "KDF", "INFO", "FORMAT", "BOUND", "VAULT_HEADER", "WRAP_KINDS", "PASSWORD_WRAP_STATES", "SCOPE_KINDS", "KEY_STATES", "ENTRY_FIELDS",
-  "STANDING_FIELDS", "TOTP_FIELDS", "TOTP_ALGORITHMS", "SCOPE_FIELDS", "WRAP_FIELDS", "PURPOSES", "FILL_FIELDS", "UPGRADE_FIELDS", "NEW_PROOF_FIELDS", "DELETE_PROOF_FIELDS", "OLD_SERVER_START", "CODES", "LOG_KINDS", "OUTCOMES", "NO_FORM_STATUSES", "STANDING_SITE", "GATEWAY_OUTCOMES", "PASSWORD_RULE"];
+  "ASIDE_KINDS", "ASIDE_FIELDS", "LIMITS_FIELDS", "STANDING_FIELDS", "TOTP_FIELDS", "TOTP_ALGORITHMS", "SCOPE_FIELDS", "WRAP_FIELDS", "PURPOSES", "FILL_FIELDS", "UPGRADE_FIELDS", "NEW_PROOF_FIELDS", "DELETE_PROOF_FIELDS", "OLD_SERVER_START", "CODES", "LOG_KINDS", "OUTCOMES", "NO_FORM_STATUSES", "STANDING_SITE", "GATEWAY_OUTCOMES", "PASSWORD_RULE"];
 const PART = ["LIMITS"];
 const NOT_HERE = {
   REQUEST_ID_FORM: "the backend makes these ids, the gateway checks them", DEVICE_ID_FORM: "the web is no device: it opens with a passkey",
   EVENTS: "between backend and gateway; the card hears of the same moments from the chat's stream (lib/login-card.ts)",
-  LOGIN_GATE: "between gateway and backend", BACKEND_ROUTES: "between gateway and backend", OUTCOME_FIELDS: "between gateway and backend", OUTCOME_MORE: "between gateway and backend; the web reads `detail` from the card",
+  LOGIN_GATE: "between gateway and backend", BACKEND_ROUTES: "between gateway and backend", OWNED_FIELDS: "between gateway and backend", PUBLIC_HOST_HEADER: "between gateway and backend", LOGINS_PATH: "between gateway and backend", OUTCOME_FIELDS: "between gateway and backend", OUTCOMES_OPEN: "between gateway and backend", OUTCOME_MORE: "between gateway and backend; the web reads `detail` from the card",
   ROUTES: "vault-flows.test.mjs holds every request and answer of the web against it", SIGN_IN_ROUTES: "vault-flows.test.mjs, as ROUTES",
   REFUSAL_MORE: "vault-flows.test.mjs holds every refusal against it; texts.ts reads what comes with NO_FORM",
   VIEWS: "vault-flows.test.mjs, as ROUTES", ENTRY_VIEW: "in VIEWS", TOMBSTONE_VIEW: "in VIEWS",
@@ -78,13 +78,17 @@ const union = (file, start) => { const text = source(file), at = text.indexOf(st
 const difference = (mine, theirs) => ({ missing: theirs.filter((x) => !mine.includes(x)), gone: mine.filter((x) => !theirs.includes(x)) });
 const SAME = { missing: [], gone: [] };
 
+/** What the container refuses the list of imported websites with, and the web has a sentence for. */
+const IMPORT_CODES = ["SCOPE", "STOCK"];
 test("every result, state, action and field of a sign-in card is known, and none that is gone", () => {
+  const routes = fs.readFileSync(new URL("../../server/backend/electron/server/logins/routes.js", import.meta.url), "utf8");
+  for (const code of IMPORT_CODES) assert.match(routes, new RegExp(`\\b${code}: \\[\\d{3}, `), `the container no longer says ${code}`);
   assert.deepEqual(difference([...M.OUTCOMES], [...WIRE.STATUSES]), SAME, "the card and the log have the same results");
   assert.deepEqual(difference(casesOf("loginResultText"), WIRE.STATUSES.filter((s) => s !== "signed_in")), SAME, "the sentences of the card; signed in, it is over");
   assert.deepEqual(difference(casesOf("outcomeText"), [...C.OUTCOMES, ...C.GATEWAY_OUTCOMES]), SAME, "the log");
   assert.deepEqual(difference(casesOf("logKindText"), [...C.LOG_KINDS]), SAME, "the kinds of the log");
   assert.deepEqual(difference(casesOf("passwordFaultText"), [...C.PASSWORD_RULE.reasons]), SAME, "the password rule");
-  assert.deepEqual(difference(casesOf("faultText"), [...new Set([...Object.keys(C.CODES), ...FRONT_CODES, ...union("vault/fault.ts", "export type OwnCode ="), ...ACCOUNT_DELETE_CODES.filter((c) => c !== "LAST_ADMIN")])]), SAME, "refusals; the last admin is accounts.ts'");
+  assert.deepEqual(difference(casesOf("faultText"), [...new Set([...Object.keys(C.CODES), ...FRONT_CODES, ...union("vault/fault.ts", "export type OwnCode ="), ...IMPORT_CODES, ...ACCOUNT_DELETE_CODES.filter((c) => c !== "LAST_ADMIN")])]), SAME, "refusals; the last admin is accounts.ts'");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginState ="), [...WIRE.CARD_STATES]), SAME, "states");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginAction ="), [...WIRE.ACTIONS]), SAME, "actions");
   assert.deepEqual(difference(union("login-card.ts", "export type LoginField ="), [...WIRE.FIELDS]), SAME, "fields to fill in");

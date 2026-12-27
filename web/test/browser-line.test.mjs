@@ -14,7 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bench } from "./fixtures/component-bench.mjs";
 
-const PANE = "components/BrowserPane.tsx", DISPLAY = "lib/browser-display.ts";
+const PANE = "components/BrowserPane.tsx", DISPLAY = "lib/browser-display.ts", FIELD = "lib/vault/field.ts";
 const PING = 5000;
 
 async function open(props, replace) {
@@ -166,8 +166,9 @@ const SABOTAGE = [
   ["always the same pause", "dead", { [DISPLAY]: [["250 * 2 ** Math.max(0, attempt)", "250"]] }],
   ["a hanging connection waits for ever", "hanging", { [PANE]: [["if (!wsRef.current) return; // between two connections", "if (wsRef.current?.readyState !== WebSocket.OPEN) return;"]] }],
   ["the new connection starts with the silence of the old one", "hanging", { [PANE]: [["      silent = 0;\n      sizeSent", "      sizeSent"]] }],
-  ["the lock at the start is not read", "locked", { [PANE]: [["          setLocked(d.locked === true);\n          setGone(false);", "          setGone(false);"]] }],
-  ["the lock in between is not read", "locked", { [PANE]: [['m.event === "locked"', 'm.event === "-"']] }],
+  ["the lock at the start is not read", "locked", { [FIELD]: [["{ ...NOTHING_BESIDE, locked: d.locked === true,", "{ ...NOTHING_BESIDE,"]] }],
+  ["the lock in between is not read", "locked", { [FIELD]: [['case "locked":', 'case "-":']] }],
+  ["beside the lock a start is told", "locked", { [PANE]: [["!shown && !beside.locked && (", "!shown && ("]] }],
   ["a viewer gives up without a word", "viewerGivesUp", { [PANE]: [["gone && fixedId ? (", "false ? ("]] }],
 ];
 for (const [name, check, replace] of SABOTAGE) test(`counter-test: ${name}`, () => assert.rejects(checks[check](replace), (e) => !/anchor not/.test(e.message)));

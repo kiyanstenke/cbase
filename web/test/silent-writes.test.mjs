@@ -28,10 +28,14 @@ const WEB_ON_PURPOSE = {
   "components/TopNav.tsx:TopNav": "the language at the start: nobody chose anything, the next start sends it again",
   "lib/gateway.tsx:startEnvironment": "every request of the app goes to that environment and says itself what is wrong with it",
   "lib/tts.ts:toggleSpeak": "changes nothing; without the server's voice the system's reads",
+  "components/vault/FreshSheet.tsx:go": "the refusal that led there is said; a password that could not be taken back stands among the suggested ones, with a button for it",
+  "lib/vault/offer.ts:keep": "the password is in the login by then; one that is still suggested, too, stands in that list",
+  "lib/vault/vault.ts:replacePassword": "the refusal that led there is thrown on; what was set aside for it goes by itself after a while",
 };
 const IOS_ON_PURPOSE = {
   "Chat/SpeechService.swift:toggle": "changes nothing; without the server's voice the system's reads",
   "Code/GitPane.swift:showDiff": "only reads (the diff is asked for by POST)",
+  "Models/BrowserLogins.swift:sheetClosed": "the sheet is gone and nothing was sent; a request nobody answers runs out by itself",
   "Models/LoginStore.swift:send": "no answer: the card says that nobody knows whether it arrived, and the gateway is asked (ios-login-gateway.test.mjs (4))",
   "Models/ProviderAccounts.swift:leave": "as on the web: the page is gone in the middle of a sign-in, the account stands in the list and can be removed there",
   "Models/SessionStore.swift:holds": "only asks, after a password change without a clear answer; what cannot be found out is said (ios-vault-password.test.mjs (3))",

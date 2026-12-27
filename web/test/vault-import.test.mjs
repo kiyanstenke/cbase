@@ -12,12 +12,13 @@
 //   (7) a standing permission from another device that ends with a completed login is told, by name; what was taken away there does not come back
 //   (9) a file with quotation marks that do not fit together is refused with the line
 //   (8) at an address without a passkey the import leads to one, in a sheet over it that lives through the opening
+//  (10) before the import it says where agents have to sign in again, for everything chosen together, by name or, above ten websites, by their number
 // The works stand in fixtures/vault-import-works.mjs. Sabotages (in memory, each red): fixtures/vault-import-sabotages.mjs, run by two files beside this one.
 //
 // Run:  node --test web/test/vault-import.test.mjs
 import { test } from "node:test";
 import { everyPart } from "./fixtures/vault-import-sabotages.mjs";
-import { whole, headless, letters, stopped, twoNotes, website, outdated, changed, full, taken, broken, enrols, permission } from "./fixtures/vault-import-works.mjs";
+import { whole, headless, letters, stopped, twoNotes, website, outdated, changed, full, taken, broken, enrols, permission, costs } from "./fixtures/vault-import-works.mjs";
 
 test("(1) whole names, everything left out is named, a missing code is added", () => whole());
 test("(2) a file without names of columns", () => headless());
@@ -32,5 +33,6 @@ test("(9) quotation marks that do not fit together stop the import with the line
 test("(5) a password that was changed since the file was compared: named, nothing added", () => changed());
 test("(8) a closed vault without a passkey here: one is made over the import", () => enrols());
 test("(7) a standing permission that ended is told", () => permission());
+test("(10) what the chosen place costs its agents, for everything chosen", () => costs());
 
 everyPart(test);

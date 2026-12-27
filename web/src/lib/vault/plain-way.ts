@@ -260,7 +260,11 @@ export const plainWay: Way = {
   },
   async hmac(algorithm, key, data) { return hmac(algorithm, key, data); },
   async agree(theirs, pair) {
-    const other = pointOf(theirs), scalar = pair ? big(pair.scalar) : newScalar();
-    return { mine: pointBytes(times(scalar, G)), shared: small(times(scalar, other)[0], 32) };
+    const own = await plainWay.pair(pair);
+    return { mine: own.publicKey, shared: await own.shared(theirs) };
+  },
+  async pair(fixed) {
+    const scalar = fixed ? big(fixed.scalar) : newScalar();
+    return { publicKey: pointBytes(times(scalar, G)), async shared(theirs) { return small(times(scalar, pointOf(theirs))[0], 32); } };
   },
 };

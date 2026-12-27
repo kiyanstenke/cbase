@@ -13,7 +13,7 @@ export function SiteName({ site }: { site: string }) {
 /** A sentence with websites in it. `say` puts the stand-ins it is given where the names belong. */
 export function Sited({ sites, say }: { sites: string[]; say: (...marks: string[]) => string }) {
   const mark = (i: number) => String.fromCharCode(0xe000 + i);
-  return <>{say(...sites.map((_, i) => mark(i))).split(/([\uE000-\uE00F])/).map((x, i) => {
+  return <>{say(...sites.map((_, i) => mark(i))).split(/([\uE000-\uE0FF])/).map((x, i) => {
     const site = sites.find((_, n) => mark(n) === x);
     return <Fragment key={i}>{site === undefined ? x : <SiteName site={site} />}</Fragment>;
   })}</>;

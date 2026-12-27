@@ -62,14 +62,15 @@ export function OpenButton({ onEnrol, small = false }: { onEnrol: (from: Room | 
   );
 }
 
-/** For a sheet that needs the vault while it is closed: `start` leads to a passkey, over that sheet. `sheet` has to
+/** For a sheet that needs the vault while it is closed: `start` leads to a passkey, over that sheet; `then` runs when the vault is open at the end of it. `sheet` has to
  *  stand where it is drawn whether the vault is open or not; wherever that is, it belongs to the sheet with the button in all its steps. */
-export function useEnrol(): { start: (from: Room | null) => void; sheet: React.ReactNode } {
+export function useEnrol(): { start: (from: Room | null, then?: () => void) => void; sheet: React.ReactNode } {
   const username = useGateway()?.user.username ?? "", { state } = useVault();
-  const [on, setOn] = useState<{ from: Room | null } | null>(null);
+  const [on, setOn] = useState<{ from: Room | null; then?: () => void } | null>(null);
+  const close = () => { setOn(null); if (vault.snapshot().open) on?.then?.(); };
   const own = (e: React.SyntheticEvent) => e.stopPropagation(); // its form is none of the sheet below: React passes events on along the components
-  return { start: (from) => setOn({ from }),
-    sheet: on && state?.is === "there" && <RoomContext value={on.from}><div onSubmit={own} onInput={own} onChange={own}><EnrolSheet username={username} there={state} onClose={() => setOn(null)} /></div></RoomContext> };
+  return { start: (from, then) => setOn({ from, then }),
+    sheet: on && state?.is === "there" && <RoomContext value={on.from}><div onSubmit={own} onInput={own} onChange={own}><EnrolSheet username={username} there={state} onClose={close} /></div></RoomContext> };
 }
 
 /** Two steps, because a browser shows the passkey dialog only right after a click. `stays`: the vault was open before and stays open. */

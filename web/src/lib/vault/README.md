@@ -9,16 +9,20 @@ Imports carry the `.js` ending like `lib/api/`; nothing here imports a component
 | `ask.ts`, `fault.ts` | every request, with a time limit; what a failure is: a refusal, a lost answer, an ended session |
 | `contract.ts` | the mirror of the gateway's sheet, bound in `web/test/vault-contract.test.mjs` |
 | `ways.ts`, `web-way.ts`, `plain-way.ts` | the few primitives, once in WebCrypto and once in plain JavaScript: a page over plain http in a local network has no `crypto.subtle`. The long derivation there gives the page a turn every few thousand rounds |
-| `crypto.ts`, `totp.ts`, `bytes.ts` | proof and key of a password, wraps, entries, a value sealed for one form; one-time codes |
+| `crypto.ts`, `totp.ts`, `bytes.ts` | proof and key of a password, wraps, entries, passwords set aside, a value sealed for one form, the receiving end of an offer to save (`saveReceiver`); one-time codes |
 | `password-rule.ts` | the rule for the password that opens a vault and the five suggested words (lists in `web/public`, the gateway's bytes) |
 | `memory.ts` | what is kept in `localStorage` per server: which names sign in with the proof, who signed in last, whose vault a user name has, per vault the highest key generation and revision seen and a one-way value of its key, and the logins whose standing permission was switched on here, and whether with the one-time code. No secret |
 | `sign-in.ts` | every way a password takes to the gateway: sign-in, first account, administration, deleting the account — the one place that decides between proof and readable password |
 | `accounts.ts` | the passwords of the administration and of deleting the account, over `sign-in.ts` |
 | `requests.ts` | the answers of `/gw/vault` in one form |
 | `login-flow.ts` | the way of one value to a sign-in an agent waits for: opening, sealing, what became of it, the offer to save what was typed |
+| `field.ts` | the logins at the streamed browser: the events of its stream in one form, what is offered for a field and when, where the button stands |
+| `offer.ts` | what a person typed there on its way into the vault: fetched once, sealed for this page; whose password it is; the writing |
+| `suggest.ts` | a new password for a website, the same rule in the three clients |
 | `passkey.ts` | WebAuthn with the PRF extension, found out by trying |
 | `vault.ts`, `use-vault.ts` | the vault of this page: list, key while it is open, every change; React's view of it |
-| `csv.ts`, `sites.ts`, `texts.ts` | logins from files and into one; websites as origins; the sentence per refusal |
+| `place.ts` | the logins as a workspace or a project sees them, and what it costs its agents when one more is allowed there; held to `server/gateway/vault-place-cases.json` like iOS and the desktop app |
+| `csv.ts`, `sites.ts`, `texts.ts` | logins from files and into one (`server/gateway/vault-csv-cases.json` is shared with the desktop app); websites as origins; the sentence per refusal |
 
 Rules:
 
@@ -49,6 +53,8 @@ Rules:
   While a change is on its way its fields are locked (`Fields`), the suggestion of a password included. What is typed keeps the website it was typed for, and another one gets it only after a yes to a sentence with both names.
 - **The same login is one that may be used where it was typed.** The same user name for the same website that is allowed somewhere else only may be another account:
   replaced or kept next to it, as the person says. The answer is bound to the login that was named: if it is another one by then, nothing is written and it is asked again.
+- **A password an offer replaces is kept for a while** (`replacePassword`): it is set aside before the login is written, and nothing is written where it was that password already. What is set aside is
+  sealed with the key of the vault and goes along to a new one, all of it or none (`rotate`). The password of an offer lives in the one step that writes it.
 - **What was typed and put back is no change**, and never goes over what another device has written there meanwhile.
 - **Time is the clock's**, not a timer's: what waits to be saved is gone after its ten minutes, also when the machine slept through them.
 - **An ended standing permission is told**, all of it or only the one-time code in it, also one this page had not known of: what the change replaced on the server

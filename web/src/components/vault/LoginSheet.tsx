@@ -34,8 +34,14 @@ function heading({ fields }: Opened["request"], site: string, t: ReturnType<type
   return fields.includes("code") ? t("One-time code for {site}", { site }) : fields.length > 1 ? t("Sign in to {site}", { site }) : fields[0] === "password" ? t("Password for {site}", { site }) : t("User name for {site}", { site });
 }
 
+/** What the sheet has to know of who asks. A card of the chat has it all; of a field of the streamed browser (BrowserLogins.tsx) the opening says it. */
+export type Asker = Pick<LoginCardData, "requestId" | "actions" | "origin" | "reason" | "account" | "agentName">;
+/** For a sign-in begun at the streamed browser. `person`: by the person who sits there, and nobody waits for it; else an agent does, whose card stands in its chat. `atOnce`: the login that was named on
+ *  the button they pressed: the question for the passkey follows without a second one, if nothing speaks against it. Never for an agent: that it goes on signed in is not said on that button. */
+export type FromField = { person: boolean; atOnce: boolean };
+
 /** `gone`: the chat of the card was deleted, on another device: nobody waits any more. */
-export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { card: LoginCardData; requestId: string; gone: boolean; flow: LoginFlow; onClose: () => void }) {
+export function LoginSheet({ card, requestId: first, gone, flow, from = null, onClose }: { card: Asker; requestId: string; gone: boolean; flow: LoginFlow; from?: FromField | null; onClose: () => void }) {
   const t = useT();
   const work = useWork();
   const username = useGateway()?.user.username ?? "";
@@ -46,6 +52,7 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   const [wasOpen] = useState(() => vault.snapshot().open);
   const [own, setOwn] = useState(false); // types it, although the vault has an account
   const [enrol, setEnrol] = useState(false);
+  const direct = useRef(!!from?.atOnce && from.person && !wasOpen);
   const { missed, open: openVault, forget } = useMissed();
   // The last page that was measured: the form keeps standing while another opening is on its way. It is sent only with `asked` itself.
   const last = useRef<Opened | null>(null);
@@ -74,7 +81,7 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   // Another request took its place, or it was answered: what stands here is not sent any more.
   const elsewhere = gone || (!work.running && (card.requestId !== requestId || !card.actions.includes("confirm")));
   const next = !gone && card.requestId !== null && card.actions.includes("confirm") ? card.requestId : null;
-  const why = gone ? t("This sign-in is over: its chat was deleted.") : next ? t("The agent asks for something else by now. Look at the new request before you send anything.")
+  const why = from?.person ? t("This sign-in is over: the page went on, or it took too long.") : gone ? t("This sign-in is over: its chat was deleted.") : next ? t("The agent asks for something else by now. Look at the new request before you send anything.")
     : t("This sign-in was answered in the meantime, on another device or by a standing permission. The chat shows how it goes on.");
   const site = siteText(page?.request.origin ?? card.origin);
   const lookAgain = { label: t("Look at the page again"), busy: t("Looking at the page…"), run: () => void look(next ?? requestId) };
@@ -101,8 +108,9 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   const { request } = page, code = request.fields.includes("code"), canOpen = open || vault.passkeysHere().length > 0;
   const warnings = (
     <>
-      {!elsewhere && <AgentWords card={card} />}
-      {request.origin !== card.origin && !elsewhere && <Hint tone="warn"><Sited sites={[request.origin]} say={(x) => t("The browser now shows another website than the card: {site}.", { site: x })} /></Hint>}
+      {!elsewhere && <AgentWords card={from ? { ...card, reason: request.reason } : card} />}
+      {!elsewhere && from && !from.person && <Hint tone="warn">{t("An agent waits for this sign-in and goes on with it.")}</Hint>}
+      {request.origin !== card.origin && !elsewhere && <Hint tone="warn"><Sited sites={[request.origin]} say={(x) => from ? t("The browser shows another website by now: {site}.", { site: x }) : t("The browser now shows another website than the card: {site}.", { site: x })} /></Hint>}
       {request.topOrigin !== request.origin && <Hint tone="warn"><Sited sites={[request.origin, request.topOrigin]} say={(x, page) => t("This form belongs to {site} and stands inside a page of {page}.", { site: x, page })} /></Hint>}
       {(readable(request.origin) || readable(request.topOrigin)) && <Hint tone="warn">{t("This website is not encrypted: others in the network can read what is sent to it.")}</Hint>}
       {request.fields.includes("password") && (offer === "unsure" || (offer === "sure" && form)) && <Hint tone="warn"><span data-login-drops><Sited sites={[offerSite]} say={(x) => t("The login for {site} you typed before is not saved yet. It is gone once you sign in again here.", { site: x })} /></span></Hint>}
@@ -116,10 +124,13 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
       if (!wasOpen || !vault.snapshot().open) await openVault();
       try { await flow.confirmEntry(asked, shown); } finally { if (!wasOpen) vault.lock(); }
     }).then((ok) => { if (ok) onClose(); });
+    // Whatever the person should read first, or choose, keeps the button.
+    const plain = accounts.length === 1 && accounts[0].rejectedAt === null && canOpen && !open && request.origin === card.origin && request.topOrigin === request.origin && !readable(request.origin);
     return (
       <Sheet {...head} work={work} onClose={onClose} closeLabel={t("Cancel")}
-             hint={t("What you confirm goes encrypted to the browser of the agent. The agent does not see it.")}
-             left={<button type="button" className={ghostSm} disabled={work.running} onClick={() => { work.setError(""); setOwn(true); }} data-login-own>{code ? t("Type the code…") : t("Type another login…")}</button>}>
+             hint={from?.person ? t("The login is typed into the page for you. It goes there encrypted.") : t("What you confirm goes encrypted to the browser of the agent. The agent does not see it.")}
+             left={(!from?.person || code) && <button type="button" className={ghostSm} disabled={work.running} onClick={() => { work.setError(""); setOwn(true); }} data-login-own>{code ? t("Type the code…") : t("Type another login…")}</button>}>
+        {plain && !work.running && direct.current && <AtOnce run={() => { direct.current = false; void use(accounts[0].entry); }} />}
         {warnings}
         <div className="divide-y divide-edge/60 rounded-xl bg-bg" data-login-accounts>
           {accounts.map(({ entry, rejectedAt }) => (
@@ -142,7 +153,8 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   const notAllowedHere = !page.candidates.length && !!there?.entries.some((e) => e.sites.includes(request.origin) && (code ? e.hasTotp : e.hasPassword));
   return (
     <TypedForm page={page} asked={elsewhere ? null : asked} flow={flow} work={work} onClose={onClose} head={head} onTyping={setTyping} look={elsewhere && !next ? null : lookAgain}
-               savable={state?.is === "none" || (!!there && there.judgement !== "other" && there.judgement !== "oldKey")}>
+               hint={from?.person ? t("What you type is put into the page for you. It goes there encrypted.") : t("What you type goes encrypted to the browser of the agent. The agent does not see it.")}
+               savable={!from && (state?.is === "none" || (!!there && there.judgement !== "other" && there.judgement !== "oldKey"))}>
       {elsewhere && <Hint tone="warn">{why}</Hint>}
       {warnings}
       {!!failure && <Hint tone="warn">{t("The vault could not be read: {reason}", { reason: faultText(failure, t) })}</Hint>}
@@ -151,10 +163,17 @@ export function LoginSheet({ card, requestId: first, gone, flow, onClose }: { ca
   );
 }
 
-function TypedForm({ page, asked, flow, work, head, savable, look, onTyping, onClose, children }: {
+/** Goes on by itself, once: what the button outside of the sheet has promised. */
+function AtOnce({ run }: { run: () => void }) {
+  const go = useRef(run);
+  useEffect(() => { go.current(); }, []);
+  return null;
+}
+
+function TypedForm({ page, asked, flow, work, head, hint, savable, look, onTyping, onClose, children }: {
   /** What the form shows, and the opening it may be sent with: null = none right now. */
   page: Opened; asked: Opened | null;
-  flow: LoginFlow; work: ReturnType<typeof useWork>; head: { title: string; heading: React.ReactNode }; onTyping: (yes: boolean) => void; savable: boolean; look: { label: string; busy: string; run: () => void } | null; onClose: () => void; children: React.ReactNode;
+  flow: LoginFlow; work: ReturnType<typeof useWork>; hint: string; head: { title: string; heading: React.ReactNode }; onTyping: (yes: boolean) => void; savable: boolean; look: { label: string; busy: string; run: () => void } | null; onClose: () => void; children: React.ReactNode;
 }) {
   const t = useT();
   const { fields, projectId, workspaceId, origin } = page.request;
@@ -183,7 +202,7 @@ function TypedForm({ page, asked, flow, work, head, savable, look, onTyping, onC
   return (
     <Sheet {...head} work={work} onClose={onClose} ready={!asked || ready}
            submit={asked || work.running ? { label: has("code") ? t("Send the code") : t("Sign in"), busy: asked ? t("Sending…") : t("Looking at the page…"), run: () => void send() } : look ?? undefined}
-           hint={t("What you type goes encrypted to the browser of the agent. The agent does not see it.")}>
+           hint={hint}>
       {children}
       {other && (
         <Hint tone="warn">

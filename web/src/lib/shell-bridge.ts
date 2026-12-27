@@ -29,9 +29,16 @@ export type CbaseShell = {
   // app and not from the server, so where it is present no page of the web asks for the password of the account: not to sign in, not to
   // change it, not to delete the account. Resolves without a value once the window is
   // closed: what became of it, the web asks the server.
-  vault?: { open: (what: { page: ShellVaultPage; requestId?: string }) => Promise<unknown> };
+  // `pages`: the pages that window has. Where it is missing, `entryId` and `place` are dropped on the way, and
+  // "logins" opens at the whole list.
+  // `importsChanged`: an imported website was taken out, and the app compares its own browser with the list of the server.
+  vault?: { open: (what: { page: ShellVaultPage } & ShellVaultAt) => Promise<unknown>; pages?: readonly string[]; importsChanged?: () => unknown };
 };
-export type ShellVaultPage = "sign-in" | "setup" | "logins" | "confirm" | "password" | "delete-account";
+/** What a page of that window is about. "confirm": the sign-in an agent waits for, or one begun at a field of the streamed browser. "logins": at most one of a login and a place.
+ *  "import": a place, and with it one website this app may have taken over there before. "keep": an offer to save of a streamed browser, by both its ids and nothing else; what it
+ *  is about the app asks the server itself. */
+export type ShellVaultAt = { requestId?: string; entryId?: string; place?: { kind: "workspace" | "project"; id: string }; site?: string; browserId?: string; offerId?: string };
+export type ShellVaultPage = "sign-in" | "setup" | "logins" | "import" | "confirm" | "password" | "delete-account" | "keep";
 
 // The bridge of window `w`, else null (browser, foreign page in the client). Takes `unknown` because
 // the caller passes `window` and this leaf module knows no DOM types.
@@ -126,7 +133,15 @@ export async function shellAppVersion(w: unknown): Promise<string | null | undef
 export function hasShellVault(w: unknown): boolean {
   return typeof shellBridge(w)?.vault?.open === "function";
 }
+/** Whether that window has this page. An older app names none. */
+export function shellVaultHas(w: unknown, page: ShellVaultPage): boolean {
+  const pages = shellBridge(w)?.vault?.pages;
+  return hasShellVault(w) && Array.isArray(pages) && pages.includes(page);
+}
+export function importsChanged(w: unknown): void {
+  try { shellBridge(w)?.vault?.importsChanged?.(); } catch { /* the app looks again when the browser of the place opens */ }
+}
 /** Opens it and waits until it is closed. A throw of the bridge counts as closed: the caller asks the server in any case. */
-export async function openShellVault(w: unknown, page: ShellVaultPage, requestId?: string): Promise<void> {
-  try { await shellBridge(w)?.vault?.open(requestId === undefined ? { page } : { page, requestId }); } catch { /* closed */ }
+export async function openShellVault(w: unknown, page: ShellVaultPage, at: ShellVaultAt = {}): Promise<void> {
+  try { await shellBridge(w)?.vault?.open({ page, ...at }); } catch { /* closed */ }
 }

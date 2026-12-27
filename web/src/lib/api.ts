@@ -33,3 +33,4 @@ export * from "./api/log-window.js";
 export * from "./api/codemap.js";
 export * from "./api/questions.js";
 export * from "./api/notes.js";
+export * from "./api/logins.js";

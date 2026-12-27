@@ -1,7 +1,7 @@
 // The cryptography of the iOS app for the sign-in and the password vault (mobile/CbaseMobile/Models/{SignInCrypto,VaultCrypto,PasswordRule,
 // VaultMemory}.swift), COMPILED and run against the contract's vectors (server/gateway/vault-vectors.json): what the phone writes, the web
 // client, the desktop app and the gateway can read, and the other way round.
-//   (1) derivation, vault key, wraps, entries, sealed values, codes, pasted secrets, names, host names, the password rule: the same bytes
+//   (1) derivation, vault key, wraps, entries, passwords set aside, sealed values, offers to save, codes, pasted secrets, names, host names, the password rule: the same bytes
 //   (2) what a device refuses: salts and rounds outside the agreed limits, keys that are no point of the curve, foreign bound data
 //   (3) the names, numbers and info strings are the sheet's; the two lists in the app are the files the vectors name, byte for byte
 //   (4) what a device remembers: the verdicts, one memory per server and account, "forget" for one server only
@@ -47,6 +47,10 @@ struct Vectors: Decodable {
   struct Kdf: Decodable { let salt: String; let iterations: Double }
   struct Refused: Decodable { let kdf: [Kdf]; let publicKeys: [String] }
   struct Rule: Decodable { struct Case: Decodable { let password: String }; struct Host: Decodable { let host: String }; let names: [String]; let cases: [Case]; let hosts: [Host] }
+  struct Aside: Decodable { let password, userId, id, origin, nonce, cipher: String; let keyGen: Int; let kind: VaultAsideBinding.Kind; let entryId: String? }
+  struct Offer: Decodable { let value: VaultPassword; let offerId, origin, username, sealed: String }
+  struct Save: Decodable { let values: [Offer] }
+  let asides: [Aside]; let save: Save
   let vaultKey: String; let derivation: [Derivation]; let wraps: [Wrap]; let entries: [Entry]; let fill: Fill; let codes: [Code]
   let totpSecrets: [Pasted]; let signInNames: [Typed]; let refused: Refused; let passwordRule: Rule
 }
@@ -82,6 +86,21 @@ out["fills"] = try v.fill.values.map { f in
   return try VaultFill(grantId: f.grantId, nonce: f.nonce, origin: f.origin, entryId: f.entryId)
     .seal(json, to: v.fill.publicKey, ephemeral: P256.KeyAgreement.PrivateKey(rawRepresentation: raw(v.fill.ephemeralScalar)), gcmNonce: raw(f.gcmNonce))
 }
+out["asides"] = try v.asides.map { a -> [String] in
+  let bound = VaultAsideBinding(userId: a.userId, id: a.id, keyGen: a.keyGen, kind: a.kind, origin: a.origin, entryId: a.entryId)
+  let foreign = [VaultAsideBinding(userId: a.userId, id: a.id, keyGen: a.keyGen + 1, kind: a.kind, origin: a.origin, entryId: a.entryId), VaultAsideBinding(userId: a.userId, id: a.id, keyGen: a.keyGen, kind: a.kind == .new ? .former : .new, origin: a.origin, entryId: a.entryId),
+    VaultAsideBinding(userId: a.userId, id: a.id, keyGen: a.keyGen, kind: a.kind, origin: a.origin, entryId: a.id)]
+  return [String(decoding: try bound.bound, as: UTF8.self), try vault.seal(VaultPassword(a.password), as: bound, nonce: raw(a.nonce)), try vault.open(a.cipher, as: bound).password,
+    foreign.map { b in attempt { try vault.open(a.cipher, as: b).password } as! String }.joined(separator: ",")]
+}
+let offered = VaultSaveOffer(own: try P256.KeyAgreement.PrivateKey(rawRepresentation: raw(v.fill.recipientScalar)))
+out["offerKey"] = offered.publicKey
+out["offers"] = try v.save.values.map { o -> [String] in
+  let others = [(o.offerId + "x", o.origin, o.username), (o.offerId, "https://other.example", o.username), (o.offerId, o.origin, o.username + "x")].map { b in attempt { try offered.open(o.sealed, offerId: b.0, origin: b.1, username: b.2).password } as! String }
+  return [try offered.open(o.sealed, offerId: o.offerId, origin: o.origin, username: o.username).password, (others + [attempt { try VaultSaveOffer().open(o.sealed, offerId: o.offerId, origin: o.origin, username: o.username).password } as! String]).joined(separator: ",")]
+}
+let head = v.save.values[0], rest = raw(String(head.sealed.dropFirst(3))).dropFirst(65)
+out["offersRefused"] = (v.refused.publicKeys.map { "v1." + Base64URL.text((Base64URL.bytes($0) ?? Data()) + rest) } + ["", "v1.", "v1.AAAA"]).map { s in attempt { try offered.open(s, offerId: head.offerId, origin: head.origin, username: head.username).password } as! String == "refused" }
 out["codes"] = v.codes.map { VaultTotp(secret: $0.secret, algorithm: $0.algorithm, digits: $0.digits, period: $0.period).code(at: $0.at) ?? "none" }
 out["totpSecrets"] = v.totpSecrets.map { VaultTotp.stored($0.pasted) ?? "none" }
 out["names"] = v.signInNames.map { SignInName.canonical($0.typed) }
@@ -140,6 +159,10 @@ const expected = (rounds) => ({
   wraps: V.wraps.map((w) => [w.wayKey, w.bound, w.cipher, V.vaultKey, "refused"]),
   entries: V.entries.map((e) => [e.bound, e.plaintext, e.cipher, JSON.stringify(e.secret), "refused,refused,refused"]),
   fills: V.fill.values.map((f) => f.sealed),
+  asides: V.asides.map((a) => [a.bound, a.cipher, a.password, "refused,refused,refused"]),
+  offerKey: V.fill.publicKey,
+  offers: V.save.values.map((f) => [f.value.password, "refused,refused,refused,refused"]),
+  offersRefused: [...V.refused.publicKeys, 1, 2, 3].map(() => true),
   codes: V.codes.map((c) => c.code),
   totpSecrets: V.totpSecrets.map((t) => none(t.secret)),
   names: V.signInNames.map((n) => n.name),
@@ -175,7 +198,9 @@ test("(1)(2)(4)(5) the phone computes the vectors, refuses what a device has to 
 
 test("(3) the sheet's names, numbers and lists", () => {
   const all = Object.values(SOURCES).join("\n").replace(/^\s*\/\/.*$/gm, "");
-  for (const info of Object.values(C.INFO)) assert.equal(all.split(`"${info}"`).length, 2, `${info} stands exactly once`);
+  // An import is the desktop app's: a phone reads no browser and has no use for its key.
+  assert.ok(!all.includes(C.INFO.import));
+  for (const info of Object.entries(C.INFO).flatMap(([kind, info]) => (kind === "import" ? [] : [info]))) assert.equal(all.split(`"${info}"`).length, 2, `${info} stands exactly once`);
   const number = (name) => {
     const m = new RegExp(`static let ${name} = ([0-9_ *]+)`).exec(all);
     assert.ok(m, `${name} is gone`);
@@ -204,6 +229,9 @@ const EDITS = [
   ["VaultCrypto.swift", ["$0.utf16.lexicographicallyPrecedes($1.utf16)", "$1.utf16.lexicographicallyPrecedes($0.utf16)"]],
   ["VaultCrypto.swift", ["String(keyGen), String(rev), sorted", "String(rev), String(keyGen), sorted"]],
   ["VaultCrypto.swift", ["salt: mine + recipient.x963Representation", "salt: recipient.x963Representation + mine"]],
+  ["VaultCrypto.swift", ["VaultContract.Info.save.utf8", "VaultContract.Info.fill.utf8"]],
+  ["VaultCrypto.swift", ["String(keyGen), kind.rawValue, origin", "String(keyGen), origin"]],
+  ["VaultCrypto.swift", ["entryId ?? \"-\"", "entryId ?? \"\""]],
   ["VaultCrypto.swift", ["guard given.updateValue(item.value ?? \"\", forKey: item.name.lowercased()) == nil else { return nil }", "given[item.name.lowercased()] = item.value ?? \"\""]],
   ["PasswordRule.swift", ["run >= length", "run > length"]],
   ["PasswordRule.swift", ["while before != out {", "if before != out {"]],

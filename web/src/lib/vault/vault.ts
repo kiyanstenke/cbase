@@ -10,13 +10,14 @@
 import { api } from "./ask.js";
 import { newId, randomBytes, wipe, type Bytes } from "./bytes.js";
 import { FORMAT, LIMITS, VAULT_HEADER } from "./contract.js";
-import { newKdf, openEntry, openWrap, passwordForm, passwordKeys, printOf, sealEntry, sealWrap, vaultAuthOf, wayKey, type PasswordKeys, type Secret } from "./crypto.js";
+import { newKdf, openAside, openEntry, openWrap, passwordForm, passwordKeys, printOf, sealAside, sealEntry, sealWrap, vaultAuthOf, wayKey, type PasswordKeys, type Secret } from "./crypto.js";
 import { codeOf, statusOf, unanswered, VaultFault } from "./fault.js";
+import { switched } from "./place.js";
 import { standingSite } from "./sites.js";
 import { memory, type Judgement, type Memory } from "./memory.js";
 import { askPasskey, hostHere, makePasskey } from "./passkey.js";
 import {
-  answeredBatch, answeredEntry, readVault, type Entry, type OldClient, type PasswordWay, type Scope, type Tombstone, type VaultAnswer, type WayIn,
+  answeredBatch, answeredEntry, putNever, readVault, type Aside, type Entry, type OldClient, type PasswordWay, type Scope, type Tombstone, type VaultAnswer, type WayIn,
 } from "./requests.js";
 import { signIn, startAgain, startSignIn } from "./sign-in.js";
 import type { KeyState } from "./contract.js";
@@ -28,7 +29,7 @@ type Known = { userId: string; needsNewPassword: boolean; key: KeyState | null; 
 export type VaultState =
   | { is: "old" }
   | ({ is: "none"; gone: boolean } & Known)
-  | ({ is: "there"; epoch: string; keyGen: number; revision: number; password: PasswordWay; waysIn: WayIn[]; entries: Entry[]; judgement: Judgement } & Known);
+  | ({ is: "there"; epoch: string; keyGen: number; revision: number; password: PasswordWay; waysIn: WayIn[]; entries: Entry[]; never: string[] | null; placesByState: boolean; aside: Aside[] | null; judgement: Judgement } & Known);
 export type There = Extract<VaultState, { is: "there" }>;
 export type VaultView = { state: VaultState | null; /** Why the last read failed, null after one that went well (texts.ts has the sentence). */ failure: unknown; open: boolean };
 
@@ -132,7 +133,7 @@ export class Vault {
     if (judgement === "ok") { this.known.raise(a.userId, a, this.name); this.saw(a, entries); }
     if (this.key && (judgement === "other" || judgement === "oldKey" || this.keyOf.epoch !== a.epoch || this.keyOf.keyGen !== a.keyGen)) this.close();
     this.known.sawStanding(a.userId, a.entries);
-    this.show({ state: { is: "there", epoch: a.epoch, keyGen: a.keyGen, revision: a.revision, password: a.password, waysIn: a.waysIn, entries, judgement, ...known }, failure: null });
+    this.show({ state: { is: "there", epoch: a.epoch, keyGen: a.keyGen, revision: a.revision, password: a.password, waysIn: a.waysIn, entries, never: a.never, placesByState: a.placesByState, aside: a.aside, judgement, ...known }, failure: null });
   }
   /** An older state under a revision that says nothing of it: a login in an earlier state than this page has seen or written, one that is missing
    *  without having been deleted, or one deleted here that is back. */
@@ -411,7 +412,96 @@ export class Vault {
       this.takeChange([a.entry], a.revision);
     } catch (x) { const now = unanswered(x) ? this.entry(e.id) : undefined; if (!now || !done(now)) throw x; }
   }));
-  readonly setScopes = (e: Entry, scopes: Scope[]): Promise<void> => this.beside("PUT", e, "scopes", async () => ({ scopes }), (now) => sameScopes(now.scopes, scopes));
+  /** Bound to the state `e` was read in: places another device has taken away meanwhile do not come back with it (REV). */
+  readonly setScopes = (e: Entry, scopes: Scope[]): Promise<void> => this.beside("PUT", e, "scopes", async () => ({ scopes, ...(this.there.placesByState ? { accessRev: e.accessRev } : {}) }), (now) => sameScopes(now.scopes, scopes));
+  /** The switch of one place in a list. The login is read anew first, so every other place is kept as it is now, not as it stood on the screen. */
+  readonly allowAt = async (id: string, place: Pick<Scope, "kind" | "id">, on: boolean): Promise<void> => {
+    await this.withKey(async (key) => {
+      await this.serial(() => this.fetchState());
+      this.stillOpen(key);
+    });
+    const e = this.entry(id);
+    if (!e) throw refusal("NOT_FOUND");
+    const scopes = switched(e.scopes, place, on);
+    if (scopes === e.scopes) return;
+    if (!scopes.length) throw new VaultFault("LAST_PLACE");
+    if (scopes.length > LIMITS.scopes) throw new VaultFault("MANY_PLACES");
+    await this.setScopes(e, scopes);
+  };
+  /** Offers logins typed at `origin` for saving again (`on` false), or never. */
+  readonly setNever = (origin: string, on: boolean): Promise<void> => this.serial(async () => {
+    try { await putNever(origin, on); } catch (e) {
+      if (!unanswered(e)) throw e;
+      await this.fetchState();
+      if (this.there.never?.includes(origin) !== on) throw e;
+      return;
+    }
+    await this.refresh();
+  });
+
+  // ── Set aside ──
+  // Passwords beside the logins, under the key of the vault: a suggested one before it goes into a page, and what a login had before an offer replaced it. An older
+  // server keeps none (`aside` null): nothing is suggested there, and a replaced password is gone, as before.
+  private asideBound = (s: There, a: Pick<Aside, "id" | "keyGen" | "kind" | "origin" | "entryId">) => ({ userId: s.userId, id: a.id, keyGen: a.keyGen, kind: a.kind, origin: a.origin, entryId: a.entryId });
+  private readonly asideNow = (): Aside[] => { const s = this.view.state; return (s?.is === "there" && s.aside) || []; };
+  readonly keepsAside = (): boolean => { const s = this.view.state; return s?.is === "there" && s.aside !== null; };
+  /** Before anything else happens with it. A try whose answer was lost for good may leave a second one behind; it stands in the list like any other. → its id. */
+  readonly setAside = (a: Pick<Aside, "kind" | "entryId" | "origin" | "username">, password: string): Promise<string> => this.withKey((key) => this.serial(async () => {
+    const s = this.mayOpen(), id = newId(), body = { kind: a.kind, entryId: a.entryId, origin: a.origin, username: a.username, keyGen: s.keyGen };
+    if (s.aside === null) throw new VaultFault("OLD_SERVER");
+    const cipher = await sealAside(key, password, this.asideBound(s, { id, ...body }));
+    try { await this.send("PUT", `/aside/${id}`, { ...body, cipher }, key); } catch (e) {
+      if (codeOf(e) === "FULL") throw new VaultFault("ASIDE_FULL");
+      if (!unanswered(e)) throw e;
+      await this.fetchState();
+      if (!this.asideNow().some((x) => x.id === id && x.cipher === cipher)) throw e;
+      return id;
+    }
+    await this.refresh();
+    return id;
+  }));
+  readonly readAside = (a: Aside): Promise<string> => this.withKey(async (key) => {
+    const password = await openAside(key, a.cipher, this.asideBound(this.there, a));
+    if (password === null) throw new VaultFault("UNREADABLE");
+    return password;
+  });
+  /** Gone is gone, whoever took it away. */
+  readonly dropAside = (id: string): Promise<void> => this.withKey((key) => this.serial(async () => {
+    try { await this.send("DELETE", `/aside/${id}`, {}, key); } catch (e) {
+      if (!unanswered(e) && codeOf(e) !== "NOT_FOUND") throw e;
+      await this.fetchState();
+      if (this.asideNow().some((a) => a.id === id)) throw e;
+      return;
+    }
+    await this.refresh();
+  }));
+  /** Those set aside that are this very password. */
+  private readonly asideWith = (password: string, of: (a: Aside) => boolean): Promise<Aside[]> => this.withKey(async (key) => {
+    const s = this.there, out: Aside[] = [];
+    for (const a of this.asideNow().filter(of)) if (await openAside(key, a.cipher, this.asideBound(s, a)) === password) out.push(a);
+    return out;
+  });
+  /** The website has taken it and it is in a login: it is suggested no longer. What stays by a failure is told among the suggested ones. */
+  readonly confirmed = async (origin: string, password: string): Promise<void> => {
+    for (const a of await this.asideWith(password, (x) => x.kind === "new" && x.origin === origin)) await this.dropAside(a.id);
+  };
+  /** An offer to save goes over the login `e`, after the person's yes. What it had is set aside first, for a while. null: it was this password already, and nothing is written.
+   *  `places`: where a login is allowed from now on that is allowed nowhere (its workspace was deleted); every other one keeps its own. */
+  readonly replacePassword = async (e: Entry, password: string, origin: string, places: Scope[] = []): Promise<Written | null> => {
+    const secret = await this.read(e), had = secret.password;
+    const scopes = e.scopes.length ? e.scopes : places;
+    if (had === password && scopes.length === e.scopes.length) return null;
+    // One of an earlier try serves as well.
+    const held = had && had !== password && this.keepsAside() && !(await this.asideWith(had, (a) => a.kind === "former" && a.entryId === e.id)).length;
+    const former = held ? await this.setAside({ kind: "former", entryId: e.id, origin, username: e.username }, had) : null;
+    try {
+      return await this.save({ id: e.id, rev: e.rev, accessRev: e.accessRev, sites: e.sites, username: e.username, secret: { ...secret, password }, scopes, standing: this.standingByHand(e) });
+    } catch (x) {
+      if (former && !unanswered(x)) await this.dropAside(former).catch(() => { /* it goes by itself */ });
+      throw x;
+    }
+  };
+
   /** The one place where the server is meant to see a password. */
   readonly standingOn = async (e: Entry, withCode: boolean): Promise<void> => {
     if (!e.sites.some(standingSite)) throw new VaultFault("STANDING_HTTP"); // the password would be readable at the server for nothing
@@ -605,6 +695,11 @@ export class Vault {
     try {
       await this.withKey((old) => this.serial(async () => {
         await this.fetchState();
+        // What nobody can open is left behind first: the server takes all that is set aside or none, and it would stand in the way for ever.
+        const lost: string[] = [];
+        for (const a of this.asideNow()) if (await openAside(old, a.cipher, this.asideBound(this.there, a)) === null) lost.push(a.id);
+        for (const x of lost) await this.send("DELETE", `/aside/${x}`, {}, old).catch((e: unknown) => { if (codeOf(e) !== "NOT_FOUND") throw e; });
+        if (lost.length) await this.fetchState();
         const s = this.mayOpen(), key = randomBytes(FORMAT.keyBytes), id = newId(), keyGen = s.keyGen + 1;
         if (!this.key) throw new VaultFault("LOCKED"); // what was just read is no longer the vault this key opens
         try {
@@ -614,8 +709,14 @@ export class Vault {
             if (!secret) throw new VaultFault("UNREADABLE"); // one that cannot be carried over would be lost
             entries.push({ id: e.id, rev: e.rev, cipher: await sealEntry(key, secret, { ...this.bound(s, e), keyGen }) });
           }
+          const aside: { id: string; cipher: string }[] = [];
+          for (const a of s.aside ?? []) {
+            const password = await openAside(old, a.cipher, this.asideBound(s, a));
+            if (password === null) throw new VaultFault("UNREADABLE");
+            aside.push({ id: a.id, cipher: await sealAside(key, password, { ...this.asideBound(s, a), keyGen }) });
+          }
           const wrap = { id, cipher: await sealWrap(keys.kek, key, { kind: "password", userId: s.userId, wrapId: id, keyGen }) };
-          const body = { proof: keys.proof, keyGen, vaultAuth: await vaultAuthOf(key), wrap, entries };
+          const body = { proof: keys.proof, keyGen, vaultAuth: await vaultAuthOf(key), wrap, entries, ...(s.aside ? { aside } : {}) };
           try { await this.send("POST", "/rotate", body, old); } catch (e) {
             const there = unanswered(e) ? await readVault(null).catch(() => null) : null;
             if (!there?.exists || there.password.id !== id) throw e;

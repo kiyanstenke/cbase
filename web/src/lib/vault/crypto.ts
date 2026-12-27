@@ -4,11 +4,11 @@
 // Secrets: `master` and every derived key of a single step are overwritten here as soon as the step is through. `kek` and the vault key
 // belong to the caller, who overwrites them (vault.ts).
 import { fromBase64url, joined, randomBytes, textOf, toBase64url, utf8, wipe, type Bytes } from "./bytes.js";
-import { BOUND, BYTE_FIELDS, FORMAT, INFO, KDF, type WrapKind } from "./contract.js";
+import { BOUND, BYTE_FIELDS, FORMAT, INFO, KDF, type AsideKind, type WrapKind } from "./contract.js";
 import { VaultFault } from "./fault.js";
 import { plainWay } from "./plain-way.js";
 import type { Totp } from "./totp.js";
-import type { Way } from "./ways.js";
+import type { FixedPair, Way } from "./ways.js";
 import { webWay } from "./web-way.js";
 
 /** WebCrypto where the page has it (https, localhost), otherwise plain JavaScript. */
@@ -94,15 +94,48 @@ export async function openEntry(vaultKey: Bytes, cipher: string, b: EntryBound, 
   try { return plain && (JSON.parse(textOf(plain)) as Secret); } finally { wipe(key, plain); }
 }
 
+/** `entryId` null: it belongs to no entry. */
+export type AsideBound = { userId: string; id: string; keyGen: number; kind: AsideKind; origin: string; entryId: string | null };
+const asideBound = (b: AsideBound) => boundData("aside", { ...b, entryId: b.entryId ?? "-" });
+/** A password set aside, under the key of the entries. */
+export async function sealAside(vaultKey: Bytes, password: string, b: AsideBound, way: Way = chosenWay(), nonce?: Bytes): Promise<string> {
+  const key = await way.hkdf(vaultKey, INFO.entries), plain = padded({ password });
+  try { return sealedText(await seal(way, key, plain, asideBound(b), nonce)); } finally { wipe(key, plain); }
+}
+export async function openAside(vaultKey: Bytes, cipher: string, b: AsideBound, way: Way = chosenWay()): Promise<string | null> {
+  const key = await way.hkdf(vaultKey, INFO.entries);
+  const plain = await open(way, key, cipher, asideBound(b));
+  try { return plain && (JSON.parse(textOf(plain)) as { password: string }).password; } finally { wipe(key, plain); }
+}
+
 // ── A value for one form ──
-export type Fill = { username?: string; password?: string; code?: string };
+export type Fill = { username?: string; password?: string; code?: string; "new-password"?: string };
 /** `entryId` "-" for a form without an entry; `nonce` is the grant's. */
 export type FillBound = { grantId: string; nonce: string; origin: string; entryId: string };
 /** Seals to the key of ONE opening. Throws PUBLIC_KEY when the server names something that is no point of the curve. `fixed`: the vectors'. */
-export async function sealFill(value: Fill, publicKey: string, b: FillBound, way: Way = chosenWay(), fixed: { scalar: Bytes; publicKey: Bytes; nonce: Bytes } | null = null): Promise<string> {
+export async function sealFill(value: Fill, publicKey: string, b: FillBound, way: Way = chosenWay(), fixed: (FixedPair & { nonce: Bytes }) | null = null): Promise<string> {
   const theirs = fromBase64url(publicKey, BYTE_FIELDS.publicKey);
   if (!theirs) throw new VaultFault("PUBLIC_KEY");
   const { mine, shared } = await way.agree(theirs, fixed ?? undefined).catch(() => { throw new VaultFault("PUBLIC_KEY"); });
   const key = await way.hkdf(shared, INFO.fill, joined(mine, theirs)), plain = padded(value);
   try { return sealedText(mine, await seal(way, key, plain, boundData("fill", b), fixed?.nonce)); } finally { wipe(shared, key, plain); }
+}
+
+// ── What a person typed in the streamed browser, on its way to them ──
+/** `username` as the offer names it, "" for none. */
+export type SaveBound = { offerId: string; origin: string; username: string };
+/** The receiving end of ONE offer to save: the public key goes to the backend, what comes back opens here alone. `null` for another offer, website or key. */
+export async function saveReceiver(way: Way = chosenWay(), fixed?: FixedPair): Promise<{ publicKey: string; open(sealed: string, b: SaveBound): Promise<{ password: string } | null> }> {
+  const own = await way.pair(fixed);
+  return {
+    publicKey: toBase64url(own.publicKey),
+    async open(sealed, b) {
+      const raw = sealed.startsWith(FORMAT.prefix) ? fromBase64url(sealed.slice(FORMAT.prefix.length)) : null, n = FORMAT.publicKeyBytes, start = n + FORMAT.nonceBytes;
+      if (!raw || raw.length < start + FORMAT.tagBytes) return null;
+      const theirs = raw.slice(0, n), shared = await own.shared(theirs).catch(() => null);
+      if (!shared) return null;
+      const key = await way.hkdf(shared, INFO.save, joined(theirs, own.publicKey)), plain = await way.decrypt(key, raw.slice(n, start), raw.slice(start), boundData("save", b));
+      try { return plain && (JSON.parse(textOf(plain)) as { password: string }); } finally { wipe(shared, key, plain); }
+    },
+  };
 }

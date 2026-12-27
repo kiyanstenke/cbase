@@ -53,6 +53,13 @@ enum BrowserInput { case text(String, paste: Bool = false); static let textMax =
     func reset() {}
     func render(_ f: BrowserVideoFrame) {}
 }
+/// What stands beside the picture (web/test/ios-browser-logins.test.mjs).
+@MainActor final class BrowserLogins {
+    private(set) var locked = false, shown = ""
+    init(client: APIClient) {}
+    func shows(_ id: String) { if id != shown { (shown, locked) = (id, false) } }
+    func heard(_ event: String, _ data: JSONValue) { if event == "hello" || event == "locked" { locked = data["locked"]?.boolValue ?? false } }
+}
 enum Method { case delete }
 struct APIError: LocalizedError { let status: Int; var errorDescription: String? { "status \(status)" } }
 @MainActor final class APIClient {
@@ -94,10 +101,10 @@ var out: [String: String] = [:]
     var locks: [Bool] = []
     for text in [#"{"event":"hello","data":{"kind":"user","locked":true}}"#, #"{"event":"locked","data":{"locked":false}}"#, #"{"event":"locked","data":{"locked":true}}"#] {
         line.say(text); await settle()
-        locks.append(m.locked)
+        locks.append(m.logins.locked)
     }
     m.watch(agent: agent)
-    out["locked"] = "\(locks)|\(m.locked)"
+    out["locked"] = "\(locks)|\(m.logins.locked)"
 
     // Left during the start; back after it.
     (c, m) = fresh()
@@ -202,8 +209,8 @@ const browserRun = (model, driver = BROWSER_DRIVER) => runSwift({
 test("(1) the browser's model: late answers and a pane that went", () => assert.deepEqual(browserRun(MODEL), BROWSER_EXPECTED));
 test("(1) counter-tests: each sabotage is caught", () => caught(MODEL, BROWSER_EXPECTED, browserRun, [
   ["guard shown, !browserId.isEmpty", "guard !browserId.isEmpty"],
-  ["            locked = payload[\"locked\"]?.boolValue ?? false\n            applyDisplay", "            applyDisplay"],
-  ["case \"locked\":", "case \"-\":"],
+  ["        logins.heard(event, payload)\n", ""],
+  ["        logins.shows(\"\")\n", ""],
   ["post(\"\\(apiBase)/browser/ensure\")\n            guard mine == choice else { return }", "post(\"\\(apiBase)/browser/ensure\")"],
   ["        } catch {\n            guard mine == choice else { return }\n", "        } catch {\n"],
   ["        starting = false\n        ", "        "],

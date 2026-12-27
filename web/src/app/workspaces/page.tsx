@@ -15,7 +15,7 @@ import { ProjectContextPane } from "@/components/ProjectContextPane";
 import { ProjectsPane, type OpenProject } from "@/components/projects/ProjectsPane";
 import { asProjectTab, type ProjectTab } from "@/components/projects/ProjectView";
 import { FolderDialog } from "@/components/FolderDialog";
-import { VarsPane } from "@/components/VarsPane";
+import { CredentialsTab } from "@/components/CredentialsTab";
 import { SkillsPane } from "@/components/SkillsPane";
 import { useT, dateLocale } from "@/lib/i18n";
 import { told } from "@/lib/told";
@@ -43,9 +43,9 @@ import {
 // Order, type and whitelist of the workspace tabs live in ONE place (lib/coding-tabs.ts). The "workflows" tab carries two kinds (graph ·
 // dynamic); this page remembers the kind per workspace.
 import {
-  TAB_PARAMETER, codingTabKey, savedAgentKind, savedTab as savedTabOf, savedWorkflowKind, isCodingTab, tabOnLevel,
+  TAB_PARAMETER, codingTabKey, savedAgentKind, savedTab as savedTabOf, savedVarsKind, savedWorkflowKind, isCodingTab, tabOnLevel,
   tabFromAddress,
-  type AgentKind, type CodingTab, type WorkflowKind,
+  type AgentKind, type CodingTab, type VarsKind, type WorkflowKind,
 } from "@/lib/coding-tabs";
 import { McpServersPane } from "@/components/McpServersPane";
 import { NEW_CHAT_EVENT } from "@/lib/chat-draft";
@@ -106,6 +106,8 @@ export default function WorkspacesPage() {
   const [wfKind, setWfKind] = useState<WorkflowKind>("graph");
   // The kind in the "agents" tab (subagents · outer loop).
   const [agentKind, setAgentsKind] = useState<AgentKind>("subagents");
+  // The kind in the "credentials" tab (values · logins).
+  const [varsKind, setVarsKind] = useState<VarsKind>("values");
   const [openProject, setOpenProject] = useState<OpenProject | null>(null);
   // The tab of the project view in the ENTERED project (coding tab "project"): the same view as under "Projects", its tab (services ·
   // layout · instances · git) remembered per workspace.
@@ -277,6 +279,11 @@ export default function WorkspacesPage() {
     if (!activeId) return;
     try { localStorage.setItem(`cbase-agents-kind:${activeId}`, agentKind); } catch {}
   }, [agentKind, activeId]);
+  // And in the "credentials" tab.
+  useEffect(() => {
+    if (!activeId) return;
+    try { localStorage.setItem(`cbase-vars-kind:${activeId}`, varsKind); } catch {}
+  }, [varsKind, activeId]);
   useEffect(() => {
     if (activeId) localStorage.setItem(`cbase-open-project:${activeId}`, JSON.stringify(openProject));
   }, [openProject, activeId]);
@@ -407,6 +414,9 @@ export default function WorkspacesPage() {
     let savedAgentsKind: string | null = null;
     try { savedAgentsKind = localStorage.getItem(`cbase-agents-kind:${id}`); } catch {}
     setAgentsKind(savedAgentKind(savedAgentsKind));
+    let savedCredentials: string | null = null;
+    try { savedCredentials = localStorage.getItem(`cbase-vars-kind:${id}`); } catch {}
+    setVarsKind(savedVarsKind(savedCredentials));
   }
 
   /** A choice in the header's menu. The workspace already open: out of the project one is in, and everything read again. */
@@ -778,17 +788,9 @@ export default function WorkspacesPage() {
             <div className={`flex flex-col ${fullHeightPane ? "min-h-0 flex-1" : "min-h-full"}`}>
             {/* The names for the origin headers (Origin.tsx): ONCE here, no tab threads them through. */}
             <OriginNames.Provider value={{ project: enteredProject?.name, workspace: activeWs?.name }}>
-            {/* Credentials & variables: in the entered project only the project credentials. */}
-            {tab === "vars" && enteredProject && (
-              <VarsPane
-                key={`proj:${enteredProject.id}`}
-                basePath={`/api/projects/${enteredProject.id}`}
-                scope="project"
-                /* No `onChanged`: the page keeps its own list up to date, and the tab counter that was counted from outside is gone. */
-              />
-            )}
-            {tab === "vars" && !enteredProject && activeId && (
-              <VarsPane key={`ws:${activeId}`} basePath={`/api/workspaces/${activeId}`} scope="workspace" onChanged={refreshDetail} />
+            {/* Credentials: values and logins of the workspace, in the entered project those of the project. */}
+            {tab === "vars" && activeId && (
+              <CredentialsTab workspaceId={activeId} workspaceName={activeWs?.name ?? ""} project={enteredProject} kind={varsKind} onKindChange={setVarsKind} onChanged={refreshDetail} />
             )}
             {/* MCP servers: workspace level = create/activate; in the project = project-related activation. */}
             {tab === "mcp" && activeId && (
@@ -879,8 +881,7 @@ export default function WorkspacesPage() {
                 key={`ctx:${enteredProject.id}`}
                 projectId={enteredProject.id}
                 projectName={enteredProject.name}
-                /* `onChanged` no longer exists on this pane: it had exactly one passer, the context counter of the tab row. VarsPane
-                   keeps the prop because workspace level still needs it. */
+                /* `onChanged` no longer exists on this pane: it had exactly one passer, the context counter of the tab row. */
               />
             )}
             {/* Context, workspace level (only outside a project): memory and dumpster as two pages of a segment bar. The quiet

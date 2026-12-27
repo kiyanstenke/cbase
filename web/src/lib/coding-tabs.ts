@@ -135,3 +135,17 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 export function savedAgentKind(raw: string | null): AgentKind {
   return (AGENT_KINDS as readonly string[]).includes(raw ?? "") ? (raw as AgentKind) : "subagents";
 }
+
+/**
+ * The kinds in the tab “credentials”: “values” (what agents may read: tokens, addresses, free text) and “logins” (what of the vault counts in this
+ * place). Only behind the gateway, which keeps the vault; without it the page is the values alone. iOS `VarsKind` (Models/AppState.swift) carries the
+ * same values in the same order (bound in web/test/coding-tab.test.mjs).
+ */
+export const VARS_KINDS = ["values", "logins"] as const;
+
+export type VarsKind = (typeof VARS_KINDS)[number];
+
+/** The kind in the tab “credentials” after ⌘R (per workspace `cbase-vars-kind:<ws>`): validly stored, otherwise “values”. */
+export function savedVarsKind(raw: string | null): VarsKind {
+  return (VARS_KINDS as readonly string[]).includes(raw ?? "") ? (raw as VarsKind) : "values";
+}

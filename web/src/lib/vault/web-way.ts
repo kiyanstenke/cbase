@@ -28,19 +28,28 @@ export const webWay: Way = {
     return bytes(await crypto.subtle.sign("HMAC", key, data));
   },
   async agree(theirs, pair) {
-    // `raw` takes the compressed form of a point as well: the contract has 65 bytes, beginning with 4.
-    if (theirs.length !== 65 || theirs[0] !== 4) throw new Error("not a public key");
-    const other = await crypto.subtle.importKey("raw", theirs, CURVE, false, []);
-    let own: CryptoKey, mine: Bytes;
-    if (pair) {
-      mine = pair.publicKey;
-      const jwk = { kty: "EC", crv: "P-256", d: toBase64url(pair.scalar), x: toBase64url(mine.slice(1, 33)), y: toBase64url(mine.slice(33)) };
+    const own = await webWay.pair(pair);
+    return { mine: own.publicKey, shared: await own.shared(theirs) };
+  },
+  async pair(fixed) {
+    let own: CryptoKey, publicKey: Bytes;
+    if (fixed) {
+      publicKey = fixed.publicKey;
+      const jwk = { kty: "EC", crv: "P-256", d: toBase64url(fixed.scalar), x: toBase64url(publicKey.slice(1, 33)), y: toBase64url(publicKey.slice(33)) };
       own = await crypto.subtle.importKey("jwk", jwk, CURVE, false, ["deriveBits"]);
     } else {
       const made = await crypto.subtle.generateKey(CURVE, false, ["deriveBits"]);
       own = made.privateKey;
-      mine = bytes(await crypto.subtle.exportKey("raw", made.publicKey));
+      publicKey = bytes(await crypto.subtle.exportKey("raw", made.publicKey));
     }
-    return { mine, shared: bytes(await crypto.subtle.deriveBits({ name: "ECDH", public: other }, own, 256)) };
+    return {
+      publicKey,
+      async shared(theirs) {
+        // `raw` takes the compressed form of a point as well: the contract has 65 bytes, beginning with 4.
+        if (theirs.length !== 65 || theirs[0] !== 4) throw new Error("not a public key");
+        const other = await crypto.subtle.importKey("raw", theirs, CURVE, false, []);
+        return bytes(await crypto.subtle.deriveBits({ name: "ECDH", public: other }, own, 256));
+      },
+    };
   },
 };

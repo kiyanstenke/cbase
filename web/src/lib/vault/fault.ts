@@ -6,10 +6,11 @@
  *  OLDER_ENTRY: a refusal says "changed meanwhile", and the list shows an older state of the login. PASSWORD_UNKNOWN: the answer to a change of the password
  *  was lost, and so was the one to the question which one counts. PRESENT_PASSWORD, FORMER_PASSWORD: which password of a form with several is wrong.
  *  OTHER_NAME: a sign-in answered for another account than the one that was typed.
- *  STANDING_HTTP: no website of the login can use a standing permission. */
+ *  STANDING_HTTP: no website of the login can use a standing permission. LAST_PLACE: switched off here, the login would be allowed nowhere.
+ *  ASIDE_FULL: no more suggested passwords can be kept. TYPED_GONE: what was to be saved is no longer there. FIELD_GONE: the field a login was chosen for is not there any more. BROWSER_LOCKED: a sign-in is being filled in there. AGENT_INSIDE: an agent works in that browser. SHORT_PASSWORDS: the website takes none as long as a suggested one. */
 export type OwnCode =
   | "KDF" | "PUBLIC_KEY" | "SCHEME_DOWN" | "OLD_SERVER" | "SAME_PASSWORD" | "WRAP" | "UNREADABLE" | "LOCKED" | "OLD_KEY" | "OTHER_VAULT" | "OTHER_ACCOUNT" | "FORMER_PASSWORD"
-  | "ENTRY" | "OLDER_ENTRY" | "PASSWORD_UNKNOWN" | "PRESENT_PASSWORD" | "OTHER_NAME" | "PAGE_CHANGED" | "STANDING_HTTP" | "PASSKEY_NONE" | "PASSKEY_CANCELLED" | "PASSKEY_UNFIT" | "PASSKEY_KNOWN" | "LISTS";
+  | "ENTRY" | "OLDER_ENTRY" | "PASSWORD_UNKNOWN" | "PRESENT_PASSWORD" | "OTHER_NAME" | "PAGE_CHANGED" | "STANDING_HTTP" | "PASSKEY_NONE" | "PASSKEY_CANCELLED" | "PASSKEY_UNFIT" | "PASSKEY_KNOWN" | "LISTS" | "LAST_PLACE" | "MANY_PLACES" | "ASIDE_FULL" | "TYPED_GONE" | "FIELD_GONE" | "BROWSER_LOCKED" | "AGENT_INSIDE" | "SHORT_PASSWORDS";
 export class VaultFault extends Error {
   readonly code: OwnCode;
   constructor(code: OwnCode) { super(code); this.name = "VaultFault"; this.code = code; }

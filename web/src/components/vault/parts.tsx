@@ -100,10 +100,10 @@ function SignInAgain({ username, ended }: { username: string; ended: (signedIn: 
   );
 }
 
-/** Whether something a person entered stands in the form: typed, chosen or ticked. */
+/** Whether something a person entered stands in the form: typed, chosen or ticked. Words looked for are none. */
 const filled = (form: HTMLFormElement | null): boolean => [...(form?.querySelectorAll("input, textarea") ?? [])].some((x) => {
   const el = x as HTMLInputElement;
-  return !el.hidden && !el.readOnly && (el.type === "checkbox" ? el.checked : el.value !== "");
+  return !el.hidden && !el.readOnly && el.type !== "search" && (el.type === "checkbox" ? el.checked : el.value !== "");
 });
 
 /** A sheet with one thing to do. Without `submit` it only closes. No way out of it throws away what was typed: every one asks. `heading`: the

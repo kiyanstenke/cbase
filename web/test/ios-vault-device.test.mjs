@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "mobile", "CbaseMobile");
 const files = Object.fromEntries(fs.readdirSync(app, { recursive: true }).filter((f) => /\.(swift|plist|strings)$/.test(f)).map((f) => [f, fs.readFileSync(path.join(app, f), "utf8")]));
 const code = (text) => text.replace(/\/\/.*$/gm, "");
-const MINE = (f) => /(^|\/)(Vault|SignIn|PasswordRule|PasswordChange|Login(Card|Sheet|Store|Models))\w*\.swift$/.test(f) && !f.includes("LocDE");
+const MINE = (f) => /(^|\/)(Vault|SignIn|PasswordRule|PasswordChange|Login(Card|Sheet|Store|Models)|PlaceLogins|BrowserLogin|BrowserFieldBar|PasswordSuggestion)\w*\.swift$/.test(f) && !f.includes("LocDE");
 const between = (text, from, to) => { const a = text.indexOf(from); return a < 0 ? "" : text.slice(a, text.indexOf(to, a + 1)); };
 
 function deviations(all) {
@@ -62,19 +62,19 @@ function deviations(all) {
   say(suggested.includes("password-suggestion") && !/textSelection|copy/i.test(suggested), "a suggested password can be copied");
   const file = code(all["Settings/VaultManagement.swift"]);
   say(file.includes("options: .completeFileProtection)") && file.includes("onDismiss: VaultExport.clear") && code(all["Shell/CbaseMobileApp.swift"]).includes("VaultExport.clear()"), "the export file goes with its sheet");
-  const foreign = ["Settings/VaultEntryEditor.swift", "Chat/LoginSheet.swift"].map((f) => code(all[f])).join("\n");
+  const foreign = ["Settings/VaultEntryEditor.swift", "Chat/LoginSheet.swift", "Code/BrowserLoginSheets.swift"].map((f) => code(all[f])).join("\n");
   say(foreign.includes("SecureField") && !/textContentType\(\.(username|password|newPassword)\)/.test(foreign), "iOS offers to save another website's login as the one of cbase");
 
-  for (const [f, t] of mine) if (/^Settings\/Vault|^Chat\/LoginSheet/.test(f)) say((t.match(/\bTextField\(/g) ?? []).length === (t.match(/\.vaultField\(\)/g) ?? []).length, `${f}: the keyboard learns what is typed`);
+  for (const [f, t] of mine) if (/^Settings\/Vault|^Chat\/LoginSheet|^Code\//.test(f)) say((t.match(/\bTextField\(/g) ?? []).length === (t.match(/\.vaultField\(\)/g) ?? []).length, `${f}: the keyboard learns what is typed`);
   say(/func vaultField\(\) -> some View \{ textInputAutocapitalization\(\.never\)\.autocorrectionDisabled\(\) \}/.test(pages), "what a field of the vault is");
   say(code(all["Shell/PushNotifications.swift"]).includes("point != .keyboard || !VaultCover.shared.vaultOnScreen") && pages.includes("var vaultOnScreen: Bool { store?.onScreen == true }"), "a keyboard of another maker reads along");
 
   // (5)
   for (const [f, t] of mine) {
-    if (!f.startsWith("Settings/") && f !== "Chat/LoginSheet.swift") continue;
+    if (!/^(Settings|Code)\//.test(f) && f !== "Chat/LoginSheet.swift") continue;
     // A page or sheet: a view with a title of its own.
     for (const view of t.split(/\n(?=(?:private )?struct )/)) {
-      const name = /struct (\w+): View/.exec(view)?.[1];
+      const name = /struct (\w+)(?:<[^>]*>)?: View/.exec(view)?.[1];
       if (!name || !/\.navigationTitle\(/.test(view) || name === "VaultPasswordSheet") continue;
       say(view.includes(".vaultPage()"), `${name} is no page of the vault`);
     }
@@ -100,6 +100,8 @@ const EDITS = [
   ["Settings/VaultEntryEditor.swift", "                    .lineLimit(2...8)\n                    .vaultField()\n", "                    .lineLimit(2...8)\n"], ["Settings/VaultPages.swift", ".autocorrectionDisabled() }", " }"],
   ["Shell/PushNotifications.swift", "point != .keyboard || !VaultCover.shared.vaultOnScreen", "true"],
   ["Chat/LoginSheet.swift", ".accessibilityIdentifier(\"login-form-password\")", ".textContentType(.password).accessibilityIdentifier(\"login-form-password\")"],
+  ["Code/BrowserLoginSheets.swift", "        .vaultPage()\n", ""], ["Code/BrowserLoginSheets.swift", "text: $username).vaultField()", "text: $username)"], ["Code/BrowserLoginSheets.swift", "text: $username).vaultField()", "text: $username).vaultField().textContentType(.username)"],
+  ["Models/BrowserLogins.swift", "import Foundation\n", "import Foundation\nlet told: Void = print(\"x\")\n"],
   ["Settings/VaultEntryPage.swift", "        .vaultPage()\n", ""], ["Settings/VaultPages.swift", "$0.store?.wentAway()", ""], ["Settings/VaultPages.swift", "        VaultStore.untilInFront = { await VaultCover.shared.untilInFront() }\n", ""], ["Shell/CbaseMobileApp.swift", "        VaultCover.shared.start(vault)\n", ""],
 ];
 test("counter-tests: every rule taken away is said", () => {

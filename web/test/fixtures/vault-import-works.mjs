@@ -208,3 +208,21 @@ export const permission = within(async (w) => {
   assert.equal(w.entry().standing, false);
   assert.match((await b.until(() => b.doc.querySelector("[data-vault-over]"), "the permission that ended")).textContent, /^shop\.example\.com \u00b7 ada: Its standing permission is off now\./);
 });
+
+export const costs = within(async (w) => {
+  const { v, b, vault } = w, own = "https://own.example.com", many = Array.from({ length: 11 }, (_, i) => `https://site-${i}.example.net`);
+  await vault.save({ id: "00000000-0000-4000-8000-000000000002", rev: 0, sites: [own], username: "own", secret: { password: "placeholder-own", note: "", totp: null }, scopes: [{ kind: "project", id: "p1" }], standing: null });
+  // The first one is there and lacks its code: it is completed where it is, whatever place is chosen here.
+  await choose(w, ["url,username,password,totp", `${SITE},ada,${SECRET},${TOTP.secret}`, `${own},second,placeholder-b,`, "https://new.example.org,new,placeholder-c,", ...many.map((s, i) => `${s},m${i},placeholder-m,`)].join("\n"));
+  const rows = [...(await preview(w)).querySelectorAll("input")], tick = async (...at) => { for (const i of at) b.click(rows[i]); await b.settle(); }, cost = () => b.doc.querySelector("[data-place-again]")?.textContent ?? null;
+  await tick(0, 1, 2);
+  assert.equal(cost(), null, "allowed everywhere");
+  b.click([...w.sheet().querySelectorAll("button")].find((x) => x.textContent === "Only in\u2026"));
+  const place = () => [...b.doc.querySelectorAll('[data-vault-places] [role="switch"]')].find((x) => x.getAttribute("aria-label") === "front" || x.title === "front");
+  b.click(await b.until(place, "the switch of the project")); await b.settle();
+  assert.equal(cost(), "Agents of front have to sign in to new.example.org again.", "not at the website the project has, nor for the login that is there already");
+  await tick(2);
+  assert.equal(cost(), null);
+  await tick(...many.map((_, i) => i + 3));
+  assert.equal(cost(), "Agents of front have to sign in to 11 websites again.");
+});

@@ -22,7 +22,7 @@ export const ASK_MS = 3_000;
 /** An approval is opened anew this long before it runs out: the way has to fit in. */
 const MARGIN_MS = 10_000;
 
-export type Typed = { username?: string; password?: string; code?: string };
+export type Typed = Fill;
 /** Where the login goes once the website has taken it. */
 export type Wish = { username: string; scopes: Scope[] };
 /** Where a sign-in is asked for. */
@@ -57,7 +57,9 @@ export class LoginFlow {
   private unsure: string | null = null; // the approval nobody confirmed
   private timer: ReturnType<typeof setTimeout> | null = null;
   private keep: ReturnType<typeof setTimeout> | null = null;
-  constructor(private readonly vault: Vault = ofThePage) {}
+  /** `person`: begun by the person at the streamed browser; nobody waits for it, and a refusal says so (texts.ts). */
+  constructor(private readonly vault: Vault = ofThePage, private readonly person = false) {}
+  private readonly told = (e: unknown): never => { throw this.person && e instanceof Error ? Object.assign(e, { person: true }) : e; };
 
   readonly subscribe = (f: () => void): (() => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   readonly snapshot = (): FlowView => this.view;
@@ -67,7 +69,7 @@ export class LoginFlow {
   /** The browser of the agent is measured now; the answer is good for one value and a short time. */
   readonly open = async (requestId: string): Promise<void> => {
     this.show({ asked: null });
-    const mine = ++this.opening, from = Date.now(), asked = await openRequest(requestId);
+    const mine = ++this.opening, from = Date.now(), asked = await openRequest(requestId).catch(this.told);
     if (mine !== this.opening) return;
     // By this browser's clock from before the question: the server's may go differently.
     this.until = from + LIMITS.grantMs - MARGIN_MS;
@@ -130,7 +132,7 @@ export class LoginFlow {
         this.until = 0;
         // NOT_FOUND: signed in again in between, an approval belongs to its session.
         if ((codeOf(e) === "GRANT_GONE" || codeOf(e) === "NOT_FOUND") && !second) continue;
-        if (!unanswered(e)) throw e;
+        if (!unanswered(e)) this.told(e);
         // No answer, or one from something on the way: the value may have arrived. Never sent a second time by itself.
       }
       this.until = 0;
@@ -140,6 +142,12 @@ export class LoginFlow {
       return { grantId: grant.id, request };
     }
   }
+
+  /** A new password for the form the person stands in, set aside in the vault by now. Nothing is submitted with it. */
+  readonly confirmFresh = async (asked: Opened, password: string): Promise<void> => {
+    if (asked.request.fields.join() !== "new-password") throw new VaultFault("PAGE_CHANGED");
+    await this.deliver(asked, async () => ({ "new-password": password }), null);
+  };
 
   // ── What became of it ──
   /** The card as it is now. Every change of it is also a moment to ask the gateway. */
@@ -188,11 +196,9 @@ export class LoginFlow {
   }
 
   // ── Saving ──
-  readonly twins = (username: string, origin: string, { workspaceId, projectId }: Place): Twins => {
+  readonly twins = (username: string, origin: string, place: Place): Twins => {
     const s = this.vault.snapshot().state;
-    const all = s?.is === "there" ? s.entries.filter((e) => e.hasPassword && e.username === username && e.sites.includes(origin)) : [];
-    const here = all.find((e) => e.scopes.some((x) => x.kind === "all" || (x.kind === "workspace" && x.id === workspaceId) || (x.kind === "project" && x.id === projectId)));
-    return here ? { here } : { elsewhere: all[0] };
+    return s?.is === "there" ? twinsOf(s.entries, username, origin, place) : {};
   };
   /** The same for the login that waits to be saved; without the one a try of its own has already written. */
   readonly twinsOfTyped = (): Twins => {
@@ -224,8 +230,7 @@ export class LoginFlow {
     if (this.vault.entry(t.id)) { /* the answer to the first try was lost: it is there */ } else if (how === "replace") {
       const twin = this.stillNamed(named);
       if (!twin) return;
-      const secret = await this.vault.read(twin);
-      ({ ended: ends } = await this.vault.save({ id: twin.id, rev: twin.rev, accessRev: twin.accessRev, sites: twin.sites, username: twin.username, secret: { ...secret, password: t.password }, scopes: twin.scopes.length ? twin.scopes : t.scopes, standing: this.vault.standingByHand(twin) }));
+      ends = (await this.vault.replacePassword(twin, t.password, t.origin, t.scopes))?.ended ?? null;
     } else {
       if (this.stillNamed(named) === null) return;
       try { await this.vault.save({ id: t.id, rev: 0, sites: [t.origin], username: t.username, secret: { password: t.password, note: "", totp: null }, scopes: t.scopes, standing: null }); } catch (e) {
@@ -264,6 +269,13 @@ export const picked = (fields: Opened["request"]["fields"], v: Typed): Fill => {
   const all: Typed = { ...v, code: v.code?.replace(/\s+/g, "") };
   return Object.fromEntries(fields.flatMap((f) => (all[f] ? [[f, all[f]]] : [])));
 };
+
+/** The logins with this user name for this website; without a place, as for a suggested password out of the list, one that is the only one counts as the same. */
+export function twinsOf(entries: Entry[], username: string, origin: string, place: Place | null): Twins {
+  const all = entries.filter((e) => e.hasPassword && e.username === username && e.sites.includes(origin));
+  const here = place ? all.find((e) => e.scopes.some((x) => x.kind === "all" || (x.kind === "workspace" && x.id === place.workspaceId) || (x.kind === "project" && x.id === place.projectId))) : all.length === 1 ? all[0] : undefined;
+  return here ? { here } : { elsewhere: all[0] };
+}
 
 const flows = new Map<string, LoginFlow>();
 /** The flow of a card. */

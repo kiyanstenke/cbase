@@ -5,6 +5,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Hint, ghostSm, select } from "@/components/CbKit";
 import { AllowedIn, EVERYWHERE, type Places } from "@/components/vault/places";
+import { PlaceCosts } from "@/components/vault/PlaceCost";
 import { Labelled, Say, Sheet, useWork } from "@/components/vault/parts";
 import { SiteName } from "@/components/vault/SiteName";
 import { OpenButton, useEnrol } from "@/components/vault/WaysIn";
@@ -99,7 +100,7 @@ function ImportSteps({ places, onClose, onEnrol }: { places: Places; onClose: ()
   const room = LIMITS.entries - (state?.is === "there" ? state.entries.length : 0);
   const rows = useMemo(() => found?.logins.map((l, i) => ({ l, i })) ?? [], [found]);
   const fresh = rows.filter(({ l }) => l.state === "new" || l.state === "lacks");
-  const adding = rows.filter(({ l, i }) => chosen.has(i) && l.state !== "lacks").length;
+  const news = rows.filter(({ l, i }) => chosen.has(i) && l.state !== "lacks"), adding = news.length;
   /** Goes on where it stopped: a row that is in is no longer in `rest`. */
   const carryOn = () => work.run(async () => {
     const step = (n: number) => { rest.current = rest.current.slice(n); setUnder((u) => u && { ...u, done: u.of - rest.current.length }); };
@@ -217,6 +218,8 @@ function ImportSteps({ places, onClose, onEnrol }: { places: Places; onClose: ()
       )}
       {adding > room && <Hint tone="warn">{t("The vault has room for {n} more.", { n: Math.max(0, room) })}</Hint>}
       <AllowedIn value={scopes} onChange={setScopes} places={places} />
+      {/* For everything chosen together. A login that is there already keeps its places. */}
+      {state?.is === "there" && <PlaceCosts entries={state.entries} login={{ sites: [...new Set(news.flatMap(({ l }) => l.sites))], domains: [], scopes: [] }} chosen={scopes} places={places} named={10} />}
     </Sheet>
   );
 }

@@ -167,6 +167,8 @@ function losses(c: WorkspaceDeletion["counts"], t: T): string[] {
     ...line(c.scheduledJobs, t("1 scheduled job"), t("{n} scheduled jobs", { n: c.scheduledJobs ?? "?" })),
     ...line(c.workflows, t("1 workflow"), t("{n} workflows", { n: c.workflows ?? "?" })),
     ...line(c.credentials, t("1 credential"), t("{n} credentials", { n: c.credentials ?? "?" })),
+    // A server that does not count them has none.
+    ...line(c.importedWebsites ?? 0, t("1 imported website"), t("{n} imported websites", { n: c.importedWebsites ?? 0 })),
   ];
 }
 

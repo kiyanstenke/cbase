@@ -78,7 +78,7 @@ export function silentRequests({ ts, checker, src, sources }, pick) {
   const nameOf = (f) => {
     if (f.name) return f.name.getText();
     let p = f.parent; while (p && (ts.isCallExpression(p) || wrapped(p))) p = p.parent;
-    return p && (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) ? p.name.getText() : "";
+    return p && (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p)) ? p.name.getText() : "";
   };
   const finding = (node, why, write) => { const w = where(node); found.set(`${where(write).at}|${w.at}|${w.line}|${why}`, { ...w, why, write: `${where(write).at}:${where(write).line}` }); };
 

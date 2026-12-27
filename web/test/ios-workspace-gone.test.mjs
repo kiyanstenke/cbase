@@ -26,6 +26,7 @@ enum HomeTab: String { case workspaces, profile }
 enum WorkspaceCategory: String { case chats, code, workflows; static let legacyDynworkflows = "dynworkflows" }
 enum WorkflowKind: String { case graph, dynamic }
 enum AgentKind: String { case subagents, others }
+enum VarsKind: String { case values, logins }
 struct LoginCard { static let role = "login" }
 struct LoginJump { let chatId: String }
 struct BoardJump { static func entry(_ s: String) -> Int? { nil } }
@@ -56,7 +57,7 @@ import Combine
     var workspaceSettings: Workspace?, deletedWorkspaces: Set<String> = [], notices: [String] = []
     var workspaceNotice: WorkspaceNotice? { didSet { if let n = workspaceNotice { notices.append("\\(n.title)|\\(n.text)|\\(n.passing)\\(n.left ? "|left" : "")") } } }
     var runningChats: Set<String> = [], unreadChats: Set<String> = [], workflowChats: [String: Int] = [:], collapsedChats: Set<String> = [], openChatFolders: Set<String> = [], appsSelectedProject: String?
-    var selectedChatId: String?, showingChatOverview = false, showNotifications = false, showingCodingOverview = false, tab = HomeTab.workspaces, category = WorkspaceCategory.chats, workflowKind = WorkflowKind.graph, agentKind = AgentKind.subagents
+    var selectedChatId: String?, showingChatOverview = false, showNotifications = false, showingCodingOverview = false, tab = HomeTab.workspaces, category = WorkspaceCategory.chats, workflowKind = WorkflowKind.graph, agentKind = AgentKind.subagents, varsKind = VarsKind.values
     var loginJump: LoginJump?, chatList: ChatList?, opened: [String] = [], overviews: [String] = []
     let codeDrafts = CodeDrafts(file: nil)
     let defaults = UserDefaults(suiteName: "cbase-test-\\(ProcessInfo.processInfo.processIdentifier)")!
@@ -182,7 +183,7 @@ let gone = json(#"{"type":"workspace_deleted","workspaceId":"a","name":"Shop","p
 
     // (3)
     s = await fresh()
-    let theirs = ["cbase.mobile.cat:a", "cbase.mobile.proj:a", "cbase.mobile.terms:ws:a", "cbase.mobile.terms:proj:proj-a@copy-1", "cbase-code-instance:proj-a", "cbase-agenda-fold:old-a", "cbase.mobile.board-draft:chat-a|note|x", "cbase.mobile.creation-mapping.proj-a.3"]
+    let theirs = ["cbase.mobile.varskind:a", "cbase.mobile.cat:a", "cbase.mobile.proj:a", "cbase.mobile.terms:ws:a", "cbase.mobile.terms:proj:proj-a@copy-1", "cbase-code-instance:proj-a", "cbase-agenda-fold:old-a", "cbase.mobile.board-draft:chat-a|note|x", "cbase.mobile.creation-mapping.proj-a.3"]
     let kept = ["cbase.mobile.cat:b", "cbase.mobile.terms:proj:proj-b", "cbase-agenda-fold:chat-b", "cbase.mobile.cat:aa", "cbase.mobile.tab", "other:a"]
     for k in theirs + kept { s.defaults.set("x", forKey: k) }
     s.runningChats = ["chat-a", "chat-b"]; s.unreadChats = ["old-a", "chat-b"]; s.workflowChats = ["chat-a": 1, "chat-b": 1]; s.collapsedChats = ["old-a", "chat-b"]; s.openChatFolders = ["folder-a", "folder-b"]

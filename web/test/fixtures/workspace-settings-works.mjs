@@ -12,7 +12,7 @@ export { placesText } from "@/components/vault/places";
 export { default as Page } from "@/app/workspaces/page";`;
 const A = { id: "w1", name: "Alpha", path: "/srv/alpha", projects: [] }, B = { id: "w2", name: "Beta", path: "/srv/beta", projects: [] };
 const DELETION = {
-  counts: { projects: 2, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3 }, running: [], stops: [], terminals: 0, copies: [],
+  counts: { projects: 2, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3, importedWebsites: 2 }, running: [], stops: [], terminals: 0, copies: [],
   files: { path: "/srv/alpha", exists: true, deletable: true, code: null, reason: null, containers: true, outside: [] },
 };
 
@@ -86,7 +86,7 @@ const byKey = run(async (s, b) => {
 
 const deletion = run(async (s, b) => {
   await s.ask();
-  assert.deepEqual([...s.q("[data-workspace-losses]").querySelectorAll("li")].map((x) => x.textContent), ["2 projects", "12 chats, 4 of them archived", "1 scheduled job", "3 credentials"]);
+  assert.deepEqual([...s.q("[data-workspace-losses]").querySelectorAll("li")].map((x) => x.textContent), ["2 projects", "12 chats, 4 of them archived", "1 scheduled job", "3 credentials", "2 imported websites"]);
   assert.match(s.q("[data-workspace-files]").textContent, /stay on the server\.\/srv\/alpha$/);
   assert.deepEqual([s.q('[data-workspace-files] input').checked, s.now().disabled], [false, true]);
   b.type(s.q("[data-workspace-confirm]"), "Alph");
@@ -313,13 +313,16 @@ const lost = run(async (s, b) => {
   await b.until(() => !s.q('[role="dialog"]') && /Beta/.test(s.name()), "it was deleted after all");
 });
 
-const keys = { "cbase-tab:w1": "chats", "cbase-draft:c1": "half a sentence", "cbase-draft:new:w1:ws": "x", "cbase-code-instance:p1": "main", "cbase-terms:ws:w1": "{}", "cbase-tab:w2": "chats", "cbase-draft:c2": "other", "cbase-lang": "en" };
+const keys = { "cbase-tab:w1": "chats", "cbase-vars-kind:w1": "logins", "cbase-draft:c1": "half a sentence", "cbase-draft:new:w1:ws": "x", "cbase-code-instance:p1": "main", "cbase-terms:ws:w1": "{}", "cbase-tab:w2": "chats", "cbase-draft:c2": "other", "cbase-lang": "en" };
 const elsewhere = run(async (s, b) => {
+  let asked = 0; // the desktop app has cookies of its own that were imported for the workspace (client/import/kept.js)
+  b.w.cbaseShell = { vault: { open: async () => {}, importsChanged: () => { asked++; } } };
   for (const [k, v] of Object.entries(keys)) b.w.localStorage.setItem(k, v);
   await s.gear();
   s.emit({ type: "workspace_deleted", workspaceId: "w1", name: "Alpha", projectIds: ["p1"], chatIds: ["c1"], folderIds: [] });
   await b.until(() => /Beta/.test(s.name()) && /Alpha.*The workspace was deleted/.test(s.toast()), "it left and says so");
   await b.settle();
+  assert.ok(asked > 0, "the app keeps the sign-ins of a workspace that is gone");
   assert.deepEqual(Object.keys(keys).filter((k) => b.w.localStorage.getItem(k) !== null), ["cbase-tab:w2", "cbase-draft:c2", "cbase-lang"]);
   assert.deepEqual([b.w.location.search, b.doc.querySelectorAll('[data-toast="workspace"]').length], ["", 1]);
   assert.equal(s.closesItself(), false, "nobody may be looking at this window: the notice stays");
@@ -363,7 +366,7 @@ export const CASES = {
   "the gear also without the overview": [always, { [PAGE]: [["{(o || activeWs) && (", "{o && ("]] }],
   "the gear with the arrow keys": [byKey, { [RAIL]: [['querySelectorAll<HTMLButtonElement>("button[data-rail]")', 'querySelectorAll<HTMLButtonElement>("button[data-tab]")']] }],
   "deleting: what goes, under its name, and another workspace opens": [deletion, {
-    [SHEET]: [["sameName(typed, workspace.name) &&", "!!typed &&"], ["withFiles ? unsaved.value?.seen ?? null : undefined", "unsaved.value?.seen ?? null"], ["c.archivedChats ?", "false ?"],
+    [SHEET]: [["sameName(typed, workspace.name) &&", "!!typed &&"], ["withFiles ? unsaved.value?.seen ?? null : undefined", "unsaved.value?.seen ?? null"], ["c.archivedChats ?", "false ?"], ["...line(c.importedWebsites ?? 0,", "...line(0,"],
       ['<span className="mb-1.5 block text-[12.5px]', '<span className="mb-1.5 block uppercase text-[12.5px]']],
     [PAGE]: [["if (listRead.value.length) open(listRead.value[0].id); else", "if (!listRead.value.length)"], ["sayWorkspaceGone({ workspaceId: activeId, name });", ""]],
   }],
@@ -390,7 +393,7 @@ export const CASES = {
   "deleted elsewhere: this window leaves, says so and forgets": [elsewhere, {
     [PAGE]: [["if (gone) changeList((l) => l.filter((w) => w.id !== gone.workspaceId));", "if (gone) void 0;"], ['for (const k of ["ws", "chat", "board"]) u.searchParams.delete(k);', ""], ["useEffect(() => { forgetAllGone(); }, [activeId]);", ""]],
     [GONE]: [['key.split(/[:@|/]/).some((part) => ids.has(part))', "false"], ['key.split(/[:@|/]/).some((part) => ids.has(part))', "true"], ["...strings(gone.chatIds), ", ""]],
-    [TOASTS]: [["if (deletedHere.has(gone.workspaceId) && !left.length) timersRef", "if (!left.length) timersRef"]],
+    [TOASTS]: [["if (deletedHere.has(gone.workspaceId) && !left.length) timersRef", "if (!left.length) timersRef"], ["      importsChanged(window);", ""]],
   }],
   "with another workspace open only the entry goes": [bystander, { [TOASTS]: [["readActiveScope().workspaceId === gone.workspaceId || deletedHere.has(gone.workspaceId)", "true"]] }],
   "an event that was missed": [missed, { [PAGE]: [['else if (evt.type === "init") void load();', ""]] }],

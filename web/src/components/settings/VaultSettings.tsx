@@ -12,8 +12,11 @@ import { ChangePasswordSheet } from "@/components/vault/ChangePassword";
 import { EntrySheet } from "@/components/vault/EntrySheet";
 import { ImportSheet } from "@/components/vault/ImportSheet";
 import { DeleteVaultSheet, ExportSheet, LogSheet, RewrapSheet, RotateSheet } from "@/components/vault/Manage";
+import { NeverSheet } from "@/components/vault/NeverSheet";
+import { SuggestedSheet } from "@/components/vault/SetAside";
 import { placesText, usePlaces, type Places } from "@/components/vault/places";
-import { Again, day, useWork } from "@/components/vault/parts";
+import { ListUnread } from "@/components/vault/ListUnread";
+import { day, useWork } from "@/components/vault/parts";
 import { SetUpSheet } from "@/components/vault/SetUp";
 import { EnrolSheet, OpenButton, WaysIn, supportText, useSupport } from "@/components/vault/WaysIn";
 import { useGateway } from "@/lib/gateway";
@@ -21,12 +24,11 @@ import { useT } from "@/lib/i18n";
 import { hasShellVault, openShellVault } from "@/lib/shell-bridge";
 import type { Entry, OldClient } from "@/lib/vault/requests";
 import { siteFrom, siteKey, siteText } from "@/lib/vault/sites";
-import { codeOf, sessionOver } from "@/lib/vault/fault";
-import { faultText } from "@/lib/vault/texts";
+import { codeOf } from "@/lib/vault/fault";
 import { useVault, useVaultPage } from "@/lib/vault/use-vault";
 import { vault, type There } from "@/lib/vault/vault";
 
-type Open = "setup" | "enrol" | "add" | "import" | "export" | "log" | "rotate" | "rewrap" | "delete" | "password" | { entry: string } | null;
+type Open = "setup" | "enrol" | "add" | "import" | "export" | "log" | "never" | "suggested" | "rotate" | "rewrap" | "delete" | "password" | { entry: string } | null;
 
 export function VaultSettings() {
   const { state, failure } = useVaultPage();
@@ -42,7 +44,7 @@ export function VaultSettings() {
   last.current = (state?.is === "there" ? state.entries.find((e) => e.id === id) : undefined) ?? (last.current?.id === id ? last.current : undefined);
   const chosen = last.current;
   // Somebody else signed in here: nothing of the former account stays on the screen, whatever is open.
-  if (codeOf(failure) === "OTHER_ACCOUNT") return <Group><Unread failure={failure} /></Group>;
+  if (codeOf(failure) === "OTHER_ACCOUNT") return <Group><ListUnread failure={failure} /></Group>;
   return (
     <>
       <Page places={places} onSheet={setSheet} />
@@ -52,6 +54,8 @@ export function VaultSettings() {
       {sheet === "import" && <ImportSheet places={places} onClose={close} />}
       {sheet === "enrol" && known.current && <EnrolSheet username={username} there={known.current} onClose={close} />}
       {sheet === "log" && <LogSheet onClose={close} />}
+      {sheet === "never" && known.current && <NeverSheet never={known.current.never ?? []} onClose={close} />}
+      {sheet === "suggested" && <SuggestedSheet aside={(state?.is === "there" ? state : known.current)?.aside ?? []} onClose={close} />}
       {sheet === "export" && known.current && <ExportSheet there={known.current} onClose={close} />}
       {sheet === "rotate" && <RotateSheet username={username} onClose={close} />}
       {sheet === "rewrap" && <RewrapSheet username={username} none={known.current?.password.state === "none"} onClose={close} />}
@@ -68,7 +72,7 @@ function Page({ places, onSheet: setSheet }: { places: Places; onSheet: (s: Open
   const inApp = hasShellVault(typeof window === "undefined" ? null : window);
   const appWindow = (page: "setup" | "logins") => void openShellVault(window, page).then(vault.load);
 
-  const unread = !!failure && <Group><Unread failure={failure} /></Group>;
+  const unread = !!failure && <Group><ListUnread failure={failure} /></Group>;
   if (!state) return <>{unread || <Loading />}</>;
   if (state.is === "old") return <Group><Row title={t("This server is too old for this. It needs cbase 0.16 or newer.")}>{null}</Row></Group>;
   if (state.is === "none") {
@@ -100,6 +104,8 @@ function Page({ places, onSheet: setSheet }: { places: Places; onSheet: (s: Open
       {!inApp && <WaysIn there={state} open={open} onRotate={() => setSheet("rotate")} />}
       <Group title={t("Manage")}>
         <Row title={t("Log")}><button type="button" className={ghostSm} onClick={() => setSheet("log")} data-vault-log-open>{t("Show…")}</button></Row>
+        {!inApp && !!state.aside?.some((a) => a.kind === "new") && <Row title={t("Suggested, not confirmed")} hint={t("Passwords cbase made for a website, which has not been seen to take them.")}><button type="button" className={ghostSm} onClick={() => setSheet("suggested")} data-vault-suggested-open>{t("Show…")}</button></Row>}
+        {!!state.never?.length && <Row title={t("Never ask to save")} hint={t("Logins you type at these websites are not offered for saving.")}><button type="button" className={ghostSm} onClick={() => setSheet("never")} data-vault-never-open>{t("Show…")}</button></Row>}
         {!inApp && (
           <>
             {open && <Row title={t("Export")}><button type="button" className={ghostSm} onClick={() => setSheet("export")}>{t("Export…")}</button></Row>}
@@ -110,24 +116,6 @@ function Page({ places, onSheet: setSheet }: { places: Places; onSheet: (s: Open
         )}
       </Group>
     </div>
-  );
-}
-
-/** Why the list could not be read, and what helps. */
-function Unread({ failure }: { failure: unknown }) {
-  const t = useT();
-  const work = useWork();
-  // A step that finds the session ended asks for the password on the spot (`Again`); this one does nothing but find it.
-  const again = () => void work.run(async () => { await vault.load(); const now = vault.snapshot().failure; if (now) throw now; });
-  const other = codeOf(failure) === "OTHER_ACCOUNT", over = sessionOver(failure);
-  return (
-    <>
-      <Row title={<span className="text-danger">{faultText(failure, t)}</span>}>
-        {other ? <button type="button" className={ghostSm} onClick={() => window.location.reload()}>{t("Reload the page")}</button>
-          : <button type="button" className={ghostSm} disabled={work.running} onClick={again} data-vault-reread>{over ? t("Sign in again…") : t("Try again")}</button>}
-      </Row>
-      <Again work={work} />
-    </>
   );
 }
 

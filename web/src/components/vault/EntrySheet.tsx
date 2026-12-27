@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Hint, Toggle, field, ghost, ghostSm, quietDanger, quietDangerSm } from "@/components/CbKit";
 import { AllowedIn, EVERYWHERE, placesText, sameScopes, type Places } from "@/components/vault/places";
+import { PlaceCosts } from "@/components/vault/PlaceCost";
+import { FormerPasswords } from "@/components/vault/SetAside";
 import { Labelled, Say, Sheet, useWork, when } from "@/components/vault/parts";
 import { SecretArea, SecretField } from "@/components/vault/SecretField";
 import { SiteName } from "@/components/vault/SiteName";
@@ -58,23 +60,25 @@ function LiveCode({ totp }: { totp: Totp }) {
   return <><span className="font-mono tabular-nums" data-vault-code>{now.code.replace(/^(\d{3})(\d+)$/, "$1 $2")}</span> <span className="text-[11.5px] text-dim">{t("{n} s left", { n: now.left })}</span></>;
 }
 
-export function EntrySheet({ entry, places, onClose }: { entry: Entry | null; places: Places; onClose: () => void }) {
+/** `scopes`: where a new login is allowed until the person says otherwise. `opens`: the page around it has no button of its own that opens the vault. */
+export function EntrySheet({ entry, places, onClose, scopes, opens = false }: { entry: Entry | null; places: Places; onClose: () => void; scopes?: Scope[]; opens?: boolean }) {
   const { open } = useVault();
   /** The form is open; `stored`: the values of the vault it was filled with, null while the vault is closed. */
   const [editing, setEditing] = useState<{ stored: Secret | null } | null>(entry ? null : { stored: null });
   // What was read goes with the vault. What the person typed is theirs and stays (EntryForm, `mine`).
   useEffect(() => { if (!open) setEditing((e) => e && { stored: null }); }, [open]);
-  if (editing) return <EntryForm entry={entry} stored={open ? editing.stored : null} onStored={(stored) => setEditing({ stored })} places={places} onClose={onClose} onUntouched={() => setEditing(null)} />;
-  return entry ? <EntryView entry={entry} places={places} onClose={onClose} onEdit={(stored) => setEditing({ stored })} /> : null;
+  if (editing) return <EntryForm entry={entry} stored={open ? editing.stored : null} onStored={(stored) => setEditing({ stored })} places={places} scopes={scopes} opens={opens} onClose={onClose} onUntouched={() => setEditing(null)} />;
+  return entry ? <EntryView entry={entry} places={places} opens={opens} onClose={onClose} onEdit={(stored) => setEditing({ stored })} /> : null;
 }
 
-function EntryView({ entry, places, onClose, onEdit }: { entry: Entry; places: Places; onClose: () => void; onEdit: (s: Secret) => void }) {
+function EntryView({ entry, places, opens, onClose, onEdit }: { entry: Entry; places: Places; opens: boolean; onClose: () => void; onEdit: (s: Secret) => void }) {
   const t = useT();
   const work = useWork();
   const { open } = useVault();
   const { copied, copy, clear } = useCopy();
   const [shown, setShown] = useState<Secret | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const enrol = useEnrol();
   useEffect(() => { if (!open) setShown(null); }, [open]);
   useEffect(() => { setShown(null); }, [entry.rev]);
   const read = (use: (s: Secret) => unknown) => void work.run(async () => { await use(await vault.read(entry)); }, { reads: true });
@@ -117,6 +121,7 @@ function EntryView({ entry, places, onClose, onEdit }: { entry: Entry; places: P
         <Value label={t("Allowed in")}>{placesText(entry.scopes, places.value, t)}</Value>
         <Value label={t("Standing permission")}>{entry.standing ? (entry.standingTotp ? t("On, with the one-time code") : t("On")) : t("Off: agents ask you each time")}</Value>
       </div>
+      <FormerPasswords entry={entry} />
       {copied && copied !== "username" && (
         <div className="flex items-center justify-between gap-3 text-[12px] text-dim" role="status">
           {t("It stays in the clipboard until something else is copied.")}
@@ -127,7 +132,8 @@ function EntryView({ entry, places, onClose, onEdit }: { entry: Entry; places: P
         <Hint tone="warn"><span data-vault-refused={entry.rejectedPurpose}>{entry.rejectedPurpose === "code" ? t("The website refused the one-time code on {date}. Agents ask you for the code until you use or change it yourself.", { date: when(entry.rejectedAt) })
           : t("The website refused this password on {date}. Agents ask first until you use or change it yourself.", { date: when(entry.rejectedAt) })}</span></Hint>
       )}
-      {!open && <Say>{t("Open the vault to see or change the values.")}</Say>}
+      {!open && <div className="flex flex-wrap items-center justify-between gap-2"><Say>{t("Open the vault to see or change the values.")}</Say>{opens && <OpenButton onEnrol={enrol.start} small />}</div>}
+      {enrol.sheet}
     </Sheet>
   );
 }
@@ -159,8 +165,8 @@ const fieldText = (f: keyof Values, t: ReturnType<typeof useT>) => ({
 const fallen = (shown: Values["standing"], now: Values["standing"]): "all" | "code" | null => (shown && !now ? "all" : shown?.totp && !now?.totp ? "code" : null);
 const without = (mine: Partial<Values>, gone: (keyof Values)[]): Partial<Values> => Object.fromEntries(Object.entries(mine).filter(([k]) => !gone.includes(k as keyof Values)));
 
-function EntryForm({ entry, stored, onStored, places, onClose, onUntouched }: {
-  entry: Entry | null;
+function EntryForm({ entry, stored, onStored, places, scopes, opens, onClose, onUntouched }: {
+  entry: Entry | null; scopes?: Scope[]; opens: boolean;
   /** The values of the vault under what is typed; null while it is closed. They live with the caller, which drops them with the vault. */
   stored: Secret | null; onStored: (s: Secret) => void; places: Places; onClose: () => void;
   /** The vault closed and nothing was changed here. */
@@ -176,7 +182,7 @@ function EntryForm({ entry, stored, onStored, places, onClose, onUntouched }: {
   const [hand, setHand] = useState(() => entry && vault.standingByHand(entry));
   const setBase = (e: Entry | null) => { setEntry(e); setHand(e && vault.standingByHand(e)); };
   /** What the person changed, and nothing else: the rest is always the vault's. */
-  const [mine, setMine] = useState<Partial<Values>>({});
+  const [mine, setMine] = useState<Partial<Values>>(entry || !scopes ? {} : { scopes });
   const [pasted, setPasted] = useState("");
   const [answered, setAnswered] = useState(false); // the person has touched the switch
   /** Changed here and elsewhere. `ended`: what of the standing permission the form showed is over since then, whoever is right about the rest. */
@@ -312,7 +318,7 @@ function EntryForm({ entry, stored, onStored, places, onClose, onUntouched }: {
     <Sheet title={entry ? t("Edit login") : t("Add a login")} work={work} onClose={onClose} width={500} ready={ready} submit={{ label: t("Save"), busy: t("Saving…"), run: () => void save() }}>
       {!open && (
         <Hint tone="warn">
-          <span className="flex flex-wrap items-center justify-between gap-2">{t("The vault has closed. Open it to save this.")}{state?.is === "there" && <OpenButton small onEnrol={enrol.start} />}</span>
+          <span className="flex flex-wrap items-center justify-between gap-2">{opens && !entry ? t("Open the vault to save this.") : t("The vault has closed. Open it to save this.")}{state?.is === "there" && <OpenButton small onEnrol={enrol.start} />}</span>
         </Hint>
       )}
       {enrol.sheet}
@@ -344,6 +350,7 @@ function EntryForm({ entry, stored, onStored, places, onClose, onUntouched }: {
       )}
       <Labelled label={t("Notes")}><SecretArea text={v.note} onText={(x) => set({ note: x.slice(0, LIMITS.note) })} disabled={!readable && !("note" in mine)} placeholder={base?.hasNote && !readable && !("note" in mine) ? "••••••••" : undefined} /></Labelled>
       <AllowedIn value={v.scopes} onChange={(scopes) => set({ scopes })} places={places} />
+      {state?.is === "there" && <PlaceCosts entries={state.entries} login={{ sites, domains: base?.domains, scopes: base?.scopes ?? [] }} chosen={v.scopes} places={places} />}
       <div className="flex items-start justify-between gap-4 text-[12.5px] text-dim">
         <span><span className="block text-fg">{t("Standing permission")}</span><span className="mt-0.5 block text-[11.5px] leading-relaxed"><span data-vault-standing-says>{locked ? t("Not possible right now: the server's key file is missing.") : never ? t("Only for websites over https.")
           : `${t("Agents fill in this login without asking you, and you are told each time.")} ${t("The server can then read this password. Any of your agents that runs commands on this server could get at it, not only those in the chosen places.")}`}</span>

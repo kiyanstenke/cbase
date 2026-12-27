@@ -1,7 +1,7 @@
 // The sentences of the vault: per code of a refusal, kind of the log, outcome and reason of the password rule. A person who has never heard
 // of cryptography reads them. An unknown code gets a sentence of ours, never the server's. `t` comes from the caller (lib/i18n.ts).
 import { detailOf } from "../login-card.js";
-import { NO_FORM_STATUSES, type PasswordFault } from "./contract.js";
+import { LIMITS, NO_FORM_STATUSES, type PasswordFault } from "./contract.js";
 import { codeOf, noAnswer, onTheWay, sessionOver, statusOf } from "./fault.js";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -29,14 +29,17 @@ export function faultText(e: unknown, t: T): string {
     case "FULL": return t("The vault is full.");
     case "GRANT_GONE": return t("Too late: this request has already been answered or has run out.");
     // The browser of the agent has nothing to fill in right now: the refusal says why, in the words of the card.
-    case "NO_FORM": { const { status, detail } = e as { status?: unknown; detail?: unknown }; return loginResultText(NO_FORM_STATUSES.find((s) => s === status) ?? "no_form", "login", t, detailOf(status, detail))!; }
+    case "NO_FORM": { const { status, detail, person } = e as { status?: unknown; detail?: unknown; person?: unknown }; if (person) return humanResultText(typeof status === "string" ? status : "no_form", "login", t) ?? t("The field is no longer there. Click into it once more."); return loginResultText(NO_FORM_STATUSES.find((s) => s === status) ?? "no_form", "login", t, detailOf(status, detail))!; }
     case "BUSY": return t("Somebody is answering this sign-in right now.");
     case "STANDING_HTTP": return t("A standing permission needs a website over https.");
-    case "REQUEST_GONE": return t("The agent is no longer waiting for this sign-in.");
+    case "REQUEST_GONE": return (e as { person?: unknown }).person ? t("This sign-in is over: the page went on, or it took too long.") : t("The agent is no longer waiting for this sign-in.");
     case "TOO_LARGE": return t("This is too long. Shorten the note.");
     case "VAULT_KEY": return t("The server cannot do this right now: its key file is missing. Tell the person who runs it.");
     case "BACKEND": return t("Your server environment did not answer. Try again in a moment.");
     case "BODY": return t("The server did not accept this input.");
+    // The container, about imported sign-ins (server/backend/electron/server/logins/routes.js).
+    case "SCOPE": return t("This place no longer exists.");
+    case "STOCK": return t("The kept sign-ins cannot be opened right now. Try again in a moment.");
     // The three the gateway sends in front of the routes of the sheet (index.js).
     case "SETUP_TOKEN": return t("The setup token is wrong.");
     case "ORIGIN": return t("The server does not know this address as its own. Tell the person who runs it.");
@@ -59,6 +62,14 @@ export function faultText(e: unknown, t: T): string {
     case "PASSKEY_CANCELLED": return t("The passkey was not confirmed.");
     case "PASSKEY_UNFIT": return t("This browser or password manager cannot open the vault with a passkey. You can delete the passkey it just made.");
     case "PASSKEY_KNOWN": return t("Your password manager already has the passkey for this vault. Open the vault with it.");
+    case "LAST_PLACE": return t("This login is allowed nowhere else. Open it to choose another place, or delete it.");
+    case "ASIDE_FULL": return t("Too many suggested passwords wait to be confirmed. Discard some under Settings → Logins first.");
+    case "TYPED_GONE": return t("The login is no longer kept. Add it in Settings → Logins.");
+    case "FIELD_GONE": return t("The field is no longer there. Click into it once more.");
+    case "AGENT_INSIDE": return t("An agent is working in this browser right now.");
+    case "BROWSER_LOCKED": return t("cbase is already signing in here.");
+    case "SHORT_PASSWORDS": return t("This website takes only short passwords. cbase suggests none that is shorter than 12 characters.");
+    case "MANY_PLACES": return t("A login can be allowed in at most {n} places.", { n: LIMITS.scopes });
     case "LISTS": return t("The word list could not be loaded. Reload the page.");
     // A server that knows a refusal we do not: its own words are not drawn here.
     default: return noAnswer(e) ? t("The server did not answer. Check the connection and try again.")
@@ -99,6 +110,7 @@ export function logKindText(kind: string, t: T): string {
     case "wrap-removed": return t("Device or passkey removed");
     case "exported": return t("Logins exported");
     case "password-reset": return t("Password reset by an admin");
+    case "never": return t("Never offered to save for this website");
     default: return t("Something this version does not know");
   }
 }
@@ -122,6 +134,7 @@ export function outcomeText(outcome: string, t: T, purpose: string | null = null
     case "too_long": return t("Longer than the field takes");
     case "certificate_warning": return t("A certificate warning was clicked away in the browser");
     case "name_missing": return t("This login has no user name");
+    case "filled": return t("Filled in, not sent");
     case "sent": return t("Under way");
     case "failed": return t("Did not arrive");
     case "declined": return t("Declined");
@@ -149,8 +162,29 @@ export function loginResultText(status: string | null, purpose: string, t: T, de
     case "too_long": return detail ? t("Nothing was filled in: the field takes only {n} characters. Try again with something shorter, or finish it in the browser.", { n: detail })
       : t("Nothing was filled in: the field takes fewer characters. Try again with something shorter, or finish it in the browser.");
     case "name_missing": return t("Nothing was filled in: this login has no user name, but the website asks for one. Add it to the login, or finish it in the browser.");
+    case "filled": return t("It is filled in, but not sent. Go on in the browser.");
     case "certificate_warning": return detail ? t("Nothing was filled in: a certificate warning for {host} was clicked away in the agent’s browser. Close that browser and open it again, then try again.", { host: detail })
       : t("Nothing was filled in: a certificate warning was clicked away in the agent’s browser. Close that browser and open it again, then try again.");
     default: return t("The sign-in did not go through. You can finish it in the browser.");
+  }
+}
+
+/** What came of a sign-in a person began at the streamed browser themselves, null where the page says it all. Nobody waits for it, so there is no "Done". */
+export function humanResultText(status: string | null, purpose: "login" | "code" | "new", t: T): string | null {
+  switch (status) {
+    case null: case "signed_in": return null;
+    case "filled": return purpose === "new" ? t("The new password is in the form and in your vault. Send the form yourself.") : t("It is filled in, but not sent. Go on in the browser.");
+    case "rejected": return purpose === "code" ? t("The website did not accept the code. Enter a new one.") : t("The website did not accept this login. Try another one.");
+    case "captcha": return t("The website wants to see that a person is there. Go on in the browser.");
+    case "second_step": return t("The website asks for a second step, such as an approval on your phone. Go on in the browser.");
+    case "page_changed": return t("The page changed before anything was filled in. Try again.");
+    case "other_site": return t("The sign-in went on to another website, so nothing more was filled in.");
+    case "no_form": return t("Nothing was filled in: there is no form on the page any more.");
+    case "timeout": return t("Nothing was filled in: the page did not answer in time. Try again.");
+    case "foreign_frame": case "ambiguous": case "unsupported": return t("cbase cannot fill in this form. Type the login yourself.");
+    case "too_long": return t("Nothing was filled in: the field takes fewer characters.");
+    case "name_missing": return t("Nothing was filled in: this login has no user name, but the website asks for one. Add it to the login.");
+    case "certificate_warning": return t("Nothing was filled in: a certificate warning was clicked away in this browser. Close the browser and open it again, then try again.");
+    default: return t("It is not clear whether that worked. Look at the page.");
   }
 }

@@ -14,5 +14,9 @@ export interface Way {
   hmac(algorithm: TotpAlgorithm, key: Bytes, data: Bytes): Promise<Bytes>;
   /** P-256 with a key pair for this one call: its public key and what both sides share. Throws for bytes that are no point of the curve.
    *  `pair`: fixed by the vectors alone. */
-  agree(theirs: Bytes, pair?: { scalar: Bytes; publicKey: Bytes }): Promise<{ mine: Bytes; shared: Bytes }>;
+  agree(theirs: Bytes, pair?: FixedPair): Promise<{ mine: Bytes; shared: Bytes }>;
+  /** A key pair that stays for a while: the page hands out the public key and hears later what was sealed to it. `shared` throws like `agree`. */
+  pair(fixed?: FixedPair): Promise<OwnPair>;
 }
+export type FixedPair = { scalar: Bytes; publicKey: Bytes };
+export type OwnPair = { publicKey: Bytes; shared(theirs: Bytes): Promise<Bytes> };

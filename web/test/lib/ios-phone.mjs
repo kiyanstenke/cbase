@@ -25,7 +25,7 @@ const own = (name) => read("Models", name).replaceAll("UserDefaults.standard", "
 const ownJar = (text) => replaced(replaced(text, ["cookies == nil ? .shared : nil", "cookies == nil ? Shelf.jar : nil"]), ["URLSessionConfiguration.default", "URLSessionConfiguration.ephemeral"]);
 const SOURCES = {
   ...Object.fromEntries(["APIClient.swift", "SSERows.swift", "JSONValue.swift", "DecodeHelpers.swift", "ApiContract.swift", "SessionStore.swift", "SignIn.swift", "SignInCrypto.swift", "VaultCrypto.swift",
-    "VaultMemory.swift", "VaultModels.swift", "LoginModels.swift"].map((f) => [f, own(f)])),
+    "VaultMemory.swift", "VaultModels.swift", "PlaceLogins.swift", "LoginModels.swift", "PasswordSuggestion.swift", "VaultAside.swift", "BrowserLogins.swift"].map((f) => [f, own(f)])),
   "APIClient.swift": ownJar(own("APIClient.swift")),
   // How long until it asks again belongs to the test, and it may see when nothing is asked any more.
   "LoginStore.swift": replaced(replaced(own("LoginStore.swift"), ["pause: Duration = .seconds(3)", "pause: Duration = .milliseconds(20)"]), ["private var following", "var following"]),
@@ -105,6 +105,15 @@ struct Order: Decodable { let what: String; var a, b, c, d: String?; var sites: 
     "remembered": ["vaultSeen", "vaultDevice", "vaultStanding", "vaultAccount"].map { (Shelf.standard.dictionary(forKey: "cbase.mobile.\\($0)") ?? [:]).count } + [(Shelf.standard.stringArray(forKey: "cbase.mobile.signInByProof") ?? []).count],
     "cookies": [Shelf.jar, HTTPCookieStorage.shared].map { jar in (jar.cookies ?? []).filter { c in (Shelf.jar.cookies ?? []).contains { $0.value == c.value } }.count }, "reads": TestLock.reads, "shown": vault.shown?.secret.password ?? "-", "wraps": vault.vault?.wraps.count ?? 0]
 }
+/// The streamed browser: what stands beside its picture, as the pane shows it.
+var browser: BrowserLogins!, keep: BrowserKeep?
+@MainActor func beside() -> [String: Any] {
+  let help = switch browser.help(vault) { case nil: "-"; case .one(let name): "one \\(name)"; case .many: "many"; case .new: "new" }
+  let sheet = switch browser.sheet { case nil: "-"; case .answer: "answer"; case .fresh: "fresh"; case .keep: "keep" }
+  return ["help": help, "asks": browser.asksToSave(vault).map { "\\($0.kind.rawValue) \\($0.origin) \\($0.username)" } ?? "-", "note": browser.note, "locked": browser.beside.locked, "wantsCode": browser.wantsCode, "sheet": sheet,
+    "atOnce": browser.begun?.atOnce ?? "-", "own": browser.begun?.own ?? false, "card": browser.card.map { "\\($0.state.rawValue) \\($0.fields.joined())" } ?? "-"]
+}
+@MainActor func whose(_ found: BrowserWhose) -> [String: Any] { ["twin": found.twin?.username ?? "-", "elsewhere": found.elsewhere?.username ?? "-", "among": found.among.map(\\.username).sorted()] }
 /// The sign-in an agent waits for: the card as it is known here, and what the person sees.
 var card: LoginCard?, opening: LoginOpening?, work: Task<Void, Error>?
 var draft = VaultDraft(), fresh = VaultRandom.id()
@@ -147,7 +156,20 @@ var draft = VaultDraft(), fresh = VaultRandom.id()
   case "scopes": return entry(o.a).scopes.map(\\.id).sorted()
   case "reveal": return try await vault.reveal(entry(o.a)).json
   case "delete": try await vault.delete(entry(o.a))
-  case "allow": try await vault.allow(entry(o.a), in: o.b.map { [VaultScope(kind: .project, id: $0)] } ?? [VaultScope(kind: .project, id: "p1"), VaultScope(kind: .workspace, id: "w1")])
+  case "allow":
+    var all = PlaceChoice(entry(o.a))
+    all.scopes = o.b.map { [VaultScope(kind: .project, id: $0)] } ?? [VaultScope(kind: .project, id: "p1"), VaultScope(kind: .workspace, id: "w1")]
+    _ = try await vault.allow(all)
+  // The page "Allowed in": opened on the login as it stands in the list, a project ticked (b) and one unticked (c); saving gives what the page then shows, or that it is done.
+  case "choose": choice = PlaceChoice(entry(o.a)); choice!.scopes = choice!.scopes.filter { $0.id != o.c } + (o.b.map { [VaultScope(kind: .project, id: $0)] } ?? [])
+  case "saveChoice":
+    guard let now = try await vault.allow(choice!) else { return "done" }
+    choice = now
+    return ["places": now.scopes.map(\\.id).sorted(), "changed": now.changed] as [String: Any]
+  // A switch on the page of a workspace or a project.
+  case "place": try await vault.allow(o.d ?? entry(o.a).id, at: VaultScope(kind: .init(rawValue: o.b!)!, id: o.c ?? ""), on: o.on!)
+  case "never": try await vault.setNever(o.a!, on: o.on!)
+  case "nevers": return vault.vault?.never ?? ["no list"]
   case "standing":
     // As the page does it: asked first, and without a question ("unasked") only if the store lets it through.
     let wanted: VaultReadable = o.code == true ? .passwordAndCode : .password
@@ -178,6 +200,7 @@ var draft = VaultDraft(), fresh = VaultRandom.id()
     let o = try await vault.logins.open(card!); opening = o
     return ["fields": o.request.fields, "names": o.candidates.map(\\.username), "places": o.places.map(\\.kind.rawValue), "code": o.asksForCode]
   case "useLogin": try await vault.logins.approve(card!, opening!, with: opening!.candidates.first { $0.username == o.a }!)
+  case "reason": return opening!.reason
   // The person leaves while the system still asks for the face (or before it does).
   case "useLoginAndLeave":
     let before = TestLock.reads
@@ -199,12 +222,34 @@ var draft = VaultDraft(), fresh = VaultRandom.id()
     if o.a == "blind" { try await vault.logins.save(offer, scope: offer.scope, replacing: nil) } else { try await vault.logins.save(offer, scope: offer.scope, replacing: known) }
     return known?.username ?? "new"
   case "answered": while vault.logins.following[card!.id] != nil { try await Task.sleep(for: .milliseconds(5)) }
+  case "browser": browser = BrowserLogins(client: session.client!); browser.shows("b1"); browser.use(vault)
+  case "streamed": struct Said: Decodable { let event: String; let data: JSONValue }; for one in try JSONDecoder().decode([Said].self, from: Data(o.a!.utf8)) { browser.heard(one.event, one.data) }; return beside()
+  case "beside": return beside()
+  case "take": await browser.take(browser.help(vault)!); card = browser.card; return beside()
+  case "cardNow": card = browser.card; return beside()
+  case "sheetGoes": let was = browser.sheet; browser.sheet = nil; await browser.sheetClosed(was)?.value
+  case "giveUp": await browser.giveUp(); return beside()
+  case "closeNote": browser.closeNote(); return beside()
+  case "suggest": let o = try await vault.logins.open(card!); try await browser.suggest(card!, o, vault)
+  case "makes": struct Of: Decodable { let limits: PasswordSuggestion.Limits? }; return PasswordSuggestion.make(try JSONDecoder().decode(Of.self, from: Data(o.a!.utf8)).limits) ?? "none"
+  case "later-offer": await browser.discard(browser.asksToSave(vault)!); return beside()
+  case "never-offer": await browser.never(browser.asksToSave(vault)!, vault); return beside()
+  case "keep":
+    let offer = browser.asksToSave(vault)!
+    keep = BrowserKeep(origin: offer.origin, username: offer.username, place: offer.place) { try await browser.fetch(offer) }
+    return whose(keep!.whose(vault, username: ""))
+  case "keepSuggested": let one = vault.suggested[0]; keep = BrowserKeep(origin: one.origin, username: one.username, place: nil) { try await vault.read(one) }; return whose(keep!.whose(vault, username: ""))
+  case "keepAs": return try await keep!.save(o.b == nil ? .replace(entry(o.a), scopes: [VaultScope(kind: .workspace, id: "w1")]) : .add(username: o.a!, scopes: [VaultScope(kind: .workspace, id: o.b!)]), vault).map { "\\($0)" } ?? "same"
+  case "suggested": return try await vault.suggested.asyncMap { "\\($0.origin) \\(try await vault.read($0))" }
+  case "former": return try await vault.former(of: entry(o.a)).asyncMap { try await vault.read($0) }
+  case "dropSuggested": try await vault.dropAside(vault.suggested[0].id)
   case "deleteAccount": try await session.deleteAccount(password: o.a!)
   default: fatalError(o.what)
   }
   return nil
 }
-var stale: VaultEntry?, found: VaultConflict?
+extension Array { @MainActor func asyncMap<T>(_ work: (Element) async throws -> T) async throws -> [T] { var out: [T] = []; for one in self { out.append(try await work(one)) }; return out } }
+var stale: VaultEntry?, found: VaultConflict?, choice: PlaceChoice?
 let page = UUID()
 while let line = await Task.detached(operation: { readLine() }).value {
   let order = try JSONDecoder().decode(Order.self, from: Data(line.utf8))

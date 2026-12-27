@@ -23,7 +23,7 @@ import { cut, read, replaced, runSwift } from "./lib/swift-run.mjs";
 const fixture = JSON.parse(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../server/backend/test/fixtures/login-wire/cases.json"), "utf8"));
 const CLIENT = read("Models", "APIClient.swift"), STREAM = read("Chat", "ChatViewModel+Stream.swift");
 const SOURCES = {
-  ...Object.fromEntries(["LoginModels.swift", "SignInCrypto.swift", "VaultCrypto.swift", "VaultMemory.swift", "VaultModels.swift", "JSONValue.swift"].map((f) => [f, read("Models", f)])),
+  ...Object.fromEntries(["LoginModels.swift", "PasswordSuggestion.swift", "SignInCrypto.swift", "VaultCrypto.swift", "VaultMemory.swift", "VaultModels.swift", "JSONValue.swift"].map((f) => [f, read("Models", f)])),
   "APIError.swift": `import Foundation\n${cut(CLIENT, "struct APIError: LocalizedError", "final class APIClient")}`,
   "Login.swift": read("Chat", "ChatViewModel+Login.swift"),
   "Older.swift": `import Foundation\n${read("Chat", "ChatViewModel+Window.swift").split("\n").slice(read("Chat", "ChatViewModel+Window.swift").split("\n").indexOf("extension TimelineItem {")).join("\n")}`,
@@ -190,7 +190,7 @@ test("(1) every case is read whole and has its sentence", () => {
   });
   const results = fixture.cases.map((c, i) => [c.card, sentences[i], browser[i]]).filter(([c]) => c.status && (c.state === "result" || c.status === "other_site"));
   assert.equal(new Set(results.map(([, s]) => s)).size, STATUSES.length, "two results read the same");
-  assert.deepEqual(results.filter(([, , b]) => b).map(([c]) => c.status).sort(), ["ambiguous", "captcha", "foreign_frame", "no_form", "second_step", "unknown", "unsupported"]);
+  assert.deepEqual(results.filter(([, , b]) => b).map(([c]) => c.status).sort(), ["ambiguous", "captcha", "filled", "foreign_frame", "no_form", "second_step", "unknown", "unsupported"]);
 });
 
 test("(2)(3) every story ends the same, from whichever side it comes", () => {
@@ -268,7 +268,7 @@ test("(7) an agent's words are one line without anything unseen, and the end of 
 
 test("(7) the agent's name stands in a block under a title of cbase, and in a line with cbase's words only its beginning", () => {
   const views = ["LoginCard.swift", "LoginSheet.swift"].map((f) => read("Chat", f)).join("\n");
-  assert.deepEqual(views.match(/^.*\bagentName\b.*$/gm).map((l) => l.trim()), ["LoginReason(reason: card.reason, account: card.account, name: card.agentName)"]);
+  assert.deepEqual(views.match(/^.*\bagentName\b.*$/gm).map((l) => l.trim()), ['LoginReason(reason: elsewhereCard ? opening?.reason ?? "" : card.reason, account: card.account, name: card.agentName)']);
   assert.match(views, /if let name \{ quote\(L\("Name, in the agent’s words"\), name, /);
 });
 

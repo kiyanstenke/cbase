@@ -12,6 +12,8 @@ import { chatPath } from "@/lib/chat-instance";
 import { BrowserNative } from "@/components/BrowserNative";
 import { dateLocale, useT } from "@/lib/i18n";
 import { Hint, Placeholder, ghostSm } from "@/components/CbKit";
+import { BrowserLogins, type LoginKeys } from "@/components/vault/BrowserLogins";
+import { NOTHING_BESIDE, heard } from "@/lib/vault/field";
 
 // Streamed browser: a server-side Chromium that runs headful on its own virtual display; the server streams the WHOLE display as
 // H.264 over one WebSocket and takes mouse, wheel, keys and text back on it (lib/browser-display.ts, the wire and the decoder). So it
@@ -83,7 +85,6 @@ function BrowserStream({
   const [kind, setKind] = useState<"user" | "agent">(fixedId ? "agent" : "user");
   const [label, setLabel] = useState("");
   const [held, setHeld] = useState(false); // an agent's turn works in this browser right now (input stays allowed)
-  const [locked, setLocked] = useState(false); // cbase fills a sign-in in: the server sends no picture and drops every input
   const [display, setDisplay] = useState<Display | null>(null);
   const [shown, setShown] = useState(false); // the first picture is drawn
   const [error, setError] = useState("");
@@ -92,6 +93,9 @@ function BrowserStream({
   const [noDecoder, setNoDecoder] = useState(false);
   const [lost, setLost] = useState(false); // the line broke: the picture is old, a new connection is on its way
   const [round, setRound] = useState(0); // "Connect again" in a viewer
+  const [beside, setBeside] = useState(NOTHING_BESIDE); // what is offered beside the picture, and whether a sign-in has locked it: then the server sends no picture and drops every input (lib/vault/field.ts)
+  const loginKeys = useRef<LoginKeys>(null);
+  const written = useRef(false); // something was typed since the person stepped to where they are
   const [cut, setCut] = useState<{ n?: number; max: number } | null>(null); // a paste of `n` characters was too long; without `n`: not whole
   useEffect(() => (cut ? clock.after(CUT_NOTE_MS, () => setCut(null)) : undefined), [cut, clock]);
 
@@ -133,7 +137,7 @@ function BrowserStream({
     shownRef.current = false;
     setShown(false);
     setHeld(false);
-    setLocked(false);
+    setBeside(NOTHING_BESIDE);
     setError("");
     setGone(false);
     setLost(false);
@@ -171,6 +175,8 @@ function BrowserStream({
   const send = useCallback((o: Record<string, unknown>) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    if (o.t === "text" || (o.t === "key" && (o.key === "Backspace" || o.key === "Delete"))) written.current = true;
+    else if (o.t === "down" || (o.t === "key" && (o.key === "Tab" || o.key === "Enter"))) written.current = false;
     ws.send(JSON.stringify(o));
     return true;
   }, []);
@@ -250,11 +256,11 @@ function BrowserStream({
         const m = readEvent(ev.data);
         if (!m) return;
         const d = m.data;
+        setBeside((b) => heard(b, m.event, d));
         if (m.event === "hello") {
           setKind(d.kind === "agent" ? "agent" : "user");
           setLabel(typeof d.label === "string" ? d.label : "");
           setHeld(d.held === true);
-          setLocked(d.locked === true);
           setGone(false);
           setLost(false);
           applyDisplay(readDisplay(d.display));
@@ -262,8 +268,6 @@ function BrowserStream({
           applyDisplay(readDisplay(d));
         } else if (m.event === "held") {
           setHeld(d.held === true);
-        } else if (m.event === "locked") {
-          setLocked(d.locked === true);
         } else if (m.event === "textCut") {
           if (typeof d.max === "number") setCut({ max: d.max });
         } else if (m.event === "gone") {
@@ -410,6 +414,10 @@ function BrowserStream({
   // to the textarea (compositionend and paste deliver them).
   const skipInput = useRef<string | null>(null);
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // A login offered at the field: Tab leads to it, Esc closes it. Without one both belong to the page. So does Tab once something was typed: whoever types a login by hand goes on to the next
+    // field, and what they type there must not land on the button.
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.nativeEvent.isComposing;
+    if (plain && ((e.key === "Tab" && !e.shiftKey && !written.current && loginKeys.current?.enter()) || (e.key === "Escape" && loginKeys.current?.close()))) { e.preventDefault(); e.stopPropagation(); return; }
     const msg = keyMessage({
       key: e.key, code: e.code, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey,
       isComposing: e.nativeEvent.isComposing || e.keyCode === 229, altGraph: e.getModifierState?.("AltGraph"),
@@ -420,6 +428,8 @@ function BrowserStream({
     flushMove();
     send(msg);
   };
+  const toKeys = () => keysRef.current?.focus({ preventScroll: true });
+  const goOn = (back: boolean) => { toKeys(); if (!back) send({ t: "key", key: "Tab", code: "Tab", ctrl: false, alt: false, shift: false, meta: false }); };
   const onCompositionEnd = (e: React.CompositionEvent<HTMLTextAreaElement>) => {
     if (e.data) { send({ t: "text", text: e.data }); skipInput.current = e.data; }
     e.currentTarget.value = "";
@@ -514,6 +524,8 @@ function BrowserStream({
           onInput={onInput}
           onPaste={onPaste}
         />
+        {/* A new browser starts with nothing of the last one, an open sheet included. */}
+        {browserId && !noDecoder && !gone && <BrowserLogins key={browserId} browserId={browserId} beside={beside} display={shown && !lost ? display : null} picture={size} box={box} keys={loginKeys} onBack={toKeys} onOn={goOn} />}
         {noDecoder ? (
           <div className="absolute inset-0 flex items-center justify-center p-6">
             <div className="w-full max-w-[420px]"><Hint tone="warn">{t("This browser cannot play the stream (WebCodecs is missing).")}</Hint></div>
@@ -525,15 +537,10 @@ function BrowserStream({
             <button onClick={() => { setGone(false); setRound((n) => n + 1); }} className={ghostSm}>{t("Connect again")}</button>
           </div>
         ) : lost ? (
-          <div role="status" data-browser-lost className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
+          <div role="status" data-browser-lost className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center px-3">
             <span className="rounded-full bg-dark px-3 py-1.5 text-[12px] text-white">{t("Connection lost — connecting again …")}</span>
           </div>
-        ) : locked ? (
-          // Over the last picture too: it is an old one, and nothing in it can be pressed.
-          <div role="status" data-browser-locked className="absolute inset-0 flex flex-col bg-panel/90">
-            <Placeholder title={t("cbase is signing in here")}>{t("Until that is done, nobody can watch or type here. If a one-time code is needed, enter it on the card in the chat.")}</Placeholder>
-          </div>
-        ) : !shown && (
+        ) : !shown && !beside.locked && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-dim">
             {t("Browser starting …")}
           </div>

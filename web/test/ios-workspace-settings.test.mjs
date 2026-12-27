@@ -162,7 +162,7 @@ test("(1) the question, the refusals and the deletion with its files, on the rea
 
 // ── (2) The rules ──
 const OVERVIEW = {
-  id: "w1", name: "Shop", counts: { projects: 2, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3 }, running: [], stops: [], terminals: 0, copies: [],
+  id: "w1", name: "Shop", counts: { projects: 2, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3, importedWebsites: 2 }, running: [], stops: [], terminals: 0, copies: [],
   files: { path: "/srv/shop", exists: true, deletable: true, code: null, reason: null, containers: true, outside: [] },
 };
 const repo = (more) => ({ path: "", branch: "main", remote: true, commits: 0, changes: 0, stashes: 0, ignored: [], ...more });
@@ -352,7 +352,7 @@ const LATER = "The server has not answered yet. If the deletion is still running
 const VOLUMES = "Otherwise the project code and the volumes of the project containers stay on the server.";
 const RULES = {
   before: ["-", "", false],
-  read: ["2 projects · 12 chats", ["2 projects", "12 chats, 4 of them archived", "1 scheduled job", "3 credentials"], "-", true, VOLUMES],
+  read: ["2 projects · 12 chats", ["2 projects", "12 chats, 4 of them archived", "1 scheduled job", "3 credentials", "2 imported websites"], "-", true, VOLUMES],
   name: [false, false, false, false, true, true],
   looking: [true, true, false],
   onlyHere: [["Asleep: could not be checked", "Loose: a, b, c, d, e and 2 more (not under version control)", "Silent: could not be checked", "Half: not everything could be checked", "Till: 1 commit not pushed", "Till · api: 3 commits not pushed, 1 changed file, 2 stashes", "Till · web: 2 commits, no remote", "Till · app: 5 changed files, not everything could be checked",

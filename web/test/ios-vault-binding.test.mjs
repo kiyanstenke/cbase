@@ -21,6 +21,7 @@ import { cut, read, replaced, runSwift } from "./lib/swift-run.mjs";
 const VECTORS = JSON.parse(fs.readFileSync(new URL("../../server/gateway/vault-vectors.json", import.meta.url), "utf8"));
 const routeOf = (id) => C.ROUTES.find((r) => r.id === id);
 const all = (r) => [...r.body, ...r.optional];
+const ASIDE = read("Models", "VaultAside.swift");
 const MANAGEMENT = read("Settings", "VaultManagement.swift"), STORE = read("Models", "VaultStore.swift"), CLIENT = read("Models", "APIClient.swift");
 /** Pieces of the app; the edits change one of them. */
 const SOURCES = {
@@ -39,13 +40,14 @@ const SOURCES = {
 };
 const TYPED = ["shop.example.com", "HTTPS://Shop.Example.com/login?x=1#top", "https://shop.example.com:443", "https://shop.example.com:8443/a", "http://localhost:3000/", "http://nas.local:80", "b\u00fccher.example", "https://[::1]:8443/x", "https://a_b.example", "192.168.1.20:8080", " shop.example.com "];
 const NO_SITE = ["", "   ", "ftp://example.com", "https://", "mailto:ada@example.com", "https://ada:secret@example.com", "two words", "javascript:alert(1)", "https://exa mple.com"];
-const value = (key) => ({ rev: 1, accessRev: 1, keyGen: 1, sites: ["https://shop.example.com"], scopes: [{ kind: "all", id: "" }], domains: [], hasPassword: true, hasTotp: false, hasNote: false, standing: false, standingTotp: false, full: true,
+const value = (key) => ({ rev: 1, accessRev: 1, keyGen: 1, sites: ["https://shop.example.com"], scopes: [{ kind: "all", id: "" }], domains: [], never: [], aside: [], hasPassword: true, hasTotp: false, hasNote: false, standing: false, standingTotp: false, full: true,
   createdAt: 1, updatedAt: 1, at: 1, count: 1, revision: 1, exists: true, needsNewPassword: false, entries: [], wraps: [], oldClients: [], iterations: 600000, rejectedAt: null, rejectedPurpose: null, lastUsedAt: null, lastSeen: null }[key] ?? (key in { rejectedAt: 1, lastUsedAt: 1, lastSeen: 1 } ? null : "x"));
 const view = (keys, more = {}) => ({ ...Object.fromEntries(keys.map((k) => [k, value(k)])), ...more });
 const password = (state) => view(C.VIEWS.password[0], { state });
 const read200 = view([...routeOf("read").answer, ...routeOf("read").more], {
   standing: { key: "ready" }, oldClients: [view(C.VIEWS.oldClients[0])], password: password("current"),
   wraps: C.VIEWS.wraps.map((k, i) => view(k, { id: `w${i}` })), entries: [view(C.ENTRY_VIEW), view(C.TOMBSTONE_VIEW, { deleted: true, id: "y" })],
+  aside: [view(C.VIEWS.aside[0], { id: "a1", kind: "new", entryId: null, origin: "https://shop.example.com", username: "", until: 2 }), view(C.VIEWS.aside[0], { id: "a2", kind: "former", entryId: "x", origin: "https://shop.example.com", until: 2 })],
 });
 
 const DRIVER = `import CryptoKit
@@ -114,8 +116,13 @@ test("(1) every body has exactly the keys of its route", () => {
   for (const [struct, id] of [["Rotation", "rotate"], ["Rewrap", "rewrap"], ["Count", "exported"], ["Rev", "deleteEntry"], ["Scopes", "scopes"]]) {
     const line = new RegExp(`struct ${struct}: Encodable \\{([^\\n]*)\\}`).exec(STORE);
     assert.ok(line, struct);
-    assert.deepEqual(sorted([...line[1].matchAll(/let (\w+):/g)].map((m) => m[1])), sorted(routeOf(id).body), struct);
+    assert.deepEqual(sorted([...line[1].matchAll(/let (\w+):/g)].map((m) => m[1])), sorted(["Scopes", "Rotation"].includes(struct) ? all(routeOf(id)) : routeOf(id).body), struct);
   }
+  // A password that is set aside says which keys it writes, and writes each of them.
+  const named = /private enum Keys: String, CodingKey \{ case ([^}]*)\}/.exec(ASIDE)[1].split(",").map((k) => k.trim());
+  assert.deepEqual(sorted(named), sorted(routeOf("putAside").body));
+  assert.deepEqual(sorted([...ASIDE.matchAll(/c\.encode\((\w+), forKey: \.\1\)/g)].map((m) => m[1])), sorted(named));
+  assert.deepEqual([...cut(ASIDE, "struct VaultAsideAgain", "}").matchAll(/let (\w+):/g)].map((m) => m[1]), C.VIEWS.aside[0].filter((k) => ["id", "cipher"].includes(k)));
 });
 
 test("(2) the answers of the sheet are read whole, half of one is an error, and no key is made up", () => {
@@ -129,7 +136,7 @@ test("(2) the answers of the sheet are read whole, half of one is an error, and 
     return [...block[1].matchAll(/^\s*let (\w+):/gm)].map((m) => m[1]);
   };
   assert.deepEqual(sorted(fields("VaultEntry")), sorted(C.ENTRY_VIEW));
-  for (const [name, views] of [["VaultWrap", C.VIEWS.wraps], ["VaultLogRow", C.VIEWS.rows]]) for (const f of fields(name)) assert.ok(views.flat().includes(f), `${name}.${f} is not on the sheet`);
+  for (const [name, views] of [["VaultWrap", C.VIEWS.wraps], ["VaultLogRow", C.VIEWS.rows], ["VaultAside", C.VIEWS.aside]]) for (const f of fields(name)) assert.ok(views.flat().includes(f), `${name}.${f} is not on the sheet`);
 });
 
 test("(3) every refusal has a sentence of its own", () => {

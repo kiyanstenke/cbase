@@ -77,7 +77,10 @@ test("(12) what the gateway opens is held against the rule for fields", () => {
   const opened = (more) => M.normOpened({ ...ok, request: { ...ok.request, ...more } }, R1);
   assert.deepEqual(opened({}).request.fields, ["username", "password"]);
   for (const more of [{ fields: ["password", "password"] }, { fields: ["password", "code"] }, { fields: ["code"] }, { fields: [] }, { fields: ["password", "pin"] }, { purpose: "code" }, { purpose: "code", fields: ["code", "code"] }, { purpose: "other" },
-    { requestId: R2 }, { origin: "shop.example.com" }, { origin: `${SITE}/` }, { topOrigin: "javascript:1" }, { publicKey: 7 }]) assert.throws(() => opened(more), /Not an answer/, JSON.stringify(more));
+    { requestId: R2 }, { origin: "shop.example.com" }, { origin: `${SITE}/` }, { topOrigin: "javascript:1" }, { publicKey: 7 },
+    { fields: ["new-password"] }, { purpose: "human", fields: ["username", "new-password"] }, { limits: { min: 8, max: 64 } }, ...[{ min: 9, max: 8 }, { min: 0, max: 8 }, { min: 8, max: 5000 }, "8"].map((limits) => ({ purpose: "human", fields: ["new-password"], limits }))]) assert.throws(() => opened(more), /Not an answer/, JSON.stringify(more));
+  const fresh = (limits) => opened({ purpose: "human", fields: ["new-password"], limits }).request.limits;
+  assert.deepEqual([fresh({ min: 8, max: 64 }), fresh(null), fresh(undefined), opened({}).request.limits], [{ min: 8, max: 64 }, null, null, null]);
 });
 test("(12) a card is drawn only with real websites, and an agent's words cannot turn the text around", () => {
   const c = WIRE.cases[0].card;

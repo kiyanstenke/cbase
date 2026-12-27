@@ -15,12 +15,17 @@ export const INFO = {
   entries: "cbase/v1/entries",
   vaultAuth: "cbase/v1/vault-auth",
   fill: "cbase/v1/fill",
+  save: "cbase/v1/save",
+  import: "cbase/v1/import",
 } as const;
 export const FORMAT = { prefix: "v1.", bound: "cbase/vault/v1", nonceBytes: 12, tagBytes: 16, padTo: 256, keyBytes: 32, publicKeyBytes: 65 } as const;
 export const BOUND = {
   entry: ["entry", "userId", "entryId", "keyGen", "rev", "sites", "username"],
   wrap: ["wrap-<kind>", "userId", "wrapId", "keyGen"],
   fill: ["fill", "grantId", "nonce", "origin", "entryId"],
+  save: ["save", "offerId", "origin", "username"],
+  import: ["import", "importId", "n", "site"],
+  aside: ["aside", "userId", "id", "keyGen", "kind", "origin", "entryId"],
 } as const;
 export const VAULT_HEADER = "x-cbase-vault";
 
@@ -34,6 +39,10 @@ export const KEY_STATES = ["none", "ready", "lost", "missing", "foreign", "refus
 export type KeyState = (typeof KEY_STATES)[number];
 
 export const ENTRY_FIELDS = ["rev", "keyGen", "sites", "username", "hasPassword", "hasTotp", "hasNote", "cipher", "scopes"] as const;
+/** A password set aside, beside the entries: suggested for a website that has not taken it yet, or what an entry had before. */
+export const ASIDE_KINDS = ["new", "former"] as const;
+export type AsideKind = (typeof ASIDE_KINDS)[number];
+export const ASIDE_FIELDS = ["kind", "entryId", "origin", "username", "keyGen", "cipher"] as const;
 export const STANDING_FIELDS = ["password", "totp"] as const;
 export const TOTP_FIELDS = ["secret", "algorithm", "digits", "period"] as const;
 export const TOTP_ALGORITHMS = ["SHA1", "SHA256", "SHA512"] as const;
@@ -54,12 +63,12 @@ export const CODES = {
 export type Code = keyof typeof CODES;
 export const LOG_KINDS = [
   "fill", "declined", "created", "rotated", "rewrapped", "entry-added", "entry-changed", "entry-deleted", "imported", "scopes", "domains",
-  "standing-on", "standing-off", "wrap-added", "wrap-removed", "exported", "password-reset",
+  "standing-on", "standing-off", "wrap-added", "wrap-removed", "exported", "password-reset", "never",
 ] as const;
 export type LogKind = (typeof LOG_KINDS)[number];
 export const OUTCOMES = [
   "signed_in", "rejected", "code_needed", "captcha", "unknown", "page_changed", "foreign_frame", "ambiguous", "unsupported", "no_form", "timeout", "other_site",
-  "second_step", "too_long", "certificate_warning", "name_missing",
+  "second_step", "too_long", "certificate_warning", "name_missing", "filled",
 ] as const;
 /** What an opening finds instead of a form that can be filled in: `status` of a refusal with NO_FORM. */
 export const NO_FORM_STATUSES = ["no_form", "timeout", "certificate_warning", "ambiguous", "unsupported", "foreign_frame", "page_changed"] as const;
@@ -68,13 +77,15 @@ export const STANDING_SITE = "^(https://.+|http://(localhost|127(\\.[0-9]{1,3}){
 /** What a waiting sign-in asks for, and what is sealed for it. */
 export const PURPOSES = ["login", "code", "human"] as const;
 export type Purpose = (typeof PURPOSES)[number];
-export const FILL_FIELDS = ["username", "password", "code"] as const;
+/** `new-password` stands alone, only with purpose `human`; `limits` says how many characters the website lets it have. */
+export const FILL_FIELDS = ["username", "password", "code", "new-password"] as const;
 export type FillField = (typeof FILL_FIELDS)[number];
+export const LIMITS_FIELDS = ["min", "max"] as const;
 export const GATEWAY_OUTCOMES = ["sent", "failed", "declined"] as const;
 export type Outcome = (typeof OUTCOMES)[number] | (typeof GATEWAY_OUTCOMES)[number];
 
 /** The limits the web checks before it sends; the gateway holds the others alone. */
-export const LIMITS = { entries: 2_000, sites: 10, scopes: 50, wraps: 20, site: 300, username: 320, password: 1_024, note: 10_000, label: 80, cipher: 48 * 1024, importBatch: 100, grantMs: 90_000 } as const;
+export const LIMITS = { entries: 2_000, sites: 10, scopes: 50, wraps: 20, site: 300, username: 320, reason: 500, password: 1_024, note: 10_000, label: 80, cipher: 48 * 1024, importBatch: 100, grantMs: 90_000, never: 500, aside: 100, sealed: 8 * 1024 } as const;
 
 export const PASSWORD_RULE = {
   minLength: 14,

@@ -464,6 +464,15 @@ test("Agents: three kinds (subagents, outer loop, instructions), the same list i
   console.log("  [coding tabs] agents: kinds " + key.AGENT_KINDS.join(" · "));
 });
 
+test("Credentials: two kinds (values, logins), the same list in web and iOS", () => {
+  assert.deepEqual([...key.VARS_KINDS], ["values", "logins"]);
+  for (const [raw, expected] of [[null, "values"], ["logins", "logins"], ["nonsense", "values"], ["constructor", "values"]]) assert.equal(key.savedVarsKind(raw), expected, `savedVarsKind(${raw})`);
+  const iosKinds = [...cut(SOURCE_IOS, /enum VarsKind: String, CaseIterable, Sendable \{\n([\s\S]*?)\n\}/, "enum VarsKind").matchAll(/^ {4}case (\w+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(iosKinds, [...key.VARS_KINDS], "iOS `VarsKind` and web `VARS_KINDS` drift apart");
+  // Both kinds carry the bar, or there is no way back from one of them.
+  for (const pane of ["VarsPane", "PlaceLoginsPane"]) assert.match(read(path.join(repo, "mobile", "CbaseMobile", "Code", `${pane}.swift`)), /VarsKindBar\(\)/, `${pane}: no bar of the kinds`);
+});
+
 test("(e) the Code tab is not torn down on tab change: hidden like chats and terminal, no tick while hidden", () => {
   const page = withoutComments(read(SOURCE_WEB)).join("\n");
   const start = page.indexOf("<CodeArea");

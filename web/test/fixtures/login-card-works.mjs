@@ -57,7 +57,7 @@ const SAID = {
   signed_in: "Signed in", rejected: "did not accept this login", code_needed: "asks for a one-time code", captcha: "that a person is there", unknown: "not clear whether that worked", page_changed: "changed before",
   foreign_frame: "does not fit the page", ambiguous: "more than one form", unsupported: "cannot fill in this form", no_form: "no sign-in form", timeout: "did not answer in time", other_site: "went on to another website",
   second_step: "an approval on your phone", too_long: "takes only 20 characters", certificate_warning: "a certificate warning for cdn.example.org was clicked away in the agent’s browser",
-  name_missing: "this login has no user name, but the website asks for one",
+  name_missing: "this login has no user name, but the website asks for one", filled: "filled in, but not sent",
 };
 const HOST = `import { useSyncExternalStore as useStore } from "react"; import { LoginCard, LoginCards } from "@/components/LoginCard"; export { LoginCard }; export { flowOf } from "@/lib/vault/login-flow";
   const box = { cards: [], took: [], browsers: [], gone: "", f: () => {} };

@@ -542,7 +542,19 @@ export const revoked = within(async (w) => {
   const on = async () => { await w.elsewhere((o) => o.standingOn(o.entry(ID), false)); await vault.load(); assert.deepEqual([w.entry().standing, vault.standingByHand(w.entry())], [true, null]); };
   await allowed();
   await w.elsewhere(off);
+  await assert.rejects(vault.setScopes(w.entry(), LAB), (e) => e.code === "REV"); // the refusal brings the list
+  await on();
+  // An older server takes the change without being told the state it stands on.
+  v.between = async (method, at, body) => {
+    if (method !== "GET" || !/^\/gw\/vault(\?|$)/.test(at)) return null;
+    const r = await v.pass(method, at, body), { aside: _, ...x } = await r.json();
+    return new Response(JSON.stringify(x), { status: r.status, headers: { "content-type": "application/json" } });
+  };
+  await vault.load();
+  await allowed();
+  await w.elsewhere(off);
   await vault.setScopes(w.entry(), LAB);
+  v.between = null;
   await on();
   await allowed();
   await w.elsewhere(off);

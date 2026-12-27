@@ -5,7 +5,7 @@ export interface WorkspaceDeletion {
   id: string;
   name: string;
   /** `chats` counts the archived ones in; null: the server did not say. */
-  counts: Record<"projects" | "chats" | "archivedChats" | "scheduledJobs" | "workflows" | "credentials", number | null>;
+  counts: Record<"projects" | "chats" | "archivedChats" | "scheduledJobs" | "workflows" | "credentials" | "importedWebsites", number | null>;
   /** What holds the deletion up right now; `chatId` null: work of a project, outside a chat. */
   running: { chatId: string | null; chatTitle: string | null; projectId: string | null; projectName: string | null; reason: string; text: string }[];
   /** Background work of the chats that the deletion ends itself, and how many terminals. */
@@ -42,7 +42,7 @@ export function normWorkspaceDeletion(raw: unknown): WorkspaceDeletion {
   const d = (raw ?? {}) as Partial<WorkspaceDeletion>, c = (d.counts ?? {}) as Partial<WorkspaceDeletion["counts"]>, f = (d.files ?? {}) as Partial<WorkspaceDeletion["files"]>;
   return {
     id: String(d.id ?? ""), name: String(d.name ?? ""),
-    counts: { projects: num(c.projects), chats: num(c.chats), archivedChats: num(c.archivedChats), scheduledJobs: num(c.scheduledJobs), workflows: num(c.workflows), credentials: num(c.credentials) },
+    counts: { projects: num(c.projects), chats: num(c.chats), archivedChats: num(c.archivedChats), scheduledJobs: num(c.scheduledJobs), workflows: num(c.workflows), credentials: num(c.credentials), importedWebsites: num(c.importedWebsites) },
     running: rows(d.running), stops: rows(d.stops), terminals: num(d.terminals) ?? 0, copies: rows(d.copies),
     // What the server does not call deletable is not offered.
     files: { path: String(f.path ?? ""), exists: f.exists !== false, deletable: f.deletable === true, code: f.code ?? null, reason: f.reason ?? null, containers: f.containers === true, outside: rows(f.outside) },

@@ -1,8 +1,9 @@
 // The requests to `/gw/vault` and the forms of their answers (sheet: server/gateway/vault-contract.js, ROUTES and VIEWS). Numbers a
 // decision hangs on (key generation, revision, epoch) are never guessed: an answer without them is no answer.
+import { reasonOf } from "../login-card.js";
 import { api } from "./ask.js";
 import {
-  FILL_FIELDS, GATEWAY_OUTCOMES, KEY_STATES, LIMITS, OUTCOMES, PASSWORD_WRAP_STATES, PURPOSES, SCOPE_KINDS, type FillField, type KeyState, type Purpose, type PasswordState, type ScopeKind,
+  ASIDE_KINDS, FILL_FIELDS, GATEWAY_OUTCOMES, KEY_STATES, LIMITS, OUTCOMES, PASSWORD_WRAP_STATES, PURPOSES, SCOPE_KINDS, type AsideKind, type FillField, type KeyState, type Purpose, type PasswordState, type ScopeKind,
 } from "./contract.js";
 
 export type Scope = { kind: ScopeKind; id: string };
@@ -10,6 +11,8 @@ export type Entry = {
   id: string; rev: number; /** Counts the changes of `scopes` and the standing permission, which leave `rev` alone. */ accessRev: number; keyGen: number; sites: string[]; username: string; hasPassword: boolean; hasTotp: boolean; hasNote: boolean; cipher: string;
   scopes: Scope[]; domains: string[]; standing: boolean; standingTotp: boolean; rejectedAt: number | null; /** What the website refused then: the password or the one-time code. */ rejectedPurpose: Refused | null; createdAt: number | null; updatedAt: number | null;
 };
+/** A password beside the logins: suggested for a website that has not taken it yet (`new`), or what a login had before (`former`, `entryId` names it). `until`: then it goes by itself. */
+export type Aside = { id: string; kind: AsideKind; entryId: string | null; origin: string; username: string; keyGen: number; cipher: string; createdAt: number | null; until: number | null };
 export type Refused = "login" | "code";
 export type Tombstone = { id: string; rev: number; deleted: true };
 /** A device or a passkey that opens the vault. */
@@ -22,6 +25,12 @@ export type OldClient = { client: string | null; lastSeen: number | null };
 type Base = { userId: string; needsNewPassword: boolean; key: KeyState | null; oldClients: OldClient[] };
 export type VaultAnswer = Base & ({ exists: false } | {
   exists: true; epoch: string; keyGen: number; revision: number; password: PasswordWay; waysIn: WayIn[]; full: boolean; entries: (Entry | Tombstone)[];
+  /** The websites whose logins are not offered for saving, whole every time; null = a server that keeps no such list. */
+  never: string[] | null;
+  /** The server takes `accessRev` with a change of the places: an older one refuses the key. It is known by `aside`, which only the newer one sends. */
+  placesByState: boolean;
+  /** Everything set aside, whole every time; null = a server that keeps none. */
+  aside: Aside[] | null;
 });
 export type LogRow = {
   id: number; at: number | null; kind: string; entryId: string | null; site: string | null; username: string | null; chatId: string | null; agentId: string | null; device: string | null;
@@ -83,6 +92,14 @@ export const normEntryOrTombstone = (raw: unknown): Entry | Tombstone => {
   const r = obj(raw);
   return r.deleted === true ? { id: must(str(r.id, "id"), "id"), rev: whole(r.rev, "rev"), deleted: true } : normEntry(raw);
 };
+function normAside(raw: unknown): Aside {
+  const r = obj(raw), kind = one(ASIDE_KINDS, r.kind, "aside.kind"), entryId = strOr(r.entryId, "aside.entryId");
+  if (kind === "former" && !entryId) return bad("aside.entryId");
+  return {
+    id: must(str(r.id, "aside.id"), "aside.id"), kind, entryId, origin: originIn(r.origin, "aside.origin"), username: str(r.username, "aside.username", 2 * LIMITS.username), keyGen: whole(r.keyGen, "aside.keyGen"),
+    cipher: str(r.cipher, "aside.cipher", LIMITS.sealed), createdAt: time(r.createdAt, "aside.createdAt"), until: time(r.until, "aside.until"),
+  };
+}
 export function normVault(raw: unknown): VaultAnswer {
   const r = obj(raw), standing = obj(r.standing), p = obj(r.password);
   const base: Base = {
@@ -100,6 +117,8 @@ export function normVault(raw: unknown): VaultAnswer {
       platform: str(w.platform, "wraps.platform"), credentialId: str(w.credentialId, "wraps.credentialId", 4096), prfSalt: str(w.prfSalt, "wraps.prfSalt"), rpId: str(w.rpId, "wraps.rpId"),
     })), (w) => w.id, "wraps.id"),
     // Without the field nobody said that it is only a part: then it is the whole.
+    never: r.never === undefined || r.never === null ? null : once(list(r.never, "never", LIMITS.never).map((x) => originIn(x, "never")), (x) => x, "never"), placesByState: Array.isArray(r.aside),
+    aside: r.aside === undefined || r.aside === null ? null : once(list(r.aside, "aside", LIMITS.aside).map(normAside), (a) => a.id, "aside.id"),
     full: r.full !== false, entries: once(list(r.entries, "entries").map(normEntryOrTombstone), (e) => e.id, "entries.id"),
   };
 }
@@ -117,29 +136,38 @@ export async function readLog(before: number | null, limit: number): Promise<Log
   }));
 }
 
+/** Whether logins typed at this website are offered for saving. Needs no open vault: it only keeps a question away. */
+export const putNever = async (origin: string, on: boolean): Promise<void> => { await api("/gw/vault/never", { method: "PUT", body: JSON.stringify({ origin, on }) }); };
+
 /** An account the gateway found for a waiting sign-in. What is shown and sealed comes from this browser's own list, by `entryId`. */
 export type Candidate = { entryId: string; rejectedAt: number | null; rejectedPurpose: Refused | null };
 /** A waiting sign-in, opened: what the browser of the agent shows NOW, and the approval for one value. */
 export type Opened = {
   grant: { id: string; nonce: string };
-  request: { requestId: string; purpose: Purpose; origin: string; topOrigin: string; workspaceId: string | null; projectId: string | null; fields: FillField[]; publicKey: string };
+  request: { requestId: string; purpose: Purpose; origin: string; topOrigin: string; workspaceId: string | null; projectId: string | null; /** The agent's own words, "" for none. */ reason: string; fields: FillField[]; limits: { min: number; max: number } | null; publicKey: string };
   candidates: Candidate[];
 };
 /** The contract's rule for what may be asked, checked again: a code stands alone, `code` asks for nothing else, `login` never for one, and
- *  nothing twice. Otherwise a password could be sent under the heading of a code. */
+ *  nothing twice; a new password stands alone and only a person at the page asks for it. Otherwise a password could be sent under the heading of another. */
 function fieldsOf(raw: unknown, purpose: Purpose): FillField[] {
-  const asked = list(raw, "fields", FILL_FIELDS.length), fields = FILL_FIELDS.filter((f) => asked.includes(f)), code = fields.includes("code");
-  if (!fields.length || fields.length !== asked.length || (code && fields.length > 1) || (purpose === "code" && !code) || (purpose === "login" && code)) return bad("fields");
+  const asked = list(raw, "fields", FILL_FIELDS.length), fields = FILL_FIELDS.filter((f) => asked.includes(f)), code = fields.includes("code"), fresh = fields.includes("new-password");
+  if (!fields.length || fields.length !== asked.length || (code && fields.length > 1) || (purpose === "code" && !code) || (purpose === "login" && code) || (fresh && (fields.length > 1 || purpose !== "human"))) return bad("fields");
   return fields;
 }
+/** How many characters a new password may have; a server from before says nothing. */
+function limitsOf(raw: unknown, fields: FillField[]): { min: number; max: number } | null {
+  if (raw === null || raw === undefined) return null;
+  const r = obj(raw), min = whole(r.min, "limits.min"), max = whole(r.max, "limits.max");
+  return fields.includes("new-password") && min >= 1 && min <= max && max <= LIMITS.password ? { min, max } : bad("limits");
+}
 export function normOpened(raw: unknown, requestId: string): Opened {
-  const r = obj(raw), g = obj(r.grant), q = obj(r.request), purpose = one(PURPOSES, q.purpose, "purpose");
+  const r = obj(raw), g = obj(r.grant), q = obj(r.request), purpose = one(PURPOSES, q.purpose, "purpose"), fields = fieldsOf(q.fields, purpose);
   if (q.requestId !== requestId) return bad("requestId");
   return {
     grant: { id: must(str(g.id, "grant.id"), "grant.id"), nonce: must(str(g.nonce, "grant.nonce"), "grant.nonce") },
     request: {
       requestId, purpose, origin: originIn(q.origin, "origin"), topOrigin: originIn(q.topOrigin, "topOrigin"),
-      workspaceId: strOr(q.workspaceId, "workspaceId"), projectId: strOr(q.projectId, "projectId"), fields: fieldsOf(q.fields, purpose), publicKey: must(str(q.publicKey, "publicKey"), "publicKey"),
+      workspaceId: strOr(q.workspaceId, "workspaceId"), projectId: strOr(q.projectId, "projectId"), reason: reasonOf(str(q.reason, "reason", 2 * LIMITS.reason)), fields, limits: limitsOf(q.limits, fields), publicKey: must(str(q.publicKey, "publicKey"), "publicKey"),
     },
     candidates: once(list(r.candidates, "candidates", LIMITS.entries).map(obj).map((c) => ({ entryId: must(str(c.entryId, "candidates.entryId"), "candidates.entryId"), ...refusal(c, "candidates.") })), (c) => c.entryId, "candidates.entryId"),
   };

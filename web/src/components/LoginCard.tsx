@@ -82,7 +82,7 @@ export function LoginCard({ card }: { card: LoginCardData }) {
     if (!hasShellVault(window)) { host.open(card); return; }
     // The app's window asks the gateway itself and takes the finger; what came of it arrives as the next card.
     setInApp(true);
-    try { await openShellVault(window, "confirm", requestId); } finally { setInApp(false); }
+    try { await openShellVault(window, "confirm", { requestId }); } finally { setInApp(false); }
   };
   const decline = () => void work.run(async () => { if (card.requestId) await declineRequest(card.requestId); });
   /** → whether it was done; over already: the refusal brings the card as it is. */

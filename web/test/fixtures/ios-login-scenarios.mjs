@@ -33,6 +33,7 @@ export const BROKEN = [
   ["a code beside a password", (r) => { r.fields = ["password", "code"]; }], ["a code for a login", (r) => { r.fields = ["code"]; }], ["a password for a code", (r) => { r.purpose = "code"; }],
   ["twice", (r) => { r.fields = ["password", "password"]; }], ["nothing", (r) => { r.fields = []; }], ["an unknown field", (r) => { r.fields = ["password", "pin"]; }],
   ["an unknown purpose", (r) => { r.purpose = "survey"; }], ["no website", (r) => { r.origin = "shop.example.com"; }], ["a path", (r) => { r.topOrigin = `${SITE}/login`; }],
+  ["a new password for a login", (r) => { r.fields = ["new-password"]; }], ["a new password beside another field", (r) => { r.purpose = "human"; r.fields = ["new-password", "password"]; }], ["a length for a login", (r) => { r.limits = { min: 1, max: 20 }; }],
   ["no key", (r) => { r.publicKey = "AAAA"; }], ["another request", (r) => { r.requestId = "e".repeat(32); }],
   ["two accounts of one id", (_r, o) => { o.candidates = [...o.candidates, { ...o.candidates[0], username: "someone" }]; }], ["a time no calendar knows", (_r, o) => { o.grant.expiresAt = 1e300; }],
 ];
@@ -158,10 +159,12 @@ export async function notNow(w) {
   }
   return out;
 }
-/** Every case of the vectors: a login of the vault, or a code that is typed. → what the container got */
+/** The cases of the vectors the phone answers. A field for a new password is none of them: such a request is refused as a whole (BROKEN). */
+const ANSWERED = VECTORS.fillValues.filter((c) => !c.fields.includes("new-password"));
+/** Every one of them: a login of the vault, or a code that is typed. → what the container got */
 export async function filled(w) {
   const out = [];
-  for (const [i, { fields, login }] of VECTORS.fillValues.entries()) {
+  for (const [i, { fields, login }] of ANSWERED.entries()) {
     const site = `https://case-${i}.example.com`, code = login.code !== undefined;
     if (!code) await w.phone.ok("write", { a: login.username, b: login.password, sites: [site] });
     await w.ask({ origin: site, topOrigin: site, fields, ...(code ? { purpose: "code", state: "needs_code" } : {}) });
@@ -170,4 +173,4 @@ export async function filled(w) {
   }
   return out;
 }
-export const FILLED = VECTORS.fillValues.map((c) => c.value);
+export const FILLED = ANSWERED.map((c) => c.value);

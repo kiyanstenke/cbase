@@ -14,7 +14,7 @@ export const LOGIN_SUBTYPE = "login";
 export type LoginState = "waiting" | "needs_code" | "signing_in" | "result" | "declined" | "taken_over" | "withdrawn";
 /** `anew` stands in place of `done` while the browser is kept locked for a one-time code. */
 export type LoginAction = "confirm" | "decline" | "done" | "anew";
-export type LoginField = "username" | "password" | "code";
+export type LoginField = "username" | "password" | "code" | "new-password";
 export type LoginCardData = {
   id: string;
   /** What the gateway opens. Changes within a card (the one-time code is a request of its own); null = the card is over. */
@@ -48,6 +48,8 @@ const words = (x: unknown, max: number): string => {
     .replace(/["\u201c-\u201f\u2033\u2034\u2036\u2037\u2057\u02ba\u02dd\u02ee\u02f5\u02f6\u05f4\u1cd3\u3003\u00ab\u00bb\u2039\u203a\u275b-\u275e\u2e42\u301d-\u301f\uff02\u{1f676}-\u{1f678}]/gu, "'").replace(/['`\u00b4\u2018-\u201b\u2032\u2035\u02b9\u02bb\u02bc\u055a\u05f3\ua78b\ua78c\uff07]['`\u00b4\u2018-\u201b\u2032\u2035\u02b9\u02bb\u02bc\u055a\u05f3\ua78b\ua78c\uff07]+/gu, "'").replace(/ {2,}/g, " ").trim()];
   return text.length > max ? `${text.slice(0, max - 1).join("")}…` : text.join("");
 };
+/** The reason of a request, where no card says it: the gateway hands it on as the agent wrote it. */
+export const reasonOf = (x: unknown): string => words(x, 500);
 /** Words of an agent beside a sentence of cbase, in a line that is cut: too few to say anything in its voice. */
 export const fewWords = (text: string): string => {
   const few = text.split(" ").slice(0, 3).join(" "), short = [...few].slice(0, 24).join("");
@@ -72,7 +74,7 @@ export function readLoginCard(raw: unknown): LoginCardData | null {
   const requestId = orNull(c.requestId), open = c.open === true && requestId !== null;
   return {
     id: str(c.id), requestId: open ? requestId : null, state: str(c.state), status: orNull(c.status), purpose: str(c.purpose), fields: some(["username", "password", "code"], c.fields),
-    origin, topOrigin, site: new URL(origin).host, reason: words(c.reason, 500), account: words(c.account, 320) || null, detail: detailOf(c.status, c.detail),
+    origin, topOrigin, site: new URL(origin).host, reason: reasonOf(c.reason), account: words(c.account, 320) || null, detail: detailOf(c.status, c.detail),
     chatId: str(c.chatId), agentId: orNull(c.agentId), agentName: words(c.agentName, 40) || null, open, actions: open ? some(["confirm", "decline", "done", "anew"], c.actions) : [],
     createdAt: ms(c.createdAt), updatedAt: ms(c.updatedAt), endedAt: typeof c.endedAt === "number" ? c.endedAt : null,
   };

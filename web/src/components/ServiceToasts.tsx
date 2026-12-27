@@ -7,6 +7,7 @@ import { openCodingChat } from "@/lib/chat-jump";
 import { boardEntryOf } from "@/lib/chat-tabs";
 import { useT, dateLocale } from "@/lib/i18n";
 import { readActiveScope } from "@/lib/active-scope";
+import { importsChanged } from "@/lib/shell-bridge";
 import { WORKSPACE_GONE_EVENT, deletedHere, forgetPlaces, workspaceGoneOf, type WorkspaceGone } from "@/lib/workspace-gone";
 
 // Status-change event of a service (from the background monitor), or a notice of a chat (`chatId`): the same list as the bell's.
@@ -101,6 +102,7 @@ export function ServiceToasts() {
   useEffect(() => {
     const tell = (gone: WorkspaceGone, open: boolean) => {
       forgetPlaces(gone);
+      importsChanged(window); // the desktop app's own browser has the cookies that were imported for it
       // Notices that lead into it lead nowhere any more.
       setToasts((prev) => prev.filter((e) => e.workspaceId !== gone.workspaceId));
       const left = gone.leftBehind ?? [], before = said.current.get(gone.workspaceId);

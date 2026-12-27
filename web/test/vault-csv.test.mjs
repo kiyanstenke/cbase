@@ -13,6 +13,8 @@
 //   (10) a login that is there without its code, its note or a website is no "already there", and none "with another password"; a row is compared
 //       with what the rows above it bring; the part of a name that says who it belongs to
 //   (11) every cell of every row that is taken is in the vault or named by its column: over the table, not over the columns somebody thought of
+//   (12) server/gateway/vault-csv-cases.json, the file the reader of the desktop app is held to, says what this one reads — and is enough to tell a wrong reader:
+//       every sabotage below is noticed by the file alone as well, but the one of a column shown to a person who says which is which
 // Sabotages (in memory, each red): line breaks end a quoted cell · a phone app taken for a website · user names compared by case · the file's
 // own repetition not seen · every column taken for a list · a list cut inside a query · a list cut at every comma · one known word makes a
 // header · a website does not count against one · bytes read without strictness · code and note not compared · a cell shown that is no address.
@@ -20,18 +22,13 @@
 // Run:  node --test web/test/vault-csv.test.mjs
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { CASES_FILE, FILES, LINK, SECRET, csvCases } from "./fixtures/vault-csv-cases.mjs";
 import { vaultLib } from "./fixtures/vault-lib.mjs";
 
 const lib = await vaultLib();
 after(lib.drop);
-const SECRET = "GEZDGNBVGY3TQOJQ", LINK = `otpauth://totp/Shop:ada?secret=${SECRET}&issuer=Shop`;
-const FILES = {
-  Chrome: `name,url,username,password,note\r\nshop.example.com,https://shop.example.com/login?x=1,ada,"placeholder,1","my ""note""\nsecond line"\r\napp,android://abc==@x.app.example.com/,ada,placeholder,\r\n`,
-  Firefox: `"url","username","password","httpRealm","formActionOrigin","guid","timeCreated","timeLastUsed","timePasswordChanged"\r\n"https://shop.example.com","ada","placeholder,1",,"https://shop.example.com","{g}","1","1","1"\r\n`,
-  Safari: `Title,URL,Username,Password,Notes,OTPAuth\nShop (ada),https://shop.example.com/,ada,"placeholder,1","my ""note""\nsecond line",${LINK}\n`,
-  "1Password": `Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nShop,https://shop.example.com,ada,"placeholder,1",${LINK},false,false,,"my ""note""\nsecond line"\n`,
-  Bitwarden: `folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Shop,"my ""note""\nsecond line",,0,"https://shop.example.com/a,https://pay.example.com",ada,"placeholder,1",${SECRET.toLowerCase()}\n,,note,Wifi,hello,,0,,,,\n`,
-};
+const HELD = JSON.parse(fs.readFileSync(CASES_FILE, "utf8"));
 const parse = (m, text) => { const rows = m.parseCsv(text), { columns, complete } = m.columnsOf(rows[0]); return { complete, ...m.loginsFrom(rows.slice(1), columns, rows[0]) }; };
 const TOTP = { secret: SECRET, algorithm: "SHA1", digits: 6, period: 30 };
 
@@ -207,6 +204,13 @@ function everyCell(m) {
 }
 test("(11) every cell of a row is in the vault or named", () => everyCell(lib.M));
 
+/** What this reader makes of the inputs that stand in the file. */
+const cases = (m) => assert.deepEqual(JSON.parse(JSON.stringify(csvCases(m, HELD))), HELD, "write it anew with `node web/test/fixtures/vault-csv-cases.mjs`, if the change is meant");
+test("(12) the cases every client shares: as the file says, and the file is the one the inputs give", () => {
+  cases(lib.M);
+  assert.deepEqual(JSON.parse(JSON.stringify(csvCases(lib.M))), HELD, "an input was added: write the file anew");
+});
+
 test("sabotages: each wrong reader is noticed", async () => {
   for (const [change, work] of [
     [["if (c !== '\"') cell += c;", "if (c === \"\\n\") { quoted = false; endRow(); } else if (c !== '\"') cell += c;"], files],
@@ -229,6 +233,9 @@ test("sabotages: each wrong reader is noticed", async () => {
     [['|| of("email").trim()', ""], everyCell], [['"comments", "extra"]', '"comments"]'], everyCell], [['"otpsecret", ', ""], everyCell], [["(at === columns.email && cell.trim() === username) ", "at === columns.email "], everyCell],
   ]) {
     const { M, drop } = await vaultLib({ replace: { "lib/vault/csv.ts": [change] } });
-    try { assert.throws(() => work(M), { code: "ERR_ASSERTION" }, `unnoticed: ${change[0]}`); } finally { drop(); }
+    try {
+      assert.throws(() => work(M), { code: "ERR_ASSERTION" }, `unnoticed: ${change[0]}`);
+      if (!change[1].startsWith("true) ?")) assert.throws(() => cases(M), { code: "ERR_ASSERTION" }, `unnoticed by the shared cases: ${change[0]}`);
+    } finally { drop(); }
   }
 });
