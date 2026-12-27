@@ -25,7 +25,8 @@ const OWNED_BODY_MAX = 4 * 1024 * 1024;
 // A question for an outcome that got no answer is asked again after 5, 10, 20 … seconds, about ten minutes in all.
 const AGAIN_MS = 5_000;
 const AGAIN_TIMES = 7;
-const realTimer = (ms, fn) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t); };
+/** `(ms, fn)` → what calls it off. It does not keep the process alive. */
+export const realTimer = (ms, fn) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t); };
 
 /** One request to the container with a total deadline and a cap: `{ status, json }`, or `{ error }` — "unreachable" only when no
  *  connection came about, so that nothing of the body can have arrived; "foreign" when the container of another user than `user` answered. */
@@ -57,13 +58,14 @@ export function askBackend(port, method, path, body, { deadlineMs = ASK_MS, capB
   });
 }
 
-/** Whether a request is for the backend's login gate: the gateway alone may talk to it, so it is refused on the way through. The path is
- *  parsed as the backend parses it (dots and slashes resolved); a spelling that only turns into it by decoding is refused as well. */
-export function isLoginGate(rawUrl) {
+/** Whether a request is for what the gateway alone may say to the backend — its login gate, and which machines are connected (machine-routes.js) —,
+ *  so it is refused on the way through. The path is parsed as the backend parses it (dots and slashes resolved); a spelling that only turns
+ *  into it by decoding is refused as well. */
+export function isGatewayOnly(rawUrl) {
   const decode = (s) => s.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
   let path = "";
   try { path = new URL(String(rawUrl), "http://gateway").pathname; } catch { return true; }
-  return [path, decode(path), decode(decode(path))].some((p) => /^\/api\/login-gate(\/|$)/.test(p.toLowerCase().replace(/[\\/]+/g, "/")));
+  return [path, decode(path), decode(decode(path))].some((p) => /^\/api\/(login-gate|machines\/known|machines\/channel)(\/|$)/.test(p.toLowerCase().replace(/[\\/]+/g, "/")));
 }
 
 const requestIdForm = new RegExp(REQUEST_ID_FORM);

@@ -83,6 +83,12 @@ export function httpsAddress(req, url) {
   return at ? `https://${at}${url.pathname}${url.search}` : null;
 }
 
+/** This server as the caller reached it (`https://cbase.example.com`), null without a usable Host. `secure`: TLS stands in front (GW_SECURE). */
+export function ownOrigin(req, secure) {
+  const known = publicOrigin();
+  return known ? known.origin : hostUrl(req?.headers?.host, secure || forwardedProto(req) === "https" ? "https:" : "http:")?.origin ?? null;
+}
+
 // ── Who asks: this app or another page ──────────────────────────────────────────────────────────────────────────────────────
 // `SameSite=Lax` keeps the session cookie away from foreign SITES; another app on a neighbouring subdomain is the same site. So the
 // gateway asks where a request comes from, once, before /gw/*, /api/* and every upgrade:

@@ -1,6 +1,8 @@
 // Streaming reverse proxy to the per-user container. Pure pass-through (request body and response are piped), so SSE streams,
 // uploads and large responses work without buffering. Terminals/chats of the app run over SSE+POST (no WebSocket).
 import http from "node:http";
+import net from "node:net";
+import { MACHINE_HEADER } from "./machine-contract.js";
 import { ownHosts, requestUrl } from "./outerShell.js";
 import { LOGINS_PATH, PUBLIC_HOST_HEADER, VAULT_HEADER } from "./vault-contract.js";
 
@@ -26,6 +28,8 @@ function remember(userId, ding) {
     if (!t.size) open.delete(userId);
   };
 }
+/** A connection that goes with the others but does not count as use: the channel of a connected machine. Returns what ends the note. */
+export const closable = (userId, ding) => remember(userId, ding);
 /** How many closable connections this user currently has open (for the guard). */
 export const openConnections = (userId) => open.get(userId)?.size || 0;
 /** Destroy every open connection of this user. Returns how many there were. */
@@ -150,16 +154,18 @@ export function refuseUpgrade(socket, status) {
   socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
 }
 
-/** The upgrade request for the container — from what the gateway has read, not from what it says about its own connection. */
-export function upgradeRequest(req, url, port) {
-  const h = { ...requestHeaders(req, port), connection: "Upgrade", upgrade: "websocket" };
+/** The upgrade request for the container — from what the gateway has read, not from what it says about its own connection. `path`, `headers`:
+ *  where the channel of a machine goes, and what the gateway itself says about it. */
+export function upgradeRequest(req, url, port, { path = backendPath(url), headers = {} } = {}) {
+  const h = { ...requestHeaders(req, port), ...headers, connection: "Upgrade", upgrade: "websocket" };
   const lines = Object.entries(h).flatMap(([k, v]) => [v].flat().map((one) => `${k}: ${one}`));
-  return Buffer.from(`GET ${backendPath(url)} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`, "latin1");
+  return Buffer.from(`GET ${path} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`, "latin1");
 }
 
 /** Connects `socket` (the client) with `up` (the container, the upgrade request already written) once the container's head is a 101,
- *  or refuses. From here on the two end together. `head`: what the client sent right behind its request. */
-export function bridgeUpgrade(up, socket, { head = null, cap = UPGRADE_HEADER_CAP, deadlineMs = UPGRADE_DEADLINE_MS } = {}) {
+ *  or refuses. From here on the two end together. `head`: what the client sent right behind its request. `refusal`: the one status every
+ *  refusal of the container becomes; without it the client gets the container's. `onConnected`: right after the 101. */
+export function bridgeUpgrade(up, socket, { head = null, refusal = 0, onConnected = null, cap = UPGRADE_HEADER_CAP, deadlineMs = UPGRADE_DEADLINE_MS } = {}) {
   let buffer = Buffer.alloc(0);
   let state = "waiting"; // → "connected" | "refused"
   const lookEnds = destroyWhenLeft(socket);
@@ -178,7 +184,7 @@ export function bridgeUpgrade(up, socket, { head = null, cap = UPGRADE_HEADER_CA
     const text = buffer.subarray(0, end).toString("latin1");
     const answer = switchingHead(text);
     // Of a refusal only the number is kept, if it is one.
-    if (!answer) return refuse(http.STATUS_CODES[/^HTTP\/1\.1 ([45]\d\d) /.exec(text)?.[1]] ? Number(text.slice(9, 12)) : 502);
+    if (!answer) return refuse(refusal || (http.STATUS_CODES[/^HTTP\/1\.1 ([45]\d\d) /.exec(text)?.[1]] ? Number(text.slice(9, 12)) : 502));
     leaveWaiting("connected");
     up.pause();
     socket.write(answer, "latin1");
@@ -186,6 +192,7 @@ export function bridgeUpgrade(up, socket, { head = null, cap = UPGRADE_HEADER_CA
     if (head?.length) up.write(head);
     up.pipe(socket);
     socket.pipe(up);
+    onConnected?.();
   };
   const clock = setTimeout(() => refuse(504), deadlineMs);
   up.on("data", read);
@@ -212,6 +219,40 @@ export function destroyWhenLeft(socket) {
 // word, and an older image says nothing: a missing name passes, another one does not.
 export const USER_HEADER = "x-cbase-user";
 export const namesAnother = (headers, userId) => !!headers[USER_HEADER] && headers[USER_HEADER] !== userId;
+
+/**
+ * A connection to `port` on which the container has just named exactly this user — or null. For the channel of a connected machine, where a look at
+ * the port beforehand is not enough: the machine carries out what comes through, so another user's container, or one that says nothing, gets none
+ * of it. What answered here answers on this connection too, whoever has the port by then. Asked with HEAD: an answer without a body, so
+ * nothing of it can be left in front of what follows.
+ */
+export function connectTo(port, userId, { deadlineMs = UPGRADE_DEADLINE_MS, cap = UPGRADE_HEADER_CAP } = {}) {
+  return new Promise((resolve) => {
+    const up = net.connect({ host: "127.0.0.1", port });
+    let buffer = Buffer.alloc(0);
+    const end = (ok) => {
+      clearTimeout(clock);
+      up.off("data", read);
+      up.off("close", gone);
+      if (!ok) up.destroy();
+      resolve(ok ? up : null);
+    };
+    const gone = () => end(false);
+    const read = (d) => {
+      buffer = Buffer.concat([buffer, d]);
+      const at = buffer.indexOf("\r\n\r\n");
+      if (at < 0) { if (buffer.length > cap) end(false); return; }
+      const [status, ...lines] = buffer.subarray(0, at).toString("latin1").split("\r\n");
+      const names = lines.map((l) => /^([^:\s]+):[ \t]*(.*?)[ \t]*$/.exec(l)).filter((m) => m?.[1].toLowerCase() === USER_HEADER).map((m) => m[2]);
+      end(buffer.length === at + 4 && /^HTTP\/1\.1 [2-5]\d\d /.test(status) && names.length === 1 && names[0] === userId);
+    };
+    const clock = setTimeout(gone, deadlineMs);
+    up.on("error", () => {}); // `close` follows, here and later
+    up.on("close", gone);
+    up.on("data", read);
+    up.write(`HEAD /api/health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+  });
+}
 
 // ── A short question to the container, with cap and deadline ──────────────────────────────────────────────────────────────────
 // The gateway reads an ANSWER from the user container itself in several places (busy, next schedule occurrence, notices to catch
@@ -280,8 +321,8 @@ function endAsBackend(ur, res) {
 // reset that took the answer along, and the client read "backend unreachable" instead of "too large". A `trailer` made Node throw, and
 // nobody catches that. (`transfer-encoding` stays: it says that the request has a body, and Node frames it anew.)
 const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate", "te", "trailer", "upgrade"]);
-// What is between the client and the gateway alone, and what only the gateway itself may say.
-const GATEWAY_ONLY = new Set(["cookie", "authorization", VAULT_HEADER, PUBLIC_HOST_HEADER]);
+// What is between the client and the gateway alone, and what only the gateway itself may say (the name of a connected machine too).
+const GATEWAY_ONLY = new Set(["cookie", "authorization", VAULT_HEADER, PUBLIC_HOST_HEADER, MACHINE_HEADER]);
 
 /** The headers of a request as the container gets them. The session is the gateway's (already checked, sessionOf in index.js) — see
  *  "WHAT THE CONTAINER GETS". */

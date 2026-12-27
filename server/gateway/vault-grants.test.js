@@ -26,7 +26,7 @@
 // candidates not asked in approve ⇒ (1); SCOPE_KINDS reversed ⇒ (3); `sites.includes` → a match by ending ⇒ (3); `found.length !== 1` dropped ⇒ (4);
 // topOrigin not compared ⇒ (4); mayStand always true ⇒ (4); logFill after deliver in answerStanding ⇒ (8); both caps ignored ⇒ (5);
 // answeredBefore always false ⇒ (5); rejectedAt ignored in permitted ⇒ (6); clearRejected dropped ⇒ (6); openedRequest without the key check ⇒ (7);
-// isLoginGate dropped from index.js ⇒ (8); `connected` not wired ⇒ (8) and push.test.js;
+// isGatewayOnly dropped from index.js ⇒ (8); `connected` not wired ⇒ (8) and push.test.js;
 // the page around the form not checked for TLS ⇒ (4); isActive after the opening, the notice only for a confirmed delivery ⇒ (4); no limit per minute ⇒ (5), none for the
 // line ⇒ (6); every error `failed`, or none, `close` not heard in askBackend ⇒ (2); a late refusal ignored or counted twice, open fills not asked before the next use ⇒ (6); `backend` for an announcement,
 // `disconnected` empty, the list of what waits not read ⇒ (6); fillOf for any user ⇒ (1); the route bound to a vault ⇒ (8); a reason of any type, cut in the middle of a
@@ -48,7 +48,7 @@ import { prepareSetup } from "./gateway-harness.mjs";
 import { BACKEND_ROUTES, LIMITS, NO_FORM_STATUSES } from "./vault-contract.js";
 import { boundData, sealFill } from "./vault-crypto.js";
 import { fillReceiver, newDevice, passwordKeys } from "./vault-device.mjs";
-import { askBackend, candidatesFor, detailOf, isLoginGate, openedRequest, vaultGrants } from "./vault-grants.js";
+import { askBackend, candidatesFor, detailOf, isGatewayOnly, openedRequest, vaultGrants } from "./vault-grants.js";
 import { serverKey } from "./vault-key.js";
 import { standingUsed } from "./vault-notice.js";
 import * as store from "./vault-store.js";
@@ -809,11 +809,11 @@ test("(8) through the real gateway: event, fill, outcome — over a restart; the
       `/api/login%2Dgate/${requestId(1)}/open`, `/api/%6Cogin-gate/${requestId(1)}/open`, `/api/%256Cogin-gate/x`, `/api/Login-Gate/${requestId(1)}/open`, `/api\\login-gate/${requestId(1)}/open`, `//x/api/login-gate/${requestId(1)}/open`, `http://x/api/login-gate/${requestId(1)}/open`]) {
       const answer = await gw.raw(`POST ${p} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: ${e.cookie}\r\nContent-Length: 2\r\n\r\n{}`);
       assert.match(answer, /^HTTP\/1\.1 404 /, p);
-      assert.equal(isLoginGate(p), true, p);
+      assert.equal(isGatewayOnly(p), true, p);
     }
     assert.equal(gate.opened.length, at);
     assert.equal(gw.echo.seen.some((s) => /gate/i.test(s.url) && !s.url.startsWith("/api/login-gate/request-") && !(s.m === "PUT" && s.url === BACKEND_ROUTES.owned.path && !s.cookie) && !(s.m === "GET" && s.url === "/api/login-gate" && !s.cookie)), false, "a spelling came through");
-    assert.deepEqual(["/api/chats", "/api/login-gates", "/api/files?path=/api/login-gate/x"].map(isLoginGate), [false, false, false]);
+    assert.deepEqual(["/api/chats", "/api/login-gates", "/api/files?path=/api/login-gate/x"].map(isGatewayOnly), [false, false, false]);
 
     await gw.drain();
     for (const f of fs.readdirSync(gw.data).filter((x) => x.startsWith("gateway.db"))) assert.equal(fs.readFileSync(path.join(gw.data, f)).includes("placeholder-in-transit"), false, f);

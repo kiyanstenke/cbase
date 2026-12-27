@@ -4,11 +4,14 @@
 //   (2) the public links to files of its chats and folders go, everybody else's stay
 //   (3) what the container says counts only for a workspace a signed-in person asked to delete here, once, and only for this user
 //   (4) through the real gateway: the request on its way in, the event on its way out
+//   (6) what was wished for or allowed for it and its projects on the connected machines goes, on every machine of this user and on no other; the
+//       machine hears it, and the container; a list somebody saw before does not bring it back
 //   (5) an entry left without a place can be changed as it is; everything else needs a place
-//   (6) the container hears at once which websites are a project's own now, and only if a place went
+//   (7) the container hears at once which websites are a project's own now, and only if a place went
 // Counter-tests, each seen red: `asked` not asked, or not taken off ⇒ (3); the projects left out, the permission kept ⇒ (1); `from` or the
-// folders left out ⇒ (2); either line in index.js removed ⇒ (4); `nowhere` always false, or always true, in vault-routes.js ⇒ (5); `placesChanged`
-// always, or never; `ownedChanged` out of index.js ⇒ (6).
+// folders left out ⇒ (2); either line in index.js removed ⇒ (4); `dropGrants` not called, the projects left out, `rev` left as it is, `cut` or
+// `changed` left out (hangs) ⇒ (6); `nowhere` always false, or always true, in vault-routes.js ⇒ (5); `placesChanged` always, or never; `ownedChanged` out
+// of index.js ⇒ (7).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,6 +19,8 @@ import path from "node:path";
 import test from "node:test";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { prepareSetup } from "./gateway-harness.mjs";
+import { withGateway } from "./machine-bench.mjs";
+import { openChannel, pairedMachine } from "./machine-device.mjs";
 import { BACKEND_ROUTES } from "./vault-contract.js";
 import { newDevice, passwordKeys } from "./vault-device.mjs";
 import * as store from "./vault-store.js";
@@ -45,7 +50,7 @@ function bench(t) {
     users.publicLinkStore.create({ id, token: `token-${n}`, user_id: uid, source: JSON.stringify({ path: "a.md", ...source }), name: "a.md", created_at: n, expires_at: null });
     return id;
   };
-  const told = [], gone = workspaceGone({ links: users.publicLinkStore, dropPlaces: store.dropPlaces, placesChanged: (uid) => told.push(uid) });
+  const told = [], gone = workspaceGone({ links: users.publicLinkStore, dropPlaces: store.dropPlaces, dropGrants: () => {}, placesChanged: (uid) => told.push(uid) });
   return { told, ada: user("ada"), bob: user("bob"), entry, link, gone, places: (uid) => Object.fromEntries(store.entriesFor(uid, SITE).map((e) => [e.id, e.scopes.map((s) => `${s.kind}:${s.id}`)])), links: (uid) => users.publicLinkStore.list(uid).map((r) => r.id).sort() };
 }
 const deleted = (over = {}) => ({ type: "workspace_deleted", workspaceId: W, projectIds: ["p1"], chatIds: ["c1"], folderIds: ["f1"], ...over });
@@ -95,7 +100,7 @@ test("(3) a container's word counts only for what a person asked, once and for t
   assert.deepEqual([b.places(b.bob), b.links(b.bob).length], [{ its: [`workspace:${W}`] }, 1], "another user lost something");
 });
 
-test("(4) (5) (6) through the real gateway", async () => {
+test("(4) (5) (7) through the real gateway", async () => {
   const gw = await prepareSetup();
   const own = []; // the projects with a website of their own, as the container heard it last
   let heard = () => {};
@@ -147,3 +152,33 @@ test("(4) (5) (6) through the real gateway", async () => {
     assert.equal((await d.vault("POST", "/gw/vault/import", { entries: [{ id: fresh, ...d.entryBody(fresh, { scopes: [] }) }] })).code, "BODY");
   } finally { await gw.end(); }
 });
+
+test("(6) what was allowed for it on the machines goes with it, through the real gateway", () => withGateway(async ({ gw, as, other, known }) => {
+  const listed = gw.echo.answer;
+  gw.echo.answer = (req, res) => {
+    if (req.method !== "DELETE" || !req.url.startsWith("/api/workspaces/")) return listed(req, res);
+    gw.echo.event(deleted({ workspaceId: req.url.split("/").pop() }));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"ok":true}');
+    return true;
+  };
+  const wish = (kind, ref) => ({ kind, ref, name: ref });
+  const its = [wish("workspace", W), wish("project", "p1")], stays = [wish("workspace", OTHER), wish("project", "p2")];
+  const [one, two, his] = [await pairedMachine(gw, as), await pairedMachine(gw, as, { name: "Laptop" }), await pairedMachine(gw, other)];
+  const put = (who, m, rev, grants) => who("PUT", `/gw/machines/${m.id}/grants`, { rev, grants });
+  for (const [who, m, grants] of [[as, one, [...its, ...stays]], [as, two, stays], [other, his, its]]) assert.equal((await put(who, m, 1, grants)).status, 200);
+  one.confirmed = (await one.session()).grants.map((g) => g.grant); // it has noted them: they count
+  const of = async (who, m) => { const x = (await who("GET", "/gw/machines")).json.machines.find((y) => y.id === m.id); return [x.rev, x.grants.map((g) => g.ref).sort()]; };
+  const refs = (list) => list.map((g) => g.ref).sort();
+  const { token } = await one.session();
+  const [seen, untouched, foreign] = [(await of(as, one))[0], await of(as, two), await of(other, his)];
+  assert.equal((await as("GET", "/api/chats")).status, 200); // wakes the container and its event stream
+  await gw.echo.waitForTruthy((e) => e.url === "/api/events");
+  assert.equal((await as("DELETE", `/api/workspaces/${W}`, { name: "Shop" })).status, 200);
+  await known.until((list) => list.some((m) => m.id === one.id && m.grants.length === stays.length));
+  assert.deepEqual(await of(as, one), [seen + 1, refs(stays)]);
+  assert.deepEqual([await of(as, two), await of(other, his)], [untouched, foreign], "another machine or another user lost something");
+  assert.equal((await put(as, one, seen, [...its, ...stays])).json.code, "REV", "a page from before does not bring it back");
+  assert.equal((await openChannel(gw, token)).status, 401, "its channel ended: only the next session says what holds");
+  assert.deepEqual(refs((await one.session()).grants), refs(stays));
+}));

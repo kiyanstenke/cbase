@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ROLES } from "./administration-contract.js";
+import { forgetMachinesOf, initMachines, machinesAfterReset, machinesRestored, machinesStopped } from "./machines.js";
 import { KDF } from "./vault-contract.js";
 import { proofOf, proofOfAtOnce, sameSecret } from "./vault-crypto.js";
 import { deleteVault, endStanding, hasVault, initVaultStore, logRow, markPasswordFormer, rewrapPassword, transaction, vaultsRestored } from "./vault-store.js";
@@ -171,6 +172,7 @@ export function initUsers(dataDir) {
   db.exec("CREATE TABLE IF NOT EXISTS gateway_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   db.prepare("INSERT OR IGNORE INTO gateway_meta (key, value) VALUES ('start_secret', ?)").run(crypto.randomBytes(32).toString("hex"));
   initVaultStore(db);
+  initMachines(db);
   passwordsFromBefore();
 }
 
@@ -181,23 +183,26 @@ function passwordsFromBefore() {
   transaction(db, () => {
     for (const { id } of db.prepare("SELECT id FROM users WHERE kdf_scheme <> ? AND kdf_hash IS NOT pass_hash").all(KDF.legacy)) {
       db.prepare("UPDATE users SET kdf_scheme = ?, kdf_salt = NULL, kdf_iterations = NULL, kdf_hash = NULL, raw_seen_at = ? WHERE id = ?").run(KDF.legacy, Date.now(), id);
-      vaultAfterReset(id);
+      afterReset(id);
     }
   });
 }
-/** Someone else set the password: no working sign-ins with it, and the vault stays with the password from before or a device. */
-function vaultAfterReset(userId) {
+/** Someone else set the password: no working sign-ins with it, nothing runs on the user's machines, and the vault stays with the password from
+ *  before or a device. */
+function afterReset(userId) {
+  machinesAfterReset(userId);
   endStanding([userId]);
   markPasswordFormer(userId);
   if (hasVault(userId)) logRow(userId, "password-reset");
 }
 
 /** An older gateway.db was put back (vault-recovery.js). What was taken from someone since is in it again: every session and the
- *  notifications of every phone end, and every standing permission of the vaults. */
+ *  notifications of every phone end, every standing permission of the vaults, and every connected machine is stopped. */
 export function afterRestore() {
   transaction(db, () => {
     db.exec("DELETE FROM sessions; DELETE FROM push_devices");
     vaultsRestored();
+    machinesRestored();
   });
 }
 
@@ -354,15 +359,15 @@ export async function upgradeSignIn(user, password, { salt: kdfSalt, iterations,
 }
 
 /** An admin sets a password (`credential`: newCredential), `provisional` unless it is their own. It ends every session with its
- *  notifications, takes the standing copies away — otherwise the reset would hand out working sign-ins — and leaves the vault to the
- *  password from before or a device. */
+ *  notifications, takes the standing copies away — otherwise the reset would hand out working sign-ins —, stops the connected machines and
+ *  takes every permission on them back, and leaves the vault to the password from before or a device. */
 export function resetPassword(userId, credential, { provisional = true } = {}) {
   transaction(db, () => {
     db.prepare(`UPDATE users SET ${PASSWORD_COLUMNS} WHERE id = ?`).run(...passwordRow(credential, provisional), userId);
     // A password change invalidates the user's existing sessions.
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
     db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
-    vaultAfterReset(userId);
+    afterReset(userId);
   });
 }
 
@@ -421,14 +426,18 @@ export function lockUser(userId) {
     db.prepare("UPDATE users SET locked_at = ? WHERE id = ? AND locked_at = 0").run(Date.now(), userId);
     db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    machinesStopped(userId); // what runs on the user's machines ends, those away at their next contact
   });
 }
 
-// Lift the lock. Sessions do not come back — they dropped when locking; the user logs in again. After a failed delete ("delete
+// Lift the lock. Sessions do not come back — they dropped when locking; the user logs in again, and starts their machines again at the machine. After a failed delete ("delete
 // incomplete") this is also the way back — but never for a row whose owner deleted their account (eraseRequested): that one only
 // goes forward. true = unlocked.
 export function unlockUser(userId) {
-  return db.prepare("UPDATE users SET locked_at = 0 WHERE id = ? AND erase_requested_at = 0").run(userId).changes > 0;
+  return transaction(db, () => {
+    if (db.prepare("SELECT 1 FROM users WHERE id = ? AND locked_at > 0 AND erase_requested_at = 0").get(userId)) machinesStopped(userId);
+    return db.prepare("UPDATE users SET locked_at = 0 WHERE id = ? AND erase_requested_at = 0").run(userId).changes > 0;
+  });
 }
 
 // The user deleted their own account: mark the row and lock it (sessions drop at once) in one step, before anything is torn down.
@@ -503,6 +512,7 @@ export function deleteUser(userId) {
   db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM public_links WHERE user_id = ?").run(userId);
   deleteVault(userId);
+  forgetMachinesOf(userId);
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
 }
 
@@ -603,6 +613,10 @@ export function getSession(token, client = null) {
   const user = getUser(row.user_id);
   return user && !user.locked ? { user, deviceId: row.device_id ?? null } : null;
 }
+
+/** What another row may remember of a session, and whether the session behind such a mark still stands for this user. */
+export const sessionMark = (token) => hashToken(token);
+export const sessionStands = (mark, userId) => !!db.prepare("SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = ? AND last_seen >= ?").get(mark, userId, Date.now() - SESSION_TTL_MS);
 
 /** The cookie carries its own end (thirty days), the session one that moves with its use: once a day the cookie is given out anew.
  *  true = now, and it is noted; false as well for a session that is no longer there. After getSession, which ends what has run out. */

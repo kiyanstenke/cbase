@@ -25,15 +25,19 @@ import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./a
 import { LEGACY_REFUSAL, clientOf, signIn } from "./sign-in.js";
 import { SIGN_IN_ROUTES } from "./vault-contract.js";
 import { serverKey, vaultKeyFile } from "./vault-key.js";
-import { isLoginGate, vaultGrants } from "./vault-grants.js";
+import { isGatewayOnly, vaultGrants } from "./vault-grants.js";
 import { workspaceGone } from "./workspace-gone.js";
+import { CHANNEL_PATH } from "./machine-contract.js";
+import { machineConnected } from "./machine-notice.js";
+import { machinePackages } from "./machine-packages.js";
+import { machineRoutes } from "./machine-routes.js";
 import { standingUsed } from "./vault-notice.js";
 import { vaultRoutes } from "./vault-routes.js";
 import { dropPlaces, sealedKeyIds, sweepVaults } from "./vault-store.js";
 import { passwordWraps as passwordWrapsOf } from "./vault-wraps.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
-  forwardedProto, HSTS, httpsAddress, sameOriginRequest, sessionConnections, tunnelTickets,
+  forwardedProto, HSTS, httpsAddress, ownOrigin, sameOriginRequest, sessionConnections, tunnelTickets,
 } from "./outerShell.js";
 
 // An unhandled rejection is reported and does not end the gateway — the reasoning is in outerShell.js installErrorPolicy. A
@@ -161,8 +165,20 @@ const grants = vaultGrants({
   notice: (userId, use) => { pushOwnNotice(userId, (locale) => standingUsed(use, locale)).catch((e) => console.error(`[push] Vault notice for ${userId}:`, e?.message || e)); },
 });
 const vault = vaultRoutes({ users, key: vaultKey, wraps: passwordWraps, prove: account.prove, send, readBody, sessionOf, sessionTokenOf, closeStreams, grants });
-const deletedWorkspaces = workspaceGone({ links: users.publicLinkStore, dropPlaces, placesChanged: grants.ownedChanged });
-setBackendListener({ ...grants, event: (userId, event) => { deletedWorkspaces.event(userId, event); return grants.event(userId, event); } });
+// The connected machines (machine-routes.js). Their packages lie next to the gateway folder, which a deploy replaces as a whole.
+const machines = machineRoutes({
+  send, readBody, sessionOf, sessionTokenOf, clientAddress, isActive: users.isActive, nameOf: (userId) => users.getUser(userId)?.username ?? null,
+  sessionMark: users.sessionMark, sessionStands: users.sessionStands,
+  runningPort: containers.runningPort,
+  wake: (userId) => { ensureBackend(userId).catch((e) => console.warn(`[gateway] A machine of ${userId} waits for its environment:`, e?.message || e)); },
+  notice: (userId, machine) => { pushOwnNotice(userId, (locale) => machineConnected(machine, locale)).catch((e) => console.error(`[push] Machine notice for ${userId}:`, e?.message || e)); },
+  packages: machinePackages(process.env.GW_MACHINE_PACKAGES || path.resolve(__dirname, "..", "machine-packages")), origin: (req) => ownOrigin(req, SECURE),
+});
+const deletedWorkspaces = workspaceGone({ links: users.publicLinkStore, dropPlaces, placesChanged: grants.ownedChanged, dropGrants: machines.dropGrants });
+setBackendListener({
+  event: (userId, event) => { deletedWorkspaces.event(userId, event); return grants.event(userId, event); }, disconnected: grants.disconnected,
+  connected(userId) { machines.changed(userId); return grants.connected(userId); }, // it may have started anew and know nothing yet
+});
 setPortLookup(containers.runningPort);
 // Listens to whatever runs of an active user and has nobody listening, or somebody on a port it no longer has. watchBackend leaves a
 // stream that stands, and a waiting gap, as they are.
@@ -172,6 +188,7 @@ const subscribe = (userIds) => Promise.all([...userIds].map(async (userId) => {
 }));
 function sweepVault() {
   grants.sweep();
+  try { machines.sweep(); } catch (e) { console.error("[gateway] Machines sweep:", e?.message || e); }
   try { sweepVaults(); users.sweepSessions(); } catch (e) { console.error("[gateway] Vault sweep:", e?.message || e); }
 }
 function reportKey() {
@@ -505,6 +522,9 @@ async function handle(req, res) {
     // Signing in: /gw/login/start and /gw/login (sign-in.js).
     if (await account.handlePublic(req, res, p, m)) return;
 
+    // What a connected machine asks, signed with its own key instead of a session (machine-routes.js).
+    if (await machines.handleMachine(req, res, url)) return;
+
     if (p === "/gw/logout" && m === "POST") {
       const token = sessionTokenOf(req);
       users.deleteSession(token);
@@ -561,6 +581,9 @@ async function handle(req, res) {
 
       // The password vault (vault-routes.js).
       if (await vault(req, res, url, sess)) return;
+
+      // The user's connected machines (machine-routes.js).
+      if (await machines.handleOwn(req, res, url, sess)) return;
 
       if (p === SIGN_IN_ROUTES.password.path && m === SIGN_IN_ROUTES.password.method) return await account.changePassword(req, res, sess);
 
@@ -709,6 +732,7 @@ async function handle(req, res) {
               users.lockUser(target); // sessions drop at once; login and container start refuse
               unwatchBackend(target); // no notifications to a locked user's devices; the container itself keeps running
               closeStreams(target); // and whatever a session had already opened (tunnel, DevTools, SSE) drops now
+              machines.changed(target); // its machines are stopped: the turns there end, in the container too
             } else {
               if (containers.teardownRunning(target)) return send(res, 409, { error: "This user's environment is currently being removed" });
               // The owner deleted this account: it only goes forward (the erasure is retried), never back to an active user.
@@ -728,6 +752,7 @@ async function handle(req, res) {
             if (!stillAllowed(req, res, target)) return;
             users.resetPassword(target, credential, { provisional: target !== sess.user.id });
             closeStreams(target); // the reset ends the sessions — and with them whatever was open through them
+            machines.changed(target); // stopped, and nothing allowed any more
             return send(res, 200, { ok: true });
           }
           if (sub === "resources" && m === "PUT") {
@@ -791,8 +816,8 @@ async function handle(req, res) {
       // Liveness of the gateway itself — without login (and without waking a container).
       if (p === "/api/health" && m === "GET") return send(res, 200, { ok: true, gateway: true });
       if (isDevtoolsPath(p)) return send(res, 404, { error: "unknown gateway endpoint" });
-      // A sign-in's value goes from the gateway to the container and nowhere else: this path is not passed on (vault-grants.js).
-      if (isLoginGate(req.url)) return send(res, 404, { error: "unknown endpoint", gateway: true });
+      // What the gateway alone says to the container — a sign-in's value, which machines are connected — is not passed on (vault-grants.js).
+      if (isGatewayOnly(req.url)) return send(res, 404, { error: "unknown endpoint", gateway: true });
       // /api/ingest/* is a path like any other: there is no delivery token any more, 401 without a session — and no B is woken.
       const sess = sessionOf(req);
       if (!sess) return send(res, 401, { error: "not signed in", gateway: true });
@@ -842,7 +867,12 @@ async function upgrade(req, socket, head) {
     const url = requestUrl(req.url);
     if (!url) { socket.destroy(); return; }
     if (overHttp(req) || fromElsewhere(req)) { refuseUpgrade(socket, 403); return; }
-    // Two WebSocket paths: the port tunnel and the wire of the streamed browser (frames binary, input on the same socket). Both are
+    if (url.pathname === CHANNEL_PATH) {
+      if (req.method !== "GET" || String(req.headers.upgrade).toLowerCase() !== "websocket") { refuseUpgrade(socket, 400); return; }
+      await machines.channel(req, socket, url, head);
+      return;
+    }
+    // Two WebSocket paths of a signed-in client: the port tunnel and the wire of the streamed browser (frames binary, input on the same socket). Both are
     // treated identically — the ends settle framing.
     if (url.pathname !== "/api/tunnel" && !/^\/api\/browsers\/[0-9a-f-]+\/stream$/.test(url.pathname)) { refuseUpgrade(socket, 404); return; }
     if (req.method !== "GET" || String(req.headers.upgrade).toLowerCase() !== "websocket") { refuseUpgrade(socket, 400); return; }
@@ -904,6 +934,7 @@ setInterval(async () => {
   try {
     const running = new Set((await containers.listAll()).filter((c) => c.userId && c.state === "running").map((c) => c.userId));
     await subscribe(running); // after a deploy, a crash, a restart of the host or an unlock nobody has to open cbase first
+    machines.remind(running);
     const termine = await Promise.all([...running].map(async (uid) => [uid, await containers.nextScheduleOccurrence(uid)]));
     for (const [uid, nextAt] of termine) if (nextAt !== null) users.setScheduleOccurrence(uid, nextAt);
     wakeUp(running);

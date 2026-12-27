@@ -21,16 +21,19 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `vault-key.js`, `vault-wraps.js`, `vault-crypto.js` | the server's key file, the way into a vault by password, the cryptography the gateway computes itself |
 | `vault-recovery.js` | for the operator, with the gateway stopped: the key file is lost for good, or an older `gateway.db` was put back |
 | `vault-words.txt`, `vault-common-passwords.txt` | the words a password is suggested from, and the passwords many people have ("The password that opens a vault" below) |
+| `machine-contract.js` | the sheet of the connected machines: routes, limits, refusals ("Connected machines" below) |
+| `machines.js`, `machine-routes.js` | their rows and rules in `gateway.db`; the routes of the user and of the machine, the channel into the user's container |
+| `machine-packages.js`, `machine-notice.js` | the packages and the installer a deploy laid down; the notification for a new machine |
 | `i18n-de.js` | German texts of the gateway's own notifications |
 | `resources.js`, `cbase-share.js` | RAM and CPU per user container as a computation; the server share of all user containers |
 | `host-cpu.js` | how busy the machine's CPU is, from the kernel's counters; the backend carries the same file byte for byte |
 | `administration-contract.js` | the administration page's contract between gateway, web and iOS |
 | `public-links.js` | public file links: one file of a chat for anyone with the address, optionally behind a password |
-| `workspace-gone.js` | a person deleted a workspace: the vault's entries lose it and its projects as places, links to files of its chats end, and the container is told anew which websites are a project's own |
+| `workspace-gone.js` | a person deleted a workspace: the vault's entries lose it and its projects as places, links to files of its chats end, nothing is allowed for it on a machine any more, and the container is told anew which websites are a project's own |
 | `markdown-images.js` | which images a shared Markdown document draws — the only files next to it a link gives out; reads hostile text in one pass |
 | `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container). A request without an answer after 10 s drops the connection and is sent once more; what finally failed stands in the log and next to the device (`push-delivery.test.js`). Beside the alert it carries where a tap leads: chat, workspace, project and, for a notice about the board, its entry (`boardEntry`). A device that is offline gets it later: Apple keeps it for a day (`PUSH_KEEP_S`), but only the newest one per app. Host ports are handed out anew at every start of a container, so the port is looked up before each connection, the minute tick listens to whatever runs, and a container that names another user (`x-cbase-user`; an older image names none) is dropped (`watcher-port.test.js`) |
 | `build-info.js` | what `/gw/info` reports about the running build (`<root>/current/build.json`), and the copy of the API level |
-| `gateway-harness.mjs`, `vault-device.mjs`, `*.test.js` | the tests: the real gateway as a child process against a fake docker; a device in Node that computes what the clients compute |
+| `gateway-harness.mjs`, `vault-device.mjs`, `machine-device.mjs`, `machine-bench.mjs`, `*.test.js` | the tests: the real gateway as a child process against a fake docker; a device, a machine and an iPhone in Node that compute what the real ones compute |
 
 ## Public file links
 
@@ -52,6 +55,66 @@ address can load that one link's file until then.
 An older gateway does not know the password column and would serve protected links openly: revoke them before going back to one.
 
 Tests: `node --test server/gateway/*.test.js`, or the whole gate with `./check` from the repository root.
+
+## Connected machines
+
+A user can connect machines of their own, on which chats then work as if Claude Code or Codex had been started there. The service on the machine
+is `machine/`, the backend's side `server/backend/electron/server/machines/`. The gateway pairs them, says who may connect, carries wishes and
+signatures, and passes the channel through. Every route, field, limit and refusal: `machine-contract.js`.
+
+**Who decides what.** Taking away works with every session and at once: a permission, the stop, removing, fewer chats, an iPhone. Allowing more
+is decided on the machine: a permission stands here as a wish with a random `grant` id and counts only when the machine has noted that id, after a
+person confirmed it there or with a signature of an iPhone the machine knows. So a stolen cookie, an admin's new password or a gateway that was
+taken over allow nothing. What the gateway checks of a signature is only there to tell the person at once; the verdict is the machine's.
+Off and on again is a new id, so an old signature never fits again. A new password by an admin stops every machine and takes all permissions back.
+
+**The stop.** Every stop is one of its own: pressed here it has no name (`stopId` null) until the machine has halted and named it, and `start` lifts only the stop it
+names. So a start that was under way, or one an iPhone has signed and the machine has not taken yet, is over when somebody presses Stop, also on a machine that is
+stopped already: that one gives its stop the same name again. Another stop in the way is a `409 STOP_OTHER`; the machine then gives its start up, asks `session`
+and stays stopped.
+
+**Connecting.** By click: the desktop app's main process asks for a pairing (`POST /gw/machines/pairings`, refused to a page) and hands it to the service.
+Which package it loads before that, and how large it is, stands in `offers` of `GET /gw/machines`.
+By code: the machine asks (`POST /gw/machine/pairings`) and shows the code, a signed-in user confirms it. Either way the machine ends it with
+`POST /gw/machine/pair` and its public key. Without `publicKey` it only asks: `202 { state: "open" }`, with `user` once somebody has confirmed — that is the
+moment to ask at the machine whether this is the right account. The same request again after a lost answer gets the same machine.
+A pairing lives ten minutes, and no longer than the session that opened or confirmed it: a new password or signing out takes it back. A session has one by click at a
+time. No `POST` of the machine is taken from a page (`403 PAGE`): so nothing that runs in the app's window can connect a machine by itself. What this does not stop is
+a script there with a helper outside: whoever has the session can confirm a code. The user hears of every new machine on their phones.
+
+**The session** (`POST /gw/machine/session`) is signed with the machine's key over `cbase-machine:1:session:<id>:<at>:<nonce>`; `at` within 60 seconds, every
+`nonce` once, also over a restart. The machine reports `live` (processes that run, or ended without the server having heard it), `log` (`{ count, head, broke? }` or null), `confirmed` (grants
+it has noted), `approvers` (iPhones it knows), `stopId` (its present stop or null), and optionally `version`, `takenBack` (grants taken back there: the wish goes) and
+`judged` (approvals it is done with). The answer is always a 200 that names the machine:
+
+| `state` | with |
+|---|---|
+| `ok` | `token` and `expiresAt` for the channel, `user`, `name`, `rev`, `maxChats`, `grants`, `approvers`, `approvals`, `log`, `package`, `ready` (the container runs) |
+| `stopped` | `approvers`, `approvals`, `log`; without `approvals` while the user is locked: the lock stops every machine of the user, keeps its permissions, and after it only a person starts it again |
+| `removed` | nothing: the machine ends everything and deletes its key |
+| `unknown` | nothing ends: nobody known has signed. `reason` and `now` only for one that could sign: its clock is wrong (`clock`), or the request was there already (`used`) |
+
+`approvers` is the whole list, in every state: an iPhone that is missing from it is not known any more. `log` is the state that stood here before this session. The
+gateway sees by itself only that a log is no longer than before and yet another one; one that was written anew and made longer looks like one that went on. So the machine compares:
+the checksum of its line number `log.count` has to be `log.head`, else it says `broke: true` in `log` of its next sessions until one was answered. Asking again while the channel stands does not touch the channel, but takes the token before back.
+`POST /gw/machine/start` (with `stopId`) and `/gw/machine/disconnect`, signed the same way for `start` and `disconnect`, lift the stop and take the machine off. A `disconnect` whose answer was lost may be sent again.
+
+**The channel** (`GET /gw/machine/channel`, `Authorization: Bearer <token>`) becomes `/api/machines/channel` in the user's container, with the machine's id in
+`x-cbase-machine`. A client's own header of that name is dropped, no client gets to that path, and the port tunnel does not lead to the backend itself. The container's port is looked up for each connection, and on the very connection the channel then runs over the container
+has to name its user first (`x-cbase-user`): host ports are handed out anew, and a machine carries out what its container says. Whatever the container refuses
+with is a 502. A channel does not wake a container and does not keep one awake; a session with `live` above 0 does wake it. **Every change ends the
+channel and its token**, so the machine asks `session` anew and learns what holds; what runs there notices nothing.
+
+**What the container is told:** `PUT /api/machines/known` with every machine of the user (removed ones too) and its permissions, before each channel, after each change
+while the container runs, and when it has started anew. A container that did not take it is told again after 1, 2, 4 … seconds, then once a minute, and gets no channel until it
+has; only a 404 passes, from an image that does not know the list. A client cannot reach that path.
+
+**Packages** lie in `GW_MACHINE_PACKAGES` as `<os>-<arch>.tar.gz` with `<os>-<arch>.json` (`{ version, sha256, size }`), next to `install.sh`. `GET /gw/machine/install` puts
+`CBASE_SERVER` and `CBASE_PACKAGES` (one line each: system, version, checksum, size) in front of it. The signature is checked by the machine.
+
+**What this does not protect from.** Once a project is allowed, whoever takes the server over can act on that machine as its user, and so can whatever
+runs in the user's own container (an agent there, a terminal): it reaches the backend's port from inside, where nobody asks for a name. A log that was
+cut or written anew on the machine is noticed (`log.brokenAt`), not prevented — as long as the service there still is the one that compares.
 
 ## Password vault
 
