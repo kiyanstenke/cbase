@@ -275,7 +275,7 @@ test("(3) signing out and removing an account in use", () => together(async (ctx
     const r = await call("PUT", `/api/workspaces/${south.id}/accounts`, { provider: p, account: work[p] });
     assert.deepEqual([r.status, r.body.code], [400, "UNKNOWN_ACCOUNT"]);
   }
-  for (const folder of ["logins", "login-config"]) assert.deepEqual(fs.readdirSync(path.join(dataRoot, "data", folder)), []);
+  for (const folder of ["account-logins", "account-config"]) assert.deepEqual(fs.readdirSync(path.join(dataRoot, "data", folder)), []);
   assert.deepEqual(Object.keys(await list()), PROVIDERS);
   assert.equal((await call("GET", `/api/usage/consumption?provider=codex&window=30d&account=${work.codex}`)).status, 404);
   assert.equal(await total(), sum);
@@ -294,6 +294,6 @@ test("(4) one account each: nothing knows of accounts", () => together(async (ct
   assert.deepEqual(list.map((a) => [a.id, a.first, a.name, a.workspaces]), PROVIDERS.map((p) => [p, true, "", [ws.id]]));
   assert.deepEqual(distinct(starts().filter((s) => s.what !== "other").map((s) => [s.claude, s.codex])), [[LOGIN.claude, LOGIN.codex]]);
   assert.deepEqual(distinct(engine.keys), [LOGIN.openrouter]);
-  assert.deepEqual(["logins", "login-config"].filter((f) => fs.existsSync(path.join(dataRoot, "data", f))), []);
+  assert.deepEqual(["account-logins", "account-config"].filter((f) => fs.existsSync(path.join(dataRoot, "data", f))), []);
   for (const t of ["provider_accounts", "workspace_accounts", "session_accounts"]) assert.equal(rows(db, `SELECT count(*) AS n FROM ${t}`)[0].n, 0, t);
 }));

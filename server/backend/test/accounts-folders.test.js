@@ -54,7 +54,7 @@ const quiet = () => {};
 test("(1) where the folders lie: the login in the mount, the config beside it; outside the image in the data folder", () => {
   assert.deepEqual(SHARED_LOGIN, { claude: LOGIN_FOLDER, codex: CODEX_LOGIN_FOLDER }, "the folders every project container mounts");
   for (const [id, p] of [[CLAUDE, "claude"], [CODEX, "codex"]]) {
-    assert.deepEqual([loginFolder(id), configFolder(id)], [path.join(data, "logins", id), path.join(data, "login-config", id)]);
+    assert.deepEqual([loginFolder(id), configFolder(id)], [path.join(data, "account-logins", id), path.join(data, "account-config", id)]);
     createAccountFolders(id);
     process.env.CBASE_CODEX_LOGIN = "shared";
     assert.deepEqual([loginFolder(id), configFolder(id)], [path.join(home, SHARED_LOGIN[p], id), path.join(home, ACCOUNT_CONFIG[p], id)]);

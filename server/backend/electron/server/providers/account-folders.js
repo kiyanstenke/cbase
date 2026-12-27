@@ -42,13 +42,13 @@ function inData(...parts) {
 export function loginFolder(id) {
   const p = providerOf(id);
   if (!p) return null;
-  return shared() ? path.join(os.homedir(), SHARED_LOGIN[p], id) : inData("logins", id);
+  return shared() ? path.join(os.homedir(), SHARED_LOGIN[p], id) : inData("account-logins", id);
 }
 /** What the CLI obeys for a further account when the backend runs it; null as above. */
 export function configFolder(id) {
   const p = providerOf(id);
   if (!p) return null;
-  return shared() ? path.join(os.homedir(), ACCOUNT_CONFIG[p], id) : inData("login-config", id);
+  return shared() ? path.join(os.homedir(), ACCOUNT_CONFIG[p], id) : inData("account-config", id);
 }
 /** The login file of a further account; null as above. */
 export function loginFile(id) {

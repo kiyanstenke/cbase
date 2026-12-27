@@ -84,7 +84,7 @@ export async function together(fn) {
       const starts = () => lines(path.join(root, "logins.txt")).map((l) => { const [cli, what, claude, codex, at] = l.split("|"); return { cli, what, claude, codex, at }; });
       const signIn = (id) => {
         const cli = id.split("-")[0];
-        fs.writeFileSync(path.join(dataRoot, "data", "logins", id, cli === "codex" ? "auth.json" : ".credentials.json"), loginText(cli, `placeholder-${id}`));
+        fs.writeFileSync(path.join(dataRoot, "data", "account-logins", id, cli === "codex" ? "auth.json" : ".credentials.json"), loginText(cli, `placeholder-${id}`));
       };
       await fn({
         ...ctx, ok, starts, signIn,
