@@ -31,9 +31,9 @@ function ctxFor(plan, repo = REPO, over = {}) {
   return suiteContext({ plan, repo, NODE_TEST: "NT", fastDeadlines: "FD", cores: 14, registerRaw: read.raw, registerFiles: read.files, getBackend: () => ({ count: 7 }), onMac: true, ...over });
 }
 
-test("the default plan is the public plan: the seven suites in the order the public gate prints them", () => {
+test("the default plan is the public plan: the suites in the order the public gate prints them", () => {
   assert.equal(DEFAULT_PLAN, PUBLIC_PLAN);
-  assert.deepEqual(planSuiteNames(PUBLIC_PLAN), ["Backend", "Gateway", "Web", "Client", "Gate tool", "Deploy tool", "macOS"]);
+  assert.deepEqual(planSuiteNames(PUBLIC_PLAN), ["Backend", "Gateway", "Web", "Client", "Machine", "Gate tool", "Deploy tool", "macOS"]);
   assert.equal(PUBLIC_PLAN.markerScope, "public");
   assert.equal(PUBLIC_PLAN.manifest, null, "the public plan carries no manifest-diff step");
   assert.ok(fs.existsSync(path.join(REPO, PUBLIC_PLAN.registerFile)), `${PUBLIC_PLAN.registerFile} missing`);
@@ -49,6 +49,7 @@ test("the public plan builds exactly the commands the public gate runs (golden, 
   assert.equal(by.Backend, "FD NT --test-concurrency=7 server/backend/test/*.test.js");
   assert.equal(by.Gateway, `NT ${w("Gateway")} server/gateway/*.test.js`);
   assert.equal(by.Client, `NT ${w("Client")} client/test/*.test.mjs`);
+  assert.equal(by.Machine, `NT ${w("Machine")} machine/test/*.test.mjs`);
   assert.equal(by["Gate tool"], `NT ${w("Gate tool")} tools/check/*.test.mjs`, "the public plan must run the whole directory by glob");
   assert.equal(by["Deploy tool"], `NT ${w("Deploy tool")} tools/deploy/*.test.mjs`, "the public plan must run the deploy tool's whole directory by glob");
   assert.match(by.Web, new RegExp(`^NT --test-concurrency=\\d+ web/test/\\S+\\.mjs( web/test/\\S+\\.mjs)*$`));
@@ -90,7 +91,7 @@ function emptyRepo(layout) {
 }
 
 test("a suite whose directory is missing or holds no test files is an error with a reason — never a silent 'none'", () => {
-  const full = { "server/backend/test": ["a.test.js"], "server/gateway": ["g.test.js"], "client/test": ["c.test.mjs"], "tools/check": ["d.test.mjs"], "tools/deploy": ["e.test.mjs"], "web/test": ["w.mjs"] };
+  const full = { "server/backend/test": ["a.test.js"], "server/gateway": ["g.test.js"], "client/test": ["c.test.mjs"], "machine/test": ["m.test.mjs"], "tools/check": ["d.test.mjs"], "tools/deploy": ["e.test.mjs"], "web/test": ["w.mjs"] };
   const ctxIn = (repo) => suiteContext({
     plan: PUBLIC_PLAN, repo, NODE_TEST: "NT", fastDeadlines: "FD", cores: 4,
     registerRaw: { onlyMacOS: { files: [], tests: [] } }, registerFiles: ["web/test/w.mjs"], getBackend: () => ({ count: 3 }), onMac: false,
@@ -100,7 +101,7 @@ test("a suite whose directory is missing or holds no test files is an error with
     assert.deepEqual(buildSuites(PUBLIC_PLAN, ctxIn(green)).errors, [], "fixture: a complete repo builds");
   } finally { fs.rmSync(green, { recursive: true, force: true }); }
 
-  for (const [dir, suite] of [["server/gateway", "Gateway"], ["client/test", "Client"], ["tools/check", "Gate tool"], ["tools/deploy", "Deploy tool"], ["server/backend/test", "Backend"]]) {
+  for (const [dir, suite] of [["server/gateway", "Gateway"], ["client/test", "Client"], ["machine/test", "Machine"], ["tools/check", "Gate tool"], ["tools/deploy", "Deploy tool"], ["server/backend/test", "Backend"]]) {
     // (a) the directory is gone
     const without = Object.fromEntries(Object.entries(full).filter(([k]) => k !== dir));
     const repo = emptyRepo(without);
@@ -162,12 +163,13 @@ const EXTRA = { markerScope: "ops", registerFile: "x/latch.json", manifest: "x/m
 ] };
 
 test("mergePlans: widens a suite of the same name, inserts a new one after its predecessor, refuses a bad one — and loses nothing", () => {
+  const before = planSuiteNames(PUBLIC_PLAN);
   const m = mergePlans(PUBLIC_PLAN, EXTRA);
   const gw = planGlobs(m).find((g) => g.suite === "Gate tool");
   assert.equal(gw.matches("x.test.mjs"), true);
   assert.equal(gw.matches("x.extra.test.mjs"), true);
   assert.equal(planGlobs(PUBLIC_PLAN).find((g) => g.suite === "Gate tool").matches("x.extra.test.mjs"), true, "fixture: the public matcher takes every .test.mjs");
-  assert.equal(PUBLIC_PLAN.suites.length, 7, "the merge changed the public plan in place");
+  assert.deepEqual(planSuiteNames(PUBLIC_PLAN), before, "the merge changed the public plan in place");
   assert.deepEqual(planSuiteNames(m).slice(-4), ["Gate tool", "Extra", "Deploy tool", "macOS"]);
   assert.equal(m.markerScope, "ops");
   assert.throws(() => mergePlans(PUBLIC_PLAN, { ...EXTRA, suites: [{ name: "Y", build() {}, after: "Nope" }] }), /wants to follow Nope/);

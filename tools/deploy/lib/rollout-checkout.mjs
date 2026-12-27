@@ -27,11 +27,11 @@ export function rolloutCheckoutVerdict(repo) {
   return { ok: true, reason: "" };
 }
 
-/** Pure: does the parsed command line (parseArgs) roll out or change anything on the host? mobile-only runs and reads do not. */
+/** Pure: does the parsed command line (parseArgs) roll out or change anything on the host? mobile-only runs, reads and a package that stays here do not. */
 export function isRolloutRun(o) {
   if (o.command === "init" || o.command === "rollback") return true;
   if (o.command) return false;
-  return o.targets.some((t) => t === "web" || t === "server" || t === "client");
+  return o.targets.some((t) => t === "web" || t === "server" || t === "client" || (t === "machine" && !o.unsigned));
 }
 
 /** Throws unless `repo` is a rollout checkout. */

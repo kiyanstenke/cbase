@@ -10,7 +10,7 @@
 //   registerFile  the guard register (repo-relative; one path or a list), `locAllowFile` the line-count exceptions
 //   manifest      the split manifest (repo-relative) for the back-imports exception and step 1d (manifest diff), or null
 //
-// PUBLIC_PLAN is complete in itself (Backend, Gateway, Web, Client, the gate's own tests in tools/check, the deploy tool's tests in
+// PUBLIC_PLAN is complete in itself (Backend, Gateway, Web, Client, Machine, the gate's own tests in tools/check, the deploy tool's tests in
 // tools/deploy, macOS) and is the default plan of the public gate (`check`, tools/check/run.mjs). The private part builds its own plans:
 // OPS_PLAN is a DELTA over this one (the private deploy tests, the Split, Migration and Export tool
 // suites, the manifest-diff step, the ops marker scope), and `mergePlans(PUBLIC_PLAN, OPS_PLAN)` is what `./deploy check` runs.
@@ -86,6 +86,8 @@ export const PUBLIC_PLAN = Object.freeze({
     globSuite("Gateway", "server/gateway", ".test.js"),
     WEB,
     globSuite("Client", "client/test", ".test.mjs"),
+    // The service of a connected machine: on the platform of the computer the gate runs on, so macOS here and Linux in the CI.
+    globSuite("Machine", "machine/test", ".test.mjs"),
     // The gate tests itself, and the product guards that live next to it.
     globSuite("Gate tool", "tools/check", ".test.mjs"),
     // The deploy tool; its private remainder adds "Deploy tool (private)" in the merged plan.

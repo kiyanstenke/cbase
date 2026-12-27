@@ -52,6 +52,8 @@ workflow while you do something else.
 - **One container per user.** The backend is single-tenant and runs unchanged inside it; multi-tenancy comes from the container
   boundary, not from a `user_id` on every query.
 - **Own credentials.** Every user signs in to their providers inside their own container. cbase never shares or proxies a login.
+- **Your own machines, if you want.** A chat can also work on a Mac you connect: the machine calls the server, and nothing may run there before you
+  allowed it at the machine or with your iPhone. See [Working on your own machines](docs/machines.md).
 - **One UI.** `web/` is the only source of the interface; the desktop app loads it from the gateway, the iOS app talks to the same API.
 
 ## Limits of the vault and the sign-ins
@@ -180,7 +182,7 @@ VS Code tunnel asks each user to accept them once). Such images are for your own
 | [DESIGN.md](DESIGN.md) | the interface: colour roles, building blocks, the iOS kit |
 | [AGENTS.md](AGENTS.md) | for coding agents (and their people): how the system is built, the rules and the traps |
 | [tools/check/README.md](tools/check/README.md) | the gate and every guard in it |
-| [docs/](docs/) | the project's GitHub Pages site: [privacy policy](https://kiyanstenke.github.io/cbase/privacy/) and [support](https://kiyanstenke.github.io/cbase/support/) of the iOS app, [getting work back from a deleted copy](docs/deleted-copies.md) |
+| [docs/](docs/) | the project's GitHub Pages site: [privacy policy](https://kiyanstenke.github.io/cbase/privacy/) and [support](https://kiyanstenke.github.io/cbase/support/) of the iOS app, [working on your own machines](docs/machines.md), [getting work back from a deleted copy](docs/deleted-copies.md) |
 
 ## Contributing
 

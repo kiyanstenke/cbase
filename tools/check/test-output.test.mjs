@@ -501,9 +501,31 @@ test("check.mjs keeps the keychain and the account token out of the suites — a
   assert.match(check, /fs\.writeFileSync\(path\.join\(fakeAccount, "security"\), "#!\/bin\/sh\\nexit 1\\n"/, "check.mjs no longer creates a `security` that finds nothing — a test reads the real account state again");
   assert.match(check, /testEnv\.PATH = `\$\{fakeAccount\}\$\{path\.delimiter\}/, "the replacement is no longer at the FRONT of the suites' PATH");
   assert.match(check, /delete testEnv\.CLAUDE_CODE_OAUTH_TOKEN;/, "check.mjs passes CLAUDE_CODE_OAUTH_TOKEN from the shell through to the suites");
+  for (const cli of ["CLAUDE", "CODEX"]) assert.match(check, new RegExp(`testEnv\\.${cli}_BIN = path\\.join\\(fakeAccount, "no-real-`), `check.mjs lets a test without a fake start the installed ${cli}`);
   const usage = fs.readFileSync(path.join(repo, "server", "backend", "electron", "server", "account", "usage.js"), "utf8");
   assert.match(usage, /execFile\("security", args/, "usage.js no longer calls the keychain via `security` — the replacement in the gate would be decoration");
   assert.match(usage, /process\.env\.CLAUDE_CODE_OAUTH_TOKEN/, "usage.js no longer reads CLAUDE_CODE_OAUTH_TOKEN — the strip in the gate would be decoration");
+});
+
+// Outside the gate nothing sets that: one test file started by hand would run the installed CLI, signed in as whoever started it. So every test file that
+// starts the server has server/backend/test/no-real-cli.mjs somewhere in its imports (the harnesses bring it with quiet.mjs), and nobody takes the two names
+// away without having looked whether something stood there. COUNTER-TEST: take the import out of artifacts-api.test.js or out of quiet.mjs ⇒ red.
+test("no test starts the installed CLI outside the gate either: whoever starts the server imports no-real-cli.mjs", () => {
+  const dir = path.join(repo, "server", "backend", "test"), guard = path.join(dir, "no-real-cli.mjs");
+  const source = new Map();
+  const read = (file) => { if (!source.has(file)) source.set(file, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : ""); return source.get(file); };
+  const imported = (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const [, to] of read(file).matchAll(/^(?:import|export)\b[^";]*"(\.\/[^"]+)"/gm)) imported(path.join(dir, to), seen);
+    return seen;
+  };
+  const starts = (file) => /(?:from |import\()\s*"[^"\n]*electron\/server\/server\.js"/.test(read(file));
+  const tests = fs.readdirSync(dir).filter((n) => n.endsWith(".test.js")).map((n) => path.join(dir, n));
+  const starting = tests.filter((f) => [...imported(f)].some(starts));
+  assert.ok(starting.length > 100, `only ${starting.length} files start the server: the pattern no longer finds them`);
+  assert.deepEqual(starting.filter((f) => !imported(f).has(guard)).map((f) => path.basename(f)), []);
+  assert.deepEqual(tests.filter((f) => /finally \{ delete process\.env\.(?:CLAUDE|CODEX)_BIN/.test(read(f))).map((f) => path.basename(f)), []);
 });
 
 // The machine's git-lfs: on a machine with git-lfs installed (the GitHub ubuntu runner: /usr/bin/git-lfs and `filter.lfs.process`

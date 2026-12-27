@@ -107,8 +107,8 @@ test("(4) the node half gives the same verdicts on the same trees and deploy.mjs
   assertRolloutCheckout(tree({ local: true, marker: true }));
   // Which parsed runs count as rollout.
   const rollout = (argv) => isRolloutRun(parseArgs(argv));
-  for (const argv of [["server"], ["web"], ["client"], ["all"], ["rollback", "server"], ["init"], ["web", "mobile"]]) assert.equal(rollout(argv), true, argv.join(" "));
-  for (const argv of [["status"], ["check"], ["mobile", "--device"], ["baseline"]]) assert.equal(rollout(argv), false, argv.join(" "));
+  for (const argv of [["server"], ["web"], ["client"], ["all"], ["rollback", "server"], ["init"], ["web", "mobile"], ["machine"]]) assert.equal(rollout(argv), true, argv.join(" "));
+  for (const argv of [["status"], ["check"], ["mobile", "--device"], ["baseline"], ["machine", "--unsigned"]]) assert.equal(rollout(argv), false, argv.join(" "));
   // The call stands before every command that reaches the host, and the dev tree itself is locked right now.
   const src = fs.readFileSync(path.join(HERE, "deploy.mjs"), "utf8");
   const guard = src.indexOf("if (isRolloutRun(o)) {\n    assertRolloutCheckout(REPO);\n    await assertOwnInstallation();\n  }");

@@ -45,8 +45,9 @@ jobs:
         run: |
           (cd web && npm ci)
           (cd client && npm ci)
+          (cd machine && npm ci)
           # onnxruntime-node fetches its CUDA build on linux/x64 from an address that answers 404 since November 2026 (same switch as server/backend/Dockerfile).
           (cd server/backend && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci)
-          chmod +x server/backend/node_modules/node-pty/prebuilds/*/spawn-helper || true
+          chmod +x server/backend/node_modules/node-pty/prebuilds/*/spawn-helper machine/node_modules/node-pty/prebuilds/*/spawn-helper || true
       - name: Gate
         run: ./check --short --part ${{ matrix.part }}

@@ -20,8 +20,8 @@ The pre-push hook (`.githooks/pre-push`, switch on with `git config core.hooksPa
 ## Setup the full gate needs
 
 ```
-(cd web && npm ci) && (cd client && npm ci) && (cd server/backend && npm ci)   # the gateway has no dependencies
-chmod +x server/backend/node_modules/node-pty/prebuilds/*/spawn-helper   # the package ships it 0644: terminal tests die with "posix_spawnp failed"
+(cd web && npm ci) && (cd client && npm ci) && (cd machine && npm ci) && (cd server/backend && npm ci)   # the gateway has no dependencies
+chmod +x {server/backend,machine}/node_modules/node-pty/prebuilds/*/spawn-helper   # the package ships it 0644: terminal tests die with "posix_spawnp failed"
 node client/node_modules/electron/install.js                              # macOS only: Electron downloads its binary on request; a test reads the real bundle
 ```
 
@@ -45,13 +45,13 @@ node client/node_modules/electron/install.js                              # macO
 
 ## Plans
 
-`check({ plan })` takes a plan. `PUBLIC_PLAN` (the default) is complete in itself: Backend, Gateway, Web, Client, Gate tool (this
+`check({ plan })` takes a plan. `PUBLIC_PLAN` (the default) is complete in itself: Backend, Gateway, Web, Client, Machine (`machine/test`), Gate tool (this
 folder's tests), Deploy tool (tools/deploy) and macOS. A plan names its register file(s), so the gate holds each suite against the tree in both directions: a
 registered file that is gone is red, a test file that is not registered is red. A new test is one line in `latch.json`.
 
 ## Rules of this folder
 
-- Nothing here imports anything outside `tools/check` except product code (`server/`, `web/`, `client/`, `mobile/`) —
+- Nothing here imports anything outside `tools/check` except product code (`server/`, `web/`, `client/`, `mobile/`, `machine/`) —
   `public-closure.test.mjs` walks every `.mjs` here. `config-leaf.test.mjs` pins the gate's own closure.
 - Old states for counter-tests are checked in, not fetched from git history (the gate also runs in a shallow clone).
 - A test with a counter-proof (a sabotaged copy that must turn it red) beats a test without one.

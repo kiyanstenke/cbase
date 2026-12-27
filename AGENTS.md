@@ -59,7 +59,7 @@ Not valid: "the code is obviously right", "a comment explains it", "the type pre
 - Tests wait for events, never for a duration (`server/backend/test/quiet.mjs`: wait for quiet, stream barriers).
 - A test with an open connection closes it in `finally`; child processes are killed hard, deadlines apply to process groups.
 - A test file never imports another test file.
-- Register every new test file of a gate suite folder (`server/backend/test/`, `server/gateway/`, `web/test/`, `client/test/`,
+- Register every new test file of a gate suite folder (`server/backend/test/`, `server/gateway/`, `web/test/`, `client/test/`, `machine/test/`,
   `tools/check/`, `tools/deploy/`) in `tools/check/latch.json` — the gate is red otherwise ("file == registration", both ways).
   That is the moment this question comes up by itself.
 - A new MCP tool updates `server/backend/test/fixtures/mcp-catalog.snapshot.txt`; tool descriptions have a length limit
@@ -129,6 +129,7 @@ blocks in `mobile/CbaseMobile/Kit/` (`CbKit.swift`, `CbGlass.swift`, `CbRows.swi
 | iOS | `mobile/CbaseMobile/` (folders `Shell/ Chat/ Workflows/ Code/ Settings/ Models/ Kit/`, README per folder), UI tests in `mobile/CbaseMobileUITests/` |
 | Gateway | `server/gateway/` |
 | Desktop | `client/` |
+| Connected machines | `machine/` (the service on the machine, README) and `server/backend/electron/server/machines/` (the server's side) |
 | Gate | `tools/check/` (README explains every check), the deploy tool `tools/deploy/` (see `DEPLOY.md`) |
 
 Tree guards that are part of the gate: line count ≤ 2,000 per file (exceptions in `tools/check/loc-allow.json`), import

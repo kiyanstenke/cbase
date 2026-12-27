@@ -52,7 +52,7 @@ test("sabotage: outdated lockfile (version out of range, root with old range, pa
   delete o.lock.packages["node_modules/tar"];
   red(
     checkRuntimeDependencies(o),
-    /^ws: server\/backend\/package-lock\.json has 7\.5\.10, outside of "\^8\.21\.1"/,
+    /^ws: server\/backend\/package-lock\.json has 7\.5\.10, outside of "\^8\.\d+\.\d+"/,
     /^node-pty: server\/backend\/package-lock\.json is outdated — root has "\^1\.0\.0"/,
     /^tar: needed by node_modules\/onnxruntime-node, missing from server\/backend\/package-lock\.json/,
   );

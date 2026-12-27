@@ -18,7 +18,7 @@ export const LOC_LIMIT = 2000;
 // guard that keeps a list of subfolders protects the list, not the tree. The guard for this is in
 // tools/check/loc-gate.test.mjs: EVERY versioned source file of the repo must lie under one of these roots — that is
 // no second copy, but a coverage check.
-export const LOC_ROOTS = ["web", "mobile", "server", "client", "tools", "ops"];
+export const LOC_ROOTS = ["web", "mobile", "server", "client", "machine", "tools", "ops"];
 export const LOC_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".swift", ".py", ".sh", ".css"]);
 // Outputs, foreign code and copies. `build-context` is the Docker staging folder under server/backend
 // (none of it is versioned), `out`/`web-out` the built web bundles, `dist` the Electron app, `worktrees` other checkouts that

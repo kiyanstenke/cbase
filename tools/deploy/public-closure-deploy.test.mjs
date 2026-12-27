@@ -9,7 +9,7 @@
 // first day. Same shape as tools/check/public-closure.test.mjs, which holds tools/check alone.
 //
 // What is allowed outside the folder: tools/check (the gate's libraries, held by its own closure test) and the product trees
-// (server/, web/, client/, mobile/). Relative `.mjs`/`.js` imports are walked through `from "…"`, `import "…"` and `import("…")`;
+// (server/, web/, client/, mobile/, machine/). Relative `.mjs`/`.js` imports are walked through `from "…"`, `import "…"` and `import("…")`;
 // `.mjs` files inside tools/deploy and tools/check are followed further.
 //
 // Second promise: every `importPrivate("<rel>")` names a file that exists in the private remainder where the tree carries it — a renamed
@@ -30,7 +30,7 @@ import { PRIVATE_DEPLOY_DIR } from "./lib/private-part.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
-const PRODUCT_ROOTS = ["server", "web", "client", "mobile"];
+const PRODUCT_ROOTS = ["server", "web", "client", "mobile", "machine"];
 const PRIVATE_DEPLOY = PRIVATE_DEPLOY_DIR;
 
 const IMPORT = /(?:\bfrom|\bimport\s*\(|\bimport)\s*"(\.[^"]+)"/g;

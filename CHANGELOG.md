@@ -6,6 +6,108 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- "Your machines" in the settings (with a gateway): connect a machine of your own with the code it shows or by a click in the desktop app, choose which
+  workspaces and projects may work on it, see what is installed and signed in there, stop everything on it at once, and remove it again: its turns end
+  first, then their work is fetched, and what cannot be fetched is named before. A permission holds only after it was confirmed at the machine or with
+  an iPhone it knows; a page or an agent cannot confirm it. A machine you have not seen yet is marked at the gear.
+- Locking an account in the administration also stops its connected machines, one that is not connected at its next contact, and the question before says so.
+  What was allowed there stays allowed; after unlocking, the person starts each machine again.
+- A coding chat can work on one of your machines, chosen where its instance is chosen, also for a chat that has begun and with Claude, Codex and
+  OpenRouter alike: in a copy of the project, whose work comes back as branches of its own, or in a folder that is there. Before it moves it says
+  which files outside of Git go along, first of all those with secrets by name (the `.env` files, if you choose nothing else), what ends, and whether
+  it runs there without asking; a machine that cannot be chosen says why. The chat shows where it works, when its machine cannot be reached and what
+  goes on there meanwhile, and its git, files, terminal and tabs are those of the folder there. An approval says on which machine it would happen;
+  what did not go along with a copy, or did not come back, is named at its folder; and the report of a child chat names the branches its work stands
+  on here.
+- On your machine Claude and Codex use the sign-in of that machine, whichever account the workspace has chosen: a chat that waits there for its limit
+  is not offered your other accounts, their limits do not hold it, and it goes on at once when you move it to where another account is signed in.
+- The services of a project run on your machine too, in the folder of the chat that works there: started by you or by an agent, with their state,
+  output and address at the chat ("localhost:3000 on MacBook"). Compose services get names, volumes and ports of their own and can be reached from
+  that machine only, so your own containers stay untouched; also when a script starts them, except that its ports are as open as its file says, which
+  is then told. What is missing there (Docker, a program, an image for its processor, a taken port) is said before anything starts, and nothing is
+  installed. A service goes on while the machine or the server is away, is started again after an update of cbase on the machine, and ends when no
+  chat works in its folder any more.
+- Errors, go to definition, rename and format also work in a folder on your machine, once you set up the language servers there (about 30 MB)
+  and say in the editor, once per folder, that you trust it: they also run programs that lie in the folder. An agent cannot say so for you.
+- An agent can work with your machines as well (Claude, Codex and OpenRouter): it sees those allowed for its project and what is missing there, moves its own chat to one
+  and back (`cbase_machine`), and starts child chats on one. Such a child begins with the code of the chat that started it, open changes included, and its
+  report names the branches that came back. For a folder of yours it asks every time. Stop also ends a move it had asked for. If the machine of a child or of a
+  scheduled job is removed before it could begin there, or its copy cannot be made, nothing runs on the server instead until you choose that.
+- A chat that comes back from a machine goes on in a working folder of its own, on a branch of its own, with its open changes open again. The project
+  folder on the server stays as it is until you bring the work in, or tell the agent to. The chat says which branch it is on. Commits made in that folder
+  meanwhile are kept: work that went another way on the machine gets a branch beside them. Child chats and background workflows the chat starts work with that code too.
+- A scheduled job can be set up on one of your machines. A run that is due while the machine is not connected waits for it and says so once; its notice
+  names the branches. What only you can change there (stopped, not allowed, nobody signed in) ends the run with a notice and is not tried again by itself.
+- Before the services of a project first start on a machine, the chat asks whether they get the data of the server or start empty, with the size, and
+  names what is not copied; the copying can be cancelled. Users of a PostgreSQL database come along by name, without passwords and rights. Data that is
+  there already stays, unless you replace it, per database, also later with "Data …" at the service. Where several machines may work on a project, its
+  "Instances" tab has the one agents take.
+- The desktop app connects the machine it runs on: it names the account, the server and what a connection lets in, loads the service, checks that it was made by
+  whoever made the app, and the system asks once more. A cancel or a crash leaves no half connection. In the same window you choose the projects, show the code for
+  an iPhone, see what is there and what ran, and disconnect or remove everything again, with the sign-ins of Claude Code and Codex or without them; another account
+  never finds those. "Stop Agents on This Machine" in the menu ends everything at once, also without a server, and also where the service there hangs or is gone. The page of a server can bring this window up, but it can confirm nothing in it. This needs a signed app and a signed package; without them it says so.
+- The iOS app has "Your machines", the place of a chat with the services there, and the machine of a new scheduled job, too, with the same words. An
+  iPhone can be the one that confirms: scan the code that `cbase-machine phone` shows on the machine, and from then on permissions, and starting again
+  after a stop, are confirmed with Face ID or Touch ID, also from afar. It signs exactly what stands on the screen, with a key that never leaves the
+  phone and ends when a face is added, after which the phone can be added again; the code never passes the server.
+- Deleting a workspace deletes nothing on your machines, unless you tick that the copies cbase made there go to the trash of their machines, those of
+  a machine that is not connected at its next contact; a folder of your own always stays, and what could not be moved is named. The question before it
+  names every folder there that belongs to it, on which machine, and whether it holds work that is not on the server or databases in Docker; so do the
+  notices afterwards, on the web and in the iOS app. It says on which machine a turn has to end first, ends subagents, monitors, terminals and moves
+  there, also on a machine that is not connected, at its next contact, and takes away the permissions of the workspace and its projects. Stashes and
+  states without a branch that came back from a machine count as work that exists only in the folder on the server.
+- The model of an OpenRouter chat works on the server and its tools on the machine: files, search, commands, hooks and monitors. Your key stays on the
+  server. Without a connection the running command finishes there and its result counts once; the next step waits until the machine is back. After a
+  restart of the server the command goes on as well, and the turn goes on from where it stopped.
+- "Always allow" holds where you said it: a permission given for work on a machine holds on that machine only, and one given on the server does not hold
+  on your machines. The list in the settings names the machine, or says that it was removed.
+- The reason below a menu entry that cannot be chosen is no longer faded with its name.
+- Open agenda items nobody has touched for three days no longer go under. The agenda keeper comes back to them, a few at a time and also in a
+  chat that has been quiet for long, reads what the chat has said about each since, and tells the agent once, with its next message, which are
+  probably settled or moot, with the passage that says so. It closes none of them itself.
+- The agenda an agent reads says how long an open item has been untouched and names the oldest first with the request to check them. Notes of
+  older items are cut there, so a long agenda takes much less of the context; the whole note is one call away. In the app nothing is cut.
+- The agenda says when the agenda keeper does not get through on a chat, since when and why, for example without credit at its provider.
+
+### Changed
+
+- An account that is connected already is not connected a second time (since 0.18.0 it stood there twice and shared one limit): the sign-in, or the
+  OpenRouter key, is refused with the name it is connected under, and nothing of it stays; its login is only deleted on the server, not signed out at
+  the provider, so the other one stays valid. Claude is told by address and organisation, Codex by person and workspace where the sign-in names both.
+  Signing in again to an account works as before, and accounts that are there twice stay.
+
+### Fixed
+
+- What the agenda keeper could not read because its provider failed is made up for later, also when nobody writes in the chat any more.
+- When the server restarted at the moment a queued message went to the model, the message could be missing in the history, or the turn before it was done
+  again. Message, turn and queue are now written together before the model gets it, with Claude, Codex and OpenRouter alike, on the server and on your
+  machines. The same holds for steered messages, answers to a question of the agent, reports of child chats and the board, and wake-ups: none is lost.
+  In the worst case the model reads one again when an interrupted turn on the server is repeated.
+- The report of a subagent that finished right before the server ended, or whose chat had not read it yet, was lost. It comes after the restart now, once,
+  also for the step of a workflow. A step on one of your machines now also hears itself that the restart ended its subagent; before, only the chat
+  heard it, after the step.
+- What an OpenRouter chat and its subagents had consumed when the server ended in the middle of a turn was missing in the consumption. It is counted now.
+- With an OpenRouter chat, a `PreToolUse` hook that does not answer in time is no longer silent: the result says that the tool ran without it.
+- A file an agent was writing in a project container or on a machine could keep only its first part when the connection to it broke. Now it stays as it was.
+- Messages no longer get lost, and finished work is no longer done again, without a restart either: a report or notice that arrives too late for the
+  running turn counts as a turn of its own, so a restart or a usage limit repeats that alone; one that had just gone into a turn you stop or steer
+  reaches the next one; a message handed to a Claude or Codex process that ends at that moment goes to a new one. When a machine loses its session or its
+  process in a later turn, also while the server is away, the chat goes on with that message, not with its first. Two messages steered one after the other both survive a restart, and so does
+  your answer to a workflow while a model still reads it.
+- If the database cannot write for a moment, a waiting message, a report or a wake-up stays where it is, is shown, and goes out as soon as it can.
+  Before, it could stand there until the next message, get lost, or end the server. The same holds for an answer: it comes into the history in its
+  place, and the chat shows as running until then.
+- A turn the server was interrupted in is always taken up again. A message, wake-up, report or scheduled run that came in the seconds after a restart
+  could take its place; now it waits its turn, and Stop works in those seconds too. The same for a turn that waits for the usage limit while its process
+  answers something else, and for a message sent while an agent finds that its session no longer exists.
+
+### Security
+
+- Packages with known holes are replaced: Electron 44.13.3 in the desktop app, `ws` 8.23.4 in the server and in the service on a machine, Next.js 15.5.31 for
+  building the web app, and smaller ones below them.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

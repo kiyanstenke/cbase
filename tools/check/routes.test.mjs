@@ -228,6 +228,8 @@ const NEW_SINCE_SPLIT = [
   "/api/workspaces/{ws}/deletion", // what deleting a workspace takes and what holds it up (workspaces/erase.js)
   "/api/workspaces/{ws}/deletion/files", // what would be lost with its files (workspaces/unsaved.js)
   "/api/version", // product version and API level (version.js) — always 200, reads no store
+  "/api/machines", // the connected machines of the person (machines/routes.js)
+  "/api/machines/copies", // the folders and copies there, with their chats
 ];
 // Routes of the monolith REMOVED since the split — each with its reason. The tree no longer carries them.
 const GONE_SINCE_SPLIT = [

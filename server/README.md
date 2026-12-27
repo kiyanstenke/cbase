@@ -33,6 +33,8 @@ server/backend/build.sh
   and with the password itself for apps before 0.16.
 - `vault-*.js` — the password vault: ciphertexts of the users' logins, and the one sealed value a sign-in in a container gets. Contract,
   routes, codes, limits and what it does not protect from: [gateway/README.md](gateway/README.md), "Password vault".
+- `machines.js`, `machine-routes.js` — the users' connected machines: pairing, wishes and signatures for permissions, the stop, and their channel into
+  the user's container. Who decides what: [gateway/README.md](gateway/README.md), "Connected machines".
 - `containers.js` — Docker CLI: create/start/stop one container per user (`cbase-u-<id>`, volume `cbase-u-<id>-home`, dynamic
   host port on 127.0.0.1), health wait, single flight. The wait follows the container's name: when a deploy swaps the container
   meanwhile, the request goes to the successor. A container that runs without answering is never removed for that at once — the
@@ -99,6 +101,7 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_VAULT_KEY_FILE` | `<GW_DATA>/../secrets/vault-key` | the key that seals what the server itself can hand out of a password vault; created with the first vault, refused inside `GW_DATA`. Back it up separately from `GW_DATA` ([DEPLOY.md](../DEPLOY.md), "The vault key") |
 | `GW_WEB_DIR` | `../../web/out` | built web UI |
 | `GW_BUILD_FILE` | `../current/build.json` (next to the gateway folder) | the build stamp `/gw/info` reports (written by the deploy into every release); missing ⇒ build `unknown` |
+| `GW_MACHINE_PACKAGES` | `../machine-packages` (next to the gateway folder) | the packages of the service for connected machines and their installer (`gateway/README.md`, "Connected machines") |
 | `GW_IMAGE` | `cbase-backend` | backend image |
 | `GW_IDLE_STOP_MIN` | `0` (off) | stop a container after X min without activity/streams (the volume stays) |
 | `GW_CONTAINER_MEM` / `GW_CONTAINER_CPUS` | — | only the **template** for new users and for existing users without a container; what applies is stored per user in `gateway.db` (`CPUS` is a HARD limit) |

@@ -38,6 +38,8 @@ regexes = [
   '''^t7_Heyih6F7lS_vfdWevG2rR0LHVqOq_qxkgod8ukOU$''',
   # server/gateway/vault-vectors.json: a password the rule accepts
   '''^summer2024winter2025$''',
+  # machine/approval-vectors.json: the secret of the code an iPhone scans, "placeholder-secret-of-32-bytes!!" in base64
+  '''^cGxhY2Vob2xkZXItc2VjcmV0LW9mLTMyLWJ5dGVzISE=$''',
   # the made-up passwords of the vault and sign-in tests: client/test/vault-de*.test.mjs, web/test/fixtures/{vault,login}-*.mjs,
   # web/test/ios-login-gateway.test.mjs, server/backend/test/login-harness.mjs, mobile/test-fixtures/chat-gateway/vault-gateway.mjs
   '''^placeholder-(13|boss-2|secret-1|secret-7Q|third-3|typed-2)$''',

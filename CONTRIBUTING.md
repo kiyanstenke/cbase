@@ -9,9 +9,9 @@ read `DESIGN.md` first: colour roles, the flat form, the building blocks of the 
 The full gate needs the dependencies of every package and two setup steps that `npm ci` does not do:
 
 ```
-(cd web && npm ci) && (cd client && npm ci) && (cd server/backend && npm ci)   # the gateway has no dependencies
+(cd web && npm ci) && (cd client && npm ci) && (cd machine && npm ci) && (cd server/backend && npm ci)   # the gateway has no dependencies
 # Linux x64: (cd server/backend && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci) — onnxruntime-node's CUDA download fails otherwise
-chmod +x server/backend/node_modules/node-pty/prebuilds/*/spawn-helper   # the package ships it 0644; terminal tests fail without it
+chmod +x {server/backend,machine}/node_modules/node-pty/prebuilds/*/spawn-helper   # the package ships it 0644; terminal tests fail without it
 node client/node_modules/electron/install.js                              # macOS only: downloads the Electron binary a test reads
 ```
 

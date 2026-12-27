@@ -7,6 +7,7 @@
 //   tools/deploy server                  backend image + container swap
 //   tools/deploy client                  client app
 //   tools/deploy all                     web → server → client
+//   tools/deploy machine                 package of the service for connected machines, signed, to the server
 //   tools/deploy mobile --device         iOS to the connected iPhone
 //   tools/deploy mobile --testflight     iOS to App Store Connect
 //   tools/deploy mobile --tests          XCUITests in the simulator (fixture, load gate, warm-up test,
@@ -33,6 +34,7 @@ import { buildWeb, deployWebOut } from "./targets/web.mjs";
 import { deployServer, deployGateway } from "./targets/server.mjs";
 import { clientShellChanged, deployClient } from "./targets/client.mjs";
 import { deployMobile, runMobileTests } from "./targets/mobile.mjs";
+import { deployMachine } from "./targets/machine.mjs";
 import { status } from "./targets/status.mjs";
 import { rollback } from "./targets/rollback.mjs";
 import { mobileDefaults, applyMobileArg, finishMobileArgs, mobileOnlyNeedsTests } from "../check/lib/mobile-args.mjs";
@@ -47,8 +49,8 @@ import { buildStamp, describeBuild, dirtyWarning, writeStampFile } from "./lib/b
 const opsGate = await importPrivate("lib/ops-gate.mjs");
 export const DEFAULT_PLAN = opsGate ? opsGate.DEFAULT_PLAN : PUBLIC_PLAN;
 
-const ORDER = ["web", "server", "client", "mobile"];
-const ALL = ["web", "server", "client"]; // not mobile on purpose: an Apple upload or a cabled iPhone
+const ORDER = ["web", "server", "client", "machine", "mobile"];
+const ALL = ["web", "server", "client"]; // not mobile and machine on purpose: an Apple upload or a cabled iPhone
                                                        // does not belong in a collective command.
 
 function usage() {
@@ -62,9 +64,11 @@ Targets
   web                   Build the web UI and put it on the server (no restart, no downtime)
   server                Release + backend image + container swap + inner containers
   client                Client shell (only if changed) + restart
+  machine               The service for connected machines: build and sign the package, put it on the server; machines
+                        take it by themselves (--unsigned: only build it here)
   mobile                iOS — choose a mode: --device (default) | --testflight | --ipa
                         or --tests: XCUITests in the simulator (see DEPLOY.md "mobile --tests")
-  all                   web, server, client (without mobile)
+  all                   web, server, client (without machine and mobile)
   rollback <what>       server | client   (--to <release|backup>; server without --to: the release active before)
   init                  First installation on the host: root folders and the systemd user unit from the template
                         (not started); refuses an existing root/unit unless --force. Rollout commands (server, web,
@@ -182,6 +186,7 @@ export function parseArgs(argv) {
     commit: false,
     message: null,
     mobileMode: "device",
+    unsigned: false, // machine: only build
     command: null,
     rollbackWhat: null,
     baselineVersion: null,
@@ -204,6 +209,7 @@ export function parseArgs(argv) {
       case "--device": o.mobileMode = "device"; break;
       case "--testflight": o.mobileMode = "testflight"; break;
       case "--ipa": o.mobileMode = "ipa"; break;
+      case "--unsigned": o.unsigned = true; break;
       case "--settle": o.settle = +(args.shift() || 0); break;
       case "--release": o.release = args.shift(); break;
       case "--to": o.to = args.shift(); break;
@@ -237,6 +243,7 @@ export function parseArgs(argv) {
   finishMobileArgs(o); // the default of --wait and the rules that bind --tests/--only/--runs to `mobile`
   if (o.baselineDiff && (o.command !== "baseline" || o.baselineDiff.some((v) => !/^\d+\.\d+\.\d+$/.test(v || "")))) throw new Error("--diff belongs to `baseline` and needs two versions (`deploy baseline --diff 2.1.280 2.1.282`).");
   mobileOnlyNeedsTests(o);
+  if (o.unsigned && o.targets.join() !== "machine") throw new Error("--unsigned belongs to `machine` alone.");
   // The switch belongs to `rollback server` alone — on another command it would silently do nothing.
   for (const [an, name] of [[o.rollbackWithoutRelocation, "--rollback-without-relocation"], [o.rollbackWithoutCopy, "--rollback-without-copy"], [o.rollbackWithoutEpisodes, "--rollback-without-episodes"], [o.rollbackWithoutLfs, "--rollback-without-lfs"], [o.rollbackWithoutLayout, "--rollback-without-layout"], [o.rollbackWithoutInstanceStopped, "--rollback-without-instance-stopped"], [o.rollbackWithoutBridge, "--rollback-without-bridge-cbp"], [o.rollbackWithoutLoginWaiting, "--rollback-without-login-waiting"], [o.rollbackLocksOutVaults, WITH_LOCKED_OUT_TOGGLE]]) {
     if (an && !(o.command === "rollback" && o.rollbackWhat === "server")) throw new Error(`${name} belongs to \`rollback server\` only.`);
@@ -309,7 +316,7 @@ async function main() {
     return;
   }
 
-  if (o.targets.some((t) => t === "web" || t === "server")) requireSsh();
+  if (o.targets.some((t) => t === "web" || t === "server" || (t === "machine" && !o.unsigned))) requireSsh();
 
   // The branch rule applies BEFORE the first step: off main a loud warning (and a warning row at the end), with --commit a refusal.
   const branch = await assertMainBranch({ strict: o.commit });
@@ -348,7 +355,7 @@ async function main() {
 
   // The expensive gate belongs BEHIND the cheap decision. A client with an unchanged shell ships no code, it only
   // restarts — the test suites then check nothing that is rolled out. Syntax and whitespace checks still run.
-  const relevant = o.targets.filter((t) => t !== "mobile");
+  const relevant = o.targets.filter((t) => t !== "mobile" && !(t === "machine" && o.unsigned));
   const suppliesCode = relevant.some((t) => (t === "client" ? clientShellChanged() : true));
   if (!o.skipTests && relevant.length) {
     // The same bytes need no second proof: if a full gate was green on exactly this working tree within an hour
@@ -382,6 +389,8 @@ async function main() {
       if (o.gateway) await deployGateway({ force: o.force });
     } else if (t === "client") {
       await deployClient({ release, force: o.force });
+    } else if (t === "machine") {
+      await deployMachine({ unsigned: o.unsigned });
     } else if (t === "mobile") {
       await deployMobile({ mode: o.mobileMode, force: o.force });
     }

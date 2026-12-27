@@ -8,6 +8,9 @@
   "remote": {
     "root": "/srv/cbase-server"
   },
+  "machine": {
+    "identity": "Developer ID Application: Your Name (TEAMID1234)"
+  },
   "mobile": {
     "desktopUser": "the-macos-user-with-xcode-account",
     "xcodeApp": "/Applications/Xcode.app",

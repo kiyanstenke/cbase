@@ -490,6 +490,10 @@ export async function check({ quick = false, quickReason = "--quick", plan = DEF
   fs.writeFileSync(path.join(fakeAccount, "security"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   testEnv.PATH = `${fakeAccount}${path.delimiter}${testEnv.PATH || ""}`;
   delete testEnv.CLAUDE_CODE_OAUTH_TOKEN;
+  // And the CLIs themselves: a test whose fake is not set (or was taken away again too early) would start the installed `claude` or `codex`, signed in
+  // as whoever runs the gate. A path that does not exist: such a test fails instead.
+  testEnv.CLAUDE_BIN = path.join(fakeAccount, "no-real-claude");
+  testEnv.CODEX_BIN = path.join(fakeAccount, "no-real-codex");
   // And the machine's git-lfs. The tests that run git with LFS bring their own fake git-lfs (server/backend/test/fake-lfs.mjs, in
   // a directory BEFORE this PATH), and "without git-lfs" is the state of every other test — the Mac has none, the product finds
   // out by git's own answer (runtime/git-run.js lfsFetch: "'lfs' is not a git command"). A machine with git-lfs installed (the

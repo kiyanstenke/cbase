@@ -488,6 +488,23 @@ The gateway is restarted with
 fight over the port). Without a unit the tool falls back to restarting the process with the environment taken from the running one.
 A gateway restart breaks open SSE streams.
 
+## `machine`
+
+```sh
+node tools/deploy/deploy.mjs machine               # build, sign, lay down on the server
+node tools/deploy/deploy.mjs machine --unsigned    # only build it: machine/dist/darwin-arm64/
+```
+
+The service for connected machines (`machine/`) as `cbase Machine.app`: the starter, a Node 22 that runs on every Mac (one from nodejs.org; another
+than the one running the tool is named in `machine.node`), the service with its packages, and the lists from which a machine sets up Claude
+Code, Codex and the language servers, in the versions of the backend Dockerfile. It is built on a Mac, for that Mac's architecture, and lands in
+`<remote.root>/machine-packages/` as `<os>-<arch>.tar.gz` with `<os>-<arch>.json`, beside `install.sh`; nothing is restarted. Connected machines take a newer
+version by themselves as soon as no agent works there, and go back alone when it does not run.
+
+It needs a certificate "Developer ID Application" of a paid Apple developer account, named in `machine.identity` in `deploy.local.json`. Keep to one team: a
+machine takes no package of another, whatever the server says. With `mobile.apiKey` the package also goes to Apple for notarisation. Without a
+certificate nothing is uploaded. `machine` is not part of `all`, and it does not run through the wrapper `./deploy`.
+
 ## `mobile`
 
 ```sh

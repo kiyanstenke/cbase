@@ -7,7 +7,7 @@
 // makes the whole file unloadable. The walk covers EVERY `.mjs` of the folder (libraries, targets, tests), not a list: a new file is
 // held from its first day.
 //
-// What is allowed outside the folder: the product trees (server/, web/, client/, mobile/) — the guards test the product, so they read
+// What is allowed outside the folder: the product trees (server/, web/, client/, mobile/, machine/) — the guards test the product, so they read
 // and import it. Relative `.mjs`/`.js` imports are walked through `from "…"`, `import "…"` and `import("…")`; only `.mjs` files inside
 // tools/check are followed further.
 //
@@ -24,7 +24,7 @@ import { PRIVATE_ROOT } from "./cleanliness.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
-export const PRODUCT_ROOTS = ["server", "web", "client", "mobile"];
+export const PRODUCT_ROOTS = ["server", "web", "client", "mobile", "machine"];
 
 const IMPORT = /(?:\bfrom|\bimport\s*\(|\bimport)\s*"(\.[^"]+)"/g;
 const inside = (rel) => rel === "tools/check" || rel.startsWith("tools/check/");

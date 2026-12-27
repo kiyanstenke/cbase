@@ -2,7 +2,7 @@
 // The public gate as a command: `./check [--quick] [--recheck] [--skip-tests]`.
 //
 //   (none)         the full gate of the public plan: environment, syntax, import smoke test, the tree guards, line count, guard
-//                  register, whitespace, then the suites (Backend, Gateway, Web, Client, Gate tool, Deploy tool, macOS). Takes the better part
+//                  register, whitespace, then the suites (Backend, Gateway, Web, Client, Machine, Gate tool, Deploy tool, macOS). Takes the better part
 //                  of ten minutes — start it in the background.
 //   --quick        everything but the suites (a few seconds): what the pre-push hook runs
 //   --skip-tests   the same as --quick, named for the case "I know, no suites now"

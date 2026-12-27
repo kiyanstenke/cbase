@@ -48,6 +48,9 @@ const DEFAULTS = {
     backups: path.join(HOME, "Library/Application Support/cbase/deploy-backups"),
     keepBackups: 3,
   },
+  // The package for connected machines (targets/machine.mjs). `identity`: the certificate that signs it, "Developer ID Application: …"; every
+  // later version needs the same team, machines take no other. `node`: a Node 22 from nodejs.org to put into it, empty: the one that runs this.
+  machine: { identity: "", node: "" },
   mobile: {
     // xcodebuild needs the desktop user: Xcode accounts, keychain certificates and provisioning data
     // are per user. As root Xcode reports "No Accounts" although the account is visible in the Xcode app.
@@ -107,6 +110,7 @@ function fromEnv() {
       cleanupCronUtcHour: e.CBASE_CLEANUP_CRON_UTC_HOUR ? Number(e.CBASE_CLEANUP_CRON_UTC_HOUR) : undefined,
     },
     local: { clientApp: e.CBASE_CLIENT_APP },
+    machine: { identity: e.CBASE_MACHINE_IDENTITY, node: e.CBASE_MACHINE_NODE },
     mobile: {
       desktopUser: e.CBASE_DESKTOP_USER,
       xcodeApp: e.CBASE_XCODE_APP,

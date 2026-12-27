@@ -63,7 +63,7 @@ export async function workingTreeHash(repo = REPO) {
 }
 
 // The package folders whose installed dependencies the suites use (each has a tracked package-lock.json).
-export const DEP_DIRS = Object.freeze(["server/backend", "web", "client"]);
+export const DEP_DIRS = Object.freeze(["server/backend", "web", "client", "machine"]);
 
 // Fingerprint of what is INSTALLED: npm's hidden lockfile `node_modules/.package-lock.json` lists every installed package. Only
 // path, version, integrity and resolved count — not the root name or the formatting, which differ between installs of the same

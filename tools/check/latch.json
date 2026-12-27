@@ -1,6 +1,88 @@
 {
   "hint": "The guard register (tools/check/lib/guard-register.mjs). Every file the gate runs is listed here, and every line here has a file; both directions are red when they drift apart. A vanished line is where someone justifies which promise falls; a new line is the moment to ask which guard catches the change just built. Deliberately without test counts: a count per file would turn red on every new test and become a habit people dismiss.",
   "Backend": [
+    "machine-adopt.test.js",
+    "machine-agent.test.js",
+    "machine-agents.test.js",
+    "machine-away.test.js",
+    "machine-begins.test.js",
+    "machine-belongings.test.js",
+    "machine-children.test.js",
+    "machine-code.test.js",
+    "machine-code-again.test.js",
+    "machine-code-back.test.js",
+    "machine-code-begun.test.js",
+    "machine-code-bring.test.js",
+    "machine-code-broken.test.js",
+    "machine-code-kept.test.js",
+    "machine-code-limits.test.js",
+    "machine-compose.test.js",
+    "machine-continuation.test.js",
+    "machine-copies.test.js",
+    "machine-data.test.js",
+    "machine-data-broken.test.js",
+    "machine-data-ended.test.js",
+    "machine-data-source.test.js",
+    "machine-files.test.js",
+    "machine-gate.test.js",
+    "machine-accounts.test.js",
+    "machine-go-on.test.js",
+    "machine-instances.test.js",
+    "machine-jobs.test.js",
+    "machine-joints.test.js",
+    "machine-link.test.js",
+    "machine-lsp.test.js",
+    "machine-lsp-edits.test.js",
+    "machine-lsp-setup.test.js",
+    "machine-lsp-many.test.js",
+    "machine-lsp-trust.test.js",
+    "machine-lost.test.js",
+    "machine-mcp.test.js",
+    "machine-mcp-project.test.js",
+    "machine-moves.test.js",
+    "machine-neutral.test.js",
+    "machine-people.test.js",
+    "machine-place.test.js",
+    "machine-prompt.test.js",
+    "machine-protocol.test.js",
+    "machine-refused.test.js",
+    "machine-routes.test.js",
+    "machine-seam.test.js",
+    "machine-services.test.js",
+    "machine-services-copy.test.js",
+    "machine-services-ends.test.js",
+    "machine-signin.test.js",
+    "machine-gateway-seam.test.js",
+    "machine-move-again.test.js",
+    "machine-openrouter.test.js",
+    "machine-openrouter-away.test.js",
+    "machine-openrouter-calls.test.js",
+    "machine-openrouter-edges.test.js",
+    "machine-turn-prepared.test.js",
+    "machine-in-hand.test.js",
+    "agent-report-owed.test.js",
+    "message-handover.test.js",
+    "message-together.test.js",
+    "message-refused.test.js",
+    "turn-in-hand.test.js",
+    "next-turn.test.js",
+    "turn-refused.test.js",
+    "cli-line-names.test.js",
+    "inputs-in-hand.test.js",
+    "machine-owed.test.js",
+    "machine-openrouter-rules.test.js",
+    "machine-openrouter-tree.test.js",
+    "machine-own-folder.test.js",
+    "machine-turn-ways.test.js",
+    "machine-update.test.js",
+    "machine-wakes.test.js",
+    "machine-way-back.test.js",
+    "machine-trash.test.js",
+    "machine-workspace.test.js",
+    "machine-whole.test.js",
+    "machine-whole-tree.test.js",
+    "machine-whole-web.test.js",
+    "machine-whole-work.test.js",
     "abort-booking.test.js",
     "accounts-booking.test.js",
     "accounts-core.test.js",
@@ -15,6 +97,7 @@
     "accounts-single.test.js",
     "accounts-switch.test.js",
     "accounts-together.test.js",
+    "accounts-twice.test.js",
     "accounts-usage.test.js",
     "openrouter-refusal.test.js",
     "episodes-count.test.js",
@@ -29,6 +112,7 @@
     "agenda.test.js",
     "agenda-upkeep.test.js",
     "agenda-archive.test.js",
+    "agenda-old-items.test.js",
     "agenda-title-rule.test.js",
     "agent-work-end.test.js",
     "account-sites.test.js",
@@ -662,6 +746,8 @@
     "sign-in.test.js",
     "vault-key.test.js",
     "vault-recovery.test.js",
+    "machines.test.js",
+    "machine-channel.test.js",
     "vault-routes.test.js",
     "vault-grants.test.js",
     "vault-owned.test.js",
@@ -678,6 +764,13 @@
     "vault-csv.test.mjs",
     "vault-flows.test.mjs",
     "vault-ui.test.mjs",
+    "machines.test.mjs",
+    "machines-chat-code.test.mjs",
+    "machines-chat-there.test.mjs",
+    "machines-chat.test.mjs",
+    "machines-data.test.mjs",
+    "machines-services.test.mjs",
+    "machines-settings.test.mjs",
     "vault-place.test.mjs",
     "vault-place-sabotages.test.mjs",
     "imported-sites.test.mjs",
@@ -786,6 +879,7 @@
     "coding-tab.test.mjs",
     "composer-form.test.mjs",
     "composer-contract.test.mjs",
+    "mention-search.test.mjs",
     "drop-files.test.mjs",
     "file-content-ios.test.mjs",
     "file-content-views.test.mjs",
@@ -897,6 +991,11 @@
     "ios-session.test.mjs",
     "ios-typed-text.test.mjs",
     "ios-notices.test.mjs",
+    "ios-machine-approval.test.mjs",
+    "ios-machines.test.mjs",
+    "ios-machines-store.test.mjs",
+    "ios-machines-whole.test.mjs",
+    "ios-machines-wired.test.mjs",
     "ios-chat-settings.test.mjs",
     "swift-run.test.mjs",
     "answer-paths-ios.test.mjs",
@@ -1055,7 +1154,34 @@
     "vault-page.test.mjs",
     "vault-page-agent.test.mjs",
     "vault-streamed.test.mjs",
-    "vault-window.test.mjs"
+    "vault-window.test.mjs",
+    "machine-connect.test.mjs",
+    "machine-electron.test.mjs",
+    "machine-ends.test.mjs",
+    "machine-halt.test.mjs",
+    "machine-page.test.mjs",
+    "machine-program.test.mjs",
+    "machine-window.test.mjs"
+  ],
+  "Machine": [
+    "approval-vectors.test.mjs",
+    "approval.test.mjs",
+    "chat.test.mjs",
+    "contract.test.mjs",
+    "desktop.test.mjs",
+    "ends.test.mjs",
+    "hostile.test.mjs",
+    "hung.test.mjs",
+    "install.test.mjs",
+    "log.test.mjs",
+    "native.test.mjs",
+    "platform.test.mjs",
+    "programs.test.mjs",
+    "service.test.mjs",
+    "session.test.mjs",
+    "setup-ends.test.mjs",
+    "stop.test.mjs",
+    "update.test.mjs"
   ],
   "Gate tool": [
     "cbase-git.test.mjs",
@@ -1130,6 +1256,7 @@
     "init.test.mjs",
     "iphone.test.mjs",
     "limits.ops.test.mjs",
+    "machine-package.test.mjs",
     "macho-signature.ops.test.mjs",
     "mobile-preflight.test.mjs",
     "build-stamp.test.mjs",
@@ -1157,6 +1284,10 @@
       "web/test/ios-session.test.mjs",
       "web/test/ios-typed-text.test.mjs",
       "web/test/ios-notices.test.mjs",
+      "web/test/ios-machine-approval.test.mjs",
+      "web/test/ios-machines.test.mjs",
+      "web/test/ios-machines-store.test.mjs",
+      "web/test/ios-machines-whole.test.mjs",
       "web/test/ios-chat-settings.test.mjs",
       "web/test/swift-run.test.mjs",
       "web/test/answer-paths-ios.test.mjs",
@@ -1249,6 +1380,256 @@
         "file": "client/test/vault-helper.test.mjs",
         "title": "the real helper: compiled, answers, and gives no secret without a person",
         "reason": "compiles and starts the Secure Enclave helper with xcrun swiftc: the toolchain and the chip exist only on a Mac; the other tests of the file run everywhere"
+      },
+      {
+        "file": "machine/test/desktop.test.mjs",
+        "title": "connecting by click asks at this machine, names whose it becomes, and a no leaves nothing",
+        "reason": "only the platform of macOS asks a person through a starter (here its dummy); elsewhere nobody can be asked yet"
+      },
+      {
+        "file": "machine/test/desktop.test.mjs",
+        "title": "a yes to a question nobody waits for any more changes nothing",
+        "reason": "as above"
+      },
+      {
+        "file": "machine/test/install.test.mjs",
+        "title": "the installer lays down what is whole and signed, after a person agreed, and remembers who signed it",
+        "reason": "there is a package for macOS alone, and the script uses its own `mv -h`; the refusals run everywhere"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "the starter compiles, without a warning",
+        "reason": "xcrun swiftc and the frameworks exist only on macOS; what binds the starter to the service runs everywhere"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "the way back: three ends within a minute, then the version before, once, and the bad one is remembered",
+        "reason": "as above"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "a service that came as far as its server is no proof against its version, however it ends",
+        "reason": "as above"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "asked to end while nothing runs below it, the starter ends at once and starts nothing more",
+        "reason": "as above"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "the helper names the scope of a process that detached twice, and it is the one of its origin",
+        "reason": "as above"
+      },
+      {
+        "file": "machine/test/native.test.mjs",
+        "title": "what the system reads is well formed, and names the program behind `current` with every character of its path",
+        "reason": "plutil exists only on macOS"
+      },
+      {
+        "file": "machine/test/update.test.mjs",
+        "title": "a turn that lives on the server and has no process here between two commands holds the change back",
+        "reason": "there is a package for macOS alone, so no other system ever has a version that waits"
+      },
+      {
+        "file": "machine/test/desktop.test.mjs",
+        "title": "a permission whose number begins with a dash is one like any other",
+        "reason": "only the platform of macOS asks a person through a starter (here its dummy); elsewhere nobody can be asked yet"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "a disconnect that was begun comes to its end although the window is closed",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "cancelled, closed and opened again at once: the clean-up of the first attempt takes nothing of the second",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "stopped between the server's yes and the autostart: nothing half is left that the next start would bring to life",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "an attempt nobody waits for any more touches nothing of the next one, however late it ends",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "an attempt that could not be taken back is said to be there",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server cannot be told that nothing came of it, or that this machine was removed: the person is",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "broken off early: after the package was checked nothing of it is run, and after the pairing nobody is asked",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "one after the other: connecting waits for the clean-up of the start, and that never works beside it",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "an app that was killed while connecting: the next one clears up what it had laid down, but not what another one is at",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "for whom an answer is meant: each account and each server gets its own, also when they ask at the same time, and nobody that of whoever has just left",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server is away: that is said, whatever its last answer was",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "connected, and its service silent at first: nobody calls it unconnected",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "a program that hangs or fails is no answer: the page hears an error, the window what is wrong",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the service changes over to a newer version while the window waits for something: said as that, and the next press finds the new one",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "no more is loaded than was said, and no room is said as such",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "somebody else's sign-ins of the CLIs: the window says that they go, and they are gone when it is connected; a wish to sign out is carried out",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server has said yes, and then: the answer is lost. Either both sides are connected or none",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server has said yes, and then: cancelled. Either both sides are connected or none",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server has said yes, and then: the window is closed. Either both sides are connected or none",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-ends.test.mjs",
+        "title": "the server has said yes, and then: stopped. Either both sides are connected or none",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-halt.test.mjs",
+        "title": "the emergency stop where the service hangs: it comes to an end, holds, and a press after it begins anew",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-halt.test.mjs",
+        "title": "while a question stands on the screen the stop goes through, and neither the window nor the app waits for the answer for ever",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the stop without a program is tested everywhere"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "connecting: whose and where is told before, the system asks, and then the machine is there, with nothing allowed",
+        "reason": "drives the real program from a package, and there is a package for macOS alone; the window, its page and the start of a program are tested everywhere"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "a no, a cancel, a closed window: no key, no machine at the server, no service, and what was loaded goes with the window",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "cancelled while it loads: nothing is left, not even a folder",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "the server said yes and the system does not start the service: the connection is taken back on both sides",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "somebody else signs in at the page, or it goes to another server, after the person has read the question: nothing is connected",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "refused before anything is loaded: an unsigned app, another signer than before, a server without encryption, without a package, too old, nobody signed in",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "a package nobody of ours signed is not kept",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "half a connection: the app died before the autostart, the next start finishes it; removed in cbase, it takes the autostart away",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "another account and another server learn that there is a connection and nothing else, and get neither its projects nor its phone",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "projects: asked for at the gateway, then confirmed here; a no notes nothing; taken back at once and without a question",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "the emergency stop goes through while something else is being done, holds over a restart, and only a yes here ends it",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "the service ended: the app says so, starts it when asked, and stops what is left without it; removed, only what is the person's stays",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-connect.test.mjs",
+        "title": "what the window may ask for is a closed list",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-electron.test.mjs",
+        "title": "the bench went through to its end, and nothing was installed",
+        "reason": "starts the real Electron: the app is one for macOS; the decisions are tested everywhere in machine-window.test.mjs"
+      },
+      {
+        "file": "client/test/machine-electron.test.mjs",
+        "title": "the page runs under its own policy: drawn, styled, in the language of the web client, and an app nobody signed connects nothing",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-electron.test.mjs",
+        "title": "nothing comes in and nothing goes out of the page, whatever runs in it",
+        "reason": "as above"
+      },
+      {
+        "file": "client/test/machine-electron.test.mjs",
+        "title": "the gateway hears the app and not a page; the package is loaded without the session, whole, and never from elsewhere",
+        "reason": "as above"
       },
       {
         "file": "client/test/import-electron.test.mjs",

@@ -70,6 +70,8 @@ export const PLACES = [
   { file: "web/package-lock.json", kind: "lock" },
   { file: "client/package.json", kind: "package" },
   { file: "client/package-lock.json", kind: "lock" },
+  { file: "machine/package.json", kind: "package" },
+  { file: "machine/package-lock.json", kind: "lock" },
   { file: "server/backend/package.json", kind: "package" },
   { file: "server/backend/package-lock.json", kind: "lock" },
   { file: "server/gateway/package.json", kind: "package" },
