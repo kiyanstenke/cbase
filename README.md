@@ -65,7 +65,8 @@ the iOS build and the macOS test suite.
 - The OS user running the gateway must be able to run `docker`.
 - **Node.js 22** (22.13 or later in the 22.x line; `node:sqlite`) for the gateway and the tools (the backend image brings its own).
 - **Clients:** any current browser; the desktop app needs macOS, the iOS app Xcode 26 or newer.
-- **Providers:** each user needs their own Claude and/or ChatGPT/Codex subscription, or API keys (OpenRouter).
+- **Providers:** each user needs their own Claude and/or ChatGPT/Codex subscription, or API keys (OpenRouter). Several accounts of one
+  provider can be connected and one chosen per workspace.
 
 ## Quick start
 
@@ -136,6 +137,7 @@ agent inside a project container cannot write there in your name.
 cbase ships no model access and proxies no login. Each user signs in inside their own container with the providers' official
 tools or an API key, and each user is responsible for following their provider's terms. Consumer subscriptions are licensed to
 the person who holds them; whether a provider allows using one through a self-hosted tool like this is for the provider to decide.
+Whether several subscriptions may be used side by side is decided by the provider's terms.
 For shared, team or commercial use, use API keys.
 
 Images built from `server/backend/Dockerfile` install the Claude Code CLI (proprietary, Anthropic's terms apply) and the Codex CLI

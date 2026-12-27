@@ -8,6 +8,15 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Several accounts per provider: connect more Claude and Codex subscriptions and more OpenRouter keys under Settings → Providers. In the settings of a
+  workspace you choose which account its chats, agents, workflows, scheduled jobs and new terminals use; without a choice it is the first one.
+- At a usage limit, a waiting chat offers your other accounts. Choosing one counts for the whole workspace, and everything there that waits for this
+  provider goes on at once. Nothing changes accounts by itself, and a running answer ends on the account it began with.
+- With another account to choose, a chat whose credit is used up waits for the choice instead of ending. It is tried again once a day, twelve
+  times at most.
+- Usage, limits, credit and consumption are kept per account, and the consumption can be filtered by account; it begins with the account of the open
+  workspace. With several accounts the ring in the header names the one it stands for.
+- Another Codex account can sign in with a code, in a browser or on the phone without the desktop app ("Use a code instead").
 - Workspace settings, behind the gear at the bottom of the left rail of Coding: rename the workspace, see what is in it, and delete it.
   In the iOS app the gear stands at the bottom of the right drawer and at every workspace in the lists of workspaces.
 - A whole workspace can be deleted. The question before it names what goes for good, in numbers, and which running work has to end first, with the
@@ -24,6 +33,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- OpenRouter: used-up credit, a used-up key limit and a used-up budget are recognised as a limit, also with a single key. The chat says so instead of
+  showing the raw error, and with a budget whose reset is known it waits for the reset and goes on by itself. An error in the middle of an answer no
+  longer passes for an empty answer, and without a saved key a run says where to add one and sends no request.
+- `GET /api/usage/consumption` and `/api/usage/history` name the account they counted (`account`, null = all of the provider); `?account=` counts one.
 - `DELETE /api/workspaces/:id` needs the name of the workspace in its body (`{ "name": "…" }`); `"files": true` also deletes its files and needs `"seen"`, the mark of
   `GET /api/workspaces/:id/deletion/files`.
 - The CPU of services, projects and instances counts in shares of the whole machine (web and iOS), like the machine's own CPU and cbase's part
@@ -32,6 +45,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A verdict or a compaction that runs at another provider than its chat waits for the limit of that provider, not for the one of the chat.
+- Web: a menu opened inside a sheet no longer appears behind it.
 - Deleting a workspace left things behind: its browser profiles, code maps, service logs and notices, settings of its projects, and rows of question
   chats and interrupted turns.
 - The CPU in the performance display is the CPU use now: the share of all cores that was busy since the last measurement. It was the load average
