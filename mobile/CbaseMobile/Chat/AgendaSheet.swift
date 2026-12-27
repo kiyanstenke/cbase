@@ -134,6 +134,8 @@ struct AgendaSheet: View {
             if archiveOpen { Task { await loadArchive(more: false) } }
         }
         .task(id: proofsKey) { await loadProofs() }
+        // A run of the agenda keeper ended: whether it gets through is only in the route's answer.
+        .onChange(of: state.outerLoopTick) { Task { await model.loadAgenda() } }
         .sheet(item: $note) { content in noteSheet(content).cbSheet(.half) }
         .sheet(item: $proofsPoint) { p in proofsSheet(p).cbSheet(.half) }
         .sheet(isPresented: $roleSheet) {
@@ -644,8 +646,23 @@ struct AgendaSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
+            if let keeper = model.agendaState.keeper {
+                Text(keeperLine(keeper))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .accessibilityIdentifier("chat-agenda-keeper")
+            }
         }
         .padding(.vertical, 2)
+    }
+
+    /// Why nobody brings this agenda up to date at the moment — a quiet line, no error: the agenda itself is right as it stands.
+    private func keeperLine(_ k: Agenda.KeeperTrouble) -> String {
+        let when = Agenda.sinceText(k.since, now: Date().timeIntervalSince1970 * 1000).map { L($0.key, ["n": $0.n]) } ?? ""
+        return k.state == "parked"
+            ? L("The agenda keeper is waiting, stopped {when}: {reason}", ["when": when, "reason": k.reason])
+            : L("The agenda keeper is failing here, first {when}: {reason}", ["when": when, "reason": k.reason])
     }
 
     /// "updated … ago" — only in the description sheet now, not in the flow.

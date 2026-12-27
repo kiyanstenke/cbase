@@ -23,6 +23,8 @@ struct ProjectsPane: View {
     @State private var conflicts: [String: PortConflictGroup] = [:]
     @State private var creating = false
     @State private var deleting: Project?
+    /// What of it stays on connected machines.
+    @State private var stays = ""
     @State private var error = ""
     @State private var detail: Project?
     /// The page of the project view (`ProjectView`): "Services" on tap, "Outline" from the context menu.
@@ -215,6 +217,17 @@ struct ProjectsPane: View {
                 deleting = nil
             }
             Button(L("Cancel"), role: .cancel) { deleting = nil }
+        } message: {
+            if !stays.isEmpty { Text(verbatim: stays) }
+        }
+    }
+    /// Nothing on a connected machine is deleted, and afterwards nobody here can: so it is named before. Unread it is not claimed either.
+    private func askToRemove(_ project: Project) {
+        Task {
+            let machines = state.machines
+            if machines.here != nil { await machines.readCopies() }
+            stays = machines.copiesReason.isEmpty ? MachineRules.staysText(machines.copies ?? [], projectId: project.id) : ""
+            deleting = project
         }
     }
 
@@ -513,7 +526,7 @@ struct ProjectsPane: View {
                 .disabled(a == .resume(a.seq ?? 0) && creation.rules == nil)
             }
             Button(role: .destructive) {
-                deleting = project
+                askToRemove(project)
             } label: {
                 Label(L("Remove"), systemImage: "trash")
             }
@@ -602,7 +615,7 @@ struct ProjectsPane: View {
         switch step {
         case .enter(let project): state.enterProject(project)
         case .services(let project): state.projectsSelected = project.id
-        case .remove(let project): deleting = project
+        case .remove(let project): askToRemove(project)
         case .action(let project, let a):
             let fresh = workspace.projects.first(where: { $0.id == project.id }) ?? project
             Task { await setupAction(fresh, a) }
@@ -689,7 +702,7 @@ struct ProjectsPane: View {
             resumeFor = ResumeTarget(projectId: p.id, source: q, choice: ProjectCreationComputation.rememberedChoice(p.id, seq) ?? (q.kind == "files" ? "files" : q.kind == "zip" ? "zip" : "folder"))
             resumeSelect = true
         case .erase:
-            deleting = p
+            askToRemove(p)
         case .takeOver, .leaveOut:
             setupQuestion = SetupQuestion(project: p, action: a)
         case .access(let seq, _):
@@ -764,7 +777,7 @@ struct ProjectsPane: View {
             case .overwrite: try await client.send("\(path)/conflict", body: Conflict(mode: "overwrite"))
             case .skip: try await client.send("\(path)/conflict", body: Conflict(mode: "skip"))
             case .abortConflict: try await client.send("\(path)/conflict", body: Conflict(mode: "abort"))
-            case .erase: deleting = p
+            case .erase: askToRemove(p)
             case .resume, .access: break
             }
         } catch {

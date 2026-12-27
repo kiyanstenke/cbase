@@ -175,7 +175,7 @@ struct ChatComposer: View {
         // Next to it the instance choice — in every converted project, with "Create copy …" (`ChatInstanceChoice`).
         HStack(spacing: 14) {
             projectMenu
-            ChatInstanceChoice(model: model, inHeader: false)
+            ChatInstanceChoice(model: model, machines: state.machines, inHeader: false)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

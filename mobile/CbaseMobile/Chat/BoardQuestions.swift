@@ -37,9 +37,10 @@ struct BoardChat: Identifiable, Equatable {
         return BoardFate(chatId: id, parentChatId: parentChatId, board: reading, tree: await tree?.members)
     }
 
-    func place(_ workspaces: [Workspace]) -> BoardPlace {
+    /// `machine`: the name of the connected one the chat works on.
+    func place(_ workspaces: [Workspace], machine: String? = nil) -> BoardPlace {
         let workspace = workspaces.first { $0.id == workspaceId }, project = projectId.flatMap { id in workspace?.projects.first { $0.id == id } }
-        return BoardPlace(workspaceId: workspaceId, projectId: projectId, binding: ChatInstanceRules.binding(instance), name: project?.name ?? workspace?.name ?? "")
+        return BoardPlace(workspaceId: workspaceId, projectId: projectId, binding: ChatInstanceRules.binding(instance), name: machine ?? project?.name ?? workspace?.name ?? "", chatId: id)
     }
 }
 

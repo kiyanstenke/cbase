@@ -58,7 +58,9 @@ const tabs = fs.readFileSync(path.join(webDir, "src", "lib", "chat-tabs.ts"), "u
 const ctStart = tabs.indexOf("export function chatTarget(");
 assert.ok(ctStart >= 0, "lib/chat-tabs.ts lost `chatTarget`");
 const ctText = tabs.slice(ctStart, tabs.indexOf("\n}\n", ctStart) + 3);
-fs.writeFileSync(path.join(src, "chat-target.ts"), `type TabTarget = { apiBase: string; instance: string | null };\n${ctText}`);
+const folder = /MACHINE_FOLDER = \/.+\/;$/m.exec(tabs)?.[0];
+assert.ok(folder, "lib/chat-tabs.ts lost `MACHINE_FOLDER`");
+fs.writeFileSync(path.join(src, "chat-target.ts"), `type TabTarget = { apiBase: string; instance: string | null };\nconst ${folder}\n${ctText}`);
 execFileSync(process.execPath, [tsc, path.join(src, "chat-target.ts"), "--outDir", path.join(tmp, "ct"), "--module", "es2022", "--target", "es2022", "--strict", "--types", "node", "--skipLibCheck"], { stdio: "pipe", cwd: webDir });
 const { chatTarget } = await import(pathToFileURL(path.join(tmp, "ct", "chat-target.js")).href);
 
@@ -333,7 +335,8 @@ test("(2) the sheet asks the web's routes, each with the instance", () => {
 });
 
 test("(2) the chat header offers the code map for a chat with a project, in the chat's instance", () => {
-  assert.match(CHAT, /if timelineProjectId != nil \{\s*HeaderButton\(systemImage: "[^"]+", label: L\("Code map"\), identifier: "chat-codemap"\) \{\s*codemapSheet = true/);
+  // A connected machine has none yet.
+  assert.match(CHAT, /if timelineProjectId != nil, model\.machineBase == nil \{\s*HeaderButton\(systemImage: "[^"]+", label: L\("Code map"\), identifier: "chat-codemap"\) \{\s*codemapSheet = true/);
   assert.match(CHAT, /\.sheet\(isPresented: \$codemapSheet\) \{\s*if let client = state\.client, let pid = timelineProjectId \{\s*CodemapSheet\(client: client, workspaceId: model\.chat\.workspaceId, projectId: pid,[\s\S]{0,200}chatInstance: model\.chat\.instance,[\s\S]{0,400}?\}\)\s*\.cbSheet\(/);
   assert.match(SHEET, /let instance = Codemap\.instanceParam\(projectId: projectId, chatInstance: chatInstance\)/);
   assert.match(SHEET, /CodemapModel\(client: client, apiBase: "\/api\/projects\/\\\(projectId\)", instance: instance\)/);

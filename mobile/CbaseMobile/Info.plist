@@ -41,8 +41,10 @@
 		<true/>
 	</dict>
 	<!-- German: de.lproj/InfoPlist.strings. -->
+	<key>NSCameraUsageDescription</key>
+	<string>cbase scans the code your machine shows, so that this iPhone can confirm for it.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>cbase opens your vault with Face ID.</string>
+	<string>cbase opens your vault with Face ID, and confirms with it what may run on your own machines.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>cbase connects to the cbase server you enter, which may be on your local network.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

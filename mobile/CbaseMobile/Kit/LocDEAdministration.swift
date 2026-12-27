@@ -27,6 +27,11 @@ let LocDEAdministration: [String: String] = [
     "RAM limit": "RAM-Grenze",
     "role unknown": "Rolle unbekannt",
     "Lock": "Sperren",
+    "Lock “{name}”?": "„{name}“ sperren?",
+    "The account is signed out everywhere and can no longer sign in.":
+        "Das Konto wird überall abgemeldet und kann sich nicht mehr anmelden.",
+    "What runs on its connected machines ends, on a machine that is not connected at the next contact. After unlocking, the person has to start each machine again; what was allowed there stays allowed.":
+        "Was auf seinen verbundenen Maschinen läuft, endet, auf einer nicht verbundenen Maschine beim nächsten Kontakt. Nach dem Entsperren muss die Person jede Maschine selbst wieder starten; was dort erlaubt war, bleibt erlaubt.",
     "Threads": "Threads",
     "State": "Stand",
     "state unknown": "Stand unbekannt",

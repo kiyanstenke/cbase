@@ -474,6 +474,7 @@ struct ProjectInstancesPage: View {
 
     @StateObject private var model: InstancesPageModel
     @StateObject private var preview = PreviewLinksModel()
+    @StateObject private var machine = ProjectMachineChoice()
     @State private var sheet: InstanceSheet?
     @State private var question: InstanceQuestion?
     /// A jump from outside (`AppState.projectWish` with `page == .instances`, Code/ProjectView.swift), picked up but not fully executed
@@ -509,6 +510,8 @@ struct ProjectInstancesPage: View {
             .onChange(of: state.instanceEvents[project.id] ?? 0) {
                 if visible { Task { await model.load(fresh: true) } }
             }
+            // A machine came, went or was allowed; the first value comes at once.
+            .onReceive(state.machines.$here) { _ in Task { await machine.read(state.machines, project.id) } }
             .onChange(of: state.previewTick) {
                 guard visible else { return }
                 Task {
@@ -609,6 +612,7 @@ struct ProjectInstancesPage: View {
                     Text(L("A copy needs a ready instance as its template."))
                 }
             }
+            if machine.shown { Section { ProjectMachineRow(store: state.machines, choice: machine, projectId: project.id) } }
         }
         .accessibilityIdentifier("instances-list")
         .cbRefreshable { await model.load(fresh: true) }

@@ -3,7 +3,7 @@
 The base `../CbaseUITestBase.swift` holds all helpers (fixture ids, `launchApp`, `setUpWithError`); each file here is a
 `final class <Place>UITests: CbaseUITestBase`, sorted by the place where the user opens the view (the same rule as the
 app folders). `../LookUITestBase.swift` runs a class in German, in the dark or with large text (`TEST_RUNNER_CBASE_<family>_LANG`, `…_THEME`,
-`…_SIZE`; the board, the workspaces and the accounts). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
+`…_SIZE`; the board, the workspaces, the machines and the accounts). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
 
 | Class | Place |
 |---|---|
@@ -27,6 +27,7 @@ app folders). `../LookUITestBase.swift` runs a class in German, in the dark or w
 | `LateAnswersUITests` | no place — answers of the server that come late, fail or refuse, wherever the app waits for them: a start whose first list fails, two notifications, signing out without the server, refused changes that stay readable, an ended session with an open form, a failed download, an output that changes while open, the browser in the background |
 | `VaultUITests`, `LoginUITests` | Settings → Logins and the sign-in; the sign-in card of the chat. Both over `../VaultUITestBase.swift`: a real gateway the fixture starts, an injected lock, a picture of every state |
 | `WorkspaceUITests` | the settings of a workspace behind the gears of the right drawer and the header's list: renaming, the question before the deletion (what ends with it, what exists only on the server, both refusals), the deletion with the files, what stayed on the server; a workspace deleted elsewhere and a notification into one that is gone. Over `../LookUITestBase.swift`, a picture of every state |
+| `MachinesUITests`, `MachineChatUITests` | Settings → Your machines: connecting with a code, one machine, allowing and taking away, this iPhone as the one that confirms, taking off; and the place of a chat: the ways there and back, bringing in, the lines under the header, the data of the services and the services themselves, a scheduled job on a machine, the mark of a new one. Both over `../MachinesUITestBase.swift`: ordinary keys and a code instead of the enclave and the camera (`CBASE_MACHINE_KEYS`, `CBASE_MACHINE_CODE`), a picture of every state |
 | `AccountsUITests` | Settings → Providers with one and several accounts (adding, renaming, another key, leaving during a sign-in, a refused removal), the choice in the settings of a workspace and at the limit strip, the header ring after a change, usage per account |
 | `UnreadListsUITests` | no place — lists whose first load failed: the reason and "Try again" stand there, never the sentence of the empty list |
 | `ScreenshotUITests` | no place — the App Store screenshots against the fixture's showcase mode (`CBASE_FIXTURE_SHOWCASE=1`); skips itself without `TEST_RUNNER_CBASE_SCREENSHOTS=1` and is left out of the tool's full run (`NOT_IN_FULL_RUN` in `tools/check/lib/uitests.mjs`), so its skip is in no inventory below. How to run it: `mobile/README.md`, "App Store screenshots" |

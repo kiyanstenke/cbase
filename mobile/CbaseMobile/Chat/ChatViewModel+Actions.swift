@@ -195,9 +195,11 @@ extension ChatViewModel {
             try? await Task.sleep(nanoseconds: 160_000_000)
             guard let self, !Task.isCancelled else { return }
             do {
+                // The chat goes along: one that works in a folder of a connected machine means the files there.
+                let chat = self.isDraft ? [] : [URLQueryItem(name: "chat", value: self.chat.id)]
                 let response: FileSearchResponse = try await self.client.get(
                     "/api/workspaces/\(self.workspace.id)/file-search",
-                    query: [URLQueryItem(name: "q", value: query)]
+                    query: [URLQueryItem(name: "q", value: query)] + chat
                 )
                 guard !Task.isCancelled else { return }
                 self.mentionResults = response.results

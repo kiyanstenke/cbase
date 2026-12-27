@@ -234,6 +234,8 @@ struct ScheduledCreation: Encodable, Sendable {
     var projectId: String? = nil
     /// The copy of the project the chat works in; missing = main.
     var instance: String? = nil
+    /// The connected machine the chat begins on, in a copy of the project there; missing = the server.
+    var machine: String? = nil
     var provider: String? = nil
     var model: String? = nil
     var effort: String? = nil

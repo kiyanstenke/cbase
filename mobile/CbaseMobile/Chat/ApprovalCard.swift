@@ -41,6 +41,7 @@ struct ApprovalCardView: View {
                 (Text(card.server).foregroundStyle(.secondary) + Text(" · ").foregroundStyle(.secondary) + Text(card.tool).bold())
                     .chatFont(.fixed(13.5), design: .monospaced)
                     .lineLimit(2)
+                if !card.machine.isEmpty { AgentMarker(L("on {name}", ["name": card.machine])).accessibilityIdentifier("chat-approval-machine") }
                 if card.writing == true { AgentMarker(L("writes")) }
             }
             if !card.description.isEmpty {

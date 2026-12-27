@@ -175,7 +175,9 @@ test("Views (source): stream, header, composer and creation use the rules — re
   assert.match(withoutComments(read("Chat", "ChatViewModel+Server.swift")), /\} catch let e as APIError where e\.code == "UNKNOWN_INSTANCE" && draft\.instance != nil \{\s*chat\.instance = nil\s*throw e/, "a 409 on creation leaves the dead choice standing");
   // (26) The menu is built from the entries (also without options, while a copy is bound), the binding not selectable.
   const choice = header.slice(header.indexOf("struct ChatInstanceChoice"));
-  assert.match(choice, /let entries = ChatInstanceRules\.entries\(model\.instanceOptions\(in: state\), selected: model\.chat\.instance\)/);
+  // On a connected machine the binding is no copy that is missing: then none is marked (Chat/ChatMachines.swift).
+  assert.match(choice, /options = model\.instanceOptions\(in: state\)[\s\S]*let known = ChatInstanceRules\.entries\(options, selected: place\.on == nil \? model\.chat\.instance : nil\)/);
+  assert.match(choice, /let entries = known\.isEmpty && \(place\.on != nil \|\| !place\.rows\.isEmpty\) \? \[[^\n]+\] : known\n/);
   assert.match(choice, /if !entries\.isEmpty \{/, "the menu still hangs on the options alone");
   assert.match(choice, /let create = ChatInstanceRules\.copyCreate\(model\.instanceOptions\(in: state\)\)/, "\"Create copy …\" does not ask the rule");
   assert.match(choice, /\.disabled\(!o\.selectable\)/);

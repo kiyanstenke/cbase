@@ -285,6 +285,8 @@ struct ChatInstanceChoice: View {
     /// The live project list (`ChatViewModel.projects(in:)`) — observed so that a new or cleaned-up copy appears without reopening.
     @EnvironmentObject private var state: AppState
     @ObservedObject var model: ChatViewModel
+    /// The connected machines stand below the instances, also in a chat without any (Chat/ChatMachines.swift).
+    @ObservedObject var machines: MachinesStore
     var inHeader = true
 
     /// The row of an entry: the name, behind it the state as a WORD of the "Instances" tab — "ready"
@@ -296,19 +298,30 @@ struct ChatInstanceChoice: View {
     }
 
     var body: some View {
-        let entries = ChatInstanceRules.entries(model.instanceOptions(in: state), selected: model.chat.instance)
-        let selected = InstancesTree.chatInstanceName(model.chat.instance)
+        let place = ChatPlace(machines, model), options = model.instanceOptions(in: state)
+        // On a machine no instance is marked, and none is missing: choosing one leads back to the server. Nor is one marked for a chat that is to begin
+        // on a machine and has not: choosing one makes it its place.
+        let elsewhere = place.moving.flatMap { $0.begins ? $0.copy : nil }
+        let selected = place.on == nil ? InstancesTree.chatInstanceName(model.chat.instance) : InstancesTree.main
+        let known = ChatInstanceRules.entries(options, selected: place.on == nil ? model.chat.instance : nil)
+        let entries = known.isEmpty && (place.on != nil || !place.rows.isEmpty) ? [ChatInstanceRules.Entry(name: InstancesTree.main, state: "", selectable: true)] : known
+        let shown = place.on != nil ? place.name : known.isEmpty ? L("Server") : selected
         let create = ChatInstanceRules.copyCreate(model.instanceOptions(in: state))
         if !entries.isEmpty {
             Menu {
                 ForEach(entries) { o in
                     Button {
+                        if let on = place.on { return model.placeSheet = .back(on, options.isEmpty ? nil : o.name) }
                         Task {
+                            if let elsewhere {
+                                await model.giveUpMove(elsewhere)
+                                if o.name == selected { return }
+                            }
                             do { try await model.selectInstance(o.name) } catch { model.error = InstancesPageModel.errorText(error) }
                         }
                     } label: {
-                        let title = Self.title(o)
-                        if o.name == selected { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+                        let title = known.isEmpty ? L("Server") : Self.title(o)
+                        if place.on == nil, elsewhere == nil, o.name == selected { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
                     }
                     .disabled(!o.selectable)
                 }
@@ -323,13 +336,14 @@ struct ChatInstanceChoice: View {
                     }
                     .accessibilityIdentifier(inHeader ? "chat-instance-create" : "chat-empty-instance-create")
                 }
+                ChatMachineEntries(model: model, place: place)
             } label: {
                 if inHeader {
-                    HeaderSymbol(systemImage: "square.on.square", accent: selected != InstancesTree.main)
+                    HeaderSymbol(systemImage: place.on == nil ? "square.on.square" : "desktopcomputer", accent: place.on != nil || selected != InstancesTree.main)
                 } else {
                     HStack(spacing: 6) {
-                        Image(systemName: "square.on.square")
-                        Text(verbatim: selected).lineLimit(1)
+                        Image(systemName: place.on == nil ? "square.on.square" : "desktopcomputer")
+                        Text(verbatim: shown).lineLimit(1)
                         Image(systemName: "chevron.down").font(.symbol(10, weight: .semibold))
                     }
                     // In the empty chat the choice stands in the project row of the strip stack — the same font as every stack row.
@@ -339,8 +353,8 @@ struct ChatInstanceChoice: View {
                 }
             }
             .tint(.secondary)
-            .accessibilityLabel(L("Instance"))
-            .accessibilityValue(selected)
+            .accessibilityLabel(place.on == nil && place.rows.isEmpty ? L("Instance") : L("Where this chat works · {place}", ["place": shown]))
+            .accessibilityValue(shown)
             .accessibilityIdentifier(inHeader ? "chat-instance" : "chat-empty-instance")
         }
     }

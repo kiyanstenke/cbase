@@ -1,6 +1,6 @@
 // What the iOS app does around several accounts, COMPILED out of its sources (lib/swift-run.mjs) and run against the UI tests' fixture server.
 //   (a) an account created for a sign-in goes when that is cancelled, when another one takes its place and when the page goes, also when the server
-//       answers only afterwards; one that got through stays
+//       answers only afterwards; one that got through stays. One the server has refused ends with its sentence, until the next one begins
 //   (b) the terminal of a sign-in: a further Codex account can ask for a code; letting go of an earlier one leaves the next alone
 //   (c) the label is not said twice; every list read and nothing else counts as one
 //   (d) the rings name the account only where the provider has several
@@ -61,7 +61,7 @@ const DRIVER = `
 func decoded<T: Decodable>(_ type: T.Type, _ text: String) -> T { try! JSONDecoder().decode(type, from: Data(text.utf8)) }
 let ws = CommandLine.arguments[2], work = "claude-1a2b3c4d"
 let client = APIClient(baseURL: URL(string: CommandLine.arguments[1])!)
-struct Say: Encodable { var several: Bool? = nil; var connected: [String: Bool]? = nil; var usage: [String: Int]? = nil }
+struct Say: Encodable { var several: Bool? = nil; var connected: [String: Bool]? = nil; var usage: [String: Int]? = nil; var twice: String? = nil }
 func say(_ s: Say) async throws { _ = try await client.send("/fixture/accounts", body: s) }
 func hold(_ path: String, _ on: Bool) async throws { _ = try await client.send("/fixture/hold", body: ["path": on ? path : ""]) }
 func held() async throws { _ = try await client.send("/fixture/held") }
@@ -95,6 +95,17 @@ func held() async throws { _ = try await client.send("/fixture/held") }
   try await say(Say(connected: [page.open!.account: true]))
   await page.leave(client).value
   out["through"] = try await ids()
+
+  page.arrive()
+  try await page.add(to: "codex", client)
+  let mine = page.open!.account
+  var refusal = ["\\(page.ended(by: try await client.loadSignIns()))"]
+  try await say(Say(twice: mine))
+  refusal += ["\\(page.ended(by: try await client.loadSignIns()))", page.open?.account ?? "-", page.refused.replacingOccurrences(of: mine, with: "?")]
+  try await page.begin(.init(provider: "codex", account: "codex"), client)
+  refusal += [page.refused, "\\(page.ended(by: try await client.loadSignIns()))"]
+  page.gotThrough()
+  out["refusal"] = refusal
 
   let console = LoginConsole()
   func shown() async { while console.terminal == nil, TerminalSession.killed.count < 2 { await Task.yield(); try? await Task.sleep(nanoseconds: 1_000_000) } }
@@ -190,6 +201,7 @@ function check(got) {
   assert.deepEqual(got.cancelled, ["claude-00000001 true", "-", ...THREE]);
   assert.deepEqual([got.replaced, got.code, got.left], [["codex", ...THREE], "claude-00000003 true", ["-", ...THREE]]);
   assert.deepEqual([got.late, got.through], [["-", ...THREE], ["claude", "claude-00000005", "codex", "openrouter"]]);
+  assert.deepEqual([got.refusal.slice(0, 3), got.refusal[3].includes("anna@example.com"), got.refusal.slice(4)], [["false", "true", "-"], true, ["", "false"]]);
   assert.deepEqual([bodies, got.console], [[{ account: "codex-00000004" }, { account: "codex-00000004", device: true }], ["1", "ended"]]);
   assert.deepEqual([got.about, got.reads], [["Max · a@example.com", "Max", ""], 2]);
   assert.deepEqual(got.rings.map((r) => [...r].sort()), [["Claude (anna@example.com)", "Codex"], ["Claude (Work)", "Codex (build@example.com)"]]);
@@ -203,6 +215,8 @@ const uses = (page = PAGE, rows = ROWS, chat = read("Chat", "ChatView.swift"), s
   for (const [what, name] of [["the first key", "save(_ snapshot"], ["the key goes", "removeKey()"], ["the only account signed out", "logout(_ id"]]) assert.match(cut(page, `private func ${name}`, "\n    }\n"), /await reread\(/, what);
   assert.match(cut(page, "private func reread(", "\n    }\n"), /await load\(after: failure\)\s*await accounts\.read\(session\.client\)/);
   assert.match(page, /AccountRow\(account: a, reads: accounts\.reads, keys: keys,/);
+  assert.match(page, /loadSignIns\(\)[\s\S]{0,120}if signing\.ended\(by: now\) \{ return await accounts\.read\(client\) \}/);
+  assert.match(page, /if !signing\.refused\.isEmpty \{\s*Section \{ Label\(signing\.refused,/);
   assert.match(page, /if sheet\.deed == \.key \{ keys \+= 1 \}/);
   assert.match(rows, /\.task\(id: Asked\(connected: account\.connected, reads: reads, keys: keys\)\)/);
   assert.match(cut(rows, "private func read() async", "guard account.connected"), /if ofKeys != keys \{ \(left, reason, ofKeys\) = \(nil, "", keys\) \}/, "the number of the old key goes first");
@@ -221,6 +235,8 @@ for (const [what, file, edit] of [
   ["(a) the page takes nothing along", ACCOUNTS, ["if let client { try? await letGo(mine, client) }", "_ = mine"]],
   ["(a) one made after the page went stays", ACCOUNTS, ["guard here else { return try await letGo(fresh, client) }", "if !here { return }"]],
   ["(a) one that got through goes", ACCOUNTS, ["if let mine, !mine.connected { try", "if let mine { try"]],
+  ["(a) any refusal ends a sign-in", ACCOUNTS, ["first(where: { $0.account == mine.account })", "first"]],
+  ["(a) the sentence of the one before stays", ACCOUNTS, ["        refused = \"\"\n", ""]],
   ["(c) the label is said twice", ACCOUNTS, ['!label.components(separatedBy: " · ").contains($0)', "$0 != label"]],
   ["(c) a list read does not count", ACCOUNTS, ["            reads += 1\n", ""]],
   ["(b) the code is not asked for", CONSOLE, ["device: code ? true : nil", "device: nil"]],

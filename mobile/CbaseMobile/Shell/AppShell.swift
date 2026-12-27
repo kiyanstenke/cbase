@@ -1178,6 +1178,7 @@ struct RightDrawer: View {
                             .font(.symbol(14))
                         Text(L("Settings"))
                             .cbFont(13.5, weight: .medium)
+                        NewMachineMark(store: state.machines)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)

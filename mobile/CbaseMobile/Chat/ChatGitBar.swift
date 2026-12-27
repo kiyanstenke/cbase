@@ -42,20 +42,31 @@ final class ChatGitBar: ObservableObject {
     /// The git model of the current target — swapped when the target changes.
     @Published private(set) var git: GitModel
     private var target: BarInstance.Target
+    private let otherProject: Bool
 
-    init(client: APIClient, projectId: String, projectName: String, chatId: String?, binding: String?) {
+    /// The folder on a connected machine this chat works in: one folder, so nothing is chosen, and the chat's own route reads it.
+    private static func there(_ chatId: String?, _ binding: String?, _ otherProject: Bool) -> BarInstance.Target? {
+        otherProject || chatId == nil || MachineRules.copyId(binding) == nil ? nil : BarInstance.Target(chatId: nil, instance: binding)
+    }
+    private static func model(_ client: APIClient, _ projectId: String, _ projectName: String, _ chatId: String?, _ target: BarInstance.Target) -> GitModel {
+        let machine = MachineRules.copyId(target.instance) != nil
+        return GitModel(client: client, apiBase: machine ? MachineRules.base(chatId ?? "") : "/api/projects/\(projectId)", scopeName: projectName, chatId: target.chatId, instance: target.instance)
+    }
+
+    init(client: APIClient, projectId: String, projectName: String, chatId: String?, binding: String?, otherProject: Bool = false) {
         self.client = client
         self.projectId = projectId
         self.projectName = projectName
         self.chatId = chatId
         self.binding = binding
+        self.otherProject = otherProject
         let remembered = chatId.flatMap { Self.choices[$0] }
         choice = remembered
         // The target NEVER hangs on the tree — without a choice the chat, with a choice the choice (until the list is read it stays).
-        let z = BarInstance.snapshot(projectId: projectId, field: nil, situation: .loading, chatId: chatId, binding: binding, ownFromServer: .unknown,
+        let z = Self.there(chatId, binding, otherProject) ?? BarInstance.snapshot(projectId: projectId, field: nil, situation: .loading, chatId: chatId, binding: binding, ownFromServer: .unknown,
                                     choice: remembered).target
         target = z
-        git = GitModel(client: client, apiBase: "/api/projects/\(projectId)", scopeName: projectName, chatId: z.chatId, instance: z.instance)
+        git = Self.model(client, projectId, projectName, chatId, z)
         git.onError = { [weak self] e in self?.error(e) }
     }
 
@@ -66,7 +77,8 @@ final class ChatGitBar: ObservableObject {
     }
 
     var snapshot: BarInstance.Snapshot {
-        BarInstance.snapshot(projectId: projectId, field: field, situation: situation, chatId: chatId, binding: binding, ownFromServer: ownFromServer,
+        if let there = Self.there(chatId, binding, otherProject) { return BarInstance.Snapshot(options: [], target: there, foreign: false) }
+        return BarInstance.snapshot(projectId: projectId, field: field, situation: situation, chatId: chatId, binding: binding, ownFromServer: ownFromServer,
                             choice: choice)
     }
 
@@ -98,6 +110,7 @@ final class ChatGitBar: ObservableObject {
     }
 
     func load() async {
+        guard !projectId.isEmpty else { return }
         do {
             let list: [Row] = try await client.get("/api/projects")
             let z = list.first(where: { $0.id == projectId })?.instance
@@ -125,7 +138,7 @@ final class ChatGitBar: ObservableObject {
         let fresh = snapshot.target
         guard fresh != target else { return }
         target = fresh
-        let g = GitModel(client: client, apiBase: "/api/projects/\(projectId)", scopeName: projectName, chatId: fresh.chatId, instance: fresh.instance)
+        let g = Self.model(client, projectId, projectName, chatId, fresh)
         g.onError = { [weak self] e in self?.error(e) }
         git = g
         Task { await g.load() }

@@ -276,6 +276,7 @@ struct AdministrationUserView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var passwordOpen = false
     @State private var deleteQuestion = false
+    @State private var lockQuestion = false
 
     var body: some View {
         Group {
@@ -308,6 +309,10 @@ struct AdministrationUserView: View {
         } message: {
             Text(L("Cannot be undone. Without the data, workspaces, chats and provider logins stay on the server."))
         }
+    }
+
+    private func lock(_ id: String, _ locked: Bool) async {
+        await model.manualAction(id, "lock") { client in try await client.setLocked(id, locked) }
     }
 
     private func page(_ n: AdministrationUser) -> some View {
@@ -502,12 +507,20 @@ struct AdministrationUserView: View {
             .disabled(busy)
             .accessibilityIdentifier("administration-password")
             Button(role: n.locked ? nil : ButtonRole.destructive) {
-                Task { await model.manualAction(n.id, "lock") { client in try await client.setLocked(n.id, !n.locked) } }
+                if n.locked { Task { await lock(n.id, false) } } else { lockQuestion = true }
             } label: {
                 Label(n.locked ? L("Unlock") : L("Lock"), systemImage: n.locked ? "lock.open" : "lock")
             }
             .disabled(busy || (n.itself && !n.locked))
             .accessibilityIdentifier("administration-lock")
+            // What locking ends is said before: the account's machines stop with it, and only their owner starts them again.
+            .confirmationDialog(L("Lock “{name}”?", ["name": n.username]), isPresented: $lockQuestion, titleVisibility: .visible) {
+                Button(L("Lock"), role: .destructive) { Task { await lock(n.id, true) } }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: {
+                Text(verbatim: [L("The account is signed out everywhere and can no longer sign in."),
+                                L("What runs on its connected machines ends, on a machine that is not connected at the next contact. After unlocking, the person has to start each machine again; what was allowed there stays allowed.")].joined(separator: " "))
+            }
             if n.itself && !n.locked {
                 Text(L("Your own account cannot be locked.")).font(.caption).foregroundStyle(.secondary)
             }

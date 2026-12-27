@@ -126,7 +126,8 @@ final class WorkspaceUITests: LookUITestBase {
         let server = try requireFixture()
         let stop: [String: Any] = ["chatId": "c2", "chatTitle": "Release notes for the autumn edition", "projectName": NSNull(), "reason": "agent", "text": "A background agent is running"]
         let app = launch(server, second: true, [
-            "stops": [stop], "terminals": 2, "leftBehind": ["/srv/cbase/profiles/shop"],
+            "stops": [stop], "terminals": 2, "leftBehind": ["/srv/cbase/profiles/shop"], "onMachines": [["machine": "MacBook", "root": "/Users/ada/cbase/till/autumn", "unfetched": true]],
+            "machines": [["id": "m1", "name": "MacBook", "connected": false, "allowed": true, "folders": [["root": "/Users/ada/cbase/till/autumn", "kind": "copy", "projectName": "Till", "state": "ready", "chats": [String](), "unfetched": true]]]],
             "unsaved": ["projects": [project("Till", place([repo(commits: 3, changes: 1, stashes: 1), repo("api", ignored: [".env", "uploads"])], closed: ["db/pgdata"])), project("Website", place(unreadable: true))],
                         "beside": place([repo("import-scripts", remote: false, commits: 4)], loose: ["notes.md", "price-lists", "export.csv"])],
         ])
@@ -139,6 +140,17 @@ final class WorkspaceUITests: LookUITestBase {
         reach(app, stops, "What ends with it")
         XCTAssertTrue(stops.label.hasPrefix("Release notes for the autumn edition · "), stops.label)
         XCTAssertEqual(element(app, "workspace-stops-1").label, said("{n} terminals", ["n": "2"]))
+
+        let machine = element(app, "workspace-machines-0")
+        reach(app, machine, "What stays on the machine")
+        for part in ["MacBook · \(said("not connected"))", "Till: /Users/ada/cbase/till/autumn · \(said("with work that is not on the server"))"] { XCTAssertTrue(machine.label.contains(part), machine.label) }
+        attach(app, "what stays on the machine")
+        let trash = app.switches["workspace-trash"].firstMatch
+        reach(app, element(app, "workspace-trash-note-1"), "What the way to the trash means")
+        XCTAssertEqual(trash.value as? String, "0", "Nobody chose it")
+        XCTAssertEqual(element(app, "workspace-trash-note-1").label, said("Not connected, it happens at the next contact: {names}", ["names": "MacBook"]))
+        XCTAssertTrue(flipToggle(app, trash), "The switch of the copies is not reachable")
+        attach(app, "the copies go to the trash there")
 
         let toggle = app.switches["workspace-files"].firstMatch, field = app.textFields["workspace-confirm"], delete = app.buttons["workspace-delete-now"]
         reach(app, element(app, "workspace-files-stay"), "What happens without the files")
@@ -192,6 +204,8 @@ final class WorkspaceUITests: LookUITestBase {
         XCTAssertTrue(waitUntilGone(field, timeout: 10), "The sheet stays")
         let left = said("The workspace was deleted. Left on the server: {names}", ["names": "/srv/cbase/profiles/shop"])
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", left)).firstMatch.waitForExistence(timeout: 5), "What stayed is not named")
+        let still = said("Still on {machine}: {names}", ["machine": "MacBook", "names": "/Users/ada/cbase/till/autumn (\(said("with work that is not on the server")))"])
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", still)).firstMatch.exists, "What stayed on the machine is not named")
         attach(app, "banner, something stayed on the server")
     }
 

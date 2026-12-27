@@ -86,6 +86,19 @@ struct AccountChoice: Codable, Hashable, Sendable {
     }
 }
 
+/// A sign-in the server has ended, because that account is connected already: whose, and the sentence with the name it is connected under.
+struct RefusedSignIn: Decodable, Equatable, Sendable {
+    let account: String
+    let error: String
+
+    enum CodingKeys: String, CodingKey { case account, error }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        account = c.str(.account)
+        error = c.str(.error)
+    }
+}
+
 /// Why an account is not removed yet (409 ACCOUNT_IN_USE).
 struct AccountInUse: Equatable, Sendable {
     struct Place: Identifiable, Equatable, Sendable { let id: String; let name: String }
@@ -117,17 +130,27 @@ extension Array where Element == ProviderAccount {
 // ── Routes ──────────────────────────────────────────────────────────────────
 
 extension APIClient {
-    private struct AccountList: Decodable { let accounts: [ProviderAccount] }
+    /// The accounts and the sign-ins that were refused; none from an older server.
+    struct AccountList: Decodable {
+        var accounts: [ProviderAccount] = []
+        var refused: [RefusedSignIn] = []
+
+        enum CodingKeys: String, CodingKey { case accounts, refused }
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            accounts = try c.decode([ProviderAccount].self, forKey: .accounts)
+            refused = c.list(.refused, RefusedSignIn.self).filter { !$0.account.isEmpty && !$0.error.isEmpty }
+        }
+    }
     private struct AccountAnswer: Decodable { let account: ProviderAccount }
     private struct ChoiceAnswer: Decodable { let accounts: AccountChoice }
 
     /// An older server has no list: then there is nothing to choose.
-    func loadAccounts() async throws -> [ProviderAccount] {
-        do {
-            let list: AccountList = try await get("/api/accounts", timeout: 30)
-            return list.accounts
-        } catch let error as APIError where error.status == 404 { return [] }
+    func loadSignIns() async throws -> AccountList {
+        do { return try await get("/api/accounts", timeout: 30) } catch let error as APIError where error.status == 404 { return AccountList() }
     }
+    func loadAccounts() async throws -> [ProviderAccount] { try await loadSignIns().accounts }
 
     /// The body says only what is meant: a field left out is not sent.
     struct AccountFields: Encodable {
@@ -207,12 +230,15 @@ final class SignInModel: ObservableObject {
     /// back to this device.
     struct Open: Hashable { let provider: String; let account: String; var fresh = false; var code = false }
     @Published private(set) var open: Open?
+    /// Why the server has ended a sign-in; stands until the next one, whatever is read meanwhile.
+    @Published private(set) var refused = ""
     private var here = true
 
     /// Stands at once; what it throws concerns the one before.
     func begin(_ next: Open, _ client: APIClient) async throws {
         let before = open
         open = next
+        refused = ""
         if before?.account != next.account { try await letGo(before, client) }
     }
 
@@ -229,6 +255,12 @@ final class SignInModel: ObservableObject {
     }
 
     func gotThrough() { open = nil }
+    /// Connected already under another name? Then the server has ended the sign-in and cleared away what was made for it.
+    func ended(by now: APIClient.AccountList?) -> Bool {
+        guard let mine = open, let no = now?.refused.first(where: { $0.account == mine.account }) else { return false }
+        (open, refused) = (nil, no.error)
+        return true
+    }
     func withCode() { open?.code = true }
 
     func arrive() { here = true }

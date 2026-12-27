@@ -270,11 +270,15 @@ struct ChatRow: View {
     /// Time of the last change, small on the right of the title row. Only the "Recent chats" page sets it; in the narrow
     /// drawer the title would otherwise have too little room.
     var time: String? = nil
+    /// Where the name of the machine comes from, for a chat that works on one.
+    var machines: MachinesStore? = nil
 
     /// Short: the model already names its provider ("claude-opus-5-5", "gpt-5.6-sol"); the provider appears only when no
     /// model is set. Search still finds the provider (`AppState.visibleChats` reads the field, not this row).
-    private var metadata: String {
+    /// `machine`: the connected one the chat works on.
+    private func metadata(_ machine: String?) -> String {
         var parts = [project?.name ?? L("Workspace")]
+        if let machine { parts.append(machine) }
         if !chat.model.isEmpty {
             parts.append(chat.model)
         } else if !chat.provider.isEmpty {
@@ -341,7 +345,13 @@ struct ChatRow: View {
                             .fixedSize()
                     }
                 }
-                Text(metadata)
+                Group {
+                    if MachineRules.copyId(chat.instance) != nil, let machines {
+                        ChatMachineName(store: machines, instance: chat.instance) { Text(metadata($0)) }
+                    } else {
+                        Text(metadata(nil))
+                    }
+                }
                     .cbFont(12.5)
                     .foregroundStyle(CbColor.textMuted)
                     .lineLimit(1)

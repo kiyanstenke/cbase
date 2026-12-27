@@ -202,7 +202,8 @@ final class GitModel: ObservableObject {
         self.client = client
         self.apiBase = apiBase
         self.scopeName = scopeName
-        self.instance = apiBase.hasPrefix("/api/projects/") ? instance.flatMap { $0.isEmpty ? nil : $0 } : nil
+        // On a connected machine the route names the chat and the instance the folder there.
+        self.instance = apiBase.hasPrefix("/api/projects/") || apiBase.hasPrefix("/api/chats/") ? instance.flatMap { $0.isEmpty ? nil : $0 } : nil
         // An instance has only one project route; the workspace never gets a chat (twin of `bindsChat`, lib/chat-instance.ts).
         self.chatId = apiBase.hasPrefix("/api/projects/") ? chatId.flatMap { $0.isEmpty ? nil : $0 } : nil
         let storage = UserDefaults.standard
@@ -1432,13 +1433,15 @@ struct ChatGitButton: View {
     let binding: String?
 
     /// `chatId`: the chat whose git state the sheet shows — in a copy chat that of its copy.
-    init(client: APIClient, projectId: String, projectName: String, chatId: String?, binding: String?, runsFinished: Int, instanceEvent: Int = 0) {
+    /// `otherProject`: the project shown is not the chat's own, so its machine has no say.
+    init(client: APIClient, projectId: String, projectName: String, chatId: String?, binding: String?, runsFinished: Int, instanceEvent: Int = 0, otherProject: Bool = false) {
         _bar = StateObject(wrappedValue: ChatGitBar(
             client: client,
             projectId: projectId,
             projectName: projectName,
             chatId: chatId,
-            binding: binding
+            binding: binding,
+            otherProject: otherProject
         ))
         self.binding = binding
         self.runsFinished = runsFinished

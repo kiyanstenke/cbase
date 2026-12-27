@@ -7,6 +7,7 @@ import { resetAttachmentUploads, resetAgendaTree, resetFamily } from "./routes-c
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
 import { resetDeletion } from "./routes-deletion.mjs";
+import { resetMachines } from "./routes-machines.mjs";
 import { resetAccounts } from "./routes-accounts.mjs";
 import { resetBoard } from "./routes-board.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
@@ -729,6 +730,7 @@ export async function routesFixture(ctx) {
       resetFamily();
       resetBoard();
       resetDeletion();
+      resetMachines();
       resetAccounts();
       resetMcpAirlock();
       resetScheduled();

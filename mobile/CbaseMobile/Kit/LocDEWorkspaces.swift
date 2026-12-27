@@ -47,6 +47,28 @@ let LocDEWorkspaces: [String: String] = [
     "Everything git tracks is committed and pushed.": "Alles, was Git verfolgt, ist committet und gepusht.",
     "There is nothing in the folder.": "Im Ordner liegt nichts.",
     "Only here, lost with the files:": "Nur hier vorhanden, mit den Dateien verloren:",
+    // ── On the machines ──
+    "Stays on your machines": "Bleibt auf deinen Maschinen",
+    "On your machines": "Auf deinen Maschinen",
+    "Move the copies on your machines to the trash there":
+        "Die Kopien auf deinen Maschinen dort in den Papierkorb legen",
+    "Your own folders stay as they are. cbase can no longer open or fetch anything there afterwards.":
+        "Deine eigenen Ordner bleiben, wie sie sind. cbase kann dort danach nichts mehr öffnen oder holen.",
+    "With work in them that is not on the server: {names}": "Mit Arbeit darin, die nicht auf dem Server ist: {names}",
+    "Their databases in Docker are deleted, they do not go to the trash: {names}":
+        "Ihre Datenbanken in Docker werden gelöscht, sie kommen nicht in den Papierkorb: {names}",
+    "Not connected, it happens at the next contact: {names}":
+        "Nicht verbunden, es geschieht beim nächsten Kontakt: {names}",
+    "in the trash, its databases stay in Docker: {names}": "im Papierkorb, die Datenbanken bleiben in Docker: {names}",
+    "goes to the trash at the next contact": "kommt beim nächsten Kontakt in den Papierkorb",
+    "could not be moved to the trash": "konnte nicht in den Papierkorb gelegt werden",
+    "Your own folder": "Dein eigener Ordner",
+    "a copy that is not finished": "eine unfertige Kopie",
+    "with work that is not on the server": "mit Arbeit, die nicht auf dem Server ist",
+    "Nothing is deleted there. cbase can no longer open these folders or fetch from them afterwards.":
+        "Dort wird nichts gelöscht. cbase kann diese Ordner danach nicht mehr öffnen und nichts mehr aus ihnen holen.",
+    "The permission to work for this workspace ends on: {names}": "Die Erlaubnis, für diesen Workspace zu arbeiten, endet auf: {names}",
+    "Still on {machine}: {names}": "Noch auf {machine}: {names}",
     // ── Afterwards ──
     "The server has not answered yet. If the deletion is still running, this window closes when it is done.":
         "Der Server hat noch nicht geantwortet. Läuft das Löschen noch, schließt sich dieses Fenster, sobald es fertig ist.",

@@ -3,7 +3,8 @@
 //   (2) the rules, against answers of the test's choice: a number that did not come is unknown and not 0, a list that did not come is a failure and not "nothing"; the name, the files
 //       only when switched on and allowed, locked until it is known what only exists here; a refusal over named work is said once; an answer that got lost is no refusal; only the answer to
 //       the last question counts; what happens meanwhile is asked once more, and nothing is deleted before that is answered; what was shown goes with the request, and a refusal shows
-//       what it is now; that nothing is lost is said only where a repo was read; what the deletion ends itself is named
+//       what it is now; that nothing is lost is said only where a repo was read; what the deletion ends itself is named, and what stays on the connected machines; the
+//       copies there go to the trash only when switched on
 //   (3) the words are those of the web, in English and German
 //   (4) the UI tests' fixture server says what the backend says
 //   (5) by source: the gears, the sheet, renaming, who leaves when
@@ -47,12 +48,14 @@ var pending: [Task<Void, Never>] = []
   let v = model.value
   return ["contents": v?.contents ?? "-", "losses": v?.losses ?? [], "running": v?.running.map { "\\($0.title) | \\($0.why) | \\($0.leadsSomewhere)" } ?? [], "stopped": v?.stopped ?? [], "checking": model.checking, "copies": v?.copiesFirst ?? "", "filesShown": v?.files.shown ?? false, "without": v?.files.without ?? "",
     "path": v?.files.path ?? "", "outside": v?.files.outside.map(\\.name) ?? [], "unread": model.load.unread ?? "-", "problem": model.problem, "files": model.files, "looking": model.looking,
-    "onlyHere": model.unsaved?.onlyHere(name).map { "\\($0.name): \\($0.text)" } ?? ["-"], "nothingLost": model.unsaved?.nothingLost ?? "-", "unsavedUnread": model.unsavedLoad.unread ?? "-", "ready": model.ready(name), "busy": model.busy, "error": model.error, "leftBehind": model.leftBehind]
+    "onlyHere": model.unsaved?.onlyHere(name).map { "\\($0.name): \\($0.text)" } ?? ["-"], "nothingLost": model.unsaved?.nothingLost ?? "-", "unsavedUnread": model.unsavedLoad.unread ?? "-", "ready": model.ready(name), "busy": model.busy, "error": model.error, "leftBehind": model.leftBehind,
+    "machines": v?.holding.map { "\\($0.title): \\($0.folders.map(\\.line).joined(separator: " | "))" } ?? [], "machinesNote": v?.machinesNote(trash: model.trash) ?? "-", "trash": model.trash, "trashNotes": v?.trashNotes.map { "\\($0.warns ? "! " : "")\\($0.text)" } ?? [], "onMachines": LeftOnMachine.sentences(model.onMachines)]
 }
 @MainActor func perform(_ o: Order) async -> Any? {
   switch o.what {
   case "read": await model.read()
   case "tick": model.tick(o.on!); if o.on! { await model.readUnsaved() }
+  case "trash": model.trashed = o.on!
   case "tickOnly": model.tick(o.on!)
   case "unsaved": await model.readUnsaved()
   case "type": model.typed = o.a!
@@ -62,7 +65,7 @@ var pending: [Task<Void, Never>] = []
   case "look": await model.look()
   case "lookLater": pending.append(Task { await model.look() }); await Task.yield()
   case "join": for t in pending { await t.value }; pending = []
-  case "gone": return WorkspaceGone(event: try! JSONDecoder().decode(JSONValue.self, from: Data(o.a!.utf8))).map { [$0.workspaceId, $0.name, $0.projectIds.joined(separator: ","), $0.chatIds.joined(separator: ","), $0.folderIds.joined(separator: ","), $0.leftBehind.joined(separator: ",")] } ?? NSNull()
+  case "gone": return WorkspaceGone(event: try! JSONDecoder().decode(JSONValue.self, from: Data(o.a!.utf8))).map { [$0.workspaceId, $0.name, $0.projectIds.joined(separator: ","), $0.chatIds.joined(separator: ","), $0.folderIds.joined(separator: ","), $0.leftBehind.joined(separator: ",")] + LeftOnMachine.sentences($0.onMachines) } ?? NSNull()
   default: break
   }
   return nil
@@ -180,7 +183,7 @@ async function server(answers, run) {
     let text = "";
     for await (const c of req) text += c;
     const key = `${req.method} ${req.url}`;
-    seen.push(text ? `${key} ${text}` : key);
+    seen.push(text ? `${key} ${JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text)).sort(([a], [b]) => (a < b ? -1 : 1))))}` : key); // the encoder keeps no order
     const answer = answers[key];
     if (typeof answer === "function") return answer(res);
     const [status, body] = Array.isArray(answer) ? answer : [answer ? 200 : 404, answer ?? { error: "not found" }];
@@ -193,6 +196,7 @@ async function server(answers, run) {
 const ASK = "GET /api/workspaces/w1/deletion", LOST = `${ASK}/files`, ERASE = "DELETE /api/workspaces/w1", W1 = { id: "w1", name: "My  Caf\u00e9" };
 const held = (list) => (res) => list.push(res);
 const send = (res, body) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+const STAYS = [{ machine: "MacBook", root: "/m/shop", unfetched: true }, { machine: "Tower", root: null, unfetched: false }, { machine: "MacBook", root: "/m/own", unfetched: null }, { machine: "Attic", root: "/m/l", unfetched: false, data: [], trash: "later" }, { machine: "Attic", root: "/m/x", unfetched: false, data: ["db"], trash: "left" }, { machine: "Attic", root: "/m/d", unfetched: true, data: ["db"], trash: "data" }];
 async function rules(sources) {
   const out = {};
   const answers = { [ASK]: OVERVIEW, [LOST]: UNSAVED };
@@ -246,6 +250,23 @@ async function rules(sources) {
     answers[ASK] = { ...OVERVIEW, terminals: 2 };
     out.stopped.push((await say("read")).stopped);
 
+    out.machines = [];
+    for (const list of [[{ id: "m3", name: "Desk", connected: true, allowed: true, folders: [] }], [
+      { id: "m1", name: "MacBook", connected: true, allowed: true, folders: [{ root: "/m/shop", kind: "copy", projectName: "Shop", unfetched: true }, { root: "/m/own", kind: "folder", projectName: null, unfetched: null }] },
+      { id: "m2", name: "Tower", connected: false, allowed: false, folders: [{ root: null, kind: "copy", projectName: null, unfetched: false }] }]]) {
+      answers[ASK] = { ...OVERVIEW, machines: list };
+      out.machines.push(await pick(["machines", "machinesNote", "ready"], "read"));
+    }
+    // The copies to the trash there: switched on by the person only, and only where there is one.
+    out.trash = [await pick(["trash", "trashNotes"], "read"), await pick(["trash", "machinesNote"], "trash", { on: true })];
+    answers[ASK] = { ...OVERVIEW, machines: [{ id: "m1", name: "MacBook", connected: false, allowed: false, folders: [{ root: "/m/own", kind: "folder", projectName: null, unfetched: null, data: ["own"] }] }] };
+    out.trash.push(await pick(["trash", "trashNotes"], "read"));
+    answers[ASK] = { ...OVERVIEW, machines: [{ id: "m1", name: "MacBook", connected: true, allowed: false, folders: ["db", "cache"].map((d) => ({ root: `/m/${d}`, kind: "copy", projectName: "Shop", unfetched: true, data: [d, "db"] })) }] };
+    out.trash.push(await pick(["trash", "trashNotes"], "read"));
+    answers[ERASE] = [500, { error: "No." }];
+    await say("delete");
+    out.trash.push(seen.filter((r) => r.startsWith("DELETE")).at(-1));
+    await say("trash", { on: false });
     // What holds it up, and a refusal because of it: said once.
     const work = [{ chatId: "c1", chatTitle: "Fix the till", projectId: "p", projectName: "Till", reason: "running", text: "A turn is running." }, { chatId: "c2", chatTitle: "", projectId: null, projectName: null, text: "Compacting." }, { chatId: null, chatTitle: null, projectId: "p", projectName: "Till", text: "It is being set up." }, { text: "Something." }];
     answers[ASK] = { ...OVERVIEW, running: work };
@@ -292,8 +313,8 @@ async function rules(sources) {
     answers[ERASE] = (res) => { if (line.push(res) > 1) send(res, { ok: true }); }; // a second request is answered at once
     out.busy = await pick(["busy", "ready"], "deleteLater");
     out.twice = await pick(["is"], "delete");
-    send(await waitFor(() => line[0]), { ok: true, leftBehind: ["/srv/shop/cache"] });
-    out.done = await pick(["busy", "error", "leftBehind"], "join");
+    send(await waitFor(() => line[0]), { ok: true, leftBehind: ["/srv/shop/cache"], onMachines: STAYS });
+    out.done = await pick(["busy", "error", "leftBehind", "onMachines"], "join");
     out.requests = seen.filter((r) => r.startsWith("DELETE")).length;
   }));
   // An agent works on while the question stands: two events, one more question, and the button waits for its answer.
@@ -344,10 +365,12 @@ async function rules(sources) {
     await say("type", { a: W1.name });
     const s = await say("read");
     out.older = [s.contents, s.unread, s.ready];
-    out.noEvent = [(await say("gone", { a: "{}" })).is, (await say("gone", { a: '{"workspaceId":"w1","chatIds":["c",""],"leftBehind":["/srv/x"]}' })).is];
+    out.noEvent = [(await say("gone", { a: "{}" })).is, (await say("gone", { a: '{"workspaceId":"w1","chatIds":["c",""],"leftBehind":["/srv/x"]}' })).is, (await say("gone", { a: JSON.stringify({ workspaceId: "w1", onMachines: STAYS }) })).is];
   }));
   return out;
 }
+const STILL = ["Still on MacBook: /m/shop (with work that is not on the server), /m/own", "Still on Tower: a copy that is not finished",
+  "Still on Attic: /m/l (goes to the trash at the next contact), /m/x (could not be moved to the trash; with databases in Docker: db), /m/d (in the trash, its databases stay in Docker: db)"];
 const LATER = "The server has not answered yet. If the deletion is still running, this window closes when it is done.";
 const VOLUMES = "Otherwise the project code and the volumes of the project containers stay on the server.";
 const RULES = {
@@ -370,6 +393,11 @@ const RULES = {
   unsaid: [false, true],
   copies: ["Copies of the stack are cleared away first: Till · k1, Till · k2. Delete again after that.", "Otherwise the project code stays on the server.", ["Away"], true],
   stopped: [["Fix the till · A monitor is watching.", "New chat · A subagent is working.", "1 terminal"], true, ["2 terminals"]],
+  machines: [[[], "The permission to work for this workspace ends on: Desk", true],
+    [["MacBook: Shop: /m/shop · with work that is not on the server | Your own folder: /m/own", "Tower · not connected: Workspace: a copy that is not finished"], "Nothing is deleted there. cbase can no longer open these folders or fetch from them afterwards. The permission to work for this workspace ends on: MacBook", true]],
+  trash: [[false, ["! With work in them that is not on the server: Shop (MacBook)", "Not connected, it happens at the next contact: Tower"]],
+    [true, "Your own folders stay as they are. cbase can no longer open or fetch anything there afterwards. The permission to work for this workspace ends on: MacBook"], [false, []],
+    [true, ["! With work in them that is not on the server: Shop (MacBook)", "! Their databases in Docker are deleted, they do not go to the trash: db, cache"]], `${ERASE} {"files":false,"machineCopies":true,"name":" My  Cafe\u0301 "}`],
   running: [["Fix the till | Till · A turn is running. | true", "New chat | Compacting. | true", "Till | It is being set up. | true", "Workspace | Something. | false"], false],
   held: ["refused", "", false],
   begun: ["refused", "", ["Fix the till | Till · A turn is running. | true"]],
@@ -378,16 +406,16 @@ const RULES = {
   left: ["refused", "Not all files could be deleted.", true],
   "unanswered: gateway": ["unanswered", LATER, false],
   "unanswered: line": ["unanswered", LATER, false],
-  sent: [`${ERASE} {"files":false,"name":" My  Cafe\u0301 "}`, LOST, `${ERASE} {"files":true,"name":" My  Cafe\u0301 ","seen":"s3"}`, LOST, LOST, `${ERASE} {"files":true,"name":" My  Cafe\u0301 ","seen":null}`, LOST],
+  sent: [`${ERASE} {"files":false,"machineCopies":false,"name":" My  Cafe\u0301 "}`, LOST, `${ERASE} {"files":true,"machineCopies":false,"name":" My  Cafe\u0301 ","seen":"s3"}`, LOST, LOST, `${ERASE} {"files":true,"machineCopies":false,"name":" My  Cafe\u0301 ","seen":null}`, LOST],
   changed: ["refused", "The files have changed.", ["Till: 2 commits not pushed"], true, "s4"],
   look: [[false, 1], [false, 2], ["Till: 2 commits not pushed", true, false, 2, 3], 2],
   busy: [true, false],
   twice: ["refused"],
-  done: [true, "", ["/srv/shop/cache"]],
+  done: [true, "", ["/srv/shop/cache"], STILL],
   requests: 1,
   overtaken: "9 projects · 9 chats",
   older: ["-", "not found", false],
-  noEvent: [null, ["w1", "", "", "c", "", "/srv/x"]],
+  noEvent: [null, ["w1", "", "", "c", "", "/srv/x"], ["w1", "", "", "", "", "", ...STILL]],
 };
 /** The order of the keys in a request is the encoder's own. */
 const plain = (got) => ({ ...got, sent: got.sent.map((r) => (r.startsWith("DELETE") ? `${ERASE} ${JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(r.slice(ERASE.length))).sort()))}` : r)) });
@@ -405,9 +433,9 @@ async function caught(expected, run, edits) {
   assert.deepEqual(green, [], "stayed green");
 }
 test("(1) counter-tests: a request or an event the backend knows otherwise", async () => caught(REAL, real, [
-  ["enum Keys: String, CodingKey { case name, files, seen }", "enum Keys: String, CodingKey { case name = \"title\", files, seen }"],
-  ["enum Keys: String, CodingKey { case name, files, seen }", "enum Keys: String, CodingKey { case name, files, seen = \"mark\" }"],
-  ["body: Body(name: typed, files: files, seen", "body: Body(name: typed, files: false, seen"],
+  ["enum Keys: String, CodingKey { case name, files, machineCopies, seen }", "enum Keys: String, CodingKey { case name = \"title\", files, machineCopies, seen }"],
+  ["enum Keys: String, CodingKey { case name, files, machineCopies, seen }", "enum Keys: String, CodingKey { case name, files, machineCopies, seen = \"mark\" }"],
+  ["body: Body(name: typed, files: files, machine", "body: Body(name: typed, files: false, machine"],
   ["ids(\"projectIds\")", "ids(\"projects\")"],
   ["/deletion/files\"", "/deletion/unsaved\""],
 ]));
@@ -440,7 +468,26 @@ test("(2) counter-tests: each rule taken out is caught", async () => {
     [".split(whereSeparator: \\.isWhitespace).joined(separator: \" \")", ".trimmingCharacters(in: .whitespacesAndNewlines)"],
     ["terminals > 0 ? [", "false ? ["],
     ["$0.chatTitle.isEmpty ? L(\"New chat\")", "false ? L(\"New chat\")"],
-    ["leftBehind: ids(\"leftBehind\"))", "leftBehind: [])"],
+    ["leftBehind: ids(\"leftBehind\"), onM", "leftBehind: [], onM"],
+    ["onMachines: LeftOnMachine.all(event[\"onMachines\"]))", "onMachines: [])"],
+    ["onMachines = LeftOnMachine.all(said?[\"onMachines\"])", "onMachines = []"],
+    ["c.list(.machines, Machine.self)", "[]"],
+    ["(unfetched == true ?", "(unfetched != nil ?"],
+    ["own = c.str(.kind) == \"folder\"", "own = false"],
+    ["connected ? name :", "true ? name :"],
+    ["machines.filter(\\.allowed)", "holding"],
+    ["(holding.isEmpty ? []", "(machines.isEmpty ? []"],
+    ["all.filter { $0.machine == machine }", "all"],
+    ["trashed && value?.hasCopies == true", "trashed"],
+    ["$0.folders.contains { !$0.own }", "!$0.folders.isEmpty"],
+    ["m.folders.filter { !$0.own }.map", "m.folders.map"],
+    ["if !$0.contains($1) { $0.append($1) }", "$0.append($1)"],
+    ["copies.filter { !$0.on.connected }", "copies"],
+    ["machineCopies: trash, seen", "machineCopies: false, seen"],
+    ["[trash ? L(\"Your own", "[false ? L(\"Your own"],
+    ["x.trash == \"data\" ?", "false ?"],
+    ["x.trash == \"later\" ?", "false ?"],
+    ["x.trash == \"left\" ?", "false ?"],
     ["if r.commits == nil || r.changes == nil || r.stashes == nil || r.ignored == nil", "if r.ignored == nil"],
     ["r.remote == false", "false"],
     ["deletable = c.bool(.deletable)", "deletable = c.bool(.deletable, true)"],
@@ -473,7 +520,8 @@ test("(3) the same words as on the web, in both languages", () => {
   // There as a button of its own; here ✕ and ‹ say it, and a failed renaming is told by `ToldLine`.
   const itsOwn = ["Close", "Cancel", "Error: {msg}"];
   assert.deepEqual([...theirs].filter((k) => !mine.has(k) && !itsOwn.includes(k)), [], "said on the web and not here");
-  assert.deepEqual([...mine].filter((k) => !theirs.has(k)), [], "said here and not on the web");
+  const notices = keys(webFile("components", "ServiceToasts.tsx"), "t");
+  assert.deepEqual([...mine].filter((k) => !theirs.has(k) && !notices.has(k)), [], "said here and not on the web");
   const german = table(webFile("lib", "i18n-de.ts")), app = new Map();
   for (const f of fs.readdirSync(path.join(web, "..", "mobile", "CbaseMobile", "Kit")).filter((n) => /^LocDE.+\.swift$/.test(n))) for (const [k, v] of table(read("Kit", f))) app.set(k, v);
   for (const k of new Set([...mine, ...table(read("Kit", "LocDEWorkspaces.swift")).keys()])) {
@@ -491,7 +539,7 @@ test("(4) the fixture of the UI tests answers like the backend", async () => {
     const at = `${base}/api/workspaces/${ws.id}`, ask = (p, method = "GET", body) => json(`${base}${p}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     const rows = [];
     const say = async (name, r, keep = Object.keys(r.body)) => rows.push([name, r.status, r.body.code ?? null, shape(Object.fromEntries(keep.map((k) => [k, r.body[k]])))]);
-    await say("overview", await json(`${at}/deletion`), ["id", "name", "counts", "running", "stops", "terminals", "copies", "files"]);
+    await say("overview", await json(`${at}/deletion`), ["id", "name", "counts", "running", "stops", "terminals", "copies", "machines", "files"]);
     const lost = await json(`${at}/deletion/files`);
     await say("files", lost);
     await run.busy(async () => {
@@ -559,7 +607,9 @@ const WIRED = {
   "nothing closes the sheet while it deletes": (v) => v.sheet.includes(".interactiveDismissDisabled(model.busy)") && v.sheet.includes(".navigationBarBackButtonHidden(model.busy)") && v.sheet.includes("if gone, !model.busy { close() }"),
   "what holds it up is read again when work begins or ends": (v) => ["runningChats", "workflowChats", "instanceEvents"].every((k) => v.sheet.includes(`.onChange(of: state.${k}) { Task { await model.look() } }`)),
   "what the deletion ends itself, and what exists only here": (v) => /ForEach\(Array\(stopped\.enumerated\(\)\)[\s\S]*?L\("Stopped with it"\)/.test(v.sheet) && v.sheet.includes("Text(verbatim: work.nothingLost)") && v.sheet.includes("let rows = work.onlyHere(workspace.name)"),
-  "said to be deleting from here before the request, and taken back after a refusal": (v) => /state\.deletesHere\(last\.id, true\)\n\s+switch await model\.delete\(\) \{\n\s+case \.deleted:\n\s+[^\n]*\n\s+state\.workspaceDeleted\(state\.gone\(last, leftBehind: model\.leftBehind\)\)[\s\S]*?case \.refused:\n\s+state\.deletesHere\(last\.id, false\)/.test(v.sheet),
+  "what stays on the machines, each with its folders, and where the permission ends": (v) => v.sheet.includes("if !value.machines.isEmpty { machines(value) }") && /ForEach\(Array\(value\.holding\.enumerated\(\)\)[\s\S]*?machine\.title[\s\S]*?ForEach\(Array\(machine\.folders\.enumerated\(\)\)[\s\S]*?folder\.line[\s\S]*?L\("Stays on your machines"\)[\s\S]*?value\.machinesNote/.test(v.sheet),
+  "the copies go to the trash there only when switched on, and what that means stands at the switch": (v) => /if value\.hasCopies \{\n\s+Toggle\(L\("Move the copies on your machines to the trash there"\), isOn: Binding\(get: \{ model\.trash \}, set: \{ model\.trashed = \$0 \}\)\)[\s\S]{0,160}\.disabled\(model\.busy\)[\s\S]{0,140}ForEach\(Array\(value\.trashNotes\.enumerated/.test(v.sheet),
+  "said to be deleting from here before the request, and taken back after a refusal": (v) => /state\.deletesHere\(last\.id, true\)\n\s+switch await model\.delete\(\) \{\n\s+case \.deleted:\n\s+[^\n]*\n\s+state\.workspaceDeleted\(state\.gone\(last, leftBehind: model\.leftBehind, onMachines: model\.onMachines\)\)[\s\S]*?case \.refused:\n\s+state\.deletesHere\(last\.id, false\)/.test(v.sheet),
   "an answer that was lost closes the sheet once the workspace is gone": (v) => /case \.unanswered:\n\s+if state\.deletedWorkspaces\.contains\(last\.id\) \{ close\(\) \}/.test(v.sheet),
   "the button waits for the rules, and the name to type is not in a header": (v) => v.sheet.includes(".disabled(!model.ready(workspace.name))") && !/header: \{[^}]*Type “/.test(v.sheet),
   "the switch is off and locked where the server says no": (v) => /Toggle\(L\("Also delete the files on the server"\), isOn: Binding\(get: \{ model\.files \}[\s\S]{0,260}\.disabled\(!files\.deletable \|\| model\.busy\)/.test(v.sheet),
@@ -581,6 +631,8 @@ test("(5) counter-tests: each wire cut is caught", () => {
     "nothing closes the sheet while it deletes": ["sheet", "if gone, !model.busy { close() }", "if gone { close() }"],
     "what holds it up is read again when work begins or ends": ["sheet", "        .onChange(of: state.runningChats) { Task { await model.look() } }\n", ""],
     "what the deletion ends itself, and what exists only here": ["sheet", "ForEach(Array(stopped.enumerated())", "ForEach(Array(losses.enumerated())"],
+    "what stays on the machines, each with its folders, and where the permission ends": ["sheet", "        if !value.machines.isEmpty { machines(value) }\n", ""],
+    "the copies go to the trash there only when switched on, and what that means stands at the switch": ["sheet", "ForEach(Array(value.trashNotes.enumerated())", "ForEach(Array(value.trashNotes.prefix(0).enumerated())"],
     "said to be deleting from here before the request, and taken back after a refusal": ["sheet", "            state.deletesHere(last.id, false)\n", ""],
     "an answer that was lost closes the sheet once the workspace is gone": ["sheet", "        case .unanswered:\n            if state.deletedWorkspaces.contains(last.id) { close() }", "        case .unanswered:\n            break"],
     "the button waits for the rules, and the name to type is not in a header": ["sheet", ".disabled(!model.ready(workspace.name))", ".disabled(model.busy)"],

@@ -59,6 +59,9 @@ final class ChatViewModel: ObservableObject {
     @Published var loginsBeforeWindow: [LoginCard] = []
     /// The app's one store of sign-ins (Models/LoginStore.swift), set by the view. Without it a card is read only.
     weak var logins: LoginStore?
+    /// The connected machines, set by the view (Chat/ChatMachines.swift); and the open sheet of where this chat works.
+    weak var machines: MachinesStore?
+    @Published var placeSheet: ChatPlaceSheet?
     @Published var loginSheet: LoginSheetRequest?
     var visibleRequests: [PermissionRequest] { permissionRequests.filter { !decidingRequests.contains($0.requestId) } }
     @Published var providers: [Provider] = []

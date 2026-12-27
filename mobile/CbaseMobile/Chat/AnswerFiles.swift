@@ -109,6 +109,10 @@ struct FileJump: Identifiable, Hashable {
 
 extension ChatViewModel {
     var answerPlace: AnswerFiles.Place? {
+        // On a machine its agent names the paths of the folder there; until that is read nothing is a link.
+        if let base = machineBase {
+            return machines?.chatMachine(chat.instance)?.copy.map { AnswerFiles.Place(apiBase: base, instance: chat.instance, root: $0.root, cwd: $0.root) }
+        }
         guard let projectId = chat.projectId else {
             return AnswerFiles.Place(apiBase: "/api/workspaces/\(workspace.id)", instance: nil, root: workspace.path, cwd: workspace.path)
         }

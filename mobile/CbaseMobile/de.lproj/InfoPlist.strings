@@ -1,4 +1,5 @@
 /* The questions iOS asks in the name of the app, in German. English: en.lproj and Info.plist. */
-"NSFaceIDUsageDescription" = "cbase öffnet deinen Tresor mit Face ID.";
+"NSCameraUsageDescription" = "cbase scannt den Code, den deine Maschine zeigt, damit dieses iPhone für sie bestätigen kann.";
+"NSFaceIDUsageDescription" = "cbase öffnet deinen Tresor mit Face ID und bestätigt damit, was auf deinen Maschinen laufen darf.";
 "NSLocalNetworkUsageDescription" = "cbase verbindet sich mit dem cbase-Server, den du eingibst. Er kann in deinem lokalen Netzwerk stehen.";
 "NSPhotoLibraryAddUsageDescription" = "Bilder und Videos, die du aus cbase teilst, in deinen Fotos sichern.";

@@ -4,7 +4,7 @@ import UIKit
 // Settings: the same pages as the desktop client, in the SAME GROUPS and order. The source of the order is
 // `SETTINGS_GROUPS` in `web/src/components/settings/SettingsModal.tsx`:
 //
-//   Account & connections  provider · usage · integrations · logins · environment
+//   Account & connections  provider · usage · integrations · logins · machines · environment
 //   Behavior               models · hooks · browser · chats · workflows (pulled out of "Usage")
 //   Appearance & device    appearance · notify · language
 //   Administration         administration (admins only)
@@ -26,7 +26,9 @@ struct SettingsView: View {
     /// The page a jump from outside leads to (`takeJump`); `nil` = the list.
     @State private var jump: SettingsJump?
 
-    /// Target of a jump: page and, for "Usage", the subpage.
+    static let machinesPage = "machines"
+
+    /// Target of a jump: page and, for "Usage" and the machines, the subpage.
     struct SettingsJump: Hashable {
         let page: String
         let subpage: String?
@@ -47,6 +49,9 @@ struct SettingsView: View {
                     }
                     row(L("Logins"), "key") {
                         VaultSettingsView()
+                    }
+                    row(L("Your machines"), "desktopcomputer", newMachine: true) {
+                        MachinesSettingsView()
                     }
                     row(L("Environment"), "server.rack") {
                         EnvironmentSettingsView()
@@ -175,12 +180,13 @@ struct SettingsView: View {
     }
 
     /// A jump "<page>" or "<page>:<subpage>", read once and deleted (otherwise the settings would jump there again on the next
-    /// open). Known are "usage" (contract `USAGE_PAGE`, with subpage) and "workflows"; an unknown jump opens the list.
+    /// open). Known are "usage" (contract `USAGE_PAGE`, with subpage), "workflows" and "machines" (with the id of one); an unknown jump opens the
+    /// list.
     private func takeJump() {
         guard let raw = state.settingsJump else { return }
         state.settingsJump = nil
         let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
-        guard let page = parts.first, [UsageContract.usagePage, UsageContract.workflowsPage].contains(page) else { return }
+        guard let page = parts.first, [UsageContract.usagePage, UsageContract.workflowsPage, Self.machinesPage].contains(page) else { return }
         jump = SettingsJump(page: page, subpage: parts.count > 1 ? parts[1] : nil)
     }
 
@@ -188,6 +194,8 @@ struct SettingsView: View {
     private func jumpTarget(_ target: SettingsJump) -> some View {
         if target.page == UsageContract.workflowsPage {
             WorkflowsSettingsView()
+        } else if target.page == Self.machinesPage {
+            MachinesSettingsView(start: target.subpage)
         } else {
             UsageSettingsView(start: target.subpage)
         }
@@ -197,6 +205,7 @@ struct SettingsView: View {
     private func row<Destination: View>(
         _ title: String,
         _ symbol: String,
+        newMachine: Bool = false,
         @ViewBuilder destination: () -> Destination
     ) -> some View {
         NavigationLink {
@@ -206,7 +215,7 @@ struct SettingsView: View {
                 // The color scheme needs the appearance page; without this line a pushed view crashes on `@EnvironmentObject var theme`.
                 .environmentObject(theme)
         } label: {
-            CbSettingRow(title: title, symbol: symbol, withInfo: false)
+            CbSettingRow(title: title, symbol: symbol, withInfo: false) { if newMachine { NewMachineMark(store: state.machines) } }
         }
         .accessibilityIdentifier("settings-\(symbol)")
     }

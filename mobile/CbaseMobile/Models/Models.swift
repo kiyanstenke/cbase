@@ -958,6 +958,8 @@ struct PermissionRequest: Identifiable, Hashable, Sendable {
     /// Length of the whole input if `input` is shortened (server runs/permissions.js, in `connected`), otherwise 0: then nothing can be
     /// allowed yet.
     var inputTruncated = 0
+    /// The connected machine it would be done on; "": this server.
+    var machine = ""
 }
 
 extension PermissionRequest {
@@ -970,7 +972,8 @@ extension PermissionRequest {
             input: json["input"] ?? .object([:]),
             toolUseId: json["toolUseId"]?.stringValue,
             suggestedRule: json["suggestedRule"]?.stringValue ?? "",
-            inputTruncated: json["inputTruncated"]?.intValue ?? 0
+            inputTruncated: json["inputTruncated"]?.intValue ?? 0,
+            machine: json["machine"]?.stringValue ?? ""
         )
     }
 }
@@ -1138,8 +1141,11 @@ struct ApprovalCardState: Hashable, Sendable {
     /// Still open: the run waits. With a ruling the card closes.
     var open: Bool
     var ruling: ApprovalRuling?
+    /// The connected machine it would be done on; "": this server.
+    var machine: String
 
     init(json: JSONValue, open: Bool = true) {
+        machine = json["machine"]?.stringValue ?? ""
         requestId = json["requestId"]?.stringValue ?? ""
         toolName = json["toolName"]?.stringValue ?? ""
         server = json["server"]?.stringValue ?? ""

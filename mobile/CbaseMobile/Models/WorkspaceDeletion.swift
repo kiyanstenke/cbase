@@ -67,6 +67,42 @@ struct WorkspaceDeletion: Decodable, Equatable, Sendable {
         }
     }
 
+    /// A connected machine that has something of it. The deletion deletes nothing there; the copies go to the trash if that is wanted.
+    struct Machine: Decodable, Equatable, Sendable {
+        struct Folder: Decodable, Equatable, Sendable {
+            /// Empty: a copy that is still being made, and nobody can say where.
+            let root, projectName: String
+            /// A folder of the person's own.
+            let own: Bool
+            /// Work in it that is not on the server; nil: nobody knows.
+            let unfetched: Bool?
+            /// Its databases in the Docker there, by name.
+            let data: [String]
+
+            private enum Keys: String, CodingKey { case root, projectName, kind, unfetched, data }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: Keys.self)
+                root = c.str(.root); projectName = c.str(.projectName); own = c.str(.kind) == "folder"; unfetched = c.boolOpt(.unfetched); data = c.list(.data, String.self)
+            }
+            var line: String {
+                let name = own ? L("Your own folder") : projectName.isEmpty ? L("Workspace") : projectName
+                return "\(name): \(root.isEmpty ? L("a copy that is not finished") : root)" + (unfetched == true ? " · \(L("with work that is not on the server"))" : "") + (data.isEmpty ? "" : " · \(L("with databases in Docker: {names}", ["names": data.joined(separator: ", ")]))")
+            }
+        }
+        let name: String
+        let connected: Bool
+        /// Something is wished for or allowed there: that ends with the workspace.
+        let allowed: Bool
+        let folders: [Folder]
+
+        private enum Keys: String, CodingKey { case name, connected, allowed, folders }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = c.str(.name); connected = c.bool(.connected); allowed = c.bool(.allowed); folders = c.list(.folders, Folder.self)
+        }
+        var title: String { connected ? name : "\(name) · \(L("not connected"))" }
+    }
+
     struct Files: Decodable, Equatable, Sendable {
         struct Outside: Decodable, Equatable, Sendable { let name: String }
         let path: String
@@ -99,7 +135,39 @@ struct WorkspaceDeletion: Decodable, Equatable, Sendable {
     let stops: [Stop]
     let terminals: Int
     let copies: [Copy]
+    let machines: [Machine]
     let files: Files
+
+    private enum Keys: String, CodingKey { case counts, running, stops, terminals, copies, machines, files }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        counts = try c.decode(Counts.self, forKey: .counts); running = try c.decode([Running].self, forKey: .running); stops = try c.decode([Stop].self, forKey: .stops)
+        terminals = try c.decode(Int.self, forKey: .terminals); copies = try c.decode([Copy].self, forKey: .copies); files = try c.decode(Files.self, forKey: .files)
+        machines = c.list(.machines, Machine.self)
+    }
+
+    /// The machines on which a folder of it stays.
+    var holding: [Machine] { machines.filter { !$0.folders.isEmpty } }
+    /// Below them: that nothing is deleted there, and where the permission ends.
+    func machinesNote(trash: Bool) -> String? {
+        let allowed = machines.filter(\.allowed).map(\.name).joined(separator: ", ")
+        let parts = (holding.isEmpty ? [] : [trash ? L("Your own folders stay as they are. cbase can no longer open or fetch anything there afterwards.") : L("Nothing is deleted there. cbase can no longer open these folders or fetch from them afterwards.")])
+            + (allowed.isEmpty ? [] : [L("The permission to work for this workspace ends on: {names}", ["names": allowed])])
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// Is there a copy cbase made? A folder of the person's own never goes.
+    var hasCopies: Bool { machines.contains { $0.folders.contains { !$0.own } } }
+    /// What it means that they go to the trash there, said at the switch before it is on. `warns`: something that is only there.
+    var trashNotes: [(text: String, warns: Bool)] {
+        let copies = machines.flatMap { m in m.folders.filter { !$0.own }.map { (on: m, folder: $0) } }
+        func once(_ all: [String]) -> String { all.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ") }
+        let unfetched = once(copies.filter { $0.folder.unfetched == true }.map { "\($0.folder.projectName.isEmpty ? L("Workspace") : $0.folder.projectName) (\($0.on.name))" })
+        let data = once(copies.flatMap(\.folder.data)), away = once(copies.filter { !$0.on.connected }.map(\.on.name))
+        return (unfetched.isEmpty ? [] : [(L("With work in them that is not on the server: {names}", ["names": unfetched]), true)])
+            + (data.isEmpty ? [] : [(L("Their databases in Docker are deleted, they do not go to the trash: {names}", ["names": data]), true)])
+            + (away.isEmpty ? [] : [(L("Not connected, it happens at the next contact: {names}", ["names": away]), false)])
+    }
 
     /// What is in it, in one line.
     var contents: String { [Self.projects(counts.projects), Self.chats(counts.chats)].joined(separator: " · ") }
@@ -251,6 +319,8 @@ final class WorkspaceDeletionModel: ObservableObject {
     @Published private(set) var problem = ""
     @Published var typed = ""
     @Published private(set) var ticked = false
+    /// The copies on the machines go to the trash there: only what the person switched on.
+    @Published var trashed = false
     @Published private(set) var unsaved: UnsavedWork?
     @Published private(set) var unsavedLoad = FirstLoad()
     @Published private(set) var busy = false
@@ -260,6 +330,8 @@ final class WorkspaceDeletionModel: ObservableObject {
     @Published private(set) var error = ""
     /// What could not be deleted and is still on the server.
     private(set) var leftBehind: [String] = []
+    /// What stays on the machines, as the answer names it.
+    private(set) var onMachines: [LeftOnMachine] = []
     /// Refused because of work: once that is named by the question itself, the refusal has said its part and does not come back when it ends.
     private var held = false
 
@@ -274,6 +346,8 @@ final class WorkspaceDeletionModel: ObservableObject {
         self.id = id
     }
 
+    /// The copies go to the trash of their machines.
+    var trash: Bool { trashed && value?.hasCopies == true }
     /// The files go too.
     var files: Bool { ticked && value?.files.deletable == true }
     /// What would be lost with the files is still being read. (That it could not be read is said, and does not lock.)
@@ -346,15 +420,16 @@ final class WorkspaceDeletionModel: ObservableObject {
 
     private struct Body: Encodable {
         let name: String
-        let files: Bool
+        let files, machineCopies: Bool
         /// What was shown before the files go; null: it could not be read.
         let seen: String?
 
-        private enum Keys: String, CodingKey { case name, files, seen }
+        private enum Keys: String, CodingKey { case name, files, machineCopies, seen }
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
             try c.encode(name, forKey: .name)
             try c.encode(files, forKey: .files)
+            try c.encode(machineCopies, forKey: .machineCopies)
             if files { try c.encode(seen, forKey: .seen) }
         }
     }
@@ -366,8 +441,10 @@ final class WorkspaceDeletionModel: ObservableObject {
         held = false
         let outcome: Outcome
         do {
-            let answer = try await client.send("/api/workspaces/\(id)", method: .delete, body: Body(name: typed, files: files, seen: unsaved?.seen), timeout: 600)
-            leftBehind = (try? JSONDecoder().decode(JSONValue.self, from: answer))?["leftBehind"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            let answer = try await client.send("/api/workspaces/\(id)", method: .delete, body: Body(name: typed, files: files, machineCopies: trash, seen: unsaved?.seen), timeout: 600)
+            let said = try? JSONDecoder().decode(JSONValue.self, from: answer)
+            leftBehind = said?["leftBehind"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            onMachines = LeftOnMachine.all(said?["onMachines"])
             // Still busy: nothing is left to press.
             return .deleted
         } catch let no as APIError where no.status <= 500 {
@@ -386,6 +463,32 @@ final class WorkspaceDeletionModel: ObservableObject {
     }
 }
 
+/// A folder on a machine that stayed after the deletion.
+struct LeftOnMachine: Equatable, Sendable {
+    let machine, root: String
+    let unfetched: Bool
+    var data: [String] = []
+    /// Of a copy that was to go to the trash there: "later" at its next contact, "left" it could not get there, "data" it is there and its databases stay in Docker.
+    var trash = ""
+
+    static func all(_ v: JSONValue?) -> [LeftOnMachine] {
+        (v?.arrayValue ?? []).map { LeftOnMachine(machine: $0["machine"]?.stringValue ?? "", root: $0["root"]?.stringValue ?? "", unfetched: $0["unfetched"]?.boolValue ?? false, data: ($0["data"]?.arrayValue ?? []).compactMap(\.stringValue), trash: $0["trash"]?.stringValue ?? "") }
+    }
+    /// One line per machine: its folders, whether work in them exists only there, and what became of the way to the trash.
+    static func sentences(_ all: [LeftOnMachine]) -> [String] {
+        var machines: [String] = []
+        for x in all where !machines.contains(x.machine) { machines.append(x.machine) }
+        return machines.map { machine in
+            let names = all.filter { $0.machine == machine }.map { x in
+                let names = ["names": x.data.joined(separator: ", ")]
+                let holds = x.trash == "data" ? L("in the trash, its databases stay in Docker: {names}", names) : [x.trash == "later" ? L("goes to the trash at the next contact") : x.trash == "left" ? L("could not be moved to the trash") : "", x.unfetched ? L("with work that is not on the server") : "", x.data.isEmpty ? "" : L("with databases in Docker: {names}", names)].filter { !$0.isEmpty }.joined(separator: "; ")
+                return (x.root.isEmpty ? L("a copy that is not finished") : x.root) + (holds.isEmpty ? "" : " (\(holds))")
+            }
+            return L("Still on {machine}: {names}", ["machine": machine, "names": names.joined(separator: ", ")])
+        }
+    }
+}
+
 /// A workspace was deleted: here, on another device or in a browser. The server tells everybody (`workspace_deleted`); who slept through it
 /// finds out from the list of the workspaces.
 struct WorkspaceGone: Equatable, Sendable {
@@ -396,14 +499,17 @@ struct WorkspaceGone: Equatable, Sendable {
     var folderIds: [String] = []
     /// What could not be deleted and is still on the server.
     var leftBehind: [String] = []
+    /// What stays on the connected machines.
+    var onMachines: [LeftOnMachine] = []
 
-    init(workspaceId: String, name: String = "", projectIds: [String] = [], chatIds: [String] = [], folderIds: [String] = [], leftBehind: [String] = []) {
+    init(workspaceId: String, name: String = "", projectIds: [String] = [], chatIds: [String] = [], folderIds: [String] = [], leftBehind: [String] = [], onMachines: [LeftOnMachine] = []) {
         self.workspaceId = workspaceId
         self.name = name
         self.projectIds = projectIds
         self.chatIds = chatIds
         self.folderIds = folderIds
         self.leftBehind = leftBehind
+        self.onMachines = onMachines
     }
 
     /// The event of the global stream; nil if it names no workspace.
@@ -411,7 +517,7 @@ struct WorkspaceGone: Equatable, Sendable {
         guard let id = event["workspaceId"]?.stringValue, !id.isEmpty else { return nil }
         let ids = { (key: String) in (event[key]?.arrayValue ?? []).compactMap(\.stringValue).filter { !$0.isEmpty } }
         self.init(workspaceId: id, name: event["name"]?.stringValue ?? "", projectIds: ids("projectIds"), chatIds: ids("chatIds"), folderIds: ids("folderIds"),
-                  leftBehind: ids("leftBehind"))
+                  leftBehind: ids("leftBehind"), onMachines: LeftOnMachine.all(event["onMachines"]))
     }
 }
 
@@ -423,7 +529,7 @@ struct WorkspaceNotice: Equatable, Identifiable, Sendable {
     /// Deleted from this device: it says so for a moment only. Everybody else has to be told in their own time, and what stayed on the server
     /// everybody.
     var passing = false
-    /// Something is still on the server.
+    /// Something is still on the server or on a machine.
     var left = false
 }
 

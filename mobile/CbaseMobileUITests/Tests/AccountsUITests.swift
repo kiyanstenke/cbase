@@ -106,6 +106,16 @@ final class AccountsUITests: LookUITestBase {
         reach(app, cancel, "The sign-in")
         cancel.tap()
         XCTAssertTrue(waitForFixture(timeout: 12) { self.calls(server, "DELETE").count == 1 }, "The cancelled account stayed")
+
+        // Somebody who is connected already: the server ends it, and the page says under which name.
+        app.buttons["account-add-claude"].tap()
+        reach(app, cancel, "The sign-in")
+        says(server, ["twice": "claude-00000003"])
+        XCTAssertTrue(waitUntilGone(cancel, timeout: 15), "Refused, and the sign-in is still open")
+        let refused = element(app, "sign-in-refused")
+        reach(app, refused, "Why it was refused")
+        XCTAssertTrue(refused.label.contains("anna@example.com"), refused.label)
+        attach(app, "a second sign-in with the same account")
     }
 
     func testAKeyIsAdded() throws {

@@ -298,6 +298,8 @@ struct JobDialog: View {
     @State private var days: Set<Int> = [1]
     @State private var dayOfMonth = 1
     @State private var draft = NewChatDraft()
+    /// The connected machine its chat begins on, or the server.
+    @StateObject private var place = JobPlace()
     @State private var providers: [Provider] = []
     @State private var error = ""
     @State private var sends = false
@@ -388,6 +390,7 @@ struct JobDialog: View {
                 }
             }
             .task { await prefill() }
+            .task(id: draft.projectId) { await place.read(state.machines, draft.projectId) }
             .onChange(of: draft.projectId) { draft.instance = nil }
             .onChange(of: instances.map(\.name)) { _, live in draft.instance = ChatInstanceRules.draftChoice(draft.instance, live: live) }
             .onChange(of: draft.provider) {
@@ -444,6 +447,9 @@ struct JobDialog: View {
                     ForEach(ChatInstanceRules.entries(instances, selected: draft.instance)) { Text(verbatim: ChatInstanceChoice.title($0)).tag($0.name) }
                 }
                 .accessibilityIdentifier("scheduled-instance")
+            }
+            if !draft.projectId.isEmpty {
+                JobMachineChoice(place: place, projectId: draft.projectId, provider: draft.provider, permissionMode: draft.permissionMode)
             }
             Picker(L("Permissions"), selection: $draft.permissionMode) {
                 Text(L("Full access")).tag("bypassPermissions")
@@ -521,6 +527,7 @@ struct JobDialog: View {
                     instructions: text, cadence: cadence.rawValue, plan: plan,
                     timeZone: TimeZone.current.identifier,
                     projectId: draft.projectId.isEmpty ? nil : draft.projectId, instance: draft.instance,
+                    machine: draft.projectId.isEmpty ? nil : place.chosen,
                     provider: draft.provider, model: draft.model, effort: draft.effort.isEmpty ? nil : draft.effort,
                     ultracode: draft.ultracode ? true : nil,
                     permissionMode: draft.permissionMode

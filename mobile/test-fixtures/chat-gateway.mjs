@@ -5,6 +5,7 @@ import { routesAccounts } from "./chat-gateway/routes-accounts.mjs";
 import { routesUsage } from "./chat-gateway/routes-usage.mjs";
 import { routesScheduled } from "./chat-gateway/routes-scheduled.mjs";
 import { routesDeletion } from "./chat-gateway/routes-deletion.mjs";
+import { routesMachines } from "./chat-gateway/routes-machines.mjs";
 import { routesFixture } from "./chat-gateway/routes-fixture.mjs";
 import { routesWorkspace } from "./chat-gateway/routes-workspace.mjs";
 import { routesRun } from "./chat-gateway/routes-run.mjs";
@@ -34,6 +35,7 @@ const ROUTERS = [
   routesUsage,
   routesScheduled, // before routes-chat: the job chats live under /api/chats/<id>
   routesDeletion,
+  routesMachines, // before routes-chat: the place of a chat lives under /api/chats/<id>
   routesFixture,
   routesWorkspace,
   routesRun,

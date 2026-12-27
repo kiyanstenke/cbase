@@ -30,7 +30,7 @@ ${cut(chat("Stream"), "            workflowRun = decode(event[\"run\"]", "      
 ${cut(chat("Lifecycle"), "            if response.parked == true ||", "            // It had arrived the first time")}
     }
     func limitEvent(_ event: [String: LimitWaitState]) {
-${cut(chat("Stream"), '            limitWait = decode(event["wait"]', '        case "artifact_changed":')}
+${cut(chat("Stream"), '            limitWait = decode(event["wait"]', '        case "artifact_changed"')}
     }
     func compactCommand(_ argument: String) async throws {
 ${cut(chat("Slash"), "            guard !busy, !compacting else { throw", "            return .handled")}

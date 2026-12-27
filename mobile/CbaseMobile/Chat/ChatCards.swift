@@ -450,8 +450,11 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             // Card shape of the timeline (Chat/StatusForm.swift): no orange, the main button neutral.
             CardsHeader(symbol: "hand.raised", title: L("Approval required"))
-            Text(request.toolName)
-                .chatFont(.subheadline, weight: .medium)
+            HStack(spacing: 6) {
+                Text(request.toolName)
+                    .chatFont(.subheadline, weight: .medium)
+                if !request.machine.isEmpty { AgentMarker(L("on {name}", ["name": request.machine])).accessibilityIdentifier("chat-approval-machine") }
+            }
             DisclosureGroup("Details", isExpanded: Binding(
                 get: { details },
                 set: { value in

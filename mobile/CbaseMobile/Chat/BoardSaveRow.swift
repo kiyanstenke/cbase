@@ -22,7 +22,7 @@ struct BoardSaveRow: View {
             if saving.saved.isEmpty {
                 Button {
                     guard let client = state.client else { return }
-                    Task { await saving.run(chat.id, in: chat.place(state.workspaces), client, name: name) }
+                    Task { await saving.run(chat.id, in: chat.place(state.workspaces, machine: state.machines.chatMachine(chat.instance)?.name), client, name: name) }
                 } label: {
                     HStack(spacing: 8) {
                         Label(label, systemImage: "square.and.arrow.down").font(.subheadline)

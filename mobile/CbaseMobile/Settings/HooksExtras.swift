@@ -190,6 +190,8 @@ func blockStateRows(
 /// own, otherwise a struck rule would stay in force although it has vanished from the list.
 struct HooksApprovalsSection: View {
     @EnvironmentObject private var session: SessionStore
+    /// Says on which machine a rule holds: the rule itself only has its id.
+    @ObservedObject var machines: MachinesStore
     /// The role of the list the section sits in (`HooksSettingsView`) — for scrolling the input row after the keyboard.
     var role: ScrollViewProxy? = nil
 
@@ -220,13 +222,23 @@ struct HooksApprovalsSection: View {
 
             ForEach(Array(rules.enumerated()), id: \.element) { number, rule in
                 HStack(spacing: 8) {
+                    let shown = MachineRules.permissionRule(rule, own: machines.own, here: machines.here)
                     // The identifier hangs on the text, not on the HStack: an identifier on a stack moves to every child and
                     // makes the button next to it unfindable.
-                    Text(rule)
-                        .cbFont(13, design: .monospaced)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityIdentifier("permrule-\(number)")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(shown.call)
+                            .cbFont(13, design: .monospaced)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityIdentifier("permrule-\(number)")
+                        if !shown.place.isEmpty {
+                            Text(shown.place)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .accessibilityIdentifier("permrule-place-\(number)")
+                        }
+                    }
                     Spacer(minLength: 8)
                     Button(L("Remove"), role: .destructive) {
                         Task { await write(rules.filter { $0 != rule }) }

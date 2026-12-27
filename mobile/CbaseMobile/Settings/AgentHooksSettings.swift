@@ -3,6 +3,7 @@ import SwiftUI
 // ── Hooks ───────────────────────────────────────────────────────────────────
 struct HooksSettingsView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var state: AppState
     @State private var hooks: [AgentHook] = []
     /// What the server holds.
     @State private var saved: [AgentHook] = []
@@ -65,7 +66,7 @@ struct HooksSettingsView: View {
             // The three further blocks of the hooks page — as in the web client, in the same order. Each brings its own
             // state, its own loading and its own status (HooksExtras.swift) so that the failure of one route does not take
             // the other two with it.
-            HooksApprovalsSection(role: role)
+            HooksApprovalsSection(machines: state.machines, role: role)
             HooksWebSearchSection()
             HooksReadAloudSection()
         }

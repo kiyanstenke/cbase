@@ -77,6 +77,9 @@ struct ProviderSettingsView: View {
 
             openRouterCard
 
+            if !signing.refused.isEmpty {
+                Section { Label(signing.refused, systemImage: "exclamationmark.circle").foregroundStyle(.red).accessibilityIdentifier("sign-in-refused") }
+            }
             if !error.isEmpty {
                 Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
             }
@@ -105,8 +108,9 @@ struct ProviderSettingsView: View {
             while connecting == open {
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
                 await load()
-                let all = try? await client.loadAccounts()
+                let now = try? await client.loadSignIns(), all = now?.accounts
                 if Task.isCancelled { return }
+                if signing.ended(by: now) { return await accounts.read(client) }
                 // THIS account: that the provider is connected says nothing about a second one. Without a list (an older server) there is only the first.
                 let mine = all?.first { $0.id == open.account }
                 let first = ProviderAccount.further(open.account) == nil && data?.providers.first(where: { $0.id == open.provider })?.connected == true
@@ -619,12 +623,17 @@ final class LoginConsole: ObservableObject {
     /// what ends this one, and only this one: the page may have begun the next before it lets go of it.
     func start(_ path: String, account: String?, code: Bool, client: APIClient) -> Int {
         struct Body: Encodable { let account: String?; let device: Bool? }
+        return start(client: client) { try await client.post(path, body: Body(account: account, device: code ? true : nil)) }
+    }
+
+    /// `ask`: starts the sign-in, wherever it runs, and says which terminal it has.
+    func start(client: APIClient, ask: @escaping () async throws -> TerminalSessionResponse) -> Int {
         end(round)
         let mine = round
         // Not cancelled by `end`: what the server starts meanwhile has to be ended, too.
         Task {
             do {
-                let response: TerminalSessionResponse = try await client.post(path, body: Body(account: account, device: code ? true : nil))
+                let response = try await ask()
                 guard response.available else {
                     if mine == round { error = response.error ?? L("Login not available") }
                     return

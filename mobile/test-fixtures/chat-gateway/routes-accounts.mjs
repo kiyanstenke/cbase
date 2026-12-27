@@ -5,15 +5,17 @@
 //   POST /fixture/accounts { connected: { "<id>": true } }     somebody finished (or lost) a sign-in
 //   POST /fixture/accounts { running: { "<id>": [{ chatId, title }] } }   what runs with it
 //   POST /fixture/accounts { usage: { "<id>": 93 } }  the used share of its window in percent; null = the question fails, also that for a credit
+//   POST /fixture/accounts { twice: "<id>" }          somebody signed in with it as the first account: the server refuses that and clears it away
 //   POST /fixture/accounts { firstKey: "" }           the key of the first OpenRouter account, "" = none
 //   GET  /fixture/accounts                            { accounts, choice, calls: [{ method, path, body }] }
 import { ACCOUNTS_EVENT, ACCOUNT_CODES, ACCOUNT_FIELDS, ACCOUNT_NAME_MAX, CHOICE_EVENT, CHOICE_FIELDS } from "../../../server/backend/electron/server/account/accounts-contract.js";
+import { T } from "../../../server/backend/electron/server/i18n.js";
 import { S, json, body, chatEvent, globalEvent, limitEvent, terminalId, workspaceId2, NEXT } from "./state.mjs";
 import { listedWorkspaces } from "./routes-deletion.mjs";
 
 const NAME = { claude: "Claude", codex: "Codex", openrouter: "OpenRouter" };
 const HOUR = 3_600_000;
-let accounts, choice, running, usage, calls, made;
+let accounts, choice, running, usage, calls, made, refused;
 export function resetAccounts() {
   accounts = [
     { id: "claude", name: "", address: "anna@example.com", plan: "max", connected: true },
@@ -25,6 +27,7 @@ export function resetAccounts() {
   usage = {};
   calls = [];
   made = 0;
+  refused = [];
 }
 resetAccounts();
 const FURTHER = [
@@ -72,17 +75,23 @@ export async function routesAccounts(ctx) {
       for (const [id, on] of Object.entries(b.connected ?? {})) for (const a of accounts) if (a.id === id) a.connected = on === true;
       Object.assign(running, b.running ?? {});
       Object.assign(usage, b.usage ?? {});
+      const twice = accounts.find((a) => a.id === b.twice);
+      if (twice) {
+        accounts = accounts.filter((a) => a !== twice);
+        refused.push({ account: twice.id, error: T`This account is already connected as “${view(accounts.find((a) => a.id === providerOf(twice.id))).label}”.` });
+      }
       if (typeof b.firstKey === "string") S.openrouter.key = b.firstKey;
       changed();
       return json(res, 200, { accounts: accounts.map(view) });
     }
-    if (path === "/api/accounts" && method === "GET") return json(res, 200, { accounts: CHOICE_FIELDS.flatMap(mine).map(view) });
+    if (path === "/api/accounts" && method === "GET") return json(res, 200, { accounts: CHOICE_FIELDS.flatMap(mine).map(view), refused });
     if (path === "/api/accounts" && method === "POST") {
       const b = (await body(req)) || {}, money = b.provider === "openrouter";
       calls.push({ method, path, body: b });
       if (!CHOICE_FIELDS.includes(b.provider)) return json(res, 400, { error: "The field “provider” is missing or unknown." });
       if (money && !(String(b.name ?? "").trim() && String(b.apiKey ?? "").trim())) return json(res, 400, { error: "Name and key are needed." });
-      if (money && accounts.some((a) => a.key === b.apiKey)) return refuse(res, 409, ACCOUNT_CODES.known, "This key is already connected.");
+      const same = money && accounts.find((a) => a.key === b.apiKey);
+      if (same) return refuse(res, 409, ACCOUNT_CODES.known, T`This key is already connected as “${view(same).label}”.`);
       const a = { id: `${b.provider}-${String(++made).padStart(8, "0")}`, name: String(b.name ?? "").trim(), address: "", plan: "", connected: money, key: b.apiKey };
       accounts.push(a);
       changed();

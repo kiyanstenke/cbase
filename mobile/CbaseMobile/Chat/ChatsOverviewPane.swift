@@ -404,7 +404,8 @@ private struct ChatsOverviewList: View {
                     project: workspace.projects.first(where: { $0.id == chat.projectId }),
                     running: state.chatWorking(chat.id),
                     unread: state.unreadChats.contains(chat.id),
-                    time: chatRowsTime(chat.updatedAt)
+                    time: chatRowsTime(chat.updatedAt),
+                    machines: state.machines
                 )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -890,7 +891,8 @@ struct ChatsSidebar: View {
                     chat: chat,
                     project: workspace.projects.first(where: { $0.id == chat.projectId }),
                     running: state.chatWorking(chat.id),
-                    unread: state.unreadChats.contains(chat.id)
+                    unread: state.unreadChats.contains(chat.id),
+                    machines: state.machines
                 )
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)

@@ -14,6 +14,8 @@ let LocDEAgenda: [String: String] = [
     "No agenda yet. The model creates one as soon as it has a plan.": "Noch keine Agenda. Das LLM legt sie an, sobald es einen Plan hat.",
     "This chat keeps no agenda — only coding chats have one.": "Dieser Chat führt keine Agenda — nur Coding-Chats haben eine.",
     "The agenda could not be loaded: {error}": "Die Agenda ließ sich nicht laden: {error}",
+    "The agenda keeper is failing here, first {when}: {reason}": "Der Agenda-Pfleger scheitert hier, erstmals {when}: {reason}",
+    "The agenda keeper is waiting, stopped {when}: {reason}": "Der Agenda-Pfleger wartet, angehalten {when}: {reason}",
     // Agenda tree: notes and description
     "Show note": "Notiz zeigen",
     "Show description": "Beschreibung zeigen",

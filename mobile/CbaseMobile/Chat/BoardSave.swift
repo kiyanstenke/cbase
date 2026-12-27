@@ -31,9 +31,14 @@ struct BoardPlace: Equatable, Sendable {
     let name: String
     private let instance: String?
 
-    /// `binding`: `copy-<name>`, `nil` = main (`ChatInstanceRules.binding`).
-    init(workspaceId: String, projectId: String?, binding: String?, name: String) {
+    /// `binding`: `copy-<name>`, `nil` = main (`ChatInstanceRules.binding`); `machine-<copy>`: the folder of this chat on a connected machine, whose
+    /// name is then `name`.
+    init(workspaceId: String, projectId: String?, binding: String?, name: String, chatId: String? = nil) {
         self.name = name
+        if let chatId, let binding, binding.hasPrefix("machine-") {
+            apiBase = "/api/chats/\(chatId)/code"; copy = nil; instance = binding
+            return
+        }
         guard let projectId, !projectId.isEmpty else {
             apiBase = "/api/workspaces/\(workspaceId)"; copy = nil; instance = nil
             return

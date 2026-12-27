@@ -11,7 +11,7 @@ import SwiftUI
 // Models/WorkspaceDeletion.swift, leaving the deleted workspace is `AppState.workspaceDeleted`.
 //
 // Identifiers: `workspace-name`, `workspace-save`, `workspace-contents`, `workspace-delete`, `workspace-losses-<n>`, `workspace-running-<n>`, `workspace-stops-<n>`,
-// `workspace-account-<provider>`, `workspace-files`, `workspace-only-here`, `workspace-confirm`, `workspace-delete-now`, `workspace-refused`; the gears
+// `workspace-account-<provider>`, `workspace-files`, `workspace-trash`, `workspace-trash-note-<n>`, `workspace-only-here`, `workspace-confirm`, `workspace-delete-now`, `workspace-refused`; the gears
 // `drawer-workspace-settings` and `workspace-settings-<id>`.
 
 struct WorkspaceSettingsSheet: View {
@@ -182,7 +182,7 @@ struct WorkspaceSettingsSheet: View {
         switch await model.delete() {
         case .deleted:
             // The event that names what stayed may be missed while the stream reconnects: the answer names it too.
-            state.workspaceDeleted(state.gone(last, leftBehind: model.leftBehind))
+            state.workspaceDeleted(state.gone(last, leftBehind: model.leftBehind, onMachines: model.onMachines))
             state.closeDrawersAfterChoice()
             close()
         case .refused:
@@ -249,6 +249,7 @@ private struct WorkspaceDeletePage: View {
         if let copies = value.copiesFirst {
             Section { Text(verbatim: copies).cbFont(14).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
+        if !value.machines.isEmpty { machines(value) }
         if value.files.shown { files(value.files) }
 
         Section {
@@ -311,6 +312,38 @@ private struct WorkspaceDeletePage: View {
             Button(L("Check again")) { Task { await model.look() } }.accessibilityIdentifier("workspace-check-again")
         } header: {
             Text(L("This has to end first")).foregroundStyle(.orange)
+        }
+    }
+
+    /// What lies on the connected machines. It stays there; the copies cbase made go to the trash there if that is switched on, and what that means is said
+    /// before it is.
+    private func machines(_ value: WorkspaceDeletion) -> some View {
+        Section {
+            ForEach(Array(value.holding.enumerated()), id: \.offset) { n, machine in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: machine.title).cbFont(15).foregroundStyle(CbColor.text)
+                    ForEach(Array(machine.folders.enumerated()), id: \.offset) { _, folder in
+                        Text(verbatim: folder.line).cbFont(13).foregroundStyle(folder.unfetched == true ? .orange : CbColor.textMuted).textSelection(.enabled)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("workspace-machines-\(n)")
+            }
+            if value.hasCopies {
+                Toggle(L("Move the copies on your machines to the trash there"), isOn: Binding(get: { model.trash }, set: { model.trashed = $0 }))
+                    .cbFont(15)
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("workspace-trash")
+                ForEach(Array(value.trashNotes.enumerated()), id: \.offset) { n, note in
+                    Text(verbatim: note.text).cbFont(13).foregroundStyle(note.warns ? .orange : CbColor.textMuted).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("workspace-trash-note-\(n)")
+                }
+            }
+        } header: {
+            if !value.holding.isEmpty { Text(model.trash ? L("On your machines") : L("Stays on your machines")) }
+        } footer: {
+            if let note = value.machinesNote(trash: model.trash) { Text(verbatim: note).accessibilityIdentifier("workspace-machines-note") }
         }
     }
 

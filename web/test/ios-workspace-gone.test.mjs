@@ -72,6 +72,7 @@ import Combine
     func reloadOverview() async { overviews.append(activeWorkspaceId ?? "-") }
     func openChat(_ id: String) { opened.append("\\(activeWorkspaceId ?? "-")/\\(id)"); selectedChatId = id }
     func openBoard(of: String, entry: Int) {}
+    func openSettings(_ page: String) {}
     func enterProject(_ p: Project) { enteredProject = EnteredProject(id: p.id, name: p.name) }
     func leaveProject() { enteredProject = nil }
     private func rebuildScopeModels() {
@@ -136,6 +137,14 @@ let gone = json(#"{"type":"workspace_deleted","workspaceId":"a","name":"Shop","p
     s = await fresh()
     s.event("workspace_deleted", stayed); s.event("workspace_deleted", stayed)
     out["leftElsewhere"] = s.notices
+    // The same with what stays on the machines.
+    let there = json(#"{"type":"workspace_deleted","workspaceId":"a","name":"Shop","onMachines":[{"machine":"MacBook","root":"/m/a","unfetched":true}]}"#)
+    s = await fresh()
+    s.deletesHere("a", true); s.workspaceDeleted(s.gone(s.workspaces[0])); s.event("workspace_deleted", there)
+    out["machines"] = [s.notices.joined(separator: ";")]
+    s = await fresh()
+    s.deletesHere("a", true); s.workspaceDeleted(s.gone(s.workspaces[0], onMachines: LeftOnMachine.all(there["onMachines"])))
+    out["machinesFromTheAnswer"] = s.notices
     s = await fresh()
     s.deletesHere("a", true); s.workspaceDeleted(s.gone(s.workspaces[0])); s.event("workspace_deleted", gone)
     out["hereAnswerFirst"] = [at(s), s.notices.joined(separator: ";")]
@@ -239,6 +248,8 @@ const EXPECTED = {
   here: ["b|bc|-|-|chat-b|b", `${NOTICE}true`],
   left: ["b|bc|-|-|chat-b|b", `${NOTICE}true;Shop|The workspace was deleted. Left on the server: /srv/a/x, /srv/a/y|false|left`],
   leftElsewhere: ["Shop|The workspace was deleted. Left on the server: /srv/a/x, /srv/a/y|false|left"],
+  machines: [`${NOTICE}true;Shop|The workspace was deleted.\nStill on MacBook: /m/a (with work that is not on the server)|false|left`],
+  machinesFromTheAnswer: ["Shop|The workspace was deleted.\nStill on MacBook: /m/a (with work that is not on the server)|false|left"],
   hereAnswerFirst: ["b|bc|-|-|chat-b|b", `${NOTICE}true`],
   refusedThenElsewhere: [`${NOTICE}false`],
   other: ["a|ac|-|chat-a|chat-a|a", ""],
@@ -272,10 +283,11 @@ const SABOTAGES = {
     ["            for one in missing { workspaceDeleted(gone(one)) }\n", ""],
     ["            remembered.sweep(defaults)\n", ""],
     ["} else if known == nil, activeWorkspaceId != nil {", "} else if known == nil, activeWorkspaceId == nil {"],
-    ["guard deletedWorkspaces.insert(id).inserted || !left.isEmpty else { return }", "deletedWorkspaces.insert(id)"], [".inserted || !left.isEmpty else", ".inserted else"], ["passing: here && left.isEmpty, left", "passing: here, left"], ["left: !left.isEmpty)", "left: false)"],
+    ["guard deletedWorkspaces.insert(id).inserted || left else { return }", "deletedWorkspaces.insert(id)"], [".inserted || left else", ".inserted else"], ["passing: here && !left, left", "passing: here, left"], ["left: left)", "left: false)"],
+    [" || !gone.onMachines.isEmpty", ""], [" + LeftOnMachine.sentences(gone.onMachines)", ""], ["leftBehind: leftBehind, onMachines: onMachines)", "leftBehind: leftBehind)"],
     ["if open || here || workspaceSettings?.id == id {", "if open || here {"],
     ["if open || here || workspaceSettings?.id == id {", "do {"],
-    ["passing: here && left.isEmpty, left", "passing: true, left"],
+    ["passing: here && !left, left", "passing: true, left"],
     ["        if open { leaveWorkspace() }\n", ""],
     ["if on { deletingHere.insert(id) } else { deletingHere.remove(id) }", "deletingHere.insert(id)"],
     ['        defaults.removeObject(forKey: "cbase.mobile.ws")\n', ""],

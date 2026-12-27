@@ -110,7 +110,8 @@ struct MobileChatView: View {
                 chatHeader
                 // Running workflow — directly under the chat name, because it determines the whole chat. A coding chat keeps
                 // its agenda.
-                ChatLimitStrip(model: model)
+                ChatMachineStrip(model: model, store: state.machines)
+                ChatLimitStrip(model: model, machines: state.machines)
                 ChatWorkflowStrip(model: model)
             }
             .modifier(ChatHeaderGlass())
@@ -150,6 +151,7 @@ struct MobileChatView: View {
             ViewJumpSheet(jump: jump, client: model.client)
                 .cbSheet(.whole)
         }
+        .modifier(ChatMachines(model: model, store: state.machines))
         .sheet(item: $agentsSheet, onDismiss: openRememberedChat) { request in
             SubagentsSheet(model: model, initialSelection: request.selection, initialWf: request.wf, onOpenChat: { openAfterSheet = $0 })
                 .cbSheet(.half)
@@ -466,9 +468,10 @@ struct MobileChatView: View {
             // via `id`.
             // The chat's instance: in every converted project, with "Create copy …"; in a draft it sits in the strip.
             if !model.isDraft && !model.archived {
-                ChatInstanceChoice(model: model)
+                ChatInstanceChoice(model: model, machines: state.machines)
             }
-            if let client = state.client, let projectId = gitProjectId {
+            // On a machine git is its folder there, with a project or without; another project that was entered shows its own.
+            if let client = state.client, let projectId = gitProjectId ?? (model.machineBase == nil ? nil : "") {
                 ChatGitButton(
                     client: client,
                     projectId: projectId,
@@ -476,14 +479,16 @@ struct MobileChatView: View {
                     chatId: model.isDraft ? nil : model.chat.id,
                     binding: model.isDraft ? nil : model.chat.instance,
                     runsFinished: runsFinished,
-                    instanceEvent: state.instanceEvents[projectId] ?? 0
+                    instanceEvent: state.instanceEvents[projectId] ?? 0,
+                    otherProject: projectId != (model.chat.projectId ?? "")
                 )
                 .id("\(projectId)|\(model.isDraft ? "" : model.chat.id)")
             }
 
             // The code map (read version: search, callers/callees, code) of the chat's project in the chat's instance — the web
             // offers it in the chat's tab bar. Without a project none, like the timeline.
-            if timelineProjectId != nil {
+            // There is no code map of a machine yet.
+            if timelineProjectId != nil, model.machineBase == nil {
                 HeaderButton(systemImage: "point.3.connected.trianglepath.dotted", label: L("Code map"), identifier: "chat-codemap") {
                     codemapSheet = true
                 }

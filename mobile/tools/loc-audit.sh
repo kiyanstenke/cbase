@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that every translation key L("…") used in the code (English) has a German counterpart in LocDEBase, LocDEMobile,
 # LocDECommunication, LocDEOuterLoop, LocDEProjects, LocDEPreview, LocDEInstances, LocDESkills, LocDEChats, LocDEAgenda,
-# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit, LocDETimeline, LocDECodemap, LocDEVault, LocDEBoard, LocDEWorkspaces or LocDEAccounts. The English UI string IS the key — if it is
+# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit, LocDETimeline, LocDECodemap, LocDEVault, LocDEBoard, LocDEWorkspaces, LocDEMachines or LocDEAccounts. The English UI string IS the key — if it is
 # missing from the dictionary, the German version shows English.
 #
 #   bash tools/loc-audit.sh          # missing keys only
@@ -36,7 +36,7 @@ entry_pattern = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"', re.MULTILINE)
 # (otherwise the order in LocDE.swift would silently decide). The same holds for LocDEOuterLoop.swift: it may carry no key of the
 # three other tables.
 tables = {}
-for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift", "LocDECodemap.swift", "LocDEVault.swift", "LocDEBoard.swift", "LocDEWorkspaces.swift", "LocDEAccounts.swift"):
+for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift", "LocDECodemap.swift", "LocDEVault.swift", "LocDEBoard.swift", "LocDEWorkspaces.swift", "LocDEMachines.swift", "LocDEAccounts.swift"):
     file = next(iter(sorted(source.rglob(name))), None)  # may live under Kit/
     if file is None:
         continue
@@ -125,9 +125,15 @@ _other_workspaces = _other_board | tables.get("LocDEBoard.swift", set())
 for key in sorted(tables.get("LocDEWorkspaces.swift", set()) & _other_workspaces):
     duplicates.append(f"LocDEWorkspaces.swift (already in one of the nineteen other tables): {key}")
 
-# LocDEAccounts.swift: the same rule — no key of the twenty other tables.
-for key in sorted(tables.get("LocDEAccounts.swift", set()) & (_other_workspaces | tables.get("LocDEWorkspaces.swift", set()))):
-    duplicates.append(f"LocDEAccounts.swift (already in one of the twenty other tables): {key}")
+# LocDEMachines.swift: the same rule — no key of the twenty other tables.
+_other_machines = _other_workspaces | tables.get("LocDEWorkspaces.swift", set())
+for key in sorted(tables.get("LocDEMachines.swift", set()) & _other_machines):
+    duplicates.append(f"LocDEMachines.swift (already in one of the twenty other tables): {key}")
+
+# LocDEAccounts.swift: the same rule — no key of the twenty-one other tables.
+_other_accounts = _other_machines | tables.get("LocDEMachines.swift", set())
+for key in sorted(tables.get("LocDEAccounts.swift", set()) & _other_accounts):
+    duplicates.append(f"LocDEAccounts.swift (already in one of the twenty-one other tables): {key}")
 
 if duplicates:
     print(f"{len(duplicates)} DUPLICATE keys (crash at start!):")

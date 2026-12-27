@@ -389,6 +389,9 @@ final class AppState: ObservableObject {
     /// Is the chat working: a turn is running OR a dynamic workflow is open? (Web: `chatWorking` in lib/workflow-chats.ts)
     func chatWorking(_ id: String) -> Bool { runningChats.contains(id) || workflowChats[id] != nil }
 
+    /// The connected machines (Models/MachinesStore.swift): one reading for the settings, the chats and the lists.
+    let machines = MachinesStore()
+
     // ── Long-lived pane models ──
     @Published private(set) var chatList: WorkspaceChatsViewModel?
     /// Event `outer_loop` (a run of an outer loop agent changes state): the list, the runs and the chat info hang on this counter
@@ -566,6 +569,7 @@ final class AppState: ObservableObject {
         PushNotifications.chatOnScreen = { [weak self] in self?.chatOnScreen }
         restorePersisted()
         readSeenNotifications(server: client.baseURL.absoluteString)
+        machines.attach(client: client, account: account)
         start = Task {
             await loadWorkspaces(initial: true)
             // The server may still be starting: without the list there is no place and no chat to open.
@@ -614,6 +618,7 @@ final class AppState: ObservableObject {
         signedOut += 1
         // It was meant for the account that goes.
         pendingPushPayload = nil
+        machines.detach()
         eventsTask?.cancel()
         eventsTask = nil
         notificationsTask?.cancel()
@@ -827,10 +832,10 @@ final class AppState: ObservableObject {
     }
 
     /// What this device knows of a workspace that is no longer in the list; the chats only of the open one.
-    func gone(_ workspace: Workspace, leftBehind: [String] = []) -> WorkspaceGone {
+    func gone(_ workspace: Workspace, leftBehind: [String] = [], onMachines: [LeftOnMachine] = []) -> WorkspaceGone {
         let list = workspace.id == activeWorkspaceId ? chatList : nil
         return WorkspaceGone(workspaceId: workspace.id, name: workspace.name, projectIds: workspace.projects.map(\.id),
-                             chatIds: list?.chats.map(\.id) ?? [], folderIds: list?.folders.map(\.id) ?? [], leftBehind: leftBehind)
+                             chatIds: list?.chats.map(\.id) ?? [], folderIds: list?.folders.map(\.id) ?? [], leftBehind: leftBehind, onMachines: onMachines)
     }
 
     /// A workspace was deleted, here or anywhere: it leaves the list, what was remembered for it is forgotten, and whoever had it open (or
@@ -838,13 +843,15 @@ final class AppState: ObservableObject {
     func workspaceDeleted(_ gone: WorkspaceGone) {
         // Every time: the event may know more of it than the list or the answer that came first. What stayed on the server the list does not say.
         forget(gone)
-        let id = gone.workspaceId, here = deletingHere.contains(id), open = activeWorkspaceId == id, left = gone.leftBehind.joined(separator: ", ")
-        guard deletedWorkspaces.insert(id).inserted || !left.isEmpty else { return }
+        let id = gone.workspaceId, here = deletingHere.contains(id), open = activeWorkspaceId == id, server = gone.leftBehind.joined(separator: ", ")
+        let left = !gone.leftBehind.isEmpty || !gone.onMachines.isEmpty
+        guard deletedWorkspaces.insert(id).inserted || left else { return }
         let name = gone.name.isEmpty ? workspaces.first { $0.id == id }?.name ?? "" : gone.name
         workspaces.removeAll { $0.id == id }
         if open || here || workspaceSettings?.id == id {
-            workspaceNotice = WorkspaceNotice(title: name.isEmpty ? L("Workspace") : name, text: left.isEmpty ? L("The workspace was deleted.") : L("The workspace was deleted. Left on the server: {names}", ["names": left]),
-                                              passing: here && left.isEmpty, left: !left.isEmpty)
+            let first = server.isEmpty ? L("The workspace was deleted.") : L("The workspace was deleted. Left on the server: {names}", ["names": server])
+            workspaceNotice = WorkspaceNotice(title: name.isEmpty ? L("Workspace") : name, text: ([first] + LeftOnMachine.sentences(gone.onMachines)).joined(separator: "\n"),
+                                              passing: here && !left, left: left)
         }
         if open { leaveWorkspace() }
     }
@@ -1317,6 +1324,7 @@ final class AppState: ObservableObject {
             return
         }
         #endif
+        machines.heard(event)
         if type == "init" {
             boardTicks.connected()
             boardWithoutRoute = false // it may have been updated meanwhile
@@ -1483,7 +1491,9 @@ final class AppState: ObservableObject {
         let workspaceId = string("workspaceId")
         let projectId = string("projectId")
         let chatId = string("chatId")
-        // Every push carries `chatId` and opens through `openChat`.
+        // A machine was connected: it belongs to no chat.
+        if string("kind") == "machine", chatId.isEmpty { return openSettings("machines") }
+        // Every other push carries `chatId` and opens through `openChat`.
         if string("kind") == LoginCard.role, !chatId.isEmpty { loginJump = LoginJump(chatId: chatId) }
         if let entry = BoardJump.entry(string("boardEntry")) { openBoard(of: chatId, entry: entry) }
         await openCodingChat(chatId, workspaceId: workspaceId, projectId: projectId)

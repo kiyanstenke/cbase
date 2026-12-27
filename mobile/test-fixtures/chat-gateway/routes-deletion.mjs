@@ -1,6 +1,6 @@
 // The list of the workspaces, their names and their deletion, in memory. The shapes, codes and events are the backend's
 // (workspaces/erase.js, routes.js); web/test/ios-workspace-settings.test.mjs holds the two against each other.
-//   POST /fixture/deletion { running?, stops?, terminals?, files?, unsaved?, leftBehind? }   what GET …/deletion and …/deletion/files say, laid over the seed
+//   POST /fixture/deletion { running?, stops?, terminals?, machines?, files?, unsaved?, leftBehind?, onMachines? }   what GET …/deletion and …/deletion/files say, laid over the seed
 //   POST /fixture/deletion { language: "de" }               the language of the server's sentences, those of `running` and `stops` too
 //   POST /fixture/deletion { deleted: "<id>" }              somebody else deletes this workspace
 //   GET  /fixture/deletion                                  { calls: [{ method, id, body }] }: the renamings and deletions that came
@@ -30,6 +30,7 @@ const seed = (w) => ({
   stops: said(more.stops),
   terminals: more.terminals ?? 0,
   copies: [],
+  machines: more.machines ?? [],
   files: { path: w.path, exists: true, deletable: true, code: null, reason: null, ...more.files, containers: more.files?.containers ?? true, outside: more.files?.outside ?? [] },
 });
 /** Its chats, folders and projects as the server names them in the event. */
@@ -38,7 +39,8 @@ const reading = () => {
   const now = { projects: [{ projectId, projectName: "Till", missing: false, unreadable: false, repos: [REPO], loose: [], closed: [] }], beside: { unreadable: false, repos: [], loose: [], closed: [] }, ...more.unsaved };
   return { seen: JSON.stringify(now), ...now };
 };
-const event = (w) => ({ type: "workspace_deleted", workspaceId: w.id, name: w.name, projectIds: w.projects.map((p) => p.id), chatIds: w.id === workspace.id ? [chatId] : [], folderIds: [], ...(more.leftBehind ? { leftBehind: more.leftBehind } : {}) });
+const stayed = () => ({ ...(more.leftBehind ? { leftBehind: more.leftBehind } : {}), ...(more.onMachines ? { onMachines: more.onMachines } : {}) });
+const event = (w) => ({ type: "workspace_deleted", workspaceId: w.id, name: w.name, projectIds: w.projects.map((p) => p.id), chatIds: w.id === workspace.id ? [chatId] : [], folderIds: [], ...stayed() });
 
 export async function routesDeletion(ctx) {
   const { req, res, path, method } = ctx;
@@ -80,7 +82,7 @@ export async function routesDeletion(ctx) {
       if (b.files === true && b.seen !== null && b.seen !== reading().seen) return json(res, 409, { code: "FILES_CHANGED", error: ["The files have changed since you looked.", "Nothing was deleted.", "Look again at what would be lost, and delete again."].map((x) => T(x)).join(" "), unsaved: reading() });
       gone.add(w.id);
       globalEvent(event(w));
-      return json(res, 200, { ok: true, removedChats: 0, ...(b.files === true ? { filesDeleted: true } : {}), ...(more.leftBehind ? { leftBehind: more.leftBehind } : {}), note: b.files === true ? T("The files on the server are deleted.") : T("The folder on disk is kept.") });
+      return json(res, 200, { ok: true, removedChats: 0, ...(b.files === true ? { filesDeleted: true } : {}), ...stayed(), note: b.files === true ? T("The files on the server are deleted.") : T("The folder on disk is kept.") });
     }
     return NEXT;
 }

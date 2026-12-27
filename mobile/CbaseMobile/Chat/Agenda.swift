@@ -196,19 +196,43 @@ struct Agenda: Decodable, Equatable {
         var loaded = false
         /// `false`: the chat keeps no agenda (not a coding chat) — the sheet says so instead of showing "none yet".
         var keepsAgenda = true
+        /// The agenda keeper does not get through here.
+        var keeper: KeeperTrouble?
         var error = ""
+    }
+
+    /// The agenda keeper does not get through on this chat: it fails (`error`) or waits for a limit (`parked`). An unknown state
+    /// reads as none (decoding throws, `Response` then reads `nil`).
+    struct KeeperTrouble: Decodable, Equatable {
+        let state: String
+        /// The start of the first run that did not get through, milliseconds; 0 = unknown.
+        let since: Double
+        let reason: String
+        private enum CodingKeys: String, CodingKey { case state, since, reason }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let state = c.str(.state)
+            guard state == "error" || state == "parked" else {
+                throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "Unknown state")
+            }
+            self.state = state
+            since = max(0, c.dbl(.since))
+            reason = c.str(.reason)
+        }
     }
 
     /// The route's response (`GET /api/chats/:id/agenda`).
     struct Response: Decodable {
         let agenda: Agenda?
         let keepsAgenda: Bool
-        private enum CodingKeys: String, CodingKey { case agenda, keepsAgenda }
+        let keeper: KeeperTrouble?
+        private enum CodingKeys: String, CodingKey { case agenda, keepsAgenda, keeper }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             agenda = (try? c.decodeIfPresent(Agenda.self, forKey: .agenda)) ?? nil
             // A missing field (older server) counts as "yes" — like on the web.
             keepsAgenda = c.bool(.keepsAgenda, true)
+            keeper = (try? c.decodeIfPresent(KeeperTrouble.self, forKey: .keeper)) ?? nil
         }
     }
 
@@ -347,6 +371,7 @@ struct Agenda: Decodable, Equatable {
         s.agenda = effective(old: snapshot.agenda, fresh: response.agenda.map { $0.withChat(chatId) }, chatId: chatId)
         s.loaded = true
         s.keepsAgenda = response.keepsAgenda
+        s.keeper = response.keeper
         s.error = ""
         return s
     }

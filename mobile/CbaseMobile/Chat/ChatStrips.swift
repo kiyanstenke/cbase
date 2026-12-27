@@ -8,6 +8,7 @@ import SwiftUI
 /// workflow strip, since it is the answer to "why is nothing happening?".
 struct ChatLimitStrip: View {
     @ObservedObject var model: ChatViewModel
+    @ObservedObject var machines: MachinesStore
     /// A one-second tick only while something is waiting (the countdown should run without burdening the chat).
     @State private var now = Date()
     /// Confirmation before "Cancel": the button deletes the wait row on the server TOGETHER WITH
@@ -83,24 +84,30 @@ struct ChatLimitStrip: View {
         }
     }
 
+    /// It waits for a place on the machine or for the machine itself, not for a limit; there is no time to it.
+    private func forMachine(_ wait: LimitWaitState) -> String? { machineWaitText(wait, ChatPlace(machines, model)) }
+
     private func symbol(_ wait: LimitWaitState) -> String {
-        wait.gate ? "hand.raised" : "clock.badge.exclamationmark"
+        if forMachine(wait) != nil { return "desktopcomputer" }
+        return wait.gate ? "hand.raised" : "clock.badge.exclamationmark"
     }
 
     /// Title and subline. `singleLine`: one line each (the version next to the buttons — chosen only when
     /// both fit completely); otherwise the subline may wrap.
     private func texts(_ wait: LimitWaitState, singleLine: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(wait.limitText)
+            Text(forMachine(wait) ?? wait.limitText)
                 .cbFont(12.5, weight: .medium)
                 .foregroundStyle(CbColor.text)
                 .lineLimit(singleLine ? 1 : nil)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(subtitle(wait))
-                .cbFont(11)
-                .foregroundStyle(CbColor.textMuted)
-                .lineLimit(singleLine ? 1 : nil)
-                .fixedSize(horizontal: false, vertical: true)
+            if forMachine(wait) == nil {
+                Text(subtitle(wait))
+                    .cbFont(11)
+                    .foregroundStyle(CbColor.textMuted)
+                    .lineLimit(singleLine ? 1 : nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

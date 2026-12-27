@@ -48,6 +48,7 @@ extension ChatViewModel {
     }
 
     private func handle(_ event: JSONValue) {
+        machines?.heardAtChat(event) // the turn on a machine that cannot be reached
         let type = event["type"]?.stringValue ?? ""
         if type == "row" {
             // A row written OUTSIDE the turn stream (notice of a subagent at the limit, of a dynamic workflow, of a graph run,
@@ -477,7 +478,7 @@ extension ChatViewModel {
             // A gate held the turn the message should have begun (credit gate, project container): the server names a row only while nothing
             // runs in the chat, and neither `run_started` nor `run_done` follows. The same rule as the web (ChatPane).
             if startPending, limitWait != nil { startPending = false; busy = false }
-        case "artifact_changed":
+        case "artifact_changed", "outputs": // `outputs`: some came from a connected machine
             Task { await loadArtifacts() }
         default:
             break

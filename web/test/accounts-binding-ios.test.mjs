@@ -52,6 +52,7 @@ struct Give: Encodable { var usage: [String: Int?]? = nil }
   out["account"] = fields(decoded(ProviderAccount.self, a[3]))
   out["choice"] = [fields(decoded(AccountChoice.self, a[4])), fields(decoded(AccountChoice.self, "{}")), fields(AccountChoice(event: decoded(JSONValue.self, a[4])))]
   out["others"] = [decoded(LimitWaitState.self, "{\\"others\\":[\\(a[5])]}").others.map(fields), decoded(LimitWaitState.self, "{}").others.map(fields)]
+  out["refused"] = [decoded(APIClient.AccountList.self, "{\\"accounts\\":[],\\"refused\\":[\\(a[6]),{}]}").refused.map(fields), decoded(APIClient.AccountList.self, "{\\"accounts\\":[]}").refused.map(fields)]
   out["workspace"] = [decoded(Workspace.self, "{\\"id\\":\\"w\\",\\"accounts\\":\\(a[4])}").accounts.claude, decoded(Workspace.self, "{\\"id\\":\\"w\\"}").accounts.claude]
   _ = try await client.send("/fixture/accounts", body: ["several": true])
   let all = try await client.loadAccounts()
@@ -126,7 +127,7 @@ async function run(edits = {}, C = V) {
   asked = [];
   const program = compileSwift(sources, DRIVER);
   const { stdout } = await promisify(execFile)(program, [base, workspaceId, JSON.stringify(Object.fromEntries(C.ACCOUNT_FIELDS.map((f) => [f, EXAMPLE[f] ?? "?"]))), JSON.stringify(choiceOf(C)),
-    JSON.stringify(Object.fromEntries(C.OTHER_FIELDS.map((f) => [f, `the ${f}`])))]);
+    JSON.stringify(Object.fromEntries(C.OTHER_FIELDS.map((f) => [f, `the ${f}`]))), JSON.stringify(Object.fromEntries(C.REFUSED_FIELDS.map((f) => [f, `the ${f}`])))]);
   return { ...JSON.parse(stdout), asked };
 }
 const pairs = (o) => Object.entries(o).map(([k, v]) => [k, swift(v)]);
@@ -137,6 +138,7 @@ function check(got, C = V) {
   assert.deepEqual(got.account, C.ACCOUNT_FIELDS.map((f) => [f, swift(EXAMPLE[f])]));
   assert.deepEqual(got.choice, [pairs(choiceOf(C)), C.CHOICE_FIELDS.map((p) => [p, p]), pairs(choiceOf(C))]);
   assert.deepEqual(got.others, [[C.OTHER_FIELDS.map((f) => [f, `the ${f}`])], []]);
+  assert.deepEqual(got.refused, [[C.REFUSED_FIELDS.map((f) => [f, `the ${f}`])], []]);
   assert.deepEqual(got.workspace, ["claude-1", "claude"]);
   assert.deepEqual([got.several, got.one, got.further], [[["anna@example.com", "Work"], ["anna@example.com", "build@example.com"], ["OpenRouter 1", "Research"]], 0, ["-", W, "-", "codex-9f8e7d6c", "-", "openrouter-0a1b2c3d"]]);
   assert.deepEqual([got.chosen, got.held], [[W, "codex"], [[workspaceId], ["Mobile Fixture"], []]]);
@@ -150,7 +152,7 @@ function check(got, C = V) {
 }
 
 test("(a) (b) (c) (d) the app against the contract", async () => {
-  assert.deepEqual(Object.keys(V).sort(), ["ACCOUNTS_EVENT", "ACCOUNT_CODES", "ACCOUNT_FIELDS", "ACCOUNT_IN_BODY", "ACCOUNT_IN_QUERY", "ACCOUNT_NAME_MAX", "CHOICE_EVENT", "CHOICE_EVENT_FIELDS", "CHOICE_FIELDS", "IN_USE_FIELDS", "OTHER_FIELDS"], "a new export needs a check");
+  assert.deepEqual(Object.keys(V).sort(), ["ACCOUNTS_EVENT", "ACCOUNT_CODES", "ACCOUNT_FIELDS", "ACCOUNT_IN_BODY", "ACCOUNT_IN_QUERY", "ACCOUNT_NAME_MAX", "CHOICE_EVENT", "CHOICE_EVENT_FIELDS", "CHOICE_FIELDS", "IN_USE_FIELDS", "OTHER_FIELDS", "REFUSED_FIELDS"], "a new export needs a check");
   check(await run());
 });
 test("(c) every route that takes an account is asked with it", () => {
