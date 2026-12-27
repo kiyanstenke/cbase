@@ -37,8 +37,8 @@ const linksOf = (account, instance) => {
 const pointsAt = (link, target) => { try { return fs.readlinkSync(link) === target; } catch { return false; } };
 const isFolder = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-// A plain auth.json in the backend (a `codex login` typed in a shell after a `codex logout`) becomes the login of the account —
-// hard link first, then the rename, as in healCodexLogin. Through the opened folder: a container can swap the last part of its path.
+// A plain auth.json in the backend becomes the login of the account. Every sign-in leaves one unless the link is put back while it runs:
+// `codex login` removes the link when it starts and writes a file (0.179.0) — hard link first, then the rename, as in healCodexLogin. Through the opened folder: a container can swap the last part of its path.
 function adoptLogin(account, plain) {
   const folder = usableLoginFolder(account);
   if (!folder) throw new Error("its login folder is not usable");
@@ -59,6 +59,8 @@ const homeSaid = new Map(); // home → what the log already says of it
  */
 export function prepareCodexHome(account, instance = null, { log = console.warn } = {}) {
   if (!isFurther(account)) return null;
+  // The sign-in happens in the backend: what it left there is taken over before a project uses the login.
+  if (instance) prepareCodexHome(account, null, { log });
   const home = codexHome(account, instance);
   try {
     const links = linksOf(account, instance);

@@ -1026,7 +1026,7 @@ export function mcpSecretEnvironment(mcpServers) {
 // the project containers). Without the server-operation mark and with an instance unchanged: there Codex does not
 // carry the names anyway (inProject.js filters them).
 // `accounts`: the names of the logins this run lays over its environment (../account-environment.js) — a server that starts `codex` or
-// `claude` itself would otherwise use the first account without a word. With first accounts there are none, and the argv is what it was.
+// `claude` itself would otherwise find the first account or no login at all, without a word. With first accounts there are none, and the argv is what it was.
 function pushMcpConfig(args, mcpServers, { inB = true, accounts = [] } = {}) {
   for (const [name, s] of Object.entries(mcpServers || {})) {
     if (!s) continue;

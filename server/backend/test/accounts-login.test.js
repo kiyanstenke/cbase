@@ -10,6 +10,7 @@
 //       an MCP server of a Codex chat too, which Codex starts with nothing of its own environment but what is named to it
 //   (5) into a running project container both values arrive, by the environment of the exec alone
 //   (6) signed out: no process, no request, no other account — a sentence with the name; signed in meanwhile: it starts; unknown starts
+//       the file a Codex sign-in leaves in its home counts at once, before anything has asked for that home, and in a project too
 //   (7) what runs with an account is known while it runs, with its chat, and not a moment longer
 //   (8) an OpenRouter request goes out with the key of the run's account; a replaced key of the SAME account counts at once
 //
@@ -23,6 +24,7 @@
 //   codex.js runChatCodex: the names always there                                                   => (4) MCP, first accounts
 //   inProject.js: CODEX_HOME among the names that never go along (B_OWN_ENV)                       => (5)
 //   running.js: `accountUsable(account)` for `=== false`; the check on `seenOf(account).connected`   => (6)
+//   account-folders.js readLogin: only the login folder; codex-home.js: the backend's home not prepared before a project's => (6) sign-in
 //   index.js: the check struck in runOnce / in runChat; `beginsWith` never ended                     => (6), (7)
 //   openai-chat.js: `key()` without the account; engine.js: `account` left out of a request          => (8)
 import assert from "node:assert/strict";
@@ -35,8 +37,8 @@ import test, { afterEach, beforeEach } from "node:test";
 
 import { setDirs } from "../electron/server/app-state.js";
 import { accountEnvironment, withAccounts } from "../electron/server/providers/account-environment.js";
-import { configFolder, createAccountFolders, loginFile, loginFolder } from "../electron/server/providers/account-folders.js";
-import { newAccountId, noteSeen } from "../electron/server/providers/accounts.js";
+import { configFolder, createAccountFolders, loginFile, loginFolder, readLogin } from "../electron/server/providers/account-folders.js";
+import { accountUsable, newAccountId, noteSeen } from "../electron/server/providers/accounts.js";
 import { codexHome, prepareCodexHome } from "../electron/server/providers/connectors/codex-home.js";
 import { runChat, runOnce, runningWith } from "../electron/server/providers/index.js";
 import { inProject, setInProjectSeam } from "../electron/server/runtime/inProject.js";
@@ -285,6 +287,23 @@ test("(6) signed out: a sentence, no start and no other account; signed in meanw
   const claude = further("claude", { signedIn: false }), real = Object.getOwnPropertyDescriptor(process, "platform");
   const ask = (platform) => { Object.defineProperty(process, "platform", { ...real, value: platform }); return runOnce("x", { provider: "claude", workspaceId: "ws-a" }).then(() => "ran", (e) => e.account); };
   try { assert.deepEqual([await ask("linux"), await ask("darwin")], [claude, "ran"]); } finally { Object.defineProperty(process, "platform", real); }
+});
+
+test("(6) what a Codex sign-in leaves counts at once: `codex login` removes the link in its home and writes a file", async () => {
+  const starts = clis(), id = further("codex", { signedIn: false }), home = prepareCodexHome(id), signInAs = (token) => {
+    fs.rmSync(path.join(home, "auth.json"));
+    fs.writeFileSync(path.join(home, "auth.json"), JSON.stringify({ tokens: { access_token: token } }), { mode: 0o600 });
+  };
+  assert.equal(accountUsable(id), false);
+  signInAs("first");
+  assert.equal(accountUsable(id), true, "nobody has asked for its home since");
+  await runOnce("x", { provider: "codex", workspaceId: "ws-a" });
+  assert.equal(starts().length, 1);
+  signInAs("second");
+  assert.equal(readLogin(id).tokens.access_token, "second", "not the revoked one in the login folder");
+  fs.mkdirSync(path.join(data, "projects", "p1"), { recursive: true });
+  prepareCodexHome(id, { projectId: "p1", instance: "main" }, { log: quiet });
+  assert.equal(JSON.parse(fs.readFileSync(loginFile(id), "utf8")).tokens.access_token, "second", "a project starts with it too");
 });
 
 test("(7) what runs with an account is known while it runs", async () => {

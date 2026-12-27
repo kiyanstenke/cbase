@@ -89,12 +89,19 @@ const LOGIN_MAX = 1024 * 1024;
 /**
  * The login of a further account as it lies on the disk now: the parsed file, null without one. Never through a link and never
  * from anything but a file — a container can put a FIFO there, and a read would then stand still.
+ *
+ * Codex: a sign-in removes the link in its home first and then writes a plain file there (measured, 0.179.0). Until the next start
+ * takes it over (connectors/codex-home.js) that one is the login; what lies in the login folder is the one it has revoked.
  */
 export function readLogin(id, { log = console.warn } = {}) {
   if (!usableLoginFolder(id, { log })) return null;
+  const fresh = providerOf(id) === "codex" ? readJson(path.join(configFolder(id), LOGIN_FILE.codex)) : null;
+  return fresh || readJson(loginFile(id));
+}
+function readJson(file) {
   let fd = null;
   try {
-    fd = fs.openSync(loginFile(id), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > LOGIN_MAX) return null;
     const value = JSON.parse(fs.readFileSync(fd, "utf8"));
