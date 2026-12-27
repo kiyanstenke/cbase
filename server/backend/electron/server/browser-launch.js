@@ -136,14 +136,30 @@ export function browserSwitches({ profileDir, window, agent = false, shown = fal
 // Several at once on a slow disk take their time. Together with the end of a predecessor (browsers.js END_DEADLINE_MS) below what the
 // agent's client waits for (toolchain/playwright.js GATE_TIMEOUT_MS).
 export const START_DEADLINE_MS = 60_000;
+// On a Mac a browser can come to a halt for good while macOS sets its application up, before its first word (seen in the system's log: about one in
+// some thousand starts, whatever the load; the slowest of 600 healthy ones, twenty side by side, took 3 s). So there one that has said nothing by then is
+// ended and started once more, within the same deadline. Elsewhere silence is a slow disk. CBASE_BROWSER_SILENT_MS replaces it (the tests); 0: never.
+const silentMs = () => (process.env.CBASE_BROWSER_SILENT_MS ? Number(process.env.CBASE_BROWSER_SILENT_MS) : process.platform === "darwin" ? 15_000 : 0);
 const DISPLAY_DEADLINE_MS = 2_000; // the script says it before it starts the browser; this only covers the order of two streams
 
 /**
  * Start a browser on `profileDir` → `{ proc, gate, display }`, once it answers. `instance`: in that project container. `window`:
  * its size in CSS pixels. `agent`: it is an agent's own. `onProcess(proc)`: as soon as there is one, also if it never answers. The profile
- * must be free and prepared (`profilePrepare`, the logins).
+ * must be free and prepared (`profilePrepare`, the logins). One that stays silent is ended and started once more (silentMs) as long as
+ * `again()` says yes; `onProcess` then comes a second time, after the first process is gone.
  */
-export async function launchBrowser({ profileDir, instance = null, window, agent = false, onProcess = null }) {
+export async function launchBrowser({ again = () => true, ...what }) {
+  const until = Date.now() + START_DEADLINE_MS, silent = what.instance ? 0 : silentMs();
+  if (silent) {
+    const first = await launchOnce(what, silent);
+    if (first) return first;
+    if (!again()) throw new Error("Chromium start: the browser said nothing");
+    console.warn("[browser] a browser said nothing after its start, so it was ended and is started once more");
+  }
+  return launchOnce(what, Math.max(1_000, until - Date.now()), true);
+}
+// → the browser; or null: it was silent for `ms` and is gone. With `last` that is an error.
+async function launchOnce({ profileDir, instance = null, window, agent = false, onProcess = null }, ms, last = false) {
   const bin = resolveChromium();
   if (!bin) throw new Error(T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
   // Headful on a display of its own (cbase-display-run: Xvfb + openbox) wherever it runs — B or the project container (both images
@@ -165,10 +181,10 @@ export async function launchBrowser({ profileDir, instance = null, window, agent
     said = (said + d).slice(-8192);
     if (!display && (display = displayFromText(said))) displayKnown();
   });
-  let late = null;
+  let late = null, silent = false;
   try {
     await new Promise((resolve, reject) => {
-      late = setTimeout(() => reject(new Error("Chromium start: timeout")), START_DEADLINE_MS);
+      late = setTimeout(() => { silent = true; reject(new Error(`Chromium start: timeout${said ? `: ${said.slice(-400)}` : ""}`)); }, ms);
       proc.once("error", reject);
       proc.once("exit", (code, signal) => { gate.end("the browser ended"); reject(new Error(`Chromium ended (${signal || `code ${code}`}): ${said.slice(-400)}`)); });
       // The gate fails too when the process ends; its exit says why.
@@ -176,8 +192,9 @@ export async function launchBrowser({ profileDir, instance = null, window, agent
     });
   } catch (e) {
     gate.end("the browser did not start");
-    void endGroup(proc);
-    throw e;
+    if (!silent || last) { void endGroup(proc); throw e; }
+    await endGroup(proc, { graceMs: 0 }); // its successor gets the same profile
+    return null;
   } finally { clearTimeout(late); }
   if (runner && !display) await Promise.race([announced, new Promise((r) => { setTimeout(r, DISPLAY_DEADLINE_MS).unref?.(); })]);
   return { proc, gate, display };

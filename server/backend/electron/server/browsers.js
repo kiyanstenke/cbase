@@ -979,14 +979,14 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
 // Start a browser and enter it in the registry — the ONE way for both kinds. It begins with an empty page: its sign-ins come first, then its tabs (`tabs`), and only then does anybody
 // find it. A page that was loaded before would have seen somebody who is not signed in.
 async function openSession({ window, tabs = null, ...who }) {
-  // The end counts from the process on: one that never answers still sits on the profile until it is gone.
+  // The end counts from the process on: one that never answers still sits on the profile until it is gone. Was it started once more, the first one had no sign-ins to give back.
   let end = null, started = false;
   let starting = null;
-  const onProcess = (proc) => { starting = proc; startingProcs.add(proc); end = Object.assign(endOf(proc, who.profileDir, () => started && who.logins?.over()), { scopeKey: who.scopeKey }); };
+  const onProcess = (proc) => { startingProcs.delete(starting); starting = proc; startingProcs.add(proc); end = Object.assign(endOf(proc, who.profileDir, () => started && starting === proc && who.logins?.over()), { scopeKey: who.scopeKey }); };
   if (ending) throw endingNow();
   let s = null;
   try {
-    const { proc, gate, display } = await launchBrowser({ profileDir: who.profileDir, instance: who.instance, window, agent: who.kind === "agent", onProcess });
+    const { proc, gate, display } = await launchBrowser({ profileDir: who.profileDir, instance: who.instance, window, agent: who.kind === "agent", onProcess, again: () => !ending });
     started = true;
     s = makeSession({ id: crypto.randomUUID(), ...who, proc, cdp: gate, display });
     s.end = end;
