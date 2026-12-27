@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Answering a sign-in: the website once more, the accounts of the vault that fit (none is chosen beforehand), or an empty form for one that is not in the
-// vault. Opened by a tap on the card, never by an event. What is typed stays in this sheet and in `LoginStore.typed`; the vault closes with the sheet.
+// vault. Opened by a tap on the card or on the bar at the streamed browser (Code/BrowserFieldBar.swift), never by an event but the code a sign-in begun there goes on to. What is typed stays in this sheet and in `LoginStore.typed`; the vault closes with the sheet.
 
 enum LoginSheetRequest: Identifiable {
     case answer(LoginCard)
@@ -15,11 +15,15 @@ enum LoginSheetRequest: Identifiable {
     }
 }
 
-struct LoginSheet: View {
+extension ChatViewModel: LoginCards {}
+
+struct LoginSheet<Cards: LoginCards>: View {
     /// The card as it was when it was tapped.
     let start: LoginCard
-    @ObservedObject var model: ChatViewModel
+    @ObservedObject var model: Cards
     @ObservedObject var logins: LoginStore
+    /// The login that was named on the bar at the streamed browser: the bar was the question already, so the vault is asked for at once.
+    let atOnce: String?
     @EnvironmentObject private var vault: VaultStore
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var state: AppState
@@ -41,10 +45,12 @@ struct LoginSheet: View {
     @State private var error = ""
     /// Counts the attempts that ended with something to say: each one brings it into view, also when it is the same as before.
     @State private var attempts = 0
-    private static let top = "top"
+    private var top: String { "top" }
     /// What waits for the answer whether to let go of what is typed.
     @State private var leaving: Leaving?
     @State private var work: Task<Void, Never>?
+
+    @State private var asked = false
 
     private enum Leaving { case close, decline }
     private var card: LoginCard { model.loginCard(start.id) ?? start }
@@ -57,6 +63,8 @@ struct LoginSheet: View {
     }
     /// What is typed was meant for another website than the one the browser shows by now.
     private var elsewhere: Bool { typed && opening.map { !typedFor.isEmpty && !$0.request.origin.utf8.elementsEqual(typedFor.utf8) } == true }
+    /// An agent waits, and its card stands in the chat; this is the browser.
+    private var elsewhereCard: Bool { !(model is ChatViewModel) && !card.own }
     private var candidate: LoginCandidate? { opening?.candidates.first { $0.id == chosen } }
 
     private var page: some View {
@@ -69,13 +77,18 @@ struct LoginSheet: View {
                 if let site = opening?.request.origin, !site.utf8.elementsEqual(card.origin.utf8) {
                     Text(L("The browser now shows another website than the card: {site}.", ["site": VaultSite.shown(site)])).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("login-other-site")
                 }
-                LoginReason(reason: card.reason, account: card.account, name: card.agentName)
+                if !card.own {
+                    LoginReason(reason: elsewhereCard ? opening?.reason ?? "" : card.reason, account: card.account, name: card.agentName)
+                }
+                if elsewhereCard { Text(L("An agent waits for this sign-in and goes on with it.")).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("login-agents") }
             }
-            if overtaken { overtakenSection.id(Self.top) } else { VaultErrorSection(text: error, identifier: "login-error").id(Self.top) }
+            if overtaken { overtakenSection.id(top) } else { VaultErrorSection(text: error, identifier: "login-error").id(top) }
             if let opening {
                 if elsewhere { elsewhereSection(opening) }
                 if opening.candidates.isEmpty || typing { form(opening) } else { accounts(opening) }
-                if !typing, !opening.candidates.isEmpty {
+                if !typing, !opening.candidates.isEmpty, !opening.asksForCode, card.own {
+                    // Whoever wants to type a login themselves does it in the page.
+                } else if !typing, !opening.candidates.isEmpty {
                     Section { Button(opening.asksForCode ? L("Type the code…") : L("Type another login…")) { typing = true }.disabled(running).accessibilityIdentifier("login-other") }
                 } else if !opening.candidates.isEmpty {
                     Section { Button(L("Choose from the vault")) { typing = false }.disabled(running).accessibilityIdentifier("login-choose") }
@@ -102,7 +115,7 @@ struct LoginSheet: View {
         NavigationStack {
             ScrollViewReader { list in
                 page
-                    .onChange(of: attempts) { withAnimation { list.scrollTo(Self.top, anchor: .top) } }
+                    .onChange(of: attempts) { withAnimation { list.scrollTo(top, anchor: .top) } }
             }
             .navigationTitle(card.asksForCode ? L("One-time code") : L("Sign in"))
             .navigationBarTitleDisplayMode(.inline)
@@ -130,9 +143,9 @@ struct LoginSheet: View {
 
     private var overtakenSection: some View {
         let now = card
-        let text = !now.open ? L("Answered meanwhile. {how}", ["how": now.sentence])
+        let text = now.own ? LoginProblem.over.localizedDescription : !now.open ? L("Answered meanwhile. {how}", ["how": now.sentence])
             : now.state == .signingIn ? L("Somebody is answering this sign-in right now.") : L("The agent asks for something else by now. Look at the new request before you send anything.")
-        return VaultNoticeSection(text: text, identifier: "login-overtaken", button: now.open && now.state != .signingIn ? L("Look at the page again") : nil) { load() }
+        return VaultNoticeSection(text: text, identifier: "login-overtaken", button: !now.own && now.open && now.state != .signingIn ? L("Look at the page again") : nil) { load() }
     }
 
     private func elsewhereSection(_ opening: LoginOpening) -> some View {
@@ -181,7 +194,7 @@ struct LoginSheet: View {
                     .disabled(running)
                     .accessibilityIdentifier("login-code")
             } footer: {
-                Text(L("From a text message, a mail or your authenticator app. The agent doesn't see it."))
+                Text(card.own ? L("From a text message, a mail or your authenticator app.") : L("From a text message, a mail or your authenticator app. The agent doesn't see it."))
             }
         } else {
             // Neither field is marked as user name or password: iOS would offer to save them, as the login of cbase itself.
@@ -201,9 +214,10 @@ struct LoginSheet: View {
                         .accessibilityIdentifier("login-form-password")
                 }
             } footer: {
-                Text(L("What you type goes encrypted to the browser of the agent. The agent does not see it."))
+                Text(card.own ? L("What you type is put into the page for you. It goes there encrypted.") : L("What you type goes encrypted to the browser of the agent. The agent does not see it."))
             }
-            if opening.request.fields.contains("password") {
+            // Beside the browser nobody would come back to the question.
+            if opening.request.fields.contains("password"), !card.own, !elsewhereCard {
                 if vault.usable {
                     Section {
                         Toggle(L("Save in the vault"), isOn: $keep).font(.subheadline).disabled(running).accessibilityIdentifier("login-keep")
@@ -254,6 +268,13 @@ struct LoginSheet: View {
                 try Task.checkCancellation()
                 if place.map(fresh.places.contains) != true { place = fresh.places[0] }
                 opening = fresh
+                // Not where something should be read first: a page of somebody else around it, a login the website has refused.
+                if let atOnce, !asked, !fresh.framed, !fresh.unencrypted, fresh.candidates.count == 1, fresh.candidates[0].refused == nil, fresh.candidates[0].username == atOnce {
+                    asked = true
+                    chosen = fresh.candidates[0].id
+                    // In a turn of its own: `send` takes the place of this work.
+                    Task { send(fresh) }
+                }
             } catch is CancellationError {
             } catch {
                 let gone = (error as? APIError)?.code == "REQUEST_GONE"
@@ -277,7 +298,7 @@ struct LoginSheet: View {
                 } else if opening.asksForCode {
                     try await logins.approve(card, opening, code: code)
                 } else {
-                    try await logins.approve(card, opening, username: username, password: password, keep: keep && vault.usable ? place : nil)
+                    try await logins.approve(card, opening, username: username, password: password, keep: keep && vault.usable && !card.own && !elsewhereCard ? place : nil)
                 }
                 running = false
                 close()

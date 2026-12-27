@@ -268,48 +268,58 @@ struct ItemsSectionSidebar: View {
     }
 }
 
-/// Credentials: filter by type.
+/// Credentials: the kind, and for the values the filter by type.
 struct VarsSidebar: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                SectionLabel(text: L("Type"))
-                VStack(spacing: 3) {
-                    ForEach(VarsFilter.allCases, id: \.rawValue) { filter in
-                        Button {
-                            state.varsFilter = filter
-                        } label: {
-                            HStack {
-                                Text(L(filter.displayLabel))
-                                    .cbFont(13.5, weight: state.varsFilter == filter ? .semibold : .regular)
-                                Spacer()
-                            }
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .cbSelection(state.varsFilter == filter, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                if state.enteredProject != nil {
+                SectionLabel(text: L("Kind"))
+                SegmentedPills(options: VarsKind.allCases.map { ($0, VarsKindBar.label($0)) }, selection: $state.varsKind)
+                if state.varsKind == .values {
                     Divider().padding(.vertical, 4)
-                    SectionLabel(text: L("Section"))
-                    SegmentedPills(
-                        options: ItemsSection.allCases.map { ($0, L($0.displayLabel)) },
-                        selection: Binding(
-                            get: { state.itemsSection },
-                            set: { state.itemsSection = $0 }
-                        )
-                    )
+                    filters
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+        }
+    }
+
+    /// They count for the values alone: the logins have their sections by where they come from.
+    @ViewBuilder private var filters: some View {
+        SectionLabel(text: L("Type"))
+        VStack(spacing: 3) {
+            ForEach(VarsFilter.allCases, id: \.rawValue) { filter in
+                Button {
+                    state.varsFilter = filter
+                } label: {
+                    HStack {
+                        Text(L(filter.displayLabel))
+                            .cbFont(13.5, weight: state.varsFilter == filter ? .semibold : .regular)
+                        Spacer()
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .cbSelection(state.varsFilter == filter, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        if state.enteredProject != nil {
+            Divider().padding(.vertical, 4)
+            SectionLabel(text: L("Section"))
+            SegmentedPills(
+                options: ItemsSection.allCases.map { ($0, L($0.displayLabel)) },
+                selection: Binding(
+                    get: { state.itemsSection },
+                    set: { state.itemsSection = $0 }
+                )
+            )
         }
     }
 }

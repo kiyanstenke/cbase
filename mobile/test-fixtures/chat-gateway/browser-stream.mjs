@@ -137,6 +137,9 @@ export function upgradeBrowserStream(req, socket) {
   return true;
 }
 
+/** An event on every open stream, for what stands beside the picture (logins.mjs `browserContainer`). */
+export function sayToViewers(event, data) { for (const socket of browserState.viewers) sendEvent(socket, event, data); }
+
 /** Shutdown: an upgraded socket would keep `server.close` waiting. */
 export function closeBrowserStreams() {
   for (const socket of browserState.viewers) socket.destroy();

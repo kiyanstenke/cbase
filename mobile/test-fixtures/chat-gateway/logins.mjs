@@ -3,12 +3,74 @@
 // web/test/ios-login-gateway.test.mjs. No browser: what the form came to says the test (`outcome`).
 import crypto from "node:crypto";
 import { cardOf } from "../../../server/backend/electron/server/vault/wire.js";
+import { sealTo } from "../../../server/backend/electron/server/vault/sealed.js";
 import { fillReceiver } from "../../../server/gateway/vault-device.mjs";
 
 const SITE = "https://shop.example.com";
 const id = () => crypto.randomBytes(16).toString("hex");
 const send = (res, status, value) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return true; };
 const read = async (req) => { let raw = ""; for await (const part of req) raw += part; return raw ? JSON.parse(raw) : {}; };
+
+/** What a person at the streamed browser is offered, played beside a `gate` from above: `say(event, data)` puts it on the stream (browser-stream.mjs, or the test itself). The request a person begins is one
+ *  of the gate like any other, but in no chat: its card goes to nobody. */
+export function browserContainer({ gate, browserId, say }) {
+  const at = `/api/browsers/${browserId}`;
+  let field = null, offer = null, mine = null;
+  const own = {
+    /** The person stepped into a field. `more`: what differs from a sign-in form of the shop. → its event */
+    field(more = {}) {
+      field = { id: id(), kind: "login", origin: SITE, topOrigin: SITE, workspaceId: null, projectId: null, rect: { x: 20, y: 80, w: 200, h: 30 }, requestId: null, ...more };
+      say("field", field);
+      return field;
+    },
+    noField() { field = null; say("field", { id: null }); },
+    /** The website took `password`. */
+    offer(password, more = {}) {
+      offer = { password, id: id(), kind: "login", origin: SITE, username: "", workspaceId: null, projectId: null, until: Date.now() + 120_000, ...more };
+      const { password: _, ...heard } = offer;
+      say("offer", heard);
+      return heard;
+    },
+    get stands() { return offer; },
+    get request() { return mine; },
+    /** What the form came to; `code`: the same request goes on with the one-time code. */
+    outcome(status) {
+      const c = gate.own(mine);
+      if (status === "code_needed") { gate.next(mine, { purpose: "human", fields: ["code"], state: "waiting" }); say("login", { requestId: mine, state: "code", status: null }); return; }
+      Object.assign(c, { state: "withdrawn" });
+      say("login", { requestId: mine, state: "over", status });
+      say("locked", { locked: false });
+    },
+    async answer(req, res) {
+      const path = req.url.split("?")[0], one = /\/offers\/([^/]+)(\/take)?$/.exec(path);
+      if (!path.startsWith(`${at}/`)) return false;
+      if (path === `${at}/login` && req.method === "POST") {
+        const b = await read(req);
+        if (!field || b.field !== field.id) return send(res, 409, { error: "GONE", code: "GONE" });
+        if (field.requestId) return send(res, 200, { requestId: field.requestId });
+        mine = gate.wait({ purpose: "human", fields: field.kind === "new" ? ["new-password"] : field.kind === "code" ? ["code"] : ["username", "password"], origin: field.origin, topOrigin: field.topOrigin, reason: "", limits: field.limits, quiet: true }).requestId;
+        return send(res, 200, { requestId: mine });
+      }
+      if (path === `${at}/login` && req.method === "DELETE") {
+        own.gaveUp += 1;
+        if (mine) own.outcome(null);
+        return send(res, 200, { ok: true });
+      }
+      if (!one) return false;
+      if (!offer || offer.id !== one[1]) return send(res, 410, { error: "OVER", code: "OVER" });
+      if (req.method === "DELETE") { offer = null; say("offer", { id: null }); return send(res, 200, { ok: true }); }
+      const { password, ...rest } = offer, sealed = sealTo((await read(req)).publicKey, { password }, { offerId: rest.id, origin: rest.origin, username: rest.username });
+      if (!sealed) return send(res, 400, { error: "BODY", code: "BODY" });
+      offer = null;
+      say("offer", { id: null });
+      const { origin, username, kind, workspaceId, projectId } = rest;
+      return send(res, 200, { sealed, origin, username, kind, workspaceId, projectId });
+    },
+    gaveUp: 0,
+  };
+  gate.taken = (request) => { if (request === mine) { say("locked", { locked: true }); say("login", { requestId: mine, state: "filling", status: null }); } };
+  return own;
+}
 
 /** `publish(card)`: a row and an event of the chat. `announce(event)`: on the container's event stream, which the gateway hears. */
 export function loginContainer({ chatId, workspaceId, projectId = null, publish = () => {}, announce = () => {} }) {
@@ -18,7 +80,7 @@ export function loginContainer({ chatId, workspaceId, projectId = null, publish 
   let clock = Date.now();
   const tick = () => { clock = Math.max(clock + 1, Date.now()); return clock; };
   const card = (c) => cardOf(c);
-  const show = (c) => { c.updatedAt = tick(); publish(card(c)); };
+  const show = (c) => { c.updatedAt = tick(); if (!c.quiet) publish(card(c)); };
   const byRequest = (r) => [...cards.values()].find((c) => c.requestId === r);
   const over = (c) => !card(c).open;
   const gate = {
@@ -28,15 +90,17 @@ export function loginContainer({ chatId, workspaceId, projectId = null, publish 
     spoil: (_kind, answer) => answer,
     /** `{ code: "NO_FORM", status, detail }` or `{ code: "BUSY" }`: what an opening and a decline are refused with, as long as it stands. The card gets the status, as from the backend. */
     notNow: null,
-    cards: () => [...cards.values()].map(card),
+    cards: () => [...cards.values()].filter((c) => !c.quiet).map(card),
+    /** For `browserContainer`. */
+    own: (request) => byRequest(request), next: (request, more) => { Object.assign(byRequest(request), more); }, taken: null,
     latest: () => card([...cards.values()].at(-1)),
     /** An agent asks. → the card */
     wait(more = {}) {
-      const at = tick();
+      const at = tick(), { quiet = false } = more;
       const c = { id: id(), requestId: id(), state: "waiting", status: null, purpose: "login", fields: ["username", "password"], origin: SITE, topOrigin: SITE, reason: "I need last month's invoices.", account: null,
         chatId, agentId: null, agentName: null, createdAt: at, updatedAt: at, ...more };
       cards.set(c.id, c);
-      publish(card(c));
+      if (!quiet) publish(card(c));
       announce({ type: "login-request", id: c.requestId });
       return card(c);
     },
@@ -83,7 +147,7 @@ export function loginContainer({ chatId, workspaceId, projectId = null, publish 
       if (kind === "open") {
         const receiver = fillReceiver();
         openings.set(b.nonce, { request, receiver });
-        return reply(200, { requestId: request, purpose: c.purpose, origin: c.origin, topOrigin: c.topOrigin, workspaceId, projectId, chatId, agentId: c.agentId, reason: c.reason, fields: c.fields, publicKey: receiver.publicKey });
+        return reply(200, { requestId: request, purpose: c.purpose, origin: c.origin, topOrigin: c.topOrigin, workspaceId, projectId, chatId, agentId: c.agentId, reason: c.reason, fields: c.fields, ...(c.fields[0] === "new-password" ? { limits: c.limits ?? null } : {}), publicKey: receiver.publicKey });
       }
       if (kind === "decline") {
         gate.declined.push(request);
@@ -99,6 +163,7 @@ export function loginContainer({ chatId, workspaceId, projectId = null, publish 
       gate.got.push({ requestId: request, grantId: b.grantId, entryId: b.entryId, origin: b.origin, value });
       c.state = "signing_in";
       show(c);
+      gate.taken?.(request);
       return reply(200, { accepted: true });
     },
   };

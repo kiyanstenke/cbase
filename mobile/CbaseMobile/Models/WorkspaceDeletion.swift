@@ -11,13 +11,13 @@ import Foundation
 struct WorkspaceDeletion: Decodable, Equatable, Sendable {
     /// `chats` counts the archived ones in; nil: the server did not say, which is not 0.
     struct Counts: Decodable, Equatable, Sendable {
-        let projects, chats, archivedChats, scheduledJobs, workflows, credentials: Int?
+        let projects, chats, archivedChats, scheduledJobs, workflows, credentials, importedWebsites: Int?
 
-        private enum Keys: String, CodingKey { case projects, chats, archivedChats, scheduledJobs, workflows, credentials }
+        private enum Keys: String, CodingKey { case projects, chats, archivedChats, scheduledJobs, workflows, credentials, importedWebsites }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             projects = c.intOpt(.projects); chats = c.intOpt(.chats); archivedChats = c.intOpt(.archivedChats)
-            scheduledJobs = c.intOpt(.scheduledJobs); workflows = c.intOpt(.workflows); credentials = c.intOpt(.credentials)
+            scheduledJobs = c.intOpt(.scheduledJobs); workflows = c.intOpt(.workflows); credentials = c.intOpt(.credentials); importedWebsites = c.intOpt(.importedWebsites)
         }
     }
 
@@ -108,12 +108,14 @@ struct WorkspaceDeletion: Decodable, Equatable, Sendable {
     var losses: [String] {
         var chats = Self.chats(counts.chats)
         if let archived = counts.archivedChats, archived > 0 { chats = L("{chats}, {n} of them archived", ["chats": chats, "n": archived]) }
+        let imported = counts.importedWebsites ?? 0 // a server that does not count them has none
         let lines: [(Int?, String)] = [
             (counts.projects, Self.projects(counts.projects)),
             (counts.chats, chats),
             (counts.scheduledJobs, counts.scheduledJobs == 1 ? L("1 scheduled job") : L("{n} scheduled jobs", ["n": Self.said(counts.scheduledJobs)])),
             (counts.workflows, counts.workflows == 1 ? L("1 workflow") : L("{n} workflows", ["n": Self.said(counts.workflows)])),
             (counts.credentials, counts.credentials == 1 ? L("1 credential") : L("{n} credentials", ["n": Self.said(counts.credentials)])),
+            (imported, imported == 1 ? L("1 imported website") : L("{n} imported websites", ["n": imported])),
         ]
         return lines.filter { $0.0 != 0 }.map(\.1)
     }

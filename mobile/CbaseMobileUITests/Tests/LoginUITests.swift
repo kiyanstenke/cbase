@@ -145,7 +145,7 @@ final class LoginUITests: VaultUITestBase {
         agent("login")
         XCTAssertTrue(any(app, "chat-login-confirm").waitForExistence(timeout: 15))
         var said: Set<String> = []
-        for result in ["rejected", "captcha", "unknown", "page_changed", "foreign_frame", "ambiguous", "unsupported", "no_form", "timeout", "other_site", "second_step", "too_long", "certificate_warning", "name_missing"] {
+        for result in ["rejected", "captcha", "unknown", "page_changed", "foreign_frame", "ambiguous", "unsupported", "no_form", "timeout", "other_site", "second_step", "too_long", "certificate_warning", "name_missing", "filled"] {
             // On another website the agent waits anew, for that one.
             agent("card", ["card": ["state": result == "other_site" ? "waiting" : "result", "status": result]])
             XCTAssertTrue(waitUntil(timeout: 10) { self.any(app, "chat-login-status").exists && !said.contains(self.status(app)) }, "\(result) says nothing of its own")
@@ -401,5 +401,134 @@ final class LoginUITests: VaultUITestBase {
         XCTAssertTrue(waitUntilHittable(any(app, "chat-login-confirm"), timeout: 20), "The tap does not lead to the card")
         shot(app, "card before the loaded window")
         _ = fixturePost(fixture + "/fixture/notice", body: ["clear": true])
+    }
+}
+
+/// The logins at the streamed browser: the bar above the keyboard, the way through the sheet, what stands there while cbase signs in, a new password, and the offer to save. The rules behind them are measured in
+/// web/test/ios-browser-logins.test.mjs; here it is what a person sees and taps.
+final class BrowserLoginUITests: VaultUITestBase {
+    private func browser(lock: String = "success") throws -> XCUIApplication {
+        try start(["vault": true])
+        let app = app(lock: lock)
+        signIn(app, own)
+        XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 25), "The shell did not open")
+        openCategory(app, "browser")
+        XCTAssertTrue(app.buttons["browser-keyboard-toggle"].waitForExistence(timeout: 25), "The browser is not there")
+        return app
+    }
+    private func field(_ more: [String: Any] = [:]) { XCTAssertNotNil(control(more.merging(["do": "field"]) { a, _ in a })) }
+    private var got: [String: String]? { (control(nil)?["got"] as? [[String: String]])?.last }
+    private func open(_ app: XCUIApplication) {
+        guard any(app, "vault-password").waitForExistence(timeout: 6) else { return }
+        type(app, "vault-password", own)
+        tap(app, "vault-password-open")
+    }
+
+    /// Counter-tests: the bar without `logins.help(vault)` is red at its text; the locked layer taken out of BrowserLoginLayer is red at "browser-login-locked".
+    func testSignInFromTheBar() throws {
+        let app = try browser()
+        XCTAssertFalse(any(app, "browser-login-take").exists, "Something is offered without a field")
+        field()
+        XCTAssertTrue(any(app, "browser-login-take").waitForExistence(timeout: 15), "Nothing is offered")
+        XCTAssertTrue(any(app, "browser-login-take").label.contains("ada@example.com"))
+        shot(app, "browser bar")
+        app.buttons["browser-keyboard-toggle"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(any(app, "browser-login-take").frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "The bar lies behind the keyboard")
+        shot(app, "browser bar keyboard")
+        any(app, "browser-login-take").tap()
+        // The bar was the question: the vault is asked for at once.
+        open(app)
+        XCTAssertTrue(any(app, "browser-login-locked").waitForExistence(timeout: 20), "The browser is not locked")
+        XCTAssertEqual(got, ["username": "ada@example.com", "password": "placeholder/one"])
+        XCTAssertFalse(app.buttons["browser-keyboard-toggle"].exists, "Something can be typed into the locked browser")
+        shot(app, "browser signing in")
+        XCTAssertNotNil(control(["do": "formEnds", "status": "code_needed"]))
+        XCTAssertTrue(any(app, "login-other").waitForExistence(timeout: 15), "The code is not asked for")
+        shot(app, "browser code")
+        tap(app, "login-close")
+        XCTAssertTrue(any(app, "browser-login-code").waitForExistence(timeout: 10))
+        shot(app, "browser code waits")
+        any(app, "browser-login-code").tap()
+        tap(app, "login-other")
+        type(app, "login-code", "123456")
+        tap(app, "login-go")
+        XCTAssertTrue(any(app, "login-go").waitForNonExistence(timeout: 15))
+        XCTAssertEqual(got, ["code": "123456"])
+        XCTAssertNotNil(control(["do": "formEnds", "status": "rejected"]))
+        XCTAssertTrue(any(app, "browser-login-note").waitForExistence(timeout: 15), "Nobody says what became of it")
+        XCTAssertFalse(any(app, "browser-login-locked").exists)
+        shot(app, "browser note")
+        any(app, "browser-login-note-close").tap()
+        XCTAssertTrue(any(app, "browser-login-note").waitForNonExistence(timeout: 5))
+    }
+
+    /// Counter-tests: `atOnce` given for an agent as well (BrowserLogins.take) is red at "vault-password"; the reason of the card in place of the opening's (LoginSheet) is red at "chat-login-reason".
+    func testAnAgentWaitsForTheSameSignIn() throws {
+        let app = try browser()
+        field(["agent": true])
+        XCTAssertTrue(any(app, "browser-login-take").waitForExistence(timeout: 15), "Nothing is offered")
+        any(app, "browser-login-take").tap()
+        // The bar was no yes to an agent: its words and what the yes means come first, and nobody asks for the vault.
+        XCTAssertTrue(any(app, "login-account-ada@example.com").waitForExistence(timeout: 20), "The sheet does not wait for the person")
+        XCTAssertTrue(any(app, "login-agents").exists)
+        XCTAssertTrue(any(app, "chat-login-reason").label.contains("invoices"), "The agent's words are not there")
+        XCTAssertFalse(any(app, "vault-password").waitForExistence(timeout: 3))
+        XCTAssertNil(got)
+        XCTAssertFalse(any(app, "login-go").isEnabled, "An account is chosen already")
+        shot(app, "browser agent waits")
+    }
+
+    /// Counter-tests: `BrowserFreshSheet` without its `onAppear` is red (nothing arrives); the row in VaultManagement taken out is red at "vault-suggested".
+    func testANewPasswordAndTheOfferToSaveIt() throws {
+        let app = try browser()
+        field(["kind": "new"])
+        XCTAssertTrue(any(app, "browser-login-take").waitForExistence(timeout: 15))
+        shot(app, "browser suggest")
+        any(app, "browser-login-take").tap()
+        open(app)
+        XCTAssertTrue(any(app, "browser-login-locked").waitForExistence(timeout: 20))
+        let made = try XCTUnwrap(got?["new-password"])
+        XCTAssertEqual(made.count, 20)
+        XCTAssertNotNil(control(["do": "formEnds", "status": "filled"]))
+        XCTAssertTrue(any(app, "browser-login-note").waitForExistence(timeout: 15))
+        shot(app, "browser password filled")
+        any(app, "browser-login-note-close").tap()
+        XCTAssertNotNil(control(["do": "typed", "password": made, "kind": "new"]))
+        XCTAssertTrue(any(app, "browser-offer").waitForExistence(timeout: 15), "Nobody asks to save")
+        shot(app, "browser offer new")
+        any(app, "browser-offer-save").tap()
+        XCTAssertTrue(any(app, "browser-keep-pick-ada@example.com").waitForExistence(timeout: 15), "It does not ask whose it is")
+        shot(app, "browser whose")
+        tap(app, "browser-keep-go")
+        open(app)
+        XCTAssertTrue(any(app, "browser-keep-go").waitForNonExistence(timeout: 20))
+        XCTAssertNotNil(control(["do": "typed", "password": "typed/placeholder", "username": "eve@example.com"]))
+        XCTAssertTrue(any(app, "browser-offer").waitForExistence(timeout: 15))
+        shot(app, "browser offer")
+        any(app, "browser-offer-save").tap()
+        XCTAssertTrue(any(app, "browser-keep-go").waitForExistence(timeout: 15))
+        shot(app, "browser save")
+        tap(app, "browser-keep-go")
+        open(app)
+        XCTAssertTrue(waitUntil(timeout: 20) { self.holds("logins") == 4 }, "It was not saved")
+        XCTAssertTrue(any(app, "browser-keep-go").waitForNonExistence(timeout: 20))
+        // A second one stays without the word of the website; the login that got the first has its former password beside it.
+        field(["kind": "new"])
+        XCTAssertTrue(any(app, "browser-login-take").waitForExistence(timeout: 15))
+        any(app, "browser-login-take").tap()
+        open(app)
+        XCTAssertTrue(any(app, "browser-login-locked").waitForExistence(timeout: 20))
+        XCTAssertNotNil(control(["do": "formEnds", "status": "filled"]))
+        openLogins(app)
+        XCTAssertTrue(any(app, "vault-suggested").waitForExistence(timeout: 10) || roleInSheet(app, any(app, "vault-suggested")))
+        tap(app, "vault-suggested")
+        XCTAssertTrue(any(app, "vault-suggested-value").waitForExistence(timeout: 10))
+        shot(app, "suggested")
+        tap(app, "vault-suggested-show")
+        open(app)
+        XCTAssertTrue(waitUntil(timeout: 10) { self.value(app, "vault-suggested-value").count == 20 })
+        tap(app, "vault-suggested-discard")
+        XCTAssertTrue(any(app, "vault-suggested-empty").waitForExistence(timeout: 15))
     }
 }

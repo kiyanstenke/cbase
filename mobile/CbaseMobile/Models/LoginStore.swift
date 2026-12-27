@@ -25,6 +25,10 @@ enum LoginProblem: LocalizedError, Equatable {
     case notAsAgreed
     /// The page can't be answered right now, and the sentence of the card why.
     case noForm(String)
+    /// Nobody waits for it but the person, and it is over.
+    case over
+    /// The field takes no password that would be worth suggesting.
+    case shortPasswords
     /// The login to replace is not the one from the screen any more, or there is one by now.
     case savedElsewhere
 
@@ -34,6 +38,8 @@ enum LoginProblem: LocalizedError, Equatable {
         case .otherSite: L("This login belongs to another website. Nothing was sent.")
         case .nothingToSend: L("This login has nothing the form asks for. Nothing was sent.")
         case .otherName: L("The server showed another user name than the one in this login. Nothing was sent.")
+        case .over: L("This sign-in is over: the page went on, or it took too long.")
+        case .shortPasswords: L("This website takes only short passwords. cbase suggests none that is shorter than 12 characters.")
         case .replaced: L("The agent asks for something else by now. Nothing was sent. Look at the new request first.")
         case .savedElsewhere: L("Your vault has changed meanwhile. Look at it again, then save.")
         case .notAsAgreed: L("The server's answer about this sign-in makes no sense. Nothing was sent.")
@@ -186,21 +192,23 @@ final class LoginStore: ObservableObject {
     func open(_ card: LoginCard) async throws -> LoginOpening {
         guard let client = vault.client, let requestId = card.requestId else { throw APIError(status: 410, message: "", code: "REQUEST_GONE") }
         errors[card.id] = nil
-        let opening: LoginOpening = try await said { try await client.vault(.post, "/requests/\(requestId)/open") }
+        let opening: LoginOpening = try await said(card) { try await client.vault(.post, "/requests/\(requestId)/open") }
         guard opening.asAgreed, opening.request.requestId == requestId else { throw LoginProblem.notAsAgreed }
         return opening
     }
 
     /// A refusal that is about the page of the agent says what is with it.
-    private func said<T>(_ work: () async throws -> T) async throws -> T {
-        do { return try await work() } catch let refused as APIError where refused.code == "NO_FORM" { throw LoginProblem.noForm(LoginCard.refusal(refused.body)) }
+    private func said<T>(_ card: LoginCard, _ work: () async throws -> T) async throws -> T {
+        do { return try await work() } catch let refused as APIError where refused.code == "NO_FORM" {
+            throw LoginProblem.noForm(card.own ? BrowserLogins.result(refused.body?["status"]?.stringValue ?? "no_form", .login) ?? L("Nothing was filled in: there is no form on the page any more.") : LoginCard.refusal(refused.body))
+        } catch let refused as APIError where refused.code == "REQUEST_GONE" && card.own { throw LoginProblem.over }
     }
 
     /// What the person sees is still what the agent waits for. Asked right before anything leaves, and after every question in between.
     private func check(_ card: LoginCard, _ opening: LoginOpening) throws {
         try Task.checkCancellation()
         let now = latest[card.id] ?? card
-        guard now.open, now.requestId == opening.request.requestId, now.state != .signingIn else { throw LoginProblem.replaced }
+        guard now.open, now.requestId == opening.request.requestId, now.state != .signingIn else { throw card.own ? LoginProblem.over : LoginProblem.replaced }
     }
 
     /// A login of the vault, after a face, a finger or the password, asked anew every time.
@@ -245,6 +253,12 @@ final class LoginStore: ObservableObject {
         try await send(card, opening, VaultFill.json(code: code), entryId: nil, open: nil)
     }
 
+    /// A password that was made for the website and stands in the vault already (BrowserLogins.swift).
+    func approve(_ card: LoginCard, _ opening: LoginOpening, fresh: String) async throws {
+        guard opening.asksForNew else { throw LoginProblem.notAsAgreed }
+        try await send(card, opening, VaultFill.json(fresh: fresh), entryId: nil, open: nil)
+    }
+
     /// Only what the form asks for, and nothing empty. `nil`: nothing is left.
     private func plain(_ opening: LoginOpening, _ username: String, _ password: String) -> String? {
         let asks = { (field: String, value: String) in opening.request.fields.contains(field) && !value.isEmpty ? value : nil }
@@ -269,7 +283,7 @@ final class LoginStore: ObservableObject {
         try check(card, opening)
         let sealed = try VaultFill(grantId: opening.grant.id, nonce: opening.grant.nonce, origin: opening.request.origin, entryId: entryId ?? "-").seal(value, to: opening.request.publicKey)
         struct Taken: Decodable { let confirmed: Bool }
-        var approval = Approval(grantId: opening.grant.id, what: opening.asksForCode ? .code : entryId == nil ? .typed : .vault, card: latest[card.id] ?? card, expiresAt: opening.grant.expiresAt, state: .taken)
+        var approval = Approval(grantId: opening.grant.id, what: opening.asksForCode ? .code : entryId == nil && !opening.asksForNew ? .typed : .vault, card: latest[card.id] ?? card, expiresAt: opening.grant.expiresAt, state: .taken)
         do {
             let taken: Taken = try await began.client.vault(.post, "/grants/\(opening.grant.id)/approve", body: Approve(entryId: entryId, sealed: sealed), open: open)
             if !taken.confirmed { approval.state = .unclear }
@@ -357,7 +371,7 @@ final class LoginStore: ObservableObject {
     func decline(_ card: LoginCard) async -> Bool {
         guard let requestId = card.requestId else { return false }
         return await act(card) { client in
-            let _: VaultDone = try await self.said { try await client.vault(.post, "/requests/\(requestId)/decline") }
+            let _: VaultDone = try await self.said(card) { try await client.vault(.post, "/requests/\(requestId)/decline") }
         }
     }
 
@@ -423,11 +437,8 @@ final class LoginStore: ObservableObject {
         saving[offer.id] = id // the same one when it is tried again
         do {
             if let old {
-                let secret = try vault.secret(of: old, try await vault.open(began))
-                if !secret.password.utf8.elementsEqual(login.password.utf8) {
-                    // Its standing permission was given for the former password and ends with it; the screen says so.
-                    try await vault.save(VaultDraft(sites: old.sites, username: old.username, password: login.password, note: secret.note, totp: secret.totp, scopes: old.scopes), id: old.id, replacing: old)
-                }
+                // Its standing permission was given for the former password and ends with it; the screen says so.
+                _ = try await vault.replacePassword(of: old, with: login.password, origin: login.origin, began, try await vault.open(began))
             } else {
                 try await vault.save(VaultDraft(sites: [login.origin], username: login.username, password: login.password, scopes: [scope]), id: id, replacing: nil)
             }

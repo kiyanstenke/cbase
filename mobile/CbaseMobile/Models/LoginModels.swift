@@ -12,7 +12,7 @@ struct LoginCard: Hashable, Identifiable, Sendable {
     enum Status: String, Sendable, CaseIterable {
         case signedIn = "signed_in", rejected, codeNeeded = "code_needed", captcha, unknown, pageChanged = "page_changed", foreignFrame = "foreign_frame"
         case ambiguous, unsupported, noForm = "no_form", timeout, otherSite = "other_site"
-        case secondStep = "second_step", tooLong = "too_long", certificateWarning = "certificate_warning", nameMissing = "name_missing"
+        case secondStep = "second_step", tooLong = "too_long", certificateWarning = "certificate_warning", nameMissing = "name_missing", filled
     }
     /// `anew` stands in place of `done` while the browser is kept locked for a one-time code.
     enum Action: String, Sendable { case confirm, decline, done, anew }
@@ -40,6 +40,8 @@ struct LoginCard: Hashable, Identifiable, Sendable {
     let actions: [Action]
     let createdAt: Double
     let updatedAt: Double
+    /// A person began it themselves at the streamed browser: it stands in no chat, and nobody waits for it.
+    let own: Bool
 
     /// `nil` for anything that is no card this app can show.
     init?(json: JSONValue?) {
@@ -67,6 +69,7 @@ struct LoginCard: Hashable, Identifiable, Sendable {
         actions = json["actions"]?.arrayValue?.compactMap { Action(rawValue: $0.stringValue ?? "") } ?? []
         createdAt = json["createdAt"]?.doubleValue ?? 0
         updatedAt = json["updatedAt"]?.doubleValue ?? 0
+        own = false
     }
 
     /// A number, or a host as a browser writes it; anything else could be drawn as something it is not.
@@ -93,7 +96,7 @@ struct LoginCard: Hashable, Identifiable, Sendable {
     /// An agent's words in one line, no longer than agreed. They stand in a block of their own (Chat/LoginCard.swift), its name, too: that is what keeps them
     /// apart from the words of cbase. The marks are a help besides, no fence, for no list of them is complete: every one that can be read as a double quotation
     /// mark is a plain single one, two single ones in a row as well. And nothing the eye does not see, which could turn the text around or hide a part. The web card reads them by the same rule.
-    private static func words(_ text: String?, _ most: Int) -> String? {
+    fileprivate static func words(_ text: String?, _ most: Int) -> String? {
         var line = String.UnicodeScalarView()
         for c in (text ?? "").unicodeScalars {
             if c.properties.isWhitespace || c.properties.generalCategory == .control {
@@ -124,7 +127,7 @@ struct LoginCard: Hashable, Identifiable, Sendable {
     /// Only a person at the page itself can go on.
     var needsBrowser: Bool {
         guard state == .result, let status else { return false }
-        return [.captcha, .unknown, .foreignFrame, .ambiguous, .unsupported, .noForm, .secondStep].contains(status)
+        return [.captcha, .unknown, .foreignFrame, .ambiguous, .unsupported, .noForm, .secondStep, .filled].contains(status)
     }
     /// The rest happens in the browser, so "Done" is the next step whether or not the way there led through this card.
     var goesOnInBrowser: Bool { state == .result && status == .secondStep }
@@ -173,6 +176,7 @@ struct LoginCard: Hashable, Identifiable, Sendable {
             if let detail { L("Nothing was filled in: a certificate warning for {host} was clicked away in the agent’s browser. Close that browser and open it again, then try again.", ["host": detail]) }
             else { L("Nothing was filled in: a certificate warning was clicked away in the agent’s browser. Close that browser and open it again, then try again.") }
         case .nameMissing: L("Nothing was filled in: this login has no user name, but the website asks for one. Add it to the login, or finish it in the browser.")
+        case .filled: L("It is filled in, but not sent. Go on in the browser.")
         }
     }
 }
@@ -205,25 +209,31 @@ struct LoginOpening: Decodable, Sendable {
         let projectId: String?
         let reason: String?
         let fields: [String]
+        /// How many characters a new password may have; only there, and only where the field says it.
+        let limits: PasswordSuggestion.Limits?
         let publicKey: String
     }
     let grant: Grant
     let request: Request
     let candidates: [LoginCandidate]
 
-    /// What the contract allows a form to ask for; anything else is not answered.
+    /// What this app can answer of what the contract allows a form to ask for; anything else is not answered.
     var asAgreed: Bool {
         let fields = request.fields
         guard VaultSite.isOrigin(request.origin), VaultSite.isOrigin(request.topOrigin), VaultFill.publicKey(request.publicKey) != nil, Set(fields).count == fields.count,
-              Set(candidates.map(\.entryId)).count == candidates.count, VaultTime.fits([grant.expiresAt] + candidates.map(\.rejectedAt)) else { return false }
+              Set(candidates.map(\.entryId)).count == candidates.count, VaultTime.fits([grant.expiresAt] + candidates.map(\.rejectedAt)), request.limits == nil || asksForNew else { return false }
         switch request.purpose {
         case "code": return fields == ["code"]
         case "login": return !fields.isEmpty && fields.allSatisfy(["username", "password"].contains)
-        case "human": return fields == ["code"] || (!fields.isEmpty && fields.allSatisfy(["username", "password"].contains))
+        case "human": return fields == ["code"] || asksForNew || (!fields.isEmpty && fields.allSatisfy(["username", "password"].contains))
         default: return false
         }
     }
     var asksForCode: Bool { request.fields == ["code"] }
+    /// The agent's own words, where no card says them.
+    var reason: String { LoginCard.words(request.reason, 500) ?? "" }
+    /// A password for a website that does not know one yet. Nothing of the vault goes there, it is made for it.
+    var asksForNew: Bool { request.fields == ["new-password"] }
     var framed: Bool { !request.topOrigin.isEmpty && !request.origin.utf8.elementsEqual(request.topOrigin.utf8) }
     /// What is typed goes over the network in readable form.
     var unencrypted: Bool {

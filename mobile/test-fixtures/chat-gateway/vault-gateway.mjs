@@ -6,6 +6,7 @@
 //   again  { }                           the vault is deleted and set up anew by another device
 //   behind { revision? , keyGen? }       the server was set back: the numbers in its database
 //   change { username, password } · remove { username } · allow { username, code? }   another device writes, or gives a standing permission
+//   place  { username, scopes }          the places of a login · never { origin }   a website whose logins are never offered for saving
 //   noPassword { }                       the wrap of the password is gone, as after a lost key file: only devices open the vault
 //   browsers { away }                    the environment does not answer about its browsers
 //   hold   { on }                        the gateway stands still: what the app has sent stays under way
@@ -17,12 +18,16 @@
 //   add    { count }                     that many more logins for the website of the first one
 //   lose   { on }                        the container takes a value and its answer gets lost
 //   notNow { code?, status?, detail? }   the page of the agent can't be answered (logins.mjs); without a code it can again
+//   field  { kind?, site?, agent? }      the person at the streamed browser stepped into a field (logins.mjs browserContainer); `agent`: one waits for this very sign-in · formEnds { status } what that form came to
+//   typed  { password, username?, kind? }   the website took what was typed there: the offer to save
+//   imports { sites, failing? }          websites whose sign-in was imported, the same at every place; `failing`: the list cannot be read
 //   stop   { }
 // `GET` tells what the server holds. Every value is made up here (PASSWORDS) and lives as long as the folder.
 import crypto from "node:crypto";
 import path from "node:path";
-import { loginContainer } from "./logins.mjs";
-import { NEXT, S, SERVICES_AGENT_BROWSER, body, chatEvent, chatId, globalEvent, json, projectId, workspaceId } from "./state.mjs";
+import { sayToViewers, upgradeBrowserStream } from "./browser-stream.mjs";
+import { browserContainer, loginContainer } from "./logins.mjs";
+import { NEXT, S, SERVICES_AGENT_BROWSER, body, browserId, chatEvent, chatId, globalEvent, json, projectId, workspaceId } from "./state.mjs";
 
 export const PASSWORDS = { own: "anchor velvet cactus orbit tulip", reset: "reset-placeholder", root: "root-placeholder" };
 const LOGINS = [
@@ -52,7 +57,7 @@ async function start({ legacy = false, vault = false, logins = LOGINS.length }) 
     S.addenda.push({ role: "login", text: JSON.stringify(card), ts: Date.now(), attachments: [] });
     chatEvent({ type: "harness", subtype: "login", card });
   } });
-  running = { logins: waiting, quietly: (on) => { quiet = on; }, gw, passwordKeys, database: () => {
+  running = { logins: waiting, web: browserContainer({ gate: waiting, browserId, say: sayToViewers }), quietly: (on) => { quiet = on; }, gw, passwordKeys, database: () => {
     const db = new DatabaseSync(path.join(gw.data, "gateway.db"));
     // The gateway may be writing right now: without waiting the answer to the test would be an error.
     db.exec("PRAGMA busy_timeout = 5000");
@@ -71,9 +76,18 @@ async function start({ legacy = false, vault = false, logins = LOGINS.length }) 
     if (req.url.startsWith("/api/services/events") && !S.notices.length) return false;
     // The agent's browser, where a person can sign in by hand.
     if (req.url.startsWith("/api/browsers") && req.method === "GET" && req.url.split("?")[0] === "/api/browsers") return running?.browsersAway ? json(res, 502, { error: "away" }) ?? true : json(res, 200, { browsers: waiting.cards().length ? [{ ...SERVICES_AGENT_BROWSER, profile: `chat-${chatId}`, chatId, agentId: "" }] : [] }) ?? true;
-    void waiting.answer(req, res).then((done) => done || handle(req, res));
+    const at = new URL(req.url, "http://x").pathname;
+    if (at === "/api/logins/imports" && running?.imports) {
+      const { sites, failing } = running.imports;
+      if (failing) { json(res, 503, { error: "The kept sign-ins cannot be opened on this server.", code: "STOCK" }); return true; }
+      if (req.method === "GET") { json(res, 200, { imports: sites.map((site, i) => ({ site, browser: "chrome", profile: "Default", profileLabel: "Work", device: "Studio", cookies: 3, storage: i, at: 1_798_113_600_000 })), over: 0 }); return true; }
+      void body(req).then((b) => { running.imports.sites = sites.filter((s) => s !== b.site); running.removed = b; json(res, 200, { ok: true, live: 0, waits: 1 }); });
+      return true;
+    }
+    void running.web.answer(req, res).then((done) => done || waiting.answer(req, res)).then((done) => done || handle(req, res));
     return true;
   };
+  gw.echo.upgrade = upgradeBrowserStream;
   await gw.start();
   if (legacy) return;
   const device = running.device = newDevice(gw.base);
@@ -101,6 +115,7 @@ async function write(b) {
     return device.vault("PUT", `/gw/vault/entries/${e.id}/standing`, { rev: e.rev, password, totp: b.code ? totp : null });
   }
   if (b.do === "remove") return device.vault("DELETE", `/gw/vault/entries/${e.id}`, { rev: e.rev });
+  if (b.do === "place") return device.vault("PUT", `/gw/vault/entries/${e.id}/scopes`, { scopes: b.scopes, accessRev: e.accessRev });
   return device.vault("PUT", `/gw/vault/entries/${e.id}`, device.entryBody(e.id, { rev: e.rev, accessRev: e.accessRev, sites: e.sites, username: e.username, scopes: e.scopes, password: b.password }));
 }
 async function asRoot(ask) {
@@ -129,6 +144,7 @@ export async function routesVaultGateway({ req, res, path: route, method }) {
     await start(b);
     return json(res, 200, { server: running.gw.base, passwords: PASSWORDS });
   }
+  if (b.do === "imports" && running) { running.imports = { sites: b.sites ?? [], failing: b.failing === true }; return json(res, 200, { ok: true, removed: running.removed ?? null }); }
   if (b.do === "stop") { await stop(); return json(res, 200, { ok: true }); }
   if (!running) return json(res, 409, { error: "start it first" });
   if (b.do === "reset") {
@@ -177,6 +193,13 @@ export async function routesVaultGateway({ req, res, path: route, method }) {
     db.close();
     return json(res, 200, { ok: true });
   }
+  if (b.do === "field") {
+    const origin = b.site || "https://shop.example.com";
+    const requestId = b.agent ? running.logins.wait({ origin, topOrigin: origin, quiet: true }).requestId : null;
+    return json(res, 200, { field: running.web.field({ kind: b.kind || "login", origin, topOrigin: origin, workspaceId, requestId }) });
+  }
+  if (b.do === "formEnds") { running.web.outcome(b.status); return json(res, 200, { ok: true }); }
+  if (b.do === "typed") return json(res, 200, { offer: running.web.offer(b.password, { username: b.username || "", kind: b.kind || "login", workspaceId }) });
   if (b.do === "browsers") { running.browsersAway = b.away !== false; return json(res, 200, { ok: true }); }
   if (b.do === "noPassword") {
     const db = running.database();
@@ -188,10 +211,11 @@ export async function routesVaultGateway({ req, res, path: route, method }) {
     for (let i = 0; i < b.count; i++) await must(running.device.add({ sites: LOGINS[0].sites, username: `ada+${i}@example.com` }));
     return json(res, 200, { ok: true });
   }
-  if (["change", "remove", "allow"].includes(b.do)) {
+  if (b.do === "never") { await must(running.device.ask("PUT", "/gw/vault/never", { origin: b.origin, on: true })); return json(res, 200, { ok: true }); }
+  if (["change", "remove", "allow", "place"].includes(b.do)) {
     const r = await write(b);
     return json(res, r.status, r.json);
   }
-  return json(res, 400, { error: "do: start, reset, again, behind, add, change, remove, allow, noPassword, browsers, login, outcome, card, lose, notNow, hold, opens, signOut or stop" });
+  return json(res, 400, { error: "do: start, reset, again, behind, add, change, remove, allow, place, never, noPassword, browsers, login, outcome, card, lose, notNow, hold, opens, field, formEnds, typed, signOut or stop" });
 }
 export const stopVaultGateway = stop;

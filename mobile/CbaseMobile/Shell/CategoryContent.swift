@@ -110,12 +110,23 @@ struct CategoryContent: View {
                     .id("ctx-ws-\(workspace.id)")
             }
         case .vars:
-            VarsPane(
-                client: client,
-                basePath: state.scopeApiBase,
-                isProject: state.enteredProject != nil
-            )
-            .id("vars-\(state.scopeKey)")
+            // Two kinds under ONE category; each kind its own `.id`, as with the agents.
+            switch state.varsKind {
+            case .values:
+                VarsPane(
+                    client: client,
+                    basePath: state.scopeApiBase,
+                    isProject: state.enteredProject != nil
+                )
+                .id("vars-\(state.scopeKey)")
+            case .logins:
+                PlaceLoginsPane(
+                    client: client,
+                    place: state.enteredProject.map { LoginPlace(kind: .project, id: $0.id, workspaceId: workspace.id) } ?? LoginPlace(kind: .workspace, id: workspace.id),
+                    name: state.enteredProject?.name ?? workspace.name
+                )
+                .id("place-logins-\(state.scopeKey)")
+            }
         case .skills:
             // A Coding category again, modelled on the credentials: the workspace level shows its own, in a project "Own · Adopt" from the left drawer.
             SkillsPane(client: client, workspaceId: workspace.id, projectId: state.enteredProject?.id)

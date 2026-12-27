@@ -4,7 +4,7 @@ import Foundation
 // The ciphertexts of the password vault (server/gateway/vault-contract.js, "Ciphertexts"): wraps, entries, sealed values, one-time codes.
 //
 //   text form   "v1." + base64url(nonce[12] ‖ ciphertext ‖ tag[16]), AES-256-GCM
-//   sealed fill "v1." + base64url(ephemeral public key[65] ‖ nonce[12] ‖ ciphertext ‖ tag[16])
+//   sealed      "v1." + base64url(ephemeral public key[65] ‖ nonce[12] ‖ ciphertext ‖ tag[16])
 //   plaintext   JSON, filled up with spaces to a multiple of 256 bytes (a wrap holds the 32 raw bytes)
 //   bound data  its lines joined with "\n", first line "cbase/vault/v1"
 //
@@ -24,6 +24,7 @@ enum VaultContract {
         static let entries = "cbase/v1/entries"
         static let vaultAuth = "cbase/v1/vault-auth"
         static let fill = "cbase/v1/fill"
+        static let save = "cbase/v1/save"
         /// No part of what the server stores: how a device recognizes the key (server/gateway/README.md, "What a device remembers").
         static let known = "cbase/vault/known/v1"
     }
@@ -40,6 +41,9 @@ enum VaultContract {
         static let label = 80
         static let totpSecret = 512
         static let cipher = 48 * 1024
+        static let sealed = 8 * 1024
+        static let never = 500
+        static let aside = 100
     }
 }
 
@@ -163,6 +167,34 @@ struct VaultEntryBinding: Sendable {
     }
 }
 
+/// A password set aside, beside the entries: suggested for a website that has not taken it yet, or what an entry had before.
+struct VaultAsideBinding: Sendable {
+    enum Kind: String, Codable, Sendable { case new, former }
+    let userId: String
+    let id: String
+    let keyGen: Int
+    let kind: Kind
+    let origin: String
+    /// `nil`: it belongs to no entry.
+    let entryId: String?
+
+    var bound: Data { get throws { try VaultCrypto.boundData(["aside", userId, id, String(keyGen), kind.rawValue, origin, entryId ?? "-"]) } }
+}
+
+/// The one thing a password alone is stored or sent as.
+struct VaultPassword: Codable, Equatable, Sendable {
+    let password: String
+    var json: String { "{\"password\":\(VaultCrypto.json(password))}" }
+
+    /// Takes the plaintext and leaves nothing of it.
+    init(taking plain: inout Data) throws {
+        defer { plain.resetBytes(in: plain.indices) }
+        guard let read = try? JSONDecoder().decode(VaultPassword.self, from: plain) else { throw VaultCryptoError.unreadable }
+        self = read
+    }
+    init(_ password: String) { self.password = password }
+}
+
 /// The vault key while the vault is open, and what follows from it. CryptoKit wipes the keys when the last reference goes: `VaultStore.drop`.
 struct OpenVault: Sendable {
     let vaultKey: SymmetricKey
@@ -201,6 +233,17 @@ struct OpenVault: Sendable {
         guard let secret = try? JSONDecoder().decode(VaultSecret.self, from: plain) else { throw VaultCryptoError.unreadable }
         return secret
     }
+
+    func seal(_ password: VaultPassword, as aside: VaultAsideBinding, nonce: Data? = nil) throws -> String {
+        var plain = VaultCrypto.padded(password.json)
+        defer { plain.resetBytes(in: plain.indices) }
+        return try VaultCrypto.seal(plain, entryKey, bound: aside.bound, nonce: nonce)
+    }
+
+    func open(_ cipher: String, as aside: VaultAsideBinding) throws -> VaultPassword {
+        var plain = try VaultCrypto.open(cipher, entryKey, bound: aside.bound)
+        return try VaultPassword(taking: &plain)
+    }
 }
 
 // ── A value for one form in the container ────────────────────────────────────────────────────────────────────────────────────
@@ -226,6 +269,8 @@ struct VaultFill: Sendable {
         "{" + [username.map { "\"username\":\(VaultCrypto.json($0))" }, password.map { "\"password\":\(VaultCrypto.json($0))" }].compactMap { $0 }.joined(separator: ",") + "}"
     }
 
+    static func json(fresh: String) -> String { "{\"new-password\":\(VaultCrypto.json(fresh))}" }
+
     static func json(code: String) -> String { "{\"code\":\(VaultCrypto.json(code))}" }
 
     func seal(_ json: String, to publicKey: String, ephemeral: P256.KeyAgreement.PrivateKey = .init(), gcmNonce: Data? = nil) throws -> String {
@@ -236,6 +281,24 @@ struct VaultFill: Sendable {
         var plain = VaultCrypto.padded(json)
         defer { plain.resetBytes(in: plain.indices) }
         return try VaultCrypto.seal(plain, key, bound: bound, nonce: gcmNonce, before: mine)
+    }
+}
+
+/// The receiving end of ONE offer to save what a person typed in the streamed browser. The public key goes to the backend; what it seals to it opens here alone.
+struct VaultSaveOffer: Sendable {
+    private let own: P256.KeyAgreement.PrivateKey
+    /// `own` is fixed by the vectors alone.
+    init(own: P256.KeyAgreement.PrivateKey = .init()) { self.own = own }
+    var publicKey: String { Base64URL.text(own.publicKey.x963Representation) }
+
+    /// Throws for another offer, website, user name or key. `username`: as the offer names it, "" for none.
+    func open(_ sealed: String, offerId: String, origin: String, username: String) throws -> VaultPassword {
+        guard sealed.hasPrefix(VaultContract.prefix), let raw = Base64URL.bytes(String(sealed.dropFirst(VaultContract.prefix.count))), raw.count > VaultContract.publicKeyBytes else { throw VaultCryptoError.unreadable }
+        let theirs = Data(raw.prefix(VaultContract.publicKeyBytes))
+        guard let sender = VaultFill.publicKey(Base64URL.text(theirs)), let shared = try? own.sharedSecretFromKeyAgreement(with: sender) else { throw VaultCryptoError.unreadable }
+        let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: theirs + own.publicKey.x963Representation, sharedInfo: Data(VaultContract.Info.save.utf8), outputByteCount: SignInContract.keyBytes)
+        var plain = try VaultCrypto.open(VaultContract.prefix + Base64URL.text(Data(raw.dropFirst(VaultContract.publicKeyBytes))), key, bound: VaultCrypto.boundData(["save", offerId, origin, username]))
+        return try VaultPassword(taking: &plain)
     }
 }
 

@@ -40,6 +40,12 @@ enum VaultProblem: LocalizedError, Equatable {
     case weakPassword
     /// Of the two old passwords after an administrator's reset it is the one of the vault.
     case wrongFormer
+    /// Switched off here, the login would be allowed nowhere, which the vault does not take.
+    case lastPlace
+    case manyPlaces
+    /// Nothing can be set aside with this server, or no more of it.
+    case tooOld
+    case manyAside
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +57,10 @@ enum VaultProblem: LocalizedError, Equatable {
         case .notAsAsked: L("The server's answer does not fit this login, so nothing was taken over from it. Look whether your change was saved.")
         case .weakPassword: L("This password is too easy to guess for a vault. Choose another one under “Change password”.")
         case .wrongFormer: L("The password from before the reset is wrong. If you don't remember it, leave the field empty.")
+        case .lastPlace: L("This login is allowed nowhere else. Open it to choose another place, or delete it.")
+        case .tooOld: L("This server is too old for this. It has to be updated first.")
+        case .manyAside: L("Too many suggested passwords wait to be confirmed. Discard some under Settings, Logins first.")
+        case .manyPlaces: L("A login can be allowed in at most {n} places.", ["n": VaultContract.Limits.scopes])
         }
     }
 }
@@ -258,6 +268,8 @@ final class VaultStore: ObservableObject {
     var forbiddenNames: [String] { [session.user?.username ?? ""] + PasswordRule.hostParts(URL(string: session.serverAddress)?.host ?? "") }
     /// The vault stands and may be used: `olderRevision` is told, the others wait for the person.
     var usable: Bool { vault != nil && [.fine, .olderRevision].contains(verdict) }
+    /// The vault may be used, and this device or the password opens it.
+    var canOpen: Bool { usable && ((enrolled && biometry != .none) || vault.map { [.current, .former].contains($0.password.state) } == true) }
     /// This device opens the vault by itself.
     var enrolled: Bool { deviceWrap != nil }
     var ownDeviceId: String { PushNotifications.installationID }
@@ -692,7 +704,7 @@ final class VaultStore: ObservableObject {
 
     /// Everything that changes the vault goes through here, with the vault the order has opened: an answer that says the key is another one by now closes
     /// it, and after one that says something else has changed the pages show how it stands.
-    private func change<T>(_ began: Began, _ open: OpenVault, _ work: () async throws -> T) async throws -> T {
+    func change<T>(_ began: Began, _ open: OpenVault, _ work: () async throws -> T) async throws -> T {
         try still(began)
         do {
             return try await work()
@@ -798,7 +810,7 @@ final class VaultStore: ObservableObject {
         return try await write(draft, id, base, word, began, try await open(began))
     }
 
-    private func write(_ draft: VaultDraft, _ id: String, _ base: VaultEntry?, _ word: VaultWord, _ began: Began, _ open: OpenVault) async throws -> VaultSaved {
+    func write(_ draft: VaultDraft, _ id: String, _ base: VaultEntry?, _ word: VaultWord, _ began: Began, _ open: OpenVault) async throws -> VaultSaved {
         if let base, !draft.password.isEmpty, sends(base, word) != nil {
             try await look(began)
             guard let now = entries.first(where: { $0.id == id }) else { throw VaultConflict(entry: nil, secret: nil, mine: draft) }
@@ -871,10 +883,63 @@ final class VaultStore: ObservableObject {
         await load()
     }
 
-    func allow(_ entry: VaultEntry, in scopes: [VaultScope]) async throws {
-        struct Scopes: Encodable { let scopes: [VaultScope] }
+    /// The places a person has chosen for a login. `nil`: done. Otherwise its places were changed on another device since the choice began, and nothing was sent or taken:
+    /// this is the same change on the login as it stands now, for the person to look at.
+    func allow(_ choice: PlaceChoice) async throws -> PlaceChoice? {
         let began = try begin(), open = try await open(began)
-        let _: VaultDone = try await change(began, open) { try await began.client.vault(.put, "/entries/\(entry.id)/scopes", body: Scopes(scopes: scopes), open: open) }
+        try await look(began)
+        func now() throws -> VaultEntry { if let now = entries.first(where: { $0.id == choice.entry.id }) { now } else { throw APIError(status: 404, message: "", code: "NOT_FOUND") } }
+        func moved(_ now: VaultEntry) -> Bool { Set(now.scopes) != Set(choice.entry.scopes) }
+        let entry = try now()
+        if Set(entry.scopes) == Set(choice.scopes) { return nil }
+        if moved(entry) { return choice.onto(entry) }
+        do {
+            try await place(entry, choice.scopes, began, open)
+        } catch where !(error is CancellationError) && here(began) {
+            // Changed between the reading and the change, or only the answer got lost: the list was read again with the refusal.
+            guard let after = try? now(), moved(after) else { throw error }
+            return Set(after.scopes) == Set(choice.scopes) ? nil : choice.onto(after)
+        }
+        return nil
+    }
+
+    /// The switch of one place. The login is read anew first, so every other place is kept as it is now, not as it stood on the screen.
+    func allow(_ id: String, at place: VaultScope, on: Bool) async throws {
+        let began = try begin()
+        // Nobody shows a face for a change that cannot be made. But the list can be older than what another device did since: it is read anew before that is said.
+        func onlyHere() -> Bool { !on && entries.first { $0.id == id }.map { PlaceLogins.switched($0.scopes, place, on: false).isEmpty } == true }
+        if onlyHere() {
+            try await look(began)
+            if onlyHere() { throw VaultProblem.lastPlace }
+        }
+        let open = try await open(began)
+        try await look(began)
+        guard let now = entries.first(where: { $0.id == id }) else { throw APIError(status: 404, message: "", code: "NOT_FOUND") }
+        let scopes = PlaceLogins.switched(now.scopes, place, on: on)
+        if scopes == now.scopes { return }
+        guard !scopes.isEmpty else { throw VaultProblem.lastPlace }
+        guard scopes.count <= VaultContract.Limits.scopes else { throw VaultProblem.manyPlaces }
+        try await self.place(now, scopes, began, open)
+    }
+
+    private func place(_ entry: VaultEntry, _ scopes: [VaultScope], _ began: Began, _ open: OpenVault) async throws {
+        struct Scopes: Encodable { let scopes: [VaultScope]; let accessRev: Int? }
+        let body = Scopes(scopes: scopes, accessRev: vault?.aside == nil ? nil : entry.accessRev)
+        let _: VaultDone = try await change(began, open) { try await began.client.vault(.put, "/entries/\(entry.id)/scopes", body: body, open: open) }
+        await load()
+    }
+
+    /// Whether logins typed at `origin` are offered for saving. Needs no open vault: it only keeps a question away.
+    func setNever(_ origin: String, on: Bool) async throws {
+        struct Never: Encodable { let origin: String; let on: Bool }
+        let began = try begin()
+        do {
+            let _: VaultDone = try await began.client.vault(.put, "/never", body: Never(origin: origin, on: on))
+        } catch where unclear(error) {
+            await load(quietly: true)
+            guard vault?.never?.contains(origin) == on else { throw error }
+            return
+        }
         await load()
     }
 
@@ -1004,14 +1069,17 @@ final class VaultStore: ObservableObject {
         let began = try begin(), keys = try await session.keys(password), old = try await open(began)
         // The whole vault as it stands now, or the server refuses.
         try await look(began)
+        guard old.keyGen == self.vault?.keyGen else { throw VaultProblem.verdict } // with another key nothing would open
+        try await dropUnreadable(began, old)
         guard let vault, old.keyGen == vault.keyGen else { throw VaultProblem.verdict }
         let again = enrolled && biometry != .none
         let fresh = OpenVault.fresh(userId: old.userId, keyGen: old.keyGen + 1)
         struct Entry: Encodable { let id: String; let rev: Int; let cipher: String }
-        struct Rotation: Encodable { let proof: String; let keyGen: Int; let vaultAuth: String; let wrap: VaultPasswordWrapBody; let entries: [Entry] }
+        struct Rotation: Encodable { let proof: String; let keyGen: Int; let vaultAuth: String; let wrap: VaultPasswordWrapBody; let entries: [Entry]; let aside: [VaultAsideAgain]? }
         let sealed = try entries.map { entry in
             Entry(id: entry.id, rev: entry.rev, cipher: try fresh.seal(try secret(of: entry, old), as: fresh.binding(entry.id, rev: entry.rev, sites: entry.sites, username: entry.username)))
         }
+        let aside = try asideAgain(old, fresh)
         struct Rotated: Decodable { let revision: Int }
         let wrap = try passwordWrap(fresh, keys)
         making = fresh.keyGen
@@ -1022,7 +1090,7 @@ final class VaultStore: ObservableObject {
         }
         try await sure(wrap, fresh, began) {
             let rotated: Rotated = try await self.change(began, old) {
-                try await began.client.vault(.post, "/rotate", body: Rotation(proof: keys.proof, keyGen: fresh.keyGen, vaultAuth: fresh.auth, wrap: wrap, entries: sealed), open: old, timeout: 120)
+                try await began.client.vault(.post, "/rotate", body: Rotation(proof: keys.proof, keyGen: fresh.keyGen, vaultAuth: fresh.auth, wrap: wrap, entries: sealed, aside: aside), open: old, timeout: 120)
             }
             return VaultSeen(epoch: vault.epoch, keyGen: fresh.keyGen, revision: rotated.revision)
         }

@@ -13,6 +13,7 @@ struct VaultEntryPage: View {
     @State private var editing: Draft?
     @State private var asking: StandingAsk?
     @State private var askDelete = false
+    @StateObject private var before = VaultAsideShown()
 
     private var entry: VaultEntry? { vault.entries.first { $0.id == id } }
     private var secret: VaultSecret? { vault.shown.flatMap { $0.id == id ? $0.secret : nil } }
@@ -25,6 +26,7 @@ struct VaultEntryPage: View {
                         : L("The website refused this password the last time. Agents don't use it without asking until you have changed or confirmed it."), identifier: "vault-rejected")
                 }
                 values(entry)
+                former(entry)
                 VaultErrorSection(text: error)
                 allowed(entry)
                 Section {
@@ -46,6 +48,7 @@ struct VaultEntryPage: View {
                 }
             }
         }
+        .onChange(of: vault.isOpen) { _, open in if !open { before.values = [:] } }
         .sheet(item: $editing) { item in
             VaultEntryEditor(places: places, base: item.entry, draft: item.draft)
                 .environmentObject(vault)
@@ -168,6 +171,18 @@ struct VaultEntryPage: View {
         editing = Draft(entry: entry, draft: VaultDraft(entry, secret))
     }
 
+    /// What the login had before a website took another one. Taking it back is done in the form of the login.
+    @ViewBuilder private func former(_ entry: VaultEntry) -> some View {
+        let rows = vault.former(of: entry)
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { one in VaultAsideRow(aside: one, title: L("Former password, kept until {date}", ["date": locShortDate(locDate(fromServer: one.until))]), shown: before) }
+            }
+            .disabled(before.running)
+            VaultErrorSection(text: before.error, identifier: "vault-former-error")
+        }
+    }
+
     // ── Where agents may use it ──
 
     @ViewBuilder private func allowed(_ entry: VaultEntry) -> some View {
@@ -223,6 +238,53 @@ struct VaultEntryPage: View {
 }
 
 /// Label above, value below, and what can be copied carries the button for it.
+/// What of the passwords set aside is on screen; it goes with the open vault.
+@MainActor
+final class VaultAsideShown: ObservableObject {
+    @Published var values: [String: String] = [:]
+    @Published var copied = ""
+    @Published private(set) var running = false
+    @Published private(set) var error = ""
+
+    func run(_ work: @escaping () async throws -> Void) {
+        guard !running else { return }
+        running = true
+        error = ""
+        Task {
+            do { try await work() } catch is CancellationError {} catch { self.error = vaultErrorText(error) }
+            running = false
+        }
+    }
+}
+
+struct VaultAsideRow: View {
+    let aside: VaultAside
+    let title: String
+    @ObservedObject var shown: VaultAsideShown
+    @EnvironmentObject private var vault: VaultStore
+
+    var body: some View {
+        let value = shown.values[aside.id], kind = aside.kind == .new ? "suggested" : "former"
+        VaultValueRow(title: title, value: value ?? "••••••••", mono: value != nil, identifier: "vault-\(kind)-value", copied: shown.copied == aside.id) {
+            shown.run {
+                VaultClipboard.copy(try await vault.read(aside))
+                shown.copied = aside.id
+            }
+        }
+        Button(value == nil ? L("Show password") : L("Hide")) {
+            if value != nil { shown.values[aside.id] = nil } else {
+                shown.run {
+                    let password = try await vault.read(aside)
+                    // Closed between the answer and here: what was let go does not come back.
+                    if vault.isOpen { shown.values[aside.id] = password }
+                }
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .accessibilityIdentifier("vault-\(kind)-show")
+    }
+}
+
 private struct VaultValueRow: View {
     let title: String
     let value: String
@@ -254,32 +316,33 @@ private struct VaultValueRow: View {
 }
 
 /// "Allowed in" of a login that exists: saved with its own step, since it needs the open vault.
+/// The choice keeps the login it began with: the one on the page before follows every list that is read, and with that a change of another device would be overwritten.
 private struct VaultScopePage: View {
-    let entry: VaultEntry
     @ObservedObject var places: VaultPlaces
     @EnvironmentObject private var vault: VaultStore
     @Environment(\.dismiss) private var dismiss
-    @State private var scopes: [VaultScope]
+    @State private var choice: PlaceChoice
     @State private var running = false
     @State private var error = ""
 
     init(entry: VaultEntry, places: VaultPlaces) {
-        self.entry = entry
         self.places = places
-        _scopes = State(initialValue: entry.scopes)
+        _choice = State(initialValue: PlaceChoice(entry))
     }
 
     var body: some View {
         CbList {
             VaultErrorSection(text: error)
-            VaultScopeChoice(places: places, scopes: $scopes).vaultLocked(running ? L("Saving…") : nil)
+            let entry = choice.entry, cost = places.costs(vault.entries, .init(sites: entry.sites, domains: entry.domains, scopes: entry.scopes), chosen: choice.scopes)
+            if !cost.isEmpty { VaultNoticeSection(text: cost, identifier: "vault-scope-cost") }
+            VaultScopeChoice(places: places, scopes: $choice.scopes).vaultLocked(running ? L("Saving…") : nil)
         }
         .navigationTitle(L("Allowed in"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(running ? L("Saving…") : L("Save")) { Task { await save() } }
-                    .disabled(running || scopes.isEmpty || Set(scopes) == Set(entry.scopes))
+                    .disabled(running || choice.scopes.isEmpty || !choice.changed)
                     .accessibilityIdentifier("vault-scope-save")
             }
         }
@@ -290,8 +353,10 @@ private struct VaultScopePage: View {
         running = true
         error = ""
         do {
-            try await vault.allow(entry, in: scopes)
-            dismiss()
+            if let now = try await vault.allow(choice) {
+                choice = now
+                error = L("This was changed on another device meanwhile. Here are its places as they are now, together with your change.")
+            } else { dismiss() }
         } catch is CancellationError {
         } catch {
             self.error = vaultErrorText(error)

@@ -96,6 +96,26 @@ struct VaultWrap: Decodable, Identifiable, Equatable, Sendable {
     let rpId: String?
 }
 
+/// A password beside the logins (VaultAside.swift).
+struct VaultAside: Decodable, Identifiable, Equatable, Sendable {
+    let id: String
+    let kind: VaultAsideBinding.Kind
+    let entryId: String?
+    let origin: String
+    let username: String
+    let keyGen: Int
+    let cipher: String
+    let createdAt: Double
+    let until: Double
+
+    /// Anything else is not drawn, as with the logins.
+    var wellFormed: Bool {
+        VaultSite.isOrigin(origin) && username.utf16.count <= VaultContract.Limits.username && cipher.utf8.count <= VaultContract.Limits.sealed && (kind == .new || entryId != nil) && VaultTime.fits([createdAt, until])
+    }
+
+    func binding(in vault: OpenVault) -> VaultAsideBinding { VaultAsideBinding(userId: vault.userId, id: id, keyGen: keyGen, kind: kind, origin: origin, entryId: entryId) }
+}
+
 /// `GET /gw/vault`. The second half is there with a vault only, and then all of it.
 struct VaultStatus: Decodable, Sendable {
     struct Standing: Decodable, Equatable, Sendable { let key: String }
@@ -117,6 +137,10 @@ struct VaultStatus: Decodable, Sendable {
         let wraps: [VaultWrap]
         let full: Bool
         let entries: [VaultChange]
+        /// The websites whose logins are never offered for saving, whole every time; `nil`: a server that keeps no such list.
+        let never: [String]?
+        /// What was set aside, whole every time. An older server sends none, and refuses `accessRev` with a change of the places.
+        let aside: [VaultAside]?
         var seen: VaultSeen { VaultSeen(epoch: epoch, keyGen: keyGen, revision: revision) }
     }
 
@@ -134,8 +158,8 @@ struct VaultStatus: Decodable, Sendable {
         standing = try c.decode(Standing.self, forKey: .standing)
         oldClients = try c.decode([OldClient].self, forKey: .oldClients)
         vault = try c.decode(Bool.self, forKey: .exists) ? Vault(from: decoder) : nil
-        let wraps = vault?.wraps ?? [], entries = vault?.entries ?? []
-        guard Set(wraps.map(\.id)).count == wraps.count, Set(entries.map(\.id)).count == entries.count,
+        let wraps = vault?.wraps ?? [], entries = vault?.entries ?? [], never = vault?.never ?? [], aside = vault?.aside ?? []
+        guard aside.count <= VaultContract.Limits.aside, Set(aside.map(\.id)).count == aside.count, aside.allSatisfy(\.wellFormed), never.count <= VaultContract.Limits.never, Set(never).count == never.count, never.allSatisfy(VaultSite.isOrigin), Set(wraps.map(\.id)).count == wraps.count, Set(entries.map(\.id)).count == entries.count,
               VaultTime.fits([vault?.createdAt] + oldClients.map(\.lastSeen) + wraps.flatMap { [$0.createdAt, $0.lastUsedAt] }) else {
             throw DecodingError.dataCorruptedError(forKey: .exists, in: c, debugDescription: "no vault as agreed")
         }

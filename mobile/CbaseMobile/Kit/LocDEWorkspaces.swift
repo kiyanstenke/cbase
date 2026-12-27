@@ -15,6 +15,8 @@ let LocDEWorkspaces: [String: String] = [
     "{n} scheduled jobs": "{n} geplante Aufträge",
     "1 credential": "1 Credential",
     "{n} credentials": "{n} Credentials",
+    "1 imported website": "1 importierte Website",
+    "{n} imported websites": "{n} importierte Websites",
     "This has to end first": "Das muss zuerst enden",
     "Stopped with it": "Wird dabei beendet",
     "1 terminal": "1 Terminal",

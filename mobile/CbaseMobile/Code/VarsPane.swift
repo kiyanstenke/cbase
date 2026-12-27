@@ -64,31 +64,35 @@ struct VarsPane: View {
 
     var body: some View {
         PaneScaffold(title: L("Credentials"), trailing: AnyView(headerButtons)) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    InlineError(message: error)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, error.isEmpty ? 0 : 8)
+            VStack(spacing: 0) {
+                VarsKindBar()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        InlineError(message: error)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, error.isEmpty ? 0 : 8)
 
-                    if loading && vars.isEmpty && workspaceVars.isEmpty {
-                        CbRowSkeleton(rows: 4, tile: true)
-                    } else if isProject && state.itemsSection == .adopt {
-                        // The header only with a response: after an error it would stand alone under the message.
-                        if takeoverLoaded {
-                            CbTileHeader(origin: .workspace, name: state.activeWorkspace?.name, margin: true)
+                        if loading && vars.isEmpty && workspaceVars.isEmpty {
+                            CbRowSkeleton(rows: 4, tile: true)
+                        } else if isProject && state.itemsSection == .adopt {
+                            // The header only with a response: after an error it would stand alone under the message.
+                            if takeoverLoaded {
+                                CbTileHeader(origin: .workspace, name: state.activeWorkspace?.name, margin: true)
+                            }
+                            adoptSection
+                        } else {
+                            if isProject && loaded {
+                                CbTileHeader(origin: .project, name: state.enteredProject?.name, margin: true)
+                            }
+                            ownSection
                         }
-                        adoptSection
-                    } else {
-                        if isProject && loaded {
-                            CbTileHeader(origin: .project, name: state.enteredProject?.name, margin: true)
-                        }
-                        ownSection
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 24)
+                .cbRefreshable { await load() }
+                .cbFadeIn(at: state.varsKind, atAppear: true)
             }
-            .cbRefreshable { await load() }
         }
         .task { await load() }
         .sheet(item: $draft) { current in

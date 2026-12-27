@@ -191,6 +191,30 @@ final class VaultPlaces: ObservableObject {
         if names.isEmpty { return loaded ? L("Nowhere: its workspace or project is gone") : "—" }
         return names.formatted(.list(type: .and).locale(Loc.locale))
     }
+
+    /// What a login costs the agents of the places `chosen` for it (Models/PlaceLogins.swift); empty: nothing. Places with the same cost share a sentence.
+    func costs(_ entries: [VaultEntry], _ login: PlaceLogins.Costing, chosen: [VaultScope]) -> String {
+        var same: [(kind: VaultScope.Kind, cost: PlaceLogins.Cost, names: [String])] = []
+        for scope in chosen where scope.kind != .all && !login.sites.isEmpty {
+            let cost = PlaceLogins.cost(entries, login, scope), name = name(scope) ?? L("this place")
+            if cost.none { continue }
+            if let i = same.firstIndex(where: { $0.kind == scope.kind && $0.cost == cost }) { if !same[i].names.contains(name) { same[i].names.append(name) } } else { same.append((scope.kind, cost, [name])) }
+        }
+        let alone = !login.sites.isEmpty && chosen.contains { $0.kind == .project && !login.scopes.contains($0) }
+        return (same.map { vaultCostText($0.kind, $0.names.joined(separator: ", "), $0.cost) } + (alone ? [vaultOwnRule()] : [])).joined(separator: "\n")
+    }
+}
+
+/// What a project with a login of its own does with every other sign-in (server/backend/electron/server/logins/README.md, "The rule").
+func vaultOwnRule() -> String { L("A project with a sign-in of its own keeps every new one to itself, and a website may ask for it again, in the workspace or in the project.") }
+
+/// `name`: of the project or the workspace.
+func vaultCostText(_ kind: VaultScope.Kind, _ name: String, _ cost: PlaceLogins.Cost) -> String {
+    let again = cost.again.joined(separator: ", "), maybe = cost.maybe.joined(separator: ", "), project = kind == .project
+    return [
+        again.isEmpty ? "" : project ? L("Agents of {project} have to sign in to {site} again.", ["project": name, "site": again]) : L("Agents of {workspace} have to sign in to {site} once.", ["workspace": name, "site": again]),
+        maybe.isEmpty ? "" : project ? L("Agents of {project} may have to sign in to {site} again.", ["project": name, "site": maybe]) : L("Agents of {workspace} may have to sign in to {site} once.", ["workspace": name, "site": maybe]),
+    ].filter { !$0.isEmpty }.joined(separator: "\n")
 }
 
 /// "Allowed in": everywhere, or chosen workspaces (with all their projects) and projects.

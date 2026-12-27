@@ -482,6 +482,179 @@ final class VaultUITests: VaultUITestBase {
         shot(old, "old server")
     }
 
+    // ── Credentials → Logins ──
+
+    private static let workspace = "10000000-0000-4000-8000-000000000001", project = "30000000-0000-4000-8000-000000000001"
+    private func place(_ username: String, _ scopes: [(kind: String, id: String)]) {
+        XCTAssertNotNil(control(["do": "place", "username": username, "scopes": scopes.map { ["kind": $0.kind, "id": $0.id] }]))
+    }
+
+    /// The logins of a workspace and of its project: one is allowed here, switched off and on again, the last place asks, and a project only shows what comes
+    /// from further out. Adding says what it costs, and that a login is used without asking. Counter-tests: `off.insert` left out in PlaceLoginsPane ⇒ the row is gone after
+    /// the switch; `meaning(standing: false)` in PlaceLoginAdd ⇒ the sentence stays the same (both red).
+    func testTheLoginsOfAWorkspaceAndItsProject() throws {
+        try start(["vault": true, "logins": 4])
+        place("ada+3@example.com", [("project", "elsewhere")])
+        place("ada", [("project", "elsewhere")])
+        place("admin", [("workspace", Self.workspace)])
+        XCTAssertNotNil(control(["do": "allow", "username": "ada"]))
+        let app = app()
+        signIn(app, own)
+        XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 25))
+        openCategory(app, "vars")
+        tap(app, "vars-kind-logins")
+        let shop = "shop.example.com-ada@example.com", git = "git.example.org:8443-ada", printer = "http://printer.local-admin"
+        XCTAssertTrue(any(app, "place-login-\(shop)").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["place-switch-\(printer)"].exists)
+        XCTAssertFalse(app.buttons["place-switch-\(shop)"].exists, "What is allowed everywhere has a switch here")
+        XCTAssertFalse(any(app, "place-login-\(git)").exists)
+        shot(app, "logins of a workspace")
+
+        tap(app, "place-add")
+        XCTAssertTrue(any(app, "place-choose-\(git)").waitForExistence(timeout: 10))
+        XCTAssertFalse(any(app, "place-allow").isEnabled, "Something is chosen beforehand")
+        let means = value(app, "place-add-means")
+        tap(app, "place-choose-site-3.example.com-ada+3@example.com")
+        XCTAssertEqual(value(app, "place-add-means"), means)
+        tap(app, "place-choose-\(git)")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.value(app, "place-add-means") != means }, "Nobody says that it is used without asking")
+        XCTAssertTrue(any(app, "place-again").exists, "The workspace has to sign in once, and nobody says so")
+        shot(app, "allow a login here")
+        tap(app, "place-allow")
+        // The list needs no open vault, the first change does.
+        type(app, "vault-password", own)
+        tap(app, "vault-password-open")
+        let toggle = app.buttons["place-switch-\(git)"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 15), "The login did not arrive")
+        let on = toggle.value as? String
+        toggle.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { toggle.exists && toggle.value as? String != on }, "The row is gone, or its switch did not go off")
+        shot(app, "switched off here")
+        XCTAssertTrue(waitUntilHittable(toggle, timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { toggle.value as? String == on })
+
+        // Its only place.
+        app.buttons["place-switch-\(printer)"].tap()
+        XCTAssertTrue(app.buttons["place-last-open"].firstMatch.waitForExistence(timeout: 8), "The last place does not ask")
+        shot(app, "the last place")
+        app.buttons["place-last-open"].firstMatch.tap()
+        XCTAssertTrue(any(app, "place-entry-close").waitForExistence(timeout: 10), "The login does not open")
+        shot(app, "a login from its place")
+        tap(app, "place-entry-close")
+
+        app.buttons["scope-picker"].tap()
+        XCTAssertTrue(app.buttons["scope-project-\(Self.project)"].waitForExistence(timeout: 8))
+        app.buttons["scope-project-\(Self.project)"].tap()
+        // A project opens at its chats; the kind is remembered for the workspace.
+        openCategory(app, "vars")
+        XCTAssertTrue(any(app, "place-section-project").waitForExistence(timeout: 15))
+        XCTAssertTrue(any(app, "place-login-\(git)").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["place-switch-\(git)"].exists, "What comes from the workspace has a switch in the project")
+        shot(app, "logins of a project")
+        tap(app, "place-add")
+        tap(app, "place-choose-site-3.example.com-ada+3@example.com")
+        XCTAssertTrue(any(app, "place-again").waitForExistence(timeout: 8), "What it costs is not said")
+        shot(app, "allow a login in a project")
+        tap(app, "place-add-close")
+        swipeRightAcrossScreen(app)
+        shot(app, "the kinds in the sidebar")
+    }
+
+    /// "Allowed in" stands open while another device allows the login elsewhere: the first save shows that with the choice, and sends nothing. Counter-test: `choice = now`
+    /// left out in VaultScopePage ⇒ the place of the other device does not show (red).
+    func testAllowedInShowsWhatAnotherDeviceChanged() throws {
+        try start(["vault": true, "logins": 4])
+        place("ada+3@example.com", [("project", Self.project)])
+        let app = app()
+        signIn(app, own)
+        openLogins(app)
+        tap(app, "vault-entry-site-3.example.com-ada+3@example.com")
+        tap(app, "vault-entry-scopes")
+        XCTAssertTrue(any(app, "vault-scope-\(Self.workspace)").waitForExistence(timeout: 15))
+        shot(app, "allowed in")
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.any(app, "vault-scope-save").isEnabled }, "Nothing is changed yet")
+        place("ada+3@example.com", [("project", "elsewhere")])
+        tap(app, "vault-scope-\(Self.workspace)")
+        XCTAssertTrue(any(app, "vault-scope-cost").waitForExistence(timeout: 5), "What the workspace has to do is not said")
+        shot(app, "allowed in, chosen")
+        tap(app, "vault-scope-save")
+        type(app, "vault-password", own)
+        tap(app, "vault-password-open")
+        // The place of the other device is one this server does not have: the page offers to remove it.
+        XCTAssertTrue(any(app, "vault-scope-gone").waitForExistence(timeout: 15) || roleInSheet(app, any(app, "vault-scope-gone")), "What the other device allowed is not shown")
+        shot(app, "allowed in, changed on another device")
+        XCTAssertTrue(any(app, "vault-scope-save").isEnabled, "The choice is gone")
+        tap(app, "vault-scope-save")
+        XCTAssertTrue(waitUntilGone(any(app, "vault-scope-save"), timeout: 15), "The page stays")
+        XCTAssertTrue(any(app, "vault-entry-scopes").waitForExistence(timeout: 8))
+    }
+
+    /// Without a vault the page leads to one. Counter-test: `place-setup` leading nowhere is red.
+    func testLoginsOfAPlaceWithoutAVault() throws {
+        try start()
+        let app = app()
+        signIn(app, own)
+        XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 25))
+        openCategory(app, "vars")
+        tap(app, "vars-kind-logins")
+        XCTAssertTrue(any(app, "place-setup").waitForExistence(timeout: 15))
+        XCTAssertFalse(any(app, "place-add").isEnabled)
+        shot(app, "logins of a place without a vault")
+        tap(app, "place-setup")
+        XCTAssertTrue(any(app, "vault-setup-go").waitForExistence(timeout: 10))
+    }
+
+    /// The imported websites stand below the logins, also without a vault; one goes after a question, and a list that cannot be read is no empty one. Counter-tests:
+    /// `ImportedSitesSection` left out of PlaceLoginsPane; `.failed` drawn like an empty list ⇒ red.
+    func testImportedWebsitesOfAPlace() throws {
+        try start()
+        XCTAssertNotNil(control(["do": "imports", "sites": ["example.com", "example.net"]]))
+        let app = app()
+        signIn(app, own)
+        XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 25))
+        openCategory(app, "vars")
+        tap(app, "vars-kind-logins")
+        XCTAssertTrue(any(app, "imported-example.com").waitForExistence(timeout: 15), "The imported websites are missing")
+        shot(app, "imported websites")
+        tap(app, "imported-remove-example.com")
+        let ok = app.buttons["imported-remove-ok"].firstMatch
+        XCTAssertTrue(ok.waitForExistence(timeout: 8), "Nobody is asked")
+        XCTAssertTrue(any(app, "imported-example.com").exists)
+        shot(app, "remove an imported website")
+        ok.tap()
+        XCTAssertTrue(waitUntilGone(any(app, "imported-example.com"), timeout: 15), "It is still there")
+        XCTAssertTrue(any(app, "imported-waits").waitForExistence(timeout: 8), "Nobody says that an agent still works with it")
+        XCTAssertTrue(any(app, "imported-example.net").exists)
+        shot(app, "one imported website less")
+        XCTAssertNotNil(control(["do": "imports", "failing": true]))
+        app.buttons["scope-picker"].tap()
+        XCTAssertTrue(app.buttons["scope-project-\(Self.project)"].waitForExistence(timeout: 8))
+        app.buttons["scope-project-\(Self.project)"].tap()
+        openCategory(app, "vars")
+        XCTAssertTrue(any(app, "unread-reason").waitForExistence(timeout: 15), "A list that cannot be read is not said")
+        XCTAssertFalse(any(app, "imported-none").exists)
+        shot(app, "imported websites that cannot be read")
+    }
+
+    /// Counter-test: the row for the list always there in VaultManagement is red.
+    func testNeverAskToSaveIsTakenBack() throws {
+        try start(["vault": true])
+        let app = app()
+        signIn(app, own)
+        openLogins(app)
+        XCTAssertTrue(any(app, "vault-log").waitForExistence(timeout: 15) || roleInSheet(app, any(app, "vault-log")))
+        XCTAssertFalse(any(app, "vault-never").exists, "A list with nothing in it")
+        XCTAssertNotNil(control(["do": "never", "origin": "https://news.example.com"]))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tap(app, "settings-key")
+        tap(app, "vault-never")
+        XCTAssertTrue(any(app, "vault-never-remove-news.example.com").waitForExistence(timeout: 10))
+        shot(app, "never ask to save")
+        tap(app, "vault-never-remove-news.example.com")
+        XCTAssertTrue(any(app, "vault-never-empty").waitForExistence(timeout: 10))
+    }
+
     func testChangePassword() throws {
         let app = try logins()
         app.navigationBars.buttons.element(boundBy: 0).tap()

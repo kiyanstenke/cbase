@@ -309,7 +309,7 @@ struct MobileChatView: View {
         .sheet(item: $model.loginSheet) { request in
             Group {
                 switch request {
-                case .answer(let card): LoginSheet(start: card, model: model, logins: vault.logins)
+                case .answer(let card): LoginSheet(start: card, model: model, logins: vault.logins, atOnce: nil)
                 case .save(let offer): LoginSaveSheet(offer: offer, logins: vault.logins)
                 }
             }

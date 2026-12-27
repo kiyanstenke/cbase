@@ -19,6 +19,14 @@ struct VaultManagementGroup: View {
                 .accessibilityIdentifier("vault-devices")
             NavigationLink { VaultLogView() } label: { CbSettingRow(title: L("Log"), withInfo: false) }
                 .accessibilityIdentifier("vault-log")
+            if vault.vault?.never?.isEmpty == false {
+                NavigationLink { VaultNeverView() } label: { CbSettingRow(title: L("Never ask to save"), withInfo: false) }
+                    .accessibilityIdentifier("vault-never")
+            }
+            if !vault.suggested.isEmpty {
+                NavigationLink { VaultSuggestedView() } label: { CbSettingRow(title: L("Suggested, not confirmed"), withInfo: false) }
+                    .accessibilityIdentifier("vault-suggested")
+            }
             if !vault.entries.isEmpty {
                 Button { ask.export = true } label: { VaultRowLabel(title: L("Export…"), running: exporting) }
                     .foregroundStyle(CbColor.text)
@@ -90,6 +98,88 @@ enum VaultExport {
     }
 
     static func clear() { try? FileManager.default.removeItem(at: folder) }
+}
+
+// ── Never ask to save ───────────────────────────────────────────────────────
+
+/// The websites whose logins are not offered for saving, and the way back. The list only keeps a question away, so nothing is opened for it.
+struct VaultNeverView: View {
+    @EnvironmentObject private var vault: VaultStore
+    @State private var running = false
+    @State private var error = ""
+
+    var body: some View {
+        let never = (vault.vault?.never ?? []).sorted { VaultSite.shown($0) < VaultSite.shown($1) }
+        CbList {
+            VaultErrorSection(text: error)
+            Section {
+                ForEach(never, id: \.self) { site in
+                    CbSettingRow(title: VaultSite.shown(site), withInfo: false) {
+                        Button(L("Remove"), role: .destructive) { Task { await remove(site) } }
+                            .buttonStyle(.borderless)
+                            .font(.subheadline)
+                            .disabled(running)
+                            .accessibilityIdentifier("vault-never-remove-\(VaultSite.shown(site))")
+                    }
+                }
+                if never.isEmpty { Text(L("None yet.")).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("vault-never-empty") }
+            } footer: {
+                Text(L("Logins you type at these websites are not offered for saving."))
+            }
+        }
+        .navigationTitle(L("Never ask to save"))
+        .navigationBarTitleDisplayMode(.inline)
+        .vaultPage()
+    }
+
+    private func remove(_ site: String) async {
+        running = true
+        error = ""
+        do { try await vault.setNever(site, on: false) } catch is CancellationError {} catch { self.error = vaultErrorText(error) }
+        running = false
+    }
+}
+
+// ── Suggested, not confirmed ───────────────────────────────────────────────────────────
+
+/// The passwords cbase made for a website that has not been seen taking them. They go by themselves after a while.
+struct VaultSuggestedView: View {
+    @EnvironmentObject private var vault: VaultStore
+    @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var state: AppState
+    @StateObject private var shown = VaultAsideShown()
+    @State private var using: VaultAside?
+
+    var body: some View {
+        CbList {
+            VaultErrorSection(text: shown.error)
+            ForEach(vault.suggested) { one in
+                Section {
+                    CbSettingRow(title: VaultSite.shown(one.origin), hint: L("Suggested {at}, kept until {date}", ["at": locDateTime(locDate(fromServer: one.createdAt)), "date": locShortDate(locDate(fromServer: one.until))]), withInfo: false)
+                    VaultAsideRow(aside: one, title: L("Password"), shown: shown)
+                    Button(L("Use")) { using = one }.accessibilityIdentifier("vault-suggested-use")
+                    Button(L("Discard"), role: .destructive) { shown.run { try await vault.dropAside(one.id) } }.accessibilityIdentifier("vault-suggested-discard")
+                }
+                .disabled(shown.running)
+            }
+            Section {
+                if vault.suggested.isEmpty { Text(L("None yet.")).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("vault-suggested-empty") }
+            } footer: {
+                Text(L("cbase made these passwords for a website, but has not seen that the website took them. Use one if it did."))
+            }
+        }
+        .navigationTitle(L("Suggested, not confirmed"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $using) { one in
+            BrowserKeepSheet(what: BrowserKeep(origin: one.origin, username: one.username, place: nil) { try await vault.read(one) })
+                .environmentObject(vault)
+                .environmentObject(session)
+                .environmentObject(state)
+                .cbSheet(.whole)
+        }
+        .onChange(of: vault.isOpen) { _, open in if !open { shown.values = [:] } }
+        .vaultPage()
+    }
 }
 
 // ── Devices ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -359,6 +449,7 @@ struct VaultLogView: View {
         case "wrap-removed": L("Device removed")
         case "exported": L("{n} logins exported", ["n": row.count ?? 0])
         case "password-reset": L("Password set by an administrator")
+        case "never": L("Never offered to save for this website")
         default: row.kind
         }
     }
@@ -370,6 +461,7 @@ struct VaultLogView: View {
         case "signed_in": L("signed in")
         case "rejected": purpose == "code" ? L("The website refused the code") : L("password refused")
         case "name_missing": L("This login has no user name")
+        case "filled": L("filled in, not sent")
         case "code_needed": L("the website asked for a code")
         case "captcha": L("the website asked for a check by a person")
         case "sent": L("on its way")

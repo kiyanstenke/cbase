@@ -160,6 +160,13 @@ enum AgentKind: String, CaseIterable, Sendable {
     case instructions
 }
 
+/// The kinds of the category "Credentials": the values agents may read, and the logins of the vault that count here. The same values in the same order as
+/// `VARS_KINDS` on the web (web/src/lib/coding-tabs.ts).
+enum VarsKind: String, CaseIterable, Sendable {
+    case values
+    case logins
+}
+
 enum ItemsSection: String, CaseIterable, Sendable {
     case own
     case adopt
@@ -320,6 +327,14 @@ final class AppState: ObservableObject {
             if let id = activeWorkspaceId { defaults.set(agentKind.rawValue, forKey: "cbase.mobile.agentenart:\(id)") }
         }
     }
+    /// The kind of the category "Credentials" (segment bar `Code/VarsKindBar.swift`), remembered per workspace (`cbase.mobile.varskind:<ws>`); like
+    /// `cbase-vars-kind:<ws>` on the web.
+    @Published var varsKind: VarsKind = .values {
+        didSet {
+            if let id = activeWorkspaceId { defaults.set(varsKind.rawValue, forKey: "cbase.mobile.varskind:\(id)") }
+        }
+    }
+    /// Only for the values.
     @Published var varsFilter: VarsFilter = .all
     @Published var contextCategory: String?
     /// Categories of the project context (reported by the ProjectContextPane, for the drawer).
@@ -890,6 +905,7 @@ final class AppState: ObservableObject {
             let savedKind = defaults.string(forKey: "cbase.mobile.wfart:\(workspaceId)").flatMap(WorkflowKind.init(rawValue:))
             workflowKind = savedKind ?? .graph
             agentKind = defaults.string(forKey: "cbase.mobile.agentenart:\(workspaceId)").flatMap(AgentKind.init(rawValue:)) ?? .subagents
+            varsKind = defaults.string(forKey: "cbase.mobile.varskind:\(workspaceId)").flatMap(VarsKind.init(rawValue:)) ?? .values
             if restore, let raw = defaults.string(forKey: "cbase.mobile.cat:\(workspaceId)"),
                raw == WorkspaceCategory.legacyDynworkflows {
                 // Named legacy: the former category "Dynamic workflows" is now the kind "Dynamic".

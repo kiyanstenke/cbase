@@ -25,7 +25,7 @@ const said = (rows) => (rows ?? []).map((r) => ({ ...r, text: T(r.text) }));
 const openWork = () => said(more.running);
 const seed = (w) => ({
   id: w.id, name: w.name,
-  counts: { projects: 1, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3 },
+  counts: { projects: 1, chats: 12, archivedChats: 4, scheduledJobs: 1, workflows: 0, credentials: 3, importedWebsites: 2 },
   running: openWork(),
   stops: said(more.stops),
   terminals: more.terminals ?? 0,

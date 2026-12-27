@@ -107,6 +107,12 @@ struct VaultEntryEditor: View {
     private var usable: Bool { draft.sites.contains { VaultSite.origin($0).map(VaultSite.takesStanding) == true } }
     private var word: VaultWord { !usable ? .ends : given != nil ? .given : agreed.map(VaultWord.agreed) ?? .ends }
 
+    /// What the places chosen for it cost their agents, for the websites as far as they are typed.
+    private var cost: String {
+        let sites = draft.sites.filter { $0.contains { ".:".contains($0) } }.compactMap(VaultSite.origin)
+        return places.costs(vault.entries, .init(sites: sites, domains: base?.domains ?? [], scopes: base?.scopes ?? []), chosen: draft.scopes)
+    }
+
     private var form: some View {
         CbForm {
             // At the top, and brought into view: whoever saves from the bottom of the form would not see why it stays.
@@ -133,7 +139,10 @@ struct VaultEntryEditor: View {
             }
             Section {
                 NavigationLink {
-                    CbList { VaultScopeChoice(places: places, scopes: $draft.scopes) }
+                    CbList {
+                        if !cost.isEmpty { VaultNoticeSection(text: cost, identifier: "vault-scope-cost") }
+                        VaultScopeChoice(places: places, scopes: $draft.scopes)
+                    }
                         .navigationTitle(L("Allowed in"))
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
@@ -148,6 +157,7 @@ struct VaultEntryEditor: View {
                     Text(given != base?.permission ? L("The standing permission goes on with the new values, but without the one-time code: that was not given on this device.") : L("The standing permission goes on with the new values."))
                 }
             }
+            if !cost.isEmpty { VaultNoticeSection(text: cost, identifier: "vault-edit-cost") }
             if let permission = base?.permission, given == nil, usable {
                 Section {
                     Toggle(L("Keep the standing permission"), isOn: Binding(get: { agreed != nil }, set: { agreed = $0 ? permission : nil }))
