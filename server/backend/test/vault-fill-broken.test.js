@@ -6,9 +6,10 @@
 //   (3) Dialogs without end.
 //   (4) Another sign-in holds the browser, or there is no browser.
 //   (5) A one-time code is waited for and the browser ends, or the caller gives up while it is typed.
+//   (6) The time is over while the page is just being read: what had stood there for seconds counts all the same.
 //
 // Sabotages, each red in the test of its number: `look` without `until` (1); no targetCrashed, no targetDestroyed, no `abort`, no `deadline`, `throwAway` not
-// called (2); dialogs not answered (3); `forget` left out where the lock is refused (4); `letGo` without deleting (5).
+// called (2); a look that was cut off taken for one that shows nothing (6); dialogs not answered (3); `forget` left out where the lock is refused (4); `letGo` without deleting (5).
 //
 // Waits for states, never for a duration.
 // Run:  node --test --test-reporter=tap server/backend/test/vault-fill-broken.test.js
@@ -146,4 +147,21 @@ test("(5) while a one-time code is waited for", { skip }, async (t) => {
     assert.equal(status, "unknown");
     assert.equal(measureHeld(s.id), null);
   });
+});
+
+// A page that asks its server something new all the time never comes to rest, so the verdict is given at the end of the time. The tenth reading of what it says never
+// comes back: the time ends in the middle of it.
+test("(6) the time is over in the middle of a look", { skip }, async (t) => {
+  const s = await browser(), request = s.cdp.request.bind(s.cdp);
+  site.swap.set("login.example.com/session", (_q, r) => r.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "sid=1; Secure; HttpOnly; Path=/" })
+    .end(`<!doctype html><title>Harbour</title><a href=/logout>Sign out</a><h1>Hello</h1><script>setInterval(() => fetch("/tick", { method: "POST", body: performance.now() }), 200)</script>`));
+  site.swap.set("login.example.com/tick", (_q, r) => r.writeHead(200).end("{}"));
+  let looks = 0;
+  t.mock.method(s.cdp, "request", (who, method, params, sessionId) => {
+    const reads = method === "Runtime.callFunctionOn" && params.arguments?.[0]?.value === "text" && site.posts("/session").length > 0;
+    return reads && ++looks === 10 ? new Promise(() => {}) : request(who, method, params, sessionId);
+  });
+  const r = await signIn(s, `${LOGIN}/form`, { times: { answer: 6_000, stood: 500 } });
+  assert.deepEqual([r.status, looks >= 10], ["signed_in", true]);
+  await harmless(s, r, "cut off");
 });

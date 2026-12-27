@@ -108,6 +108,8 @@ export const measureHeld = (browserId) => held.get(browserId)?.measured() ?? nul
 
 const forCode = (request) => request.purpose === "code" || request.fields?.join() === "code";
 
+const CUT = Symbol("the time was over in the middle of a look");
+
 class Run {
   constructor(browserId, times, codeWaitMs) {
     Object.assign(this, { browserId, times, codeWaitMs, lock: null, page: null, start: "", home: null, windows: new Set(), beside: null, detail: "", typedIn: new Set(), typed: false, sent: false, route: [], secrets: [], carried: [], dialogs: [], requests: new Map(), lastMove: 0, spokeAt: 0, moves: 0, watched: "", places: new Set(), awaited: new Map(), meant: false, led: false, formAfter: 0, before: null, next: "", codeAt: null, standing: null, stays: () => true, keeps: false });
@@ -566,8 +568,8 @@ class Run {
       const now = await this.look({ hit: false }, until);
       if (this.led) return "unknown"; // somebody else has led the page away: what it shows is no answer to the form
       this.nextMoves = moves;
-      const verdict = now ? await this.wait(Promise.race([this.verdict(kind, before, seen, now), pause(Math.max(this.times.look, until - Date.now())).then(() => null)])) : null;
-      if (!now && Date.now() >= until) continue; // no time was left to look
+      const verdict = now ? await this.wait(Promise.race([this.verdict(kind, before, seen, now), pause(Math.max(this.times.look, until - Date.now())).then(() => CUT)])) : null;
+      if (verdict === CUT || (!now && Date.now() >= until)) continue; // no time was left to look: what stood there before still does
       stands = verdict;
       const key = verdict ? `${verdict.status || "next"} ${now.loaderId} ${now.url}` : "";
       if (key !== last) { last = key; since = Date.now(); }

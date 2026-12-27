@@ -98,6 +98,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Changing where a login is allowed no longer overwrites what another device changed in the meantime.
 - On a Mac, a helper program that was started in the very moment its program was being ended could stay behind. It is ended as well now.
 - On a Mac, a browser that came to a halt while it was starting kept you waiting for a minute and then failed. It is started once more after 15 seconds.
+- After a sign-in at a page that never comes to rest, cbase could say it did not know whether it had worked, although the page had long shown it.
 
 ### Security
 
