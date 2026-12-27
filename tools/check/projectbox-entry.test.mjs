@@ -444,11 +444,21 @@ async function run(w, { shell = "/bin/bash", script = ENTRY, env = {}, signal = 
     if (CRASH_SIGNALS.has(e.sig)) throw new InterpreterCrash(shell, e.sig, err);
     return { ...b, ...e, err, log: rows(w), status: read(w.status), ripcord: ripcords(w) };
   } finally {
-    try { process.kill(-subprocess.pid, "SIGKILL"); } catch { /* already gone */ }
     for (const z of rows(w)) {
       const m = z.match(/^dockerd start pid=(\d+)/);
       if (m) { try { process.kill(Number(m[1]), "SIGKILL"); } catch { /* already gone */ } }
     }
+    await groupEmpty(subprocess.pid);
+  }
+}
+
+/** KILL to the group until nobody is in it. Once is not enough on macOS: a child the shell forks in that very moment is missed (152 of
+ *  467 tries with a shell that forks all the time). Here that was a `sleep 3600`: with the tree gone its PATH finds the real one, it held
+ *  the script's stderr open, and this file did not end although all its tests had (the stall of a full gate). */
+async function groupEmpty(pgid, kill = process.kill.bind(process)) {
+  for (;;) {
+    try { kill(-pgid, "SIGKILL"); } catch (e) { if (e.code === "ESRCH") return; } // EPERM: only ended ones not yet collected
+    await tick();
   }
 }
 
@@ -1144,6 +1154,16 @@ test("only a bash older than 4 may let its rest run out after the signal", () =>
 });
 
 // The repeat on an interpreter crash, without a shell: exactly the crash is repeated, nothing else, and not without end.
+test("the end of a run asks again until the group is empty: one KILL can miss a child just forked", async () => {
+  const child = spawn("/bin/sh", ["-c", "sleep 3600 & wait"], { detached: true, stdio: "ignore" });
+  const gone = new Promise((r) => child.once("exit", r));
+  let kills = 0;
+  await groupEmpty(child.pid, (pid, sig) => { if (++kills > 1) process.kill(pid, sig); }); // the first one reaches nobody
+  await gone;
+  assert.ok(kills > 1, "asked only once");
+  assert.throws(() => process.kill(-child.pid, 0), { code: "ESRCH" });
+});
+
 test("againOnCrash repeats an interpreter crash up to CRASH_ATTEMPTS runs, and nothing else", async () => {
   const crash = () => new InterpreterCrash("/bin/x", "SIGSEGV", "");
   // Once crashed, then green: green, and the one repeat is named.
