@@ -17,6 +17,7 @@ import { gateKey, writeGateMarker } from "../lib/gate-marker.mjs";
 import { DEFAULT_PLAN, buildSuites, planGlobs, planSuiteNames, suiteContext } from "../lib/gate-plans.mjs";
 import { backendParallelism, backendParallelismText, runSuites, shortParallelism, shortSelection, suiteDeadlines } from "../lib/gate-plan.mjs";
 import { takeLock } from "../lib/gate-lock.mjs";
+import { testBrowser } from "../lib/test-browser.mjs";
 import { isFlat } from "../lib/git.mjs";
 import { publicFiles } from "../cleanliness.mjs";
 import { scanSecrets } from "../secrets.mjs";
@@ -452,6 +453,10 @@ export async function check({ quick = false, quickReason = "--quick", plan = DEF
   // the suites test the code, not one installation. Without it a development clone and a rollout clone run the same suites,
   // which is what lets a marker serve both (lib/gate-marker.mjs). config.mjs reads the file only when this is not "off".
   testEnv.CBASE_DEPLOY_LOCAL = "off";
+  // And the Google Chrome of whoever runs the gate: the tests have a browser of their own (lib/test-browser.mjs).
+  const browser = testBrowser();
+  if (browser) testEnv.CBASE_CHROMIUM = browser;
+  log.table([["Browser of the tests", browser || (process.platform === "darwin" ? "no build of Playwright's — the installed one (npx playwright install chromium)" : "the installed one"), browser || process.platform !== "darwin" ? "ok" : "warn"]]);
   // And the network: `embeddings.js` caches the model under `$HOME/.cache/cbase-models`, and
   // almost every test file sets HOME to a fresh temp directory — every test process loaded the model
   // (~130 MB) from Hugging Face. On a fast line 13 s in the background, on a slow one 15 min: a test
