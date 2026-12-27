@@ -7,7 +7,7 @@
   {"name":"the old letters of Windows","base64":"dXJsLHBhc3N3b3JkCmh0dHBzOi8vYS5leGFtcGxlLmNvbSxjcuhtZQ==","result":{"text":"url,password\nhttps://a.example.com,crème","sure":false}},
   {"name":"UTF-16 without its mark","base64":"dQByAGwALABwAGEAcwBzAHcAbwByAGQACgBoAHQAdABwAHMAOgAvAC8AYQAuAGUAeABhAG0AcABsAGUALgBjAG8AbQAsAGMAcgDoAG0AZQA=","result":null},
   {"name":"half a letter","base64":"//4A2GEA","result":null},
-  {"name":"the sign of the euro, one byte","base64":"YYA=","result":{"text":"a","sure":false}}
+  {"name":"the sign of the euro, one byte","base64":"YYA=","result":{"text":"a€","sure":false}}
  ],
  "files": [
   {"name":"Chrome","text":"name,url,username,password,note\r\nshop.example.com,https://shop.example.com/login?x=1,ada,\"placeholder,1\",\"my \"\"note\"\"\nsecond line\"\r\napp,android://abc==@x.app.example.com/,ada,placeholder,\r\n","result":{"rows":3,"header":true,"complete":true,"columns":{"url":1,"username":2,"password":3,"note":4,"totp":null,"kind":null,"list":false,"email":null},"logins":[{"row":2,"sites":["https://shop.example.com"],"username":"ada","secret":{"password":"placeholder,1","note":"my \"note\"\nsecond line","totp":null},"left":{"sites":[],"code":false,"columns":[]}}],"skipped":[{"row":3,"name":"android://x.app.example.com/","why":"app"}]}},

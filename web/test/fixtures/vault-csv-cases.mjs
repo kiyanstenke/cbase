@@ -6,6 +6,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REPO, vaultLib } from "./vault-lib.mjs";
 
+// Some releases of Node 22 (22.17 is one) read "windows-1252" as Latin-1: a control character instead of "\u20ac". The browsers and the desktop app's Electron
+// read it right, so what the clients make of such a file is tested with their letters, whatever Node runs the test.
+const Decoder = globalThis.TextDecoder, WINDOWS = "\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178";
+if (new Decoder("windows-1252").decode(Uint8Array.of(0x80)) !== "\u20ac") {
+  globalThis.TextDecoder = class extends Decoder {
+    decode(...args) { const text = super.decode(...args); return this.encoding === "windows-1252" ? text.replace(/[\x80-\x9f]/g, (c) => WINDOWS[c.charCodeAt(0) - 0x80]) : text; }
+  };
+}
+
 export const CASES_FILE = path.join(REPO, "server/gateway/vault-csv-cases.json");
 export const SECRET = "GEZDGNBVGY3TQOJQ", LINK = `otpauth://totp/Shop:ada?secret=${SECRET}&issuer=Shop`;
 /** What the products write, by their documents or their sources. */

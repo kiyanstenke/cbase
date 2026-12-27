@@ -156,12 +156,13 @@ test("(8) a first line that is a login", () => headers(lib.M));
 
 function letters(m) {
   const text = "url,password\nhttps://a.example.com,sch\u00f6n", bytes = (enc) => new Uint8Array(Buffer.from(text, enc));
-  const old = bytes("latin1"); // the letters both have in the same place; Node's decoder knows no others
+  const old = bytes("latin1"); // the letters both have in the same place
   const wide = bytes("utf16le"), turned = new Uint8Array(wide).map((_, i) => wide[i ^ 1]);
   assert.deepEqual(m.fileText(bytes("utf8")), { text, sure: true });
   assert.deepEqual(m.fileText(new Uint8Array([0xff, 0xfe, ...wide])), { text, sure: true });
   assert.deepEqual(m.fileText(new Uint8Array([0xfe, 0xff, ...turned])), { text, sure: true });
   assert.deepEqual(m.fileText(old), { text, sure: false }, "a person has to look");
+  assert.deepEqual(m.fileText(Uint8Array.of(0x61, 0x80, 0x93, 0x9f)), { text: "a\u20ac\u201c\u0178", sure: false }, "the letters only Windows has");
   assert.equal(m.fileText(wide), null, "without its mark it is no text");
   assert.equal(m.fileText(new Uint8Array([0xff, 0xfe, 0x00, 0xd8, 0x61, 0x00])), null, "half a letter");
   const rows = [["https://m\u00fcnchen.example", "j\u00f6rg", "gehe\u00efm", "zwei W\u00f6rter"]];
