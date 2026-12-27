@@ -11,6 +11,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, agentHosts, effortRunning, getConnector, inputRoom, providerForChat, resolveModelFor, runChat } from "../providers/index.js";
+import { accountFor } from "../providers/accounts.js";
+import { accountEnvironment } from "../providers/account-environment.js";
 import { liveMonitors, startMonitor, stopMonitor } from "./monitors.js";
 import { wakeupOf } from "./wakeup.js"; // the CHAT's wakeup — only reported, never held
 import { cronPeriodMs, nextCronAt } from "../cron.js";
@@ -68,6 +70,7 @@ import { backendAccessFor } from "./backend-access.js";
 import { lfsLockForStdio } from "./lfs-environment.js";
 import { countMainOutput } from "./turn-output.js";
 import { bookTurn, rememberTurnSession } from "./booking.js";
+import { elsewhereText } from "./account-session.js";
 import { loginStockRoot, resolveChatHeadless } from "../toolchain/playwright.js";
 import { approvalOverMcp, writeMcpConfig } from "../toolchain/mcp-config.js";
 import { expiry as airlockExpiry } from "../toolchain/airlock-token.js";
@@ -361,6 +364,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     }
     // This chat's provider — determines CLI/engine and event translation.
     const providerId = providerForChat(chat);
+    const account = accountFor({ workspaceId: chat.workspaceId, provider: providerId }); // whose it runs with, asked once: fixed until this process ends
     // Does the provider drive its own tool loop (Claude/Codex CLI)? Otherwise the loop engine takes over.
     const ownsLoop = PROVIDERS[providerId]?.caps?.ownsAgentLoop !== false;
     // The server itself prepends CLAUDE.md/AGENTS.md for EVERY provider, Claude too: with `--setting-sources user` the
@@ -428,7 +432,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // does not get it.
     if (!toolset) {
       // The skills per type with THE SAME resolution as at the start (skill-catalog.js definitionsSkills).
-      try { systemPrompt += "\n\n" + subagentChoicePrompt(agentDefsRaw, agentHosts(), { skillState: (d) => definitionsSkills(chat, d, runSkills) }); }
+      try { systemPrompt += "\n\n" + subagentChoicePrompt(agentDefsRaw, agentHosts(chat.workspaceId), { skillState: (d) => definitionsSkills(chat, d, runSkills) }); }
       catch (e) { console.error("[agents] choice not added to the prompt:", e?.message || e); }
     }
 
@@ -446,7 +450,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     if (!ownsLoop) {
       // Lookback budget at the context window of THIS model (see runs/fork-history.js lookBack).
       const ctxWindow = (PROVIDERS[providerId]?.models || [])
-        .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId)))?.context || 0;
+        .find((mo) => mo.id === resolveModelFor(providerId, chat.model || defaultModelFor(providerId, account), account))?.context || 0;
       // A summary not yet brought in goes with this turn's input (injectSummary); later the look-back keeps it in front.
       engineTranscript = attempt?.text === false ? [] : lookBack(chat.id, { contextWindow: ctxWindow, withoutRefused: Boolean(attempt), doubtful: attempt?.step === "doubtful", summary: chat.contextSummary ? "" : summaryBefore(chat.id), forked: Boolean(chat.forkPending), inputFrom });
       engineCtx = {
@@ -525,9 +529,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
 
     // Provider-neutral run spec — the provider registry builds the CLI arguments from it and (for Codex) translates the
     // event stream into the Claude-shaped stream-json events below.
-    const runModel = chat.model || defaultModelFor(providerId);
+    const runModel = chat.model || defaultModelFor(providerId, account);
     const spec = {
       cwd,
+      workspaceId: chat.workspaceId, account,
       instance, // start in the project container; null = in the backend
       ...saverField(saverForChat(chat)), // CPU saver: only the child chat of a background graph workflow (runs/saver.js)
       // Trimmed: the prompt is assembled from conditional parts with `+= "\n\n" + …`, and if the first drops out it
@@ -616,7 +621,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const upstreamConn = getConnector(providerId); // the connector itself — `PROVIDERS` is only a view without methods
     const upstreamReport = upstreamReporter({
       chatId: chat.id, model: chat.model || "", provider: chat.provider || "",
-      resolve: (name) => (typeof upstreamConn?.providerWindow === "function" ? upstreamConn.providerWindow(runModel, name) : 0),
+      resolve: (name) => (typeof upstreamConn?.providerWindow === "function" ? upstreamConn.providerWindow(runModel, name, { account }) : 0),
       getChat: (cid) => store.getChat(cid),
       write: (name, window) => {
         store.updateChat(chat.id, { upstreamProvider: name, upstreamWindow: window });
@@ -1027,7 +1032,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // instance's project container), writes into the output location at this turn's location and wakes the chat via
       // the ONE wake path — also after this turn's end.
       const task = startMonitor(chat.id, inputArgs, {
-        cwd, env: process.env, instance, meta,
+        cwd, env: { ...process.env, ...accountEnvironment(chat.workspaceId, instance, { provider: providerId, account }) }, instance, meta,
         outputLocation: createOutputLocation(chat.id, runLocation || undefined),
         deliver: (text) => deliverUserPrompt(store.getChat(chat.id) || chat, { prompt: text, display: text, cause: "agent" }),
       });
@@ -1080,12 +1085,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // The provider-neutral wakeup (cbase_wakeup) belongs to the CHAT (runs/wakeup.js); the route `POST …/wakeup`
     // sets it there. This turn does not hold its process open for it.
 
-    const session = turnSession({ chat, providerId, ownsLoop, injectSummary, inputFrom: () => runningTurn(chat.id)?.inputFrom || 0, from: useResume || "", hintIds: hints.foreign, agenda: Boolean(agenda), attempt,
+    const session = turnSession({ chat, providerId, ownsLoop, injectSummary, inputFrom: () => runningTurn(chat.id)?.inputFrom || 0, from: useResume || "", hintIds: hints.foreign, agenda: Boolean(agenda), attempt, account,
       text: Boolean(injectSummary || historyText || engineTranscript?.length) }); // what becomes of the chat's session
     // The provider refused the input of the running turn, or, once the model had begun with it, something later.
-    const refusedNow = (stated, dropped) => {
+    const refusedNow = (stated, dropped, words) => {
       const turn = currentTurn(chat.id);
-      if (session.refused({ turn, stated, dropped, begun: answeredTurn === turn })) inputRefused(chat.id);
+      if (session.refused({ turn, stated, dropped, words, begun: answeredTurn === turn })) inputRefused(chat.id);
     };
 
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
@@ -1253,7 +1258,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // monitor (history rows), background agent, background Bash — all three keep the run open, only for different
         // lengths of time.
         if (evt.subtype === "init" && !parentId) {
-          rememberTurnSession(chat.id, { session: evt.session_id, provider: providerId, model: spec.model || "" }); // late booking after a crash
+          rememberTurnSession(chat.id, { session: evt.session_id, provider: providerId, account, model: spec.model || "" }); // late booking after a crash
           session.named(evt.session_id);
           // New turn: the scheduled continuation is redeemed and the idle clock of the background commands starts over.
           // Every new turn redeems the PROVIDER'S OWN wakeup (if the provider does wake itself, the timer must find
@@ -1351,7 +1356,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
             if (limit) limitStrikes();
             else if (!abortedRuns.has(chat.id)) { // the process may go on with the next turn
               const dropped = droppedByTheCli(evt), refusal = refusalIn(t);
-              if (dropped || refusal.inputRefused) refusedNow(dropped || refusal.refusalStated === true, dropped);
+              if (dropped || refusal.inputRefused) refusedNow(dropped || refusal.refusalStated === true, dropped, t);
             }
           }
         }
@@ -1404,7 +1409,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // one event loop later changes nothing about them but keeps the run free. The workflow assignment comes from the
     // RUN'S START (usageRun).
     const usageAt = { chatId: chat.id, ...usageRun, secs: Math.max(1, Math.round((Date.now() - runStart) / 1000)) };
-    setImmediate(() => bookTurn({ assignment: usageAt, res, tally, providerId, model: spec.model || "", runBegin: activeStartedAt }));
+    setImmediate(() => bookTurn({ assignment: usageAt, res, tally, providerId, account, model: spec.model || "", runBegin: activeStartedAt }));
 
     // The server ends: the gateway sets the marker before stopping the project containers, endServer its own. If the
     // CLI dies NOW without a result, it died from the stop — that is no loss of the session. Reading it as "session
@@ -1447,6 +1452,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         inputs: turn ? turn.inputs : inputs, turnPreambleText: preambleResumed || turn ? null : turnPreambleText, turnBegin: turnSince, inputFrom: next ? next.inputFrom : inputFrom, attempt: next?.attempt || null });
     };
     if (!aborted && useResume && res.sessionMissing) return onceMore(session.missing(), sessionLostText(chat.claudeSessionId));
+    // … or the provider refuses the session because another account led it (account-session.js): not the second refusal, the first.
+    if (!aborted && session.elsewhere({ stated: res.refusalStated && !res.inputDropped, words: `${res.errorText || ""}\n${res.stderr || ""}` })) return onceMore(session.missing(), elsewhereText(account));
     const limitHit = () => limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
     // The request failed for a reason of its own ("failed", turn-session.js withoutAnswer): the session has the input, and with it what its digest told.
     if (ownsLoop && !aborted && session.live && (res.providerError || (resultFailed && turnDone === currentTurn(chat.id))) && !res.inputRefused && !limitHit()) inputAccepted(chat.id);
@@ -1508,7 +1515,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // BEFORE clearing the waiting row — it carries the attempt counter against endless loops.
       const parkedAfterOk = limitedTurns.size
         ? await maybeAutoContinue(chat, {
-          providerId, res: { resultText: "", stderr: "" }, events: limitEvidence,
+          providerId, account, res: { resultText: "", stderr: "" }, events: limitEvidence,
           ...waitingTurn(), goalDepth, requireReset: true, resumption, cause,
         }).catch((e) => { console.error("[limit] check (subagent) failed:", e?.message || e); return false; })
         : false;
@@ -1566,7 +1573,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // at the reset (see maybeAutoContinue). Only if that does not apply is it a real error.
       limitStrikes(); // if it is the limit, it struck the turn running now
       const parked = await maybeAutoContinue(chat, {
-        providerId, res, ...waitingTurn(), goalDepth, resumption, cause,
+        providerId, account, res, ...waitingTurn(), goalDepth, resumption, cause,
       }).catch((e) => { console.error("[limit] check failed:", e?.message || e); return false; });
       if (stoppedInCheck()) { endAborted(); return; }
       scheduleParked = Boolean(parked);

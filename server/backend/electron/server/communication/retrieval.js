@@ -48,7 +48,7 @@ export function bookRetrieval(readerId, v = {}) {
       ...bookingCounts(v),
       // The provider behind the router (OpenRouter), if the response named it — shown in the usage tab.
       upstream: v.upstream || "",
-      chatId: readerId, source: "retrieval", agentId: RETRIEVAL_ROLE,
+      chatId: readerId, source: "retrieval", agentId: RETRIEVAL_ROLE, account: v.account || "",
     });
   } catch (e) { console.error("[retrieval] consumption not booked:", e?.message || e); }
 }

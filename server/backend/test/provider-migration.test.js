@@ -23,6 +23,8 @@
 // at "the effort is the new provider's" ('high' instead of 'medium': Claude computed the effort of a chat that then migrated to
 // OpenRouter). account/provider-migration.js renameJson without `renameModel` (only the fields `provider`/`doneProvider` renamed)
 // => the main test red at "wf-or-old-prefix" (`or-old::…` stayed — the reference pointed to a provider that no longer exists).
+// providers/index.js setAccountKind: the kind of a further account in a setting `account_kind_<id>` => "further accounts …" red (the
+// migration takes the account for a removed provider and deletes what it finds).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -35,7 +37,8 @@ import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { seedOldSchema } from "./managing-old-seed.mjs";
 import { startServer } from "../electron/server/server.js";
-import { defaultModelFor } from "../electron/server/providers/index.js";
+import { newAccountId } from "../electron/server/providers/accounts.js";
+import { defaultModelFor, setAccountKind } from "../electron/server/providers/index.js";
 import { catalogReady, setCatalogSourceForTests } from "../electron/server/providers/openrouter-catalog.js";
 import {
   PROVIDER_MIGRATION_MARKER, CODEX_ZERO_ROWS_UNTIL, providerPlan, migrateProvider, migrateProviderAtStart, targetFor,
@@ -326,6 +329,33 @@ test("at start: no wait without a reason (everything in the call, `afterwards` b
     sourceRelease?.();
     setCatalogSourceForTests(null);
     cleanUp(root);
+  }
+});
+
+test("further accounts of the three providers are no foreign providers: rows, choices, kinds, keys and usage stand, with and without something to migrate", () => {
+  for (const withOld of [false, true]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-provider-accounts-"));
+    try {
+      store.initStore(root);
+      store.createWorkspace({ id: "ws-aw", name: "AW", path: path.join(root, "ws"), createdAt: T0 });
+      store.setOpenRouterAccess({ apiKey: "or-key-1", extraBody: {} });
+      for (const provider of ["claude", "codex", "openrouter"]) {
+        const { id } = store.addProviderAccount({ id: newAccountId(provider), name: "Work", apiKey: provider === "openrouter" ? "or-key-2" : "" });
+        store.setWorkspaceAccount("ws-aw", provider, id);
+        setAccountKind(provider, "chatgpt", id);
+        store.setSetting(`usage_cache_v1:${id}`, "{}");
+        store.addUsageEvent({ provider, model: "m", input: 5, output: 1, cacheRead: 0, account: id });
+      }
+      if (withOld) store.setSetting("account_kind_nebius", "apikey"); // a removed provider beside them
+      const state = () => withDb(root, (db) => ["provider_accounts", "workspace_accounts", "usage_events", "providers"].map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all().map((r) => ({ ...r })))
+        .concat([db.prepare("SELECT key FROM app_settings WHERE key LIKE 'usage_cache%' ORDER BY key").all().map((r) => r.key)]));
+      const before = state();
+      assert.deepEqual(before.map((r) => r.length), [6, 3, 3, 1, 3]);
+      assert.deepEqual(before[2].map((r) => r.account), before[1].map((r) => r.account), "the consumption names the account");
+      assert.deepEqual(providerPlan().removed, withOld ? ["nebius"] : []);
+      withLog(() => { migrateProvider(); store.initStore(root); migrateProvider(); });
+      assert.deepEqual(state(), before);
+    } finally { cleanUp(root); }
   }
 });
 

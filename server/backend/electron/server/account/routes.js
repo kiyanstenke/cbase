@@ -5,13 +5,16 @@
 // No route here CREATES a provider: OpenRouter is built in and its access is under `/api/openrouter` (contract
 // `OPENROUTER_*` in account/usage-contract.js). Every route here that takes a provider id rejects a foreign one with 400.
 // Guard: server/backend/test/only-three-provider.test.js.
-// `let lastClaudeConnected` lives HERE because the /api/providers route assigns it — in another file that would be a
-// silent TypeError. In codexRoutes, /api/account/:provider ↔ /api/account/codex is defused by acm[1] !== "codex".
+// SEVERAL ACCOUNTS (accounts-contract.js, accounts-routes.js): the routes here mean the FIRST account of a provider unless the request
+// names another one — in the body (`account`), the query (`?account=`) or by its workspace (`/api/providers?workspace=`). In codexRoutes, /api/account/:provider ↔ /api/account/codex is defused by acm[1] !== "codex".
 
 import { execFile } from "node:child_process";
 import http from "node:http";
 import { cleanClaudeEnv } from "../claude.js";
-import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexLiveLimits, codexUsage, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
+import { usableLoginFolder } from "../providers/account-folders.js";
+import { accountLabel, accountsOf, isFirstAccount, openRouterKey, severalOf, workspaceAccounts } from "../providers/accounts.js";
+import { cleanCodexEnv } from "../providers/connectors/codex.js";
+import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexLiveLimits, codexUsage, defaultModelFor, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
 import { createTerminal } from "../terminal.js";
 import { healOwnCodexLogin } from "../providers/connectors/codex-login.js";
 import * as limits from "../limits.js";
@@ -19,14 +22,13 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { effortSavable } from "../workflows.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
-import { claudeAuth, fetchUsageLimits, forgetUsage } from "./usage.js";
+import { claudeStatus, codexStatus, firstKeyChanged } from "./account-status.js";
+import { accountOfRequest, signOutCodex } from "./accounts-routes.js";
+import { claudeAuth, fetchUsageLimits, forgetMarks, forgetUsage, rememberMark } from "./usage.js";
 import * as usage from "./usage-report.js";
-import { defaultModelFor } from "./providers.js";
 import { OPENROUTER_ID, OPENROUTER_PUT_REQUIRED } from "./usage-contract.js";
 import { creditGateOn } from "../runs/limit-gate.js";
 
-// Last SUCCESSFULLY read claude login status (CLI errors do not overwrite it).
-let lastClaudeConnected = false;
 // Failed price fetches per "<provider>::<model>" → until when they count as `known: false` (GET /api/usage/openrouter-prices).
 // openrouter-endpoints.js only stores successes (1 h); without this map every page view would ask an unreachable OpenRouter again.
 const priceError = new Map();
@@ -44,19 +46,28 @@ function openRouterResponse() {
   };
 }
 
+/** `?account=` of a request for `provider`: the id, the first one without it, null when it named another and is answered (404). */
+const inQuery = ({ res, url }, provider) => accountOfRequest(res, provider, url.searchParams?.get("account"));
+// The answers the rings of the header are drawn from say whose they are — only where there is something to tell apart.
+const whose = (provider, account) => (severalOf(provider) ? { accountLabel: accountLabel(account) } : {});
+// A further account without its login folder cannot sign in: nothing is written through what lies in its place.
+const noFolder = (res) => send(res, 200, { available: false, error: T("The folder of this account is missing or was replaced. Remove the account and add it again.") });
+
 export async function accountRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
 
       // ── Usage ────────────────────────────────────────────────────────────
       if (p === "/api/usage" && m === "GET") {
+        const account = inQuery(ctx, "claude");
+        if (!account) return;
         try {
-          const data = await fetchUsageLimits();
+          const data = await fetchUsageLimits({ account });
           // `credit` and `gate` are derived at RESPONSE TIME, not written to the cache: they are views
           // of the same raw data, and two write paths for the same number are exactly the leftover
           // someone goes looking for later. `gate.window` says whether the credit gate would apply
           // NOW; the setting itself is under /api/credit-gate.
           return send(res, 200, {
-            ...data,
+            ...data, ...whose("claude", account),
             credit: limits.creditStatus(data),
             gate: {
               enabled: creditGateOn(),
@@ -71,9 +82,11 @@ export async function accountRoutes(ctx) {
       // `ring`/`blocking` as in /api/usage: ring = short window, blocking = what is at its limit
       // (including credit/spend caps, which have no time window at all).
       if (p === "/api/usage/codex" && m === "GET") {
-        const u = (await codexLiveLimits())?.usage || codexUsage();
+        const account = inQuery(ctx, "codex");
+        if (!account) return;
+        const u = (await codexLiveLimits({ account }))?.usage || codexUsage("", { account });
         const wins = u?.connected ? limits.codexWindows(u) : [];
-        return send(res, 200, { ...u, ring: limits.ringPayload(wins), blocking: limits.blockingPayload(wins) });
+        return send(res, 200, { ...u, ring: limits.ringPayload(wins), blocking: limits.blockingPayload(wins), ...whose("codex", account) });
       }
       // The prices per provider behind OpenRouter — DISPLAY ONLY, billing follows the reported amount (the cost is under
       // `/api/usage/consumption?provider=openrouter`). For every model OpenRouter ever ran (usage_events): the span per
@@ -133,71 +146,87 @@ export async function accountRoutes(ctx) {
       // stored snapshots — never /api/usage, never fetchUsageLimits, never `claude doctor` (guard
       // server/backend/test/usage-routes.test.js) —, except OpenRouter's credit (live, cached for 60 s).
       if (p === "/api/usage/consumption" && m === "GET") {
-        const r = usage.consumption({ provider: url.searchParams.get("provider") || "", window: url.searchParams.get("window") || "" });
+        const provider = url.searchParams.get("provider") || "", named = url.searchParams.has("account") && isProviderId(provider);
+        const account = named ? inQuery(ctx, provider) : null;
+        if (named && !account) return;
+        const r = usage.consumption({ provider, window: url.searchParams.get("window") || "", account });
         return send(res, r.status, r.body);
       }
       if (p === "/api/usage/history" && m === "GET") {
         const count = (k, preset) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) : preset);
-        const r = usage.history({ provider: url.searchParams.get("provider") || "", days: count("days", 30), offsetMin: count("offsetMin", 0) });
+        const provider = url.searchParams.get("provider") || "", named = url.searchParams.has("account") && isProviderId(provider);
+        const account = named ? inQuery(ctx, provider) : null;
+        if (named && !account) return;
+        const r = usage.history({ provider, account, days: count("days", 30), offsetMin: count("offsetMin", 0) });
         return send(res, r.status, r.body);
       }
-      if (p === "/api/usage/claude-limits" && m === "GET") return send(res, 200, usage.claudeLimits());
-      if (p === "/api/usage/openrouter-credit" && m === "GET") return send(res, 200, await usage.openRouterCredit());
+      if (p === "/api/usage/claude-limits" && m === "GET") {
+        const account = inQuery(ctx, "claude");
+        return account ? send(res, 200, usage.claudeLimits({ account })) : undefined;
+      }
+      if (p === "/api/usage/openrouter-credit" && m === "GET") {
+        const account = inQuery(ctx, OPENROUTER_ID);
+        return account ? send(res, 200, await usage.openRouterCredit({ account })) : undefined;
+      }
       // ── Account (Claude connection via `claude auth`) ────────────────────────
       if (p === "/api/account" && m === "GET") {
-        const { err, stdout } = await claudeAuth(["auth", "status", "--json"]);
-        try {
-          const j = JSON.parse(stdout);
-          return send(res, 200, { connected: !!j.loggedIn, ...j });
-        } catch {
-          // Not logged in or claude not found → report as "not connected".
-          return send(res, 200, { connected: false, loggedIn: false, error: err ? String(err.message || err) : T("claude auth status not readable") });
-        }
+        const { status, connected, error } = await claudeStatus();
+        if (status) return send(res, 200, { connected, ...status });
+        // Not logged in or claude not found → report as "not connected".
+        return send(res, 200, { connected: false, loggedIn: false, error: error ? String(error.message || error) : T("claude auth status not readable") });
       }
       // Login starts `claude auth login` in a PTY; the frontend attaches to the generic
       // /api/terminal/:id endpoints (SSE output, POST input). The browser opens for the
       // OAuth authorization; on success the token is in the keychain.
       if (p === "/api/account/connect" && m === "POST") {
+        const account = accountOfRequest(res, "claude", (await readBody(req)).account);
+        if (!account) return;
+        if (!isFirstAccount(account) && !usableLoginFolder(account)) return noFolder(res);
+        // Whoever signs in now may be somebody else than before (usage.js otherMarks).
+        if (!isFirstAccount(account)) rememberMark(account); else if (severalOf("claude") && !(await claudeStatus()).connected) forgetMarks();
         try {
-          const sess = createTerminal({ command: process.env.CLAUDE_BIN || "claude", args: ["auth", "login"], cwd: process.env.HOME, env: cleanClaudeEnv() });
+          const sess = createTerminal({ command: process.env.CLAUDE_BIN || "claude", args: ["auth", "login"], cwd: process.env.HOME, env: cleanClaudeEnv(account) });
           return send(res, 201, { ...sess, available: true });
         } catch (e) {
           return send(res, 200, { available: false, error: String(e.message || e) });
         }
       }
       if (p === "/api/account/logout" && m === "POST") {
-        const { err, stdout, stderr } = await claudeAuth(["auth", "logout"]);
-        if (!err) forgetUsage();
+        const account = accountOfRequest(res, "claude", (await readBody(req)).account);
+        if (!account) return;
+        if (!isFirstAccount(account)) rememberMark(account); // the CLI takes the name out of its file
+        const { err, stdout, stderr } = await claudeAuth(["auth", "logout"], account);
+        if (!err) { forgetUsage(account); if (severalOf("claude")) await claudeStatus(account); }
         return send(res, 200, { ok: !err, output: `${stdout}${stderr}`.trim() });
       }
       // ── Provider (Claude ⇄ OpenAI Codex) ─────────────────────────────────────
       if (p === "/api/providers" && m === "GET") {
         const active = getActiveProviderId();
-        // If the claude CLI runs into an error/timeout (e.g. under load), keep the LAST known
-        // status — otherwise the usage ring wrongly disappears from the top navigation although
-        // the login is unchanged. Only a SUCCESSFULLY read response (including loggedIn:false
-        // after a real logout) updates the status.
-        let claudeConnected = lastClaudeConnected;
-        try { const { stdout } = await claudeAuth(["auth", "status", "--json"]); claudeConnected = !!JSON.parse(stdout).loggedIn; lastClaudeConnected = claudeConnected; } catch {}
+        // The accounts of the named workspace; without one the first ones.
+        const workspace = url.searchParams?.get("workspace") || "";
+        if (workspace && !store.getWorkspace(workspace)) return send(res, 404, { error: T("There is no such workspace.") });
+        const accounts = workspace ? workspaceAccounts(workspace) : Object.fromEntries(Object.keys(PROVIDERS).map((id) => [id, id]));
+        // If the claude CLI runs into an error/timeout (e.g. under load), the LAST known status of the account stands (account-status.js).
+        const { connected: claudeConnected } = await claudeStatus(accounts.claude);
         const list = Object.values(PROVIDERS);
         // Status per provider: claude via CLI, codex via local status, OpenRouter "connected" = key set
         // (no network check during frequent polling; live check separately via /api/account/openrouter).
         // The list is exactly the three providers of the registry (`PROVIDERS`); OpenRouter carries the catalog list (only models with tools).
         const statuses = await Promise.all(list.map(async (pv) => {
           if (pv.id === "claude") return { connected: claudeConnected, authMethod: "" };
-          if (pv.id === "codex") { const s = await providerAuthStatus("codex").catch(() => ({ connected: false })); return { connected: !!s.connected, authMethod: s.authMethod || "" }; }
-          return { connected: Boolean(store.openRouterAccess().apiKey), authMethod: "apikey" };
+          if (pv.id === "codex") { const s = await codexStatus(accounts.codex); return { connected: !!s.connected, authMethod: s.authMethod || "" }; }
+          return { connected: Boolean(openRouterKey(accounts.openrouter)), authMethod: "apikey" };
         }));
         // Write the account kind back into the registry BEFORE anything enumerates models: there it
         // decides visibility — for this picker, for `defaultModel` one line below AND for every path
         // that names subagent models (system prompt, tool description, error hints). This route
         // fills the setter because the clients poll it constantly anyway; asking would only work
         // async, and `codex login status` has a 15 s timeout.
-        list.forEach((pv, i) => setAccountKind(pv.id, statuses[i].authMethod));
+        list.forEach((pv, i) => setAccountKind(pv.id, statuses[i].authMethod, accounts[pv.id]));
         const providers = list.map((pv, i) => ({
-          id: pv.id, label: pv.label, models: visibleModels(pv.id, pv.models), caps: pv.caps,
+          id: pv.id, label: pv.label, models: visibleModels(pv.id, pv.models, accounts[pv.id]), caps: pv.caps,
           connected: !!statuses[i].connected, authMethod: statuses[i].authMethod || "",
-          defaultModel: defaultModelFor(pv.id),
+          defaultModel: defaultModelFor(pv.id, accounts[pv.id]),
           // OpenRouter: the stored default APPLIES even when the catalog currently does not list it with tools — this
           // field says so instead of silently naming another model. `defaultModel` "" means: none chosen (every run
           // without a model then ends with a message, connectors/openai-chat.js). Claude and Codex: always false.
@@ -224,8 +253,9 @@ export async function accountRoutes(ctx) {
         // signed-in subscription account rejects it with 400. Stored as DEFAULT that would be one
         // chat after another that never starts — and the settings page would silently show a
         // different entry. So the rejection states the reason in plain words: "unknown" would be
-        // wrong here, the model does exist.
-        const visible = visibleModels(b.provider, PROVIDERS[b.provider]?.models);
+        // wrong here, the model does exist. With several accounts it is enough that ONE of them can run it: the default is the
+        // provider's, and a workspace whose account cannot falls back (defaultModelFor).
+        const visible = accountsOf(b.provider).flatMap((account) => visibleModels(b.provider, PROVIDERS[b.provider]?.models, account));
         if (!visible.some((mo) => mo.id && mo.id === b.model)) {
           const inCatalog = (PROVIDERS[b.provider]?.models || []).some((mo) => mo.id && mo.id === b.model);
           return send(res, 400, { error: inCatalog
@@ -286,10 +316,12 @@ export async function accountRoutes(ctx) {
         const extraBody = { ...old };
         if (Object.keys(provider).length) extraBody.provider = provider; else delete extraBody.provider;
         store.setOpenRouterAccess({ apiKey, extraBody });
+        if (apiKey) firstKeyChanged();
         return send(res, 200, openRouterResponse());
       }
       if (p === "/api/openrouter" && m === "DELETE") {
         store.removeOpenRouterKey();
+        firstKeyChanged();
         return send(res, 200, openRouterResponse());
       }
   return NEXT;
@@ -318,8 +350,7 @@ export async function codexRoutes(ctx) {
       }
       // Codex account (ChatGPT subscription via `codex login`).
       if (p === "/api/account/codex" && m === "GET") {
-        const st = await providerAuthStatus("codex").catch((e) => ({ connected: false, raw: String(e.message || e), authMethod: "" }));
-        return send(res, 200, st);
+        return send(res, 200, await codexStatus());
       }
       // ── Codex OAuth relay (container only): `codex login` listens INSIDE the container on
       // localhost:1455. The desktop client binds 127.0.0.1:1455 on the USER's device
@@ -350,11 +381,17 @@ export async function codexRoutes(ctx) {
       }
 
       if (p === "/api/account/codex/connect" && m === "POST") {
+        const b = await readBody(req), account = accountOfRequest(res, "codex", b.account);
+        if (!account) return;
+        if (!isFirstAccount(account) && !usableLoginFolder(account)) return noFolder(res);
         try {
-          const cenv = { ...process.env }; delete cenv.OPENAI_API_KEY; // force the ChatGPT login
+          // `codex login` revokes the login it finds in its home before the browser opens: a further account signs in in its own.
+          const cenv = isFirstAccount(account) ? { ...process.env } : cleanCodexEnv(account);
+          delete cenv.OPENAI_API_KEY; // force the ChatGPT login
           // Default: normal browser flow (localhost:1455 — remotely via the client relay, see above).
-          // Escape hatch: CBASE_CODEX_DEVICE_AUTH=1 forces the device code flow.
-          const codexArgs = process.env.CBASE_CODEX_DEVICE_AUTH === "1" ? ["login", "--device-auth"] : ["login"];
+          // `device`: the person has no desktop client that catches the callback (a browser, the iPhone) and enters a code on the provider's
+          // page instead. Escape hatch: CBASE_CODEX_DEVICE_AUTH=1 forces the device code flow.
+          const codexArgs = b.device === true || process.env.CBASE_CODEX_DEVICE_AUTH === "1" ? ["login", "--device-auth"] : ["login"];
           const sess = createTerminal({ command: process.env.CODEX_BIN || "codex", args: codexArgs, cwd: process.env.HOME, env: cenv });
           return send(res, 201, { ...sess, available: true });
         } catch (e) {
@@ -362,6 +399,14 @@ export async function codexRoutes(ctx) {
         }
       }
       if (p === "/api/account/codex/logout" && m === "POST") {
+        const account = accountOfRequest(res, "codex", (await readBody(req)).account);
+        if (!account) return;
+        if (!isFirstAccount(account)) {
+          const said = await signOutCodex(account);
+          forgetAccountKind("codex", account);
+          await codexStatus(account);
+          return send(res, 200, said);
+        }
         const out = await new Promise((resolve) => {
           execFile(process.env.CODEX_BIN || "codex", ["logout"], { timeout: 15_000 }, (err, stdout, stderr) => resolve({ ok: !err, output: `${stdout || ""}${stderr || ""}`.trim() }));
         });
@@ -370,6 +415,7 @@ export async function codexRoutes(ctx) {
         // key) account for no reason. Unknown means show everything.
         forgetAccountKind("codex");
         healOwnCodexLogin(); // `codex logout` deleted only the LINK — the shared login goes too, every project is logged out
+        if (severalOf("codex")) await codexStatus();
         return send(res, 200, out);
       }
   return NEXT;

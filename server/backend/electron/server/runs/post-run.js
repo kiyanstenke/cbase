@@ -4,6 +4,7 @@
 // "answer finished" notification (teaser).
 
 import { compactConversation, runOnce } from "../claude.js";
+import { accountFor } from "../providers/accounts.js";
 import { PROVIDERS, providerForChat, resolveModelFor, resolveModelRef } from "../providers/index.js";
 import * as store from "../store.js";
 import { T, getUiLang } from "../i18n.js";
@@ -20,7 +21,7 @@ import { formatSummary, groupAsText, groups, historyAsText, summaryMessage } fro
 import { agentRunFor, autoModelFor } from "../settings/agent-models.js";
 import { sandboxed } from "./sandboxing.js";
 import { onceBooking } from "./booking.js";
-import { autoContinueView, cancelAutoContinue, isLimitError, maybeAutoContinue, parkJudge, drainQueue } from "./auto-continue.js";
+import { autoContinueView, cancelAutoContinue, failedAt, isLimitError, maybeAutoContinue, parkJudge, drainQueue } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { compacting, running, targetCheckOn, targetCheckOff } from "./state.js";
 import { defaultModelFor } from "../account/providers.js";
@@ -387,7 +388,7 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     const at = Date.now();
     const transcript = transcriptDeposit(id, at, historyAsText(groups(messages), ""));
     // Without a chat model the default model of ITS provider (like every run, do-run.js).
-    const { model, effort } = agentRunFor("compact", process.env.CBASE_COMPACT_MODEL || chat.model || defaultModelFor(providerForChat(chat)));
+    const { model, effort } = agentRunFor("compact", process.env.CBASE_COMPACT_MODEL || chat.model || modelOf(chat, providerForChat(chat)));
     const summarize = (provider, ref) => compactConversation({
       messages: toSummarize, instruction, window: windowOfTheModel(provider, ref), model: ref, effort, provider, chatId: id, overruled,
     });
@@ -398,7 +399,7 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
       raw = await summarize(providerForChat(chat), model).catch((e) => {
         if (!change || e?.tooLong) throw e;
         console.warn(`[compact] ${id}: ${providerForChat(chat)} cannot summarize (${String(e?.message || e).slice(0, 200)}) — asking ${change.provider}`);
-        return summarize(change.provider, change.model || defaultModelFor(change.provider));
+        return summarize(change.provider, change.model || modelOf(chat, change.provider));
       });
     } catch (e) {
       if (change) throw e;
@@ -406,7 +407,7 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
       // repeat) but just as waitable: the summary is caught up after the reset. The history stays untouched until then —
       // it is written only below, after a successful summary. "Too long even after truncating" is not a cap.
       const parked = e?.tooLong ? false : await maybeAutoContinue(chat, {
-        providerId: providerForChat(chat), res: { resultText: "", stderr: e?.message || String(e) },
+        ...failedAt(e, chat), res: { resultText: "", stderr: e?.message || String(e) },
         kind: "compact", gate: e?.gate || null,
       }).catch((err) => { console.error("[limit] check (compact) failed:", err?.message || err); return false; });
       if (parked) {
@@ -509,11 +510,14 @@ function transcriptDeposit(chatId, at, text) {
 
 // ── Automatic compaction ───────────────────────────────────────────────────────
 // Rule in autocompact.js, execution in compactChatContext — here only the link.
+// The default model of a provider with the account the workspace of the chat works with.
+const modelOf = (chat, provider) => defaultModelFor(provider, accountFor({ workspaceId: chat.workspaceId, provider }));
 // Context window of the model this chat runs with: the same catalogue /api/providers delivers, so the same number as in
 // the context bar. 0 = unknown ⇒ never due.
 function contextWindowForChat(chat) {
   const providerId = providerForChat(chat);
-  const model = resolveModelFor(providerId, chat.model || defaultModelFor(providerId));
+  const account = accountFor({ workspaceId: chat.workspaceId, provider: providerId });
+  const model = resolveModelFor(providerId, chat.model || defaultModelFor(providerId, account), account);
   return (PROVIDERS[providerId]?.models || []).find((m) => m.id === model)?.context || 0;
 }
 function autocompactPercent(chat) {

@@ -14,6 +14,8 @@
 //   - the Codex connector's `models` stays the static array (index.js)       => "registry" falls;
 //   - check.mjs no longer sets CBASE_NATIVE_CATALOG_OFF                      => "gate" falls;
 //   - claudeCliVersion stops at the binary (no package.json walk)          => "CLI version" falls.
+//   - several accounts: the newest file alone / the files of a foreign organisation too / an entry of an older file over the newer
+//     one's => "several accounts" falls.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +23,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { claudeCliVersion, compareVersions, fromClaudeCatalog, fromCodexCatalog, setNativeCatalogsForTests, startNativeCatalogs, claudeCatalogModels } from "../electron/server/providers/native-catalog.js";
+import { claudeCliVersion, compareVersions, fromClaudeCatalog, fromCodexCatalog, setCatalogAccounts, setNativeCatalogsForTests, startNativeCatalogs, claudeCatalogModels, codexCatalogModels } from "../electron/server/providers/native-catalog.js";
 import { CLAUDE_MODELS, claudeEfforts } from "../electron/server/providers/connectors/claude.js";
 import { CODEX_MODELS, codexContextWindow, codexEfforts, resolveCodexModel } from "../electron/server/providers/connectors/codex.js";
 import { PROVIDERS } from "../electron/server/providers/index.js";
@@ -145,4 +147,33 @@ test("CLI version: read from the install layout without starting the CLI (native
   assert.equal(claudeCliVersion("claude"), "2.1.332", "resolved via PATH, version from the package");
   assert.equal(claudeCliVersion(path.join(tmp, "missing")), "");
   assert.equal(claudeCliVersion(""), "");
+});
+
+test("several accounts: every model of every one is in the list, the newest entry per id; with one account the newest file", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-catalog-accounts-")), of = { claude: null, codex: null };
+  const cache = path.join(dir, "cache", "model-catalog"), homes = ["a", "b"].map((n) => path.join(dir, n));
+  for (const d of [cache, ...homes]) fs.mkdirSync(d, { recursive: true });
+  const claude = (org, fetchedAt, models) => fs.writeFileSync(path.join(cache, `${org}-0123-cc.json`), JSON.stringify({ fetchedAt, catalog: { config: { models: models.map(([id, name]) => ({ id, name, runtime: { effort_levels: ["low"] } })) } } }));
+  claude("org-a", 1, [["m-both", "old"], ["m-a", "A"]]);
+  claude("org-b", 2, [["m-both", "new"], ["m-b", "B"]]);
+  claude("org-gone", 3, [["m-gone", "Gone"]]);
+  const codex = (home, at, models) => fs.writeFileSync(path.join(home, "models_cache.json"), JSON.stringify({ fetched_at: at, models: models.map((slug) => ({ slug, display_name: slug })) }));
+  codex(homes[0], "2026-12-01T00:00:00Z", ["g-both", "g-a"]);
+  codex(homes[1], "2026-12-02T00:00:00Z", ["g-both", "g-b"]);
+  const lists = () => [claudeCatalogModels().map((m) => `${m.id}:${m.label}`), codexCatalogModels().map((m) => m.id)];
+  try {
+    setCatalogAccounts({ claude: () => of.claude, codex: () => of.codex });
+    setNativeCatalogsForTests({ claudeDir: dir, codexDir: homes[0] });
+    assert.deepEqual(lists(), [["m-gone:Gone"], ["g-both", "g-a"]]);
+    Object.assign(of, { claude: ["org-a", "org-b"], codex: [homes[1]] });
+    setNativeCatalogsForTests({ claudeDir: dir, codexDir: homes[0] });
+    assert.deepEqual(lists(), [["m-both:new", "m-b:B", "m-a:A"], ["g-both", "g-b", "g-a"]]);
+    of.claude = ["org-nobody"];
+    setNativeCatalogsForTests({ claudeDir: dir, codexDir: homes[0] });
+    assert.deepEqual(lists()[0], ["m-gone:Gone"], "no file of theirs: the newest");
+  } finally {
+    setCatalogAccounts({ claude: () => null, codex: () => null });
+    setNativeCatalogsForTests({});
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -52,6 +52,7 @@ import { promisify } from "node:util";
 import { locationFor } from "../runs/runtime-location.js";
 import { createFolderInRuntimeFolder, removeInRuntimeFolder, renameInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { T } from "../i18n.js";
+import { severalOf } from "../providers/accounts.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
 
 const execFileAsync = promisify(execFile);
@@ -105,7 +106,10 @@ export function createCliHome(projectId, { home = os.homedir() } = {}) {
   let user;
   try { user = JSON.parse(fs.readFileSync(source, "utf8")); } catch { return { home: o.home, created, prefilled: false, reason: "no readable .claude.json of the user" }; }
   const before = {};
-  for (const f of CLAUDE_JSON_FIELDS) if (user && Object.prototype.hasOwnProperty.call(user, f)) before[f] = user[f];
+  // With several Claude accounts the name is left out: the shared file names whichever ran last, and a wrong name goes into the prompt.
+  // Without one the CLI asks for it itself.
+  const fields = CLAUDE_JSON_FIELDS.filter((f) => f !== "oauthAccount" || !severalOf("claude"));
+  for (const f of fields) if (user && Object.prototype.hasOwnProperty.call(user, f)) before[f] = user[f];
   const text = `${JSON.stringify(before, null, 2)}\n`;
   if (!writeInRuntimeFolder(target, text, { mode: 0o600 })) {
     writeAtomic(target, text, 0o600);

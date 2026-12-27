@@ -39,6 +39,8 @@
 //     plan_type, rate_limit_reached_type }` with `RateLimitWindow { used_percent, window_minutes, resets_at }`; rate_limit_reached_type
 //     is one of primary | secondary | credits | spend_control_reached — it says directly WHICH kind hit. `CreditsSnapshot { has_credits,
 //     unlimited, balance }`: has_credits says whether the account HAS a credit pot, not whether it is empty (see codexWindows()).
+//   OpenRouter has no wording that would prove used-up credit; its connector reads the status and says it in words of these tables
+//     ("The OpenRouter account is out of credits", "OpenRouter spend limit reached", "OpenRouter usage limit reached, resets <ISO>").
 
 // Limits of automatic continuing (here so server and tests see the same values).
 export const MAX_CONTINUES = 12; // continuations per chat before giving up
@@ -769,6 +771,11 @@ export function probeDelayMs(attempt = 0) {
 // (parking at the limit, parking at the gate, wake check). Otherwise each path counted differently (timer `probes + 1`, parking
 // `probes`, gate fixed 0): depending on the path the 5- or the 10-minute step was missing.
 export const nextProbing = (probes = 0) => probeDelayMs(Math.max(0, Number(probes) || 0));
+
+// A limit that does not end by itself (credit used up, a spend cap) or not soon: a chat waits for it only where somebody can choose
+// another account of the provider for its workspace (runs/account-switch.js). Nothing frees up by the hour there, so the limit is
+// looked at once a day, and as often as anything is continued (MAX_CONTINUES) — the usual steps would give the row up over night.
+export const CHOICE_PROBE_MS = 24 * 3_600_000;
 
 // Does the limit STILL stand when continuing? (Checked before restarting a run so that a reset instant that is too early does not
 // immediately produce the next failed attempt.) Only time locks (timeLocks): a credit or cap window has no reset and would otherwise hold

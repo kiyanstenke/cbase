@@ -11,6 +11,7 @@ import { T } from "../../i18n.js";
 // workflows.js (`effortFallback`), preset-levels.js asks it.
 import { explicitLevels, wireLevel } from "../preset-levels.js";
 import { reportConsumption, withCostMissing, openRouterCost } from "./consumption.js";
+import { errorInAnswer, refusalError } from "./openrouter-refusal.js";
 // The endpoints of a model behind a router (OpenRouter `/models/<id>/endpoints`) — for the window of the provider that
 // delivered a response (`providerWindow`, display only) and for the prices per provider (`modelPrices`, display only).
 // A leaf; the catalog (openrouter-catalog.js) asks the same for the median.
@@ -218,7 +219,7 @@ export function makeOpenAiChatConnector(cfg) {
     // Base URL; a function is asked per call (the test seam CBASE_OPENROUTER_BASE works without re-registration).
     baseUrl,
     apiKey,          // static key OR
-    getApiKey,       // function → key (lazily from the row providers.openrouter)
+    getApiKey,       // function (account) → key, read per request
     // The model entries — an array or a function that returns the CURRENT list (the catalog refreshes).
     models = [],
     modelMap = {},
@@ -274,10 +275,12 @@ export function makeOpenAiChatConnector(cfg) {
   // No model and no default (see resolveModel): the run ends with this sentence BEFORE a request goes out — an empty
   // `model` on the wire would give a 400 without a hint where to fix it.
   const withoutModel = () => new Error(T`${label || id}: no model chosen and no default model saved — choose a default model under Settings → Providers.`);
-  const key = () => (typeof getApiKey === "function" ? getApiKey() : apiKey) || "";
-  const authHeaders = () => {
+  // Without a key nothing is sent: the answer could only be a refusal, and it would not say where to put it.
+  const needKey = (account) => { if (typeof getApiKey === "function" && !key(account)) throw new Error(T`${label || id}: no key is saved — add one under Settings → Providers.`); };
+  const key = (account) => (typeof getApiKey === "function" ? getApiKey(account) : apiKey) || "";
+  const authHeaders = (account) => {
     const h = { "Content-Type": "application/json", ...headers };
-    const k = key();
+    const k = key(account);
     if (k) h.Authorization = `Bearer ${k}`;
     return h;
   };
@@ -309,9 +312,10 @@ export function makeOpenAiChatConnector(cfg) {
   // Cost optimization: most providers behind OpenRouter cache the prompt prefix AUTOMATICALLY on the server side.
   // Anthropic models do not — they get explicit markers (`cacheMarkers`, see `withCacheMarkers`); otherwise unknown
   // fields are deliberately NOT sent. In addition autocompact keeps the history small.
-  async function complete({ messages, tools, model, effort, signal, onDelta }) {
+  async function complete({ messages, tools, model, effort, signal, onDelta, account }) {
     const useModel = model || resolveModel("");
     if (!useModel) throw withoutModel();
+    needKey(account);
     used(useModel);
     const reports = reportsCost();
     const body = {
@@ -332,10 +336,10 @@ export function makeOpenAiChatConnector(cfg) {
     if (typeof cacheMarkers === "function" && cacheMarkers(useModel)) withCacheMarkers(body);
     applyExtra(body);
 
-    const res = await fetch(`${base()}/chat/completions`, { method: "POST", headers: authHeaders(), body: JSON.stringify(body), signal });
+    const res = await fetch(`${base()}/chat/completions`, { method: "POST", headers: authHeaders(account), body: JSON.stringify(body), signal });
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`HTTP ${res.status} ${res.statusText}${errText ? " — " + errText.slice(0, 400) : ""}`);
+      throw refusalError({ status: res.status, head: `HTTP ${res.status} ${res.statusText}${errText ? " — " : ""}`, body: errText });
     }
 
     let text = "", thinking = "", stop = "end";
@@ -365,6 +369,9 @@ export function makeOpenAiChatConnector(cfg) {
         if (rt != null) diagnostic.reasoning_tokens = rt;
         if (reports) { const k = openRouterCost(obj.usage); if (k !== null) cost = k; }
       }
+      // An error inside a stream that began with 200 (credit used up on the way, the provider behind the router gone): the round failed.
+      // Read as an ordinary chunk it would be an empty answer.
+      if (obj.error) throw errorInAnswer(obj.error);
       const choice = obj.choices?.[0];
       if (!choice) return;
       if (choice.native_finish_reason) diagnostic.native_finish_reason = String(choice.native_finish_reason);
@@ -414,6 +421,7 @@ export function makeOpenAiChatConnector(cfg) {
         }
       }
     } catch (e) {
+      reader.cancel().catch(() => {}); // an error chunk: the rest is not read
       // The generation id of the broken-off response goes along: with it the periodic inquiry asks for the amount the
       // stream no longer brought (account/openrouter-inquiry.js).
       if (reports && diagnostic.id && e && typeof e === "object") { try { e.generationId = diagnostic.id; } catch { /* frozen */ } }
@@ -447,12 +455,13 @@ export function makeOpenAiChatConnector(cfg) {
   // ── runOnce: non-streaming, without tools (aux features) ──────────────────────
   // Material goes through THE SAME translator as a conversation (toOpenAiMessages) — with a plain string an image has
   // no place: `caps.vision` would say "yes" and the oneshot would silently drop it.
-  async function runOnce(prompt, { model, effort = "", timeoutMs = 90_000, images = [], documents = [], atConsumption } = {}) {
+  async function runOnce(prompt, { model, effort = "", timeoutMs = 90_000, images = [], documents = [], atConsumption, account } = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const useModel = resolveModel(model);
       if (!useModel) throw withoutModel();
+      needKey(account);
       used(useModel);
       const message = materialMessage(prompt, {
         images: imagesFor(useModel) ? images : [],
@@ -465,10 +474,10 @@ export function makeOpenAiChatConnector(cfg) {
         : "";
       if (level) body.reasoning_effort = REASONING_EFFORT[level];
       const res = await fetch(`${base()}/chat/completions`, {
-        method: "POST", headers: authHeaders(), signal: ctrl.signal,
+        method: "POST", headers: authHeaders(account), signal: ctrl.signal,
         body: JSON.stringify(applyExtra(body)),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+      if (!res.ok) throw refusalError({ status: res.status, head: `HTTP ${res.status}: `, body: await res.text().catch(() => ""), cut: 300 });
       const j = await res.json();
       // The consumption: `prompt_tokens` already contains the cache — the same contract as `complete`. Plus, at
       // OpenRouter, the reported amount and the provider behind the router (both only if the response names them), the
@@ -480,6 +489,7 @@ export function makeOpenAiChatConnector(cfg) {
         generationId: reportsCost() && j.id ? String(j.id) : "" });
       const c = j.choices?.[0] || {};
       const text = c.message?.content || "";
+      if (!text && (j?.error || c.error)) throw errorInAnswer(j.error || c.error, 300);
       // A regularly ended oneshot without response text answers with its thinking — here the connector decides itself:
       // a oneshot has no tools, so nothing that could be "thought, not acted".
       return responseFromThinking({ text, thinking: c.message?.reasoning_content ?? c.message?.reasoning, stop: c.finish_reason || "end",
@@ -493,9 +503,9 @@ export function makeOpenAiChatConnector(cfg) {
   // its target — see openrouter-endpoints.js). 0 = unknown (no endpoint with that name); a failed fetch THROWS — the
   // caller (runs/do-run.js) catches it and names the provider without a window.
   // DISPLAY ONLY: computation uses `models[].context`.
-  async function providerWindow(model, name, { signal } = {}) {
+  async function providerWindow(model, name, { signal, account } = {}) {
     if (!String(name || "").trim()) return 0;
-    const endpoints = await fetchEndpoints(base(), key(), resolveModel(model), { signal });
+    const endpoints = await fetchEndpoints(base(), key(account), resolveModel(model), { signal });
     return windowOf(endpoints, name);
   }
 
@@ -504,16 +514,16 @@ export function makeOpenAiChatConnector(cfg) {
   // endpoints, `last` = the provider `name` (of the last response), both `{ inMin, inMax, outMin, outMax, endpoints }`
   // or null (unknown). A failed fetch THROWS — the caller (account/routes.js) turns it into "unknown". DISPLAY ONLY:
   // billing follows the report per response (`usage.cost`).
-  async function modelPrices(model, name = "", { signal } = {}) {
-    const endpoints = await fetchEndpoints(base(), key(), resolveModel(model), { signal });
+  async function modelPrices(model, name = "", { signal, account } = {}) {
+    const endpoints = await fetchEndpoints(base(), key(account), resolveModel(model), { signal });
     return { span: priceSpan(endpoints), last: String(name || "").trim() ? priceSpan(endpoints, name) : null };
   }
 
   // Without a key the provider is "not connected" — without a fetch.
-  async function authStatus() {
-    if (!key()) return { connected: false, raw: "", authMethod: "apikey" };
+  async function authStatus(account) {
+    if (!key(account)) return { connected: false, raw: "", authMethod: "apikey" };
     try {
-      const res = await fetch(`${base()}${authPath}`, { headers: authHeaders(), signal: AbortSignal.timeout(15_000) });
+      const res = await fetch(`${base()}${authPath}`, { headers: authHeaders(account), signal: AbortSignal.timeout(15_000) });
       return { connected: res.ok, raw: res.ok ? "" : `HTTP ${res.status}`, authMethod: "apikey" };
     } catch (e) { return { connected: false, raw: String(e?.message || e), authMethod: "apikey" }; }
   }

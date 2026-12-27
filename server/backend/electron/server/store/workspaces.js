@@ -224,6 +224,8 @@ export function deleteWorkspace(id) {
     db.prepare("DELETE FROM workspace_vars WHERE workspace_id = ?").run(id);
     // The stored git credentials: plain-text secrets that must not survive the workspace.
     db.prepare("DELETE FROM workspace_git_creds WHERE workspace_id = ?").run(id);
+    // Which accounts it chose (store/accounts.js) — the choice only, the accounts stay.
+    db.prepare("DELETE FROM workspace_accounts WHERE workspace_id = ?").run(id);
     db.prepare(`DELETE FROM project_context WHERE project_id ${inProjects}`).run(id);
     db.prepare(`DELETE FROM context_suggestions WHERE project_id ${inProjects}`).run(id);
     db.prepare(`DELETE FROM project_services WHERE project_id ${inProjects}`).run(id);

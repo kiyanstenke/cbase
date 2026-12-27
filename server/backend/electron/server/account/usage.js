@@ -1,5 +1,6 @@
-// Usage and credit of the Claude account: credentials (keychain, credentials file, refresh), usage cache with
-// backoff, requestClaudeUsage, fetchUsageLimits. The module-wide `let`s are assigned only here.
+// Usage and credit of a Claude account: credentials (keychain, credentials file, refresh), usage cache with
+// backoff, requestClaudeUsage, fetchUsageLimits. One state per account id (providers/accounts.js) — `stateOf` —, without an
+// id the first account. A further one is read from its own login folder alone and never answers with the first one's.
 
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -10,15 +11,39 @@ import { cleanClaudeEnv } from "../claude.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
+import { configFolder, loginFolder, readLogin, usableLoginFolder } from "../providers/account-folders.js";
+import { accountLabel, accountsOf, isFirstAccount, noteSeen, seenOf } from "../providers/accounts.js";
 
+const FIRST = "claude";
+/** Everything known of one account, in memory. */
+const states = new Map();
+function stateOf(id) {
+  if (!states.has(id)) {
+    states.set(id, {
+      id,
+      cache: { at: 0, data: null, account: "" },
+      persisted: null, // the raw text last read FROM app_settings — see the comment in `fetchUsageLimits`
+      backoff: { until: 0, account: "" }, // after a 429, do not query the endpoint again for a while
+      lastCredential: undefined, // what the last search found (null = nothing, undefined = never searched)
+      signedIn: null, // { name, token, expiresAt, mark }, see accountOf
+      file: { state: "", mark: null }, // what its `.claude.json` said last, see cliAccount
+      refreshAt: 0, refreshInflight: null,
+    });
+  }
+  return states.get(id);
+}
+// The first account's settings keep the names they always had.
+const setting = (name, id) => (isFirstAccount(id) ? name : `${name}:${id}`);
 
 // ── Usage limits (claude.ai subscription) ─────────────────────────────────────────────
-// Calls `claude auth …` (status/logout). Callback-based execFile → promise.
-function claudeAuth(args) {
+// Calls `claude auth …` (status/logout) for an account. Callback-based execFile → promise. Without a login folder nothing is started
+// for a further account: it is signed out, whatever a container has made of the place.
+function claudeAuth(args, account = FIRST) {
+  if (!isFirstAccount(account) && !usableLoginFolder(account)) return Promise.resolve({ err: new Error(`no login folder of ${account}`), stdout: "{\"loggedIn\":false}", stderr: "" });
   return new Promise((resolve) => {
     // Call without the .env token/API key — otherwise the status does not reflect the real
     // keychain login.
-    execFile(process.env.CLAUDE_BIN || "claude", args, { timeout: 15_000, env: cleanClaudeEnv() }, (err, stdout, stderr) => {
+    execFile(process.env.CLAUDE_BIN || "claude", args, { timeout: 15_000, env: cleanClaudeEnv(account) }, (err, stdout, stderr) => {
       resolve({ err, stdout: String(stdout || ""), stderr: String(stderr || "") });
     });
   });
@@ -33,20 +58,19 @@ function claudeAuth(args) {
 // signed out, neither counts — otherwise the usage of an account at its limit would stand over the one that was signed in
 // because of it, and the credit gate would hold its chats. A state without a mark (stored before there was one) is
 // nobody's in particular and keeps serving until a measurement replaces it.
-let usageCache = { at: 0, data: null, account: "" };
-// The raw text last read FROM app_settings — see the comment in `fetchUsageLimits`.
-let usagePersisted = null;
-let usageBackoff = { until: 0, account: "" }; // after a 429, do not query the endpoint again for a while
 // Claude Code's credentials: token PLUS expiry. The OAuth token only lives for a few hours — without knowing
 // the expiry the server would happily send a dead token and the usage ring would disappear (HTTP 401).
 function parseClaudeCredential(raw) {
   try {
-    const oauth = JSON.parse(raw)?.claudeAiOauth;
+    const oauth = (typeof raw === "string" ? JSON.parse(raw) : raw)?.claudeAiOauth;
     if (!oauth?.accessToken) return null;
     return { token: oauth.accessToken, expiresAt: Number(oauth.expiresAt) || 0 };
   } catch { return null; }
 }
-function keychainCredential() {
+// The keychain service of a further account: the CLI adds the hash of the login folder it is given (read in 2.1.354).
+const keychainService = (account) => (isFirstAccount(account) ? "Claude Code-credentials"
+  : `Claude Code-credentials-${crypto.createHash("sha256").update(loginFolder(account).normalize("NFC")).digest("hex").slice(0, 8)}`);
+function keychainCredential(account) {
   return new Promise((resolve) => {
     if (process.platform !== "darwin") return resolve(null);
     // SEVERAL entries can live under this service: one holds only MCP logins (`mcpOAuth`),
@@ -58,7 +82,7 @@ function keychainCredential() {
     const accounts = [user, ""].filter((value, index, all) => value !== undefined && all.indexOf(value) === index);
     const attempt = (index) => {
       if (index >= accounts.length) return resolve(null);
-      const args = ["find-generic-password", "-w", "-s", "Claude Code-credentials"];
+      const args = ["find-generic-password", "-w", "-s", keychainService(account)];
       if (accounts[index]) args.push("-a", accounts[index]);
       execFile("security", args, { timeout: 5_000 }, (err, stdout) => {
         const cred = err ? null : parseClaudeCredential(stdout);
@@ -101,29 +125,77 @@ export function credentialsFileCredential() {
 // Static token from the environment: no known expiry (expiresAt 0) → it is never renewed
 // proactively; a 401 still triggers one attempt.
 const environmentCredential = () => (process.env.CLAUDE_CODE_OAUTH_TOKEN ? { token: process.env.CLAUDE_CODE_OAUTH_TOKEN, expiresAt: 0, fixed: true } : null);
-let lastCredential; // what the last search found (null = nothing, undefined = never searched)
-async function claudeUsageCredential() {
-  const fromKeychain = await keychainCredential();
-  lastCredential = fromKeychain ? { ...fromKeychain, keychain: true } : credentialsFileCredential() || environmentCredential();
-  return lastCredential;
+// Without a process: the file, and for the first account the environment. A further one has only its own login folder — the places
+// above are the first one's, and a token from there would show and spend it.
+const nearCredential = (account) => (isFirstAccount(account) ? credentialsFileCredential() || environmentCredential() : parseClaudeCredential(readLogin(account)));
+async function claudeUsageCredential(s) {
+  const fromKeychain = await keychainCredential(s.id);
+  s.lastCredential = fromKeychain ? { ...fromKeychain, keychain: true } : nearCredential(s.id);
+  return s.lastCredential;
 }
 
 // ── Whose usage is it? ───────────────────────────────────────────────────────────────
 const short = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
 // The account the CLI names: `oauthAccount` of its `.claude.json` (written at sign-in, removed at sign-out).
 // Read again only when the file changed — it also holds the CLI's project history and can be large.
-let accountFile = { state: "", mark: "" };
-function cliAccount() {
-  const file = path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), ".claude.json");
+//
+// SEVERAL ACCOUNTS share the settings folder of the runs, and every `claude -p` writes ITS account into that one file: then it names
+// whoever ran last. A name that belongs to a further account therefore says nothing about the first one, and what the file said before
+// stands. A further account has a `.claude.json` of its own, but that names only who is signed in there NOW: nobody after a sign-out,
+// somebody else after another sign-in, and with its removal it is gone. The shared file goes on naming the one before, so every name a
+// further account had is kept (`seen.marks` of it, `seen.others` of the first one for the removed ones).
+const accountFile = (id) => path.join(isFirstAccount(id) ? process.env.CLAUDE_CONFIG_DIR || os.homedir() : configFolder(id), ".claude.json");
+function namedIn(file) {
+  const a = JSON.parse(fs.readFileSync(file, "utf8"))?.oauthAccount;
+  return a?.accountUuid ? short(`account:${a.accountUuid}/${a.organizationUuid || ""}`) : "";
+}
+/** Every mark a further Claude account has or had. */
+export function marksOf(id) {
+  let now = "";
+  try { now = namedIn(accountFile(id)); } catch { /* nobody is signed in there */ }
+  return [...new Set([...(seenOf(id).marks || []), now])].filter(Boolean);
+}
+/** The marks of the accounts that are not the first one, the removed ones included. */
+const otherMarks = () => new Set([...accountsOf(FIRST).filter((id) => id !== FIRST).flatMap(marksOf), ...(seenOf(FIRST).others || [])]);
+/** Does the shared file name somebody else than the first account right now? */
+export function namesAnother() {
+  try {
+    const others = otherMarks(); // first: with one account the file, which can be large, is not read at all
+    return others.size > 0 && others.has(namedIn(accountFile(FIRST)));
+  } catch { return false; }
+}
+/** Keep who a further account is signed in as: whenever that was read, and before its own file may stop saying it (sign-out, sign-in). */
+export function rememberMark(id) {
+  const marks = marksOf(id);
+  if (marks.length > (seenOf(id).marks || []).length) noteSeen(id, { marks });
+}
+/** A further Claude account is gone: its runs left its name in the shared file, and it must not pass for the first one. `marks`: what
+ *  `marksOf` said before its row went. */
+export function rememberRemoved(marks) {
+  if (marks.length) noteSeen(FIRST, { others: [...new Set([...(seenOf(FIRST).others || []), ...marks])] });
+}
+/** The first account signs out or in: whoever the shared file names after that is the first one, also if a further account was the same
+ *  person before. A further one that is signed in is still known by its own file. */
+export function forgetMarks() {
+  forgetRemoved();
+  for (const id of accountsOf(FIRST)) if (id !== FIRST && seenOf(id).marks?.length) noteSeen(id, { marks: [] });
+}
+// The file names the first account again (or nobody, after its sign-out): from here on the name of a removed one can only come from a
+// person who signs in with it.
+function forgetRemoved() { if (seenOf(FIRST).others?.length) noteSeen(FIRST, { others: [] }); }
+function cliAccount(s) {
+  const file = accountFile(s.id);
   try {
     const st = fs.statSync(file);
     const state = `${file}:${st.mtimeMs}:${st.size}`;
-    if (accountFile.state !== state) {
-      const a = JSON.parse(fs.readFileSync(file, "utf8"))?.oauthAccount;
-      accountFile = { state, mark: a?.accountUuid ? short(`account:${a.accountUuid}/${a.organizationUuid || ""}`) : "" };
+    if (s.file.state !== state) {
+      const mark = namedIn(file);
+      const another = Boolean(mark) && isFirstAccount(s.id) && otherMarks().has(mark);
+      s.file = { state, mark: another ? s.file.mark ?? kept(s).name : mark };
+      if (mark && !another && isFirstAccount(s.id)) forgetRemoved();
     }
   } catch (e) { if (e?.code === "ENOENT") return ""; /* being written: what it said last */ }
-  return accountFile.mark;
+  return s.file.mark ?? "";
 }
 // The account a credential belongs to, "" without one (signed out). Neither the token nor the CLI's name for the account tells
 // alone: the token is renewed every few hours for the same account, and a sign-in in a project container changes the token (the
@@ -131,55 +203,55 @@ function cliAccount() {
 // account only when the old token had run out (the CLI renews up to five minutes ahead); replaced long before, it is a new
 // sign-in — if it was the same account after all, that costs one more question. Kept in the settings: usage measured before a
 // restart must find its account again.
-let signedIn = null; // { name, token, expiresAt, mark }
-function accountOf(cred) {
-  if (cred?.fixed) return short(`token:${cred.token}`);
-  if (!signedIn) {
-    try { signedIn = JSON.parse(store.getSetting("claude_account_v1", "") || "null"); } catch { /* none kept */ }
-    signedIn ??= { name: "", token: "", expiresAt: 0, mark: "" };
+function kept(s) {
+  if (!s.signedIn) {
+    try { s.signedIn = JSON.parse(store.getSetting(setting("claude_account_v1", s.id), "") || "null"); } catch { /* none kept */ }
+    s.signedIn ??= { name: "", token: "", expiresAt: 0, mark: "" };
   }
-  const name = cliAccount();
+  return s.signedIn;
+}
+function accountOf(cred, s) {
+  if (cred?.fixed) return short(`token:${cred.token}`);
+  const signedIn = kept(s), name = cliAccount(s);
   // The keychain can refuse to answer: as long as the CLI still names its account, nothing found is not signed out.
   if (!cred) return process.platform === "darwin" && name === signedIn.name ? signedIn.mark : "";
   const token = short(`token:${cred.token}`);
   if (signedIn.name === name && signedIn.token === token) return signedIn.mark;
   const renewed = signedIn.name === name && signedIn.expiresAt > 0 && signedIn.expiresAt <= Date.now() + 5 * 60_000;
-  signedIn = { name, token, expiresAt: cred.expiresAt, mark: renewed ? signedIn.mark : short(`${name}/${token}`) };
-  try { store.setSetting("claude_account_v1", JSON.stringify(signedIn)); } catch { /* applies in this process */ }
-  return signedIn.mark;
+  s.signedIn = { name, token, expiresAt: cred.expiresAt, mark: renewed ? signedIn.mark : short(`${name}/${token}`) };
+  try { store.setSetting(setting("claude_account_v1", s.id), JSON.stringify(s.signedIn)); } catch { /* applies in this process */ }
+  return s.signedIn.mark;
 }
 // The same without starting a process. null = unknown: on the Mac the login may lie in the keychain nobody has asked yet.
-function accountNow() {
-  if (lastCredential?.keychain) return accountOf(lastCredential);
-  const cred = credentialsFileCredential() || environmentCredential();
-  return !cred && process.platform === "darwin" && lastCredential === undefined ? null : accountOf(cred);
+function accountNow(s) {
+  if (s.lastCredential?.keychain) return accountOf(s.lastCredential, s);
+  const cred = nearCredential(s.id);
+  return !cred && process.platform === "darwin" && s.lastCredential === undefined ? null : accountOf(cred, s);
 }
-const usageOf = (account) => (account === null || !usageCache.account || usageCache.account === account ? usageCache.data : null);
+const usageOf = (account, s) => (account === null || !s.cache.account || s.cache.account === account ? s.cache.data : null);
 /** After a sign-out: nothing measured before counts, a state without a mark included. */
-function forgetUsage() {
-  usageCache = { at: 0, data: null, account: "" };
-  usageBackoff = { until: 0, account: "" };
-  usagePersisted = null;
-  signedIn = null;
-  try { store.setSetting("usage_cache_v1", ""); store.setSetting("claude_account_v1", ""); } catch {}
+function forgetUsage(account = FIRST) {
+  if (isFirstAccount(account)) forgetMarks();
+  states.delete(account);
+  try { for (const name of ["usage_cache_v1", "claude_account_v1"]) store.setSetting(setting(name, account), ""); } catch {}
 }
 // Have an expired OAuth token renewed. IMPORTANT: the CLI does the refresh, not this server. A refresh of our
 // own would rotate the refresh token behind the CLI's back and log the user out of Claude Code. `claude doctor`
 // renews the credentials at start and spends NO model request doing so.
-let credentialRefreshAt = 0;
-let credentialRefreshInflight = null;
-function refreshClaudeCredentials() {
-  if (credentialRefreshInflight) return credentialRefreshInflight;
+// For a further account the CLI runs in the folders of that account, and only if its login folder is really one (account-folders.js).
+function refreshClaudeCredentials(s) {
+  if (s.refreshInflight) return s.refreshInflight;
+  if (!isFirstAccount(s.id) && !usableLoginFolder(s.id)) return Promise.resolve();
   // Cooldown: if the refresh fails (expired refresh token, no login), the clients' 45 s poll
   // must not start one CLI per call forever.
-  if (Date.now() - credentialRefreshAt < 120_000) return Promise.resolve();
-  credentialRefreshAt = Date.now();
-  credentialRefreshInflight = new Promise((resolve) => {
+  if (Date.now() - s.refreshAt < 120_000) return Promise.resolve();
+  s.refreshAt = Date.now();
+  s.refreshInflight = new Promise((resolve) => {
     execFile(process.env.CLAUDE_BIN || "claude", ["doctor"], {
-      timeout: 60_000, cwd: os.homedir(), env: cleanClaudeEnv(),
+      timeout: 60_000, cwd: os.homedir(), env: cleanClaudeEnv(s.id),
     }, () => resolve());
-  }).finally(() => { credentialRefreshInflight = null; });
-  return credentialRefreshInflight;
+  }).finally(() => { s.refreshInflight = null; });
+  return s.refreshInflight;
 }
 // How long not to ask again after a 429. The endpoint names the real lock in `Retry-After`, and every request
 // before it keeps the lock open. So the header applies — seconds or an HTTP date —, at least 90 s, at most
@@ -203,14 +275,14 @@ function requestClaudeUsage(token) {
 }
 // at:0 → a live attempt is still made immediately; the persisted value only serves as a fallback in case that
 // fails (e.g. with 429). The rule is in the comment of `fetchUsageLimits`.
-function persistedReload() {
-  if (usageCache.data && usageCache.at !== 0) return;
+function persistedReload(s) {
+  if (s.cache.data && s.cache.at !== 0) return;
   try {
-    const raw = store.getSetting("usage_cache_v1");
-    if (raw && raw !== usagePersisted) {
-      usagePersisted = raw;
+    const raw = store.getSetting(setting("usage_cache_v1", s.id));
+    if (raw && raw !== s.persisted) {
+      s.persisted = raw;
       const { account = "", ...data } = JSON.parse(raw);
-      usageCache = { at: 0, data, account };
+      s.cache = { at: 0, data, account };
     }
   } catch {}
 }
@@ -219,45 +291,48 @@ function persistedReload() {
 // it must not ask the provider itself (the endpoint locks quickly with 429, and an expired token would start
 // `claude doctor`). Whoever asks anyway keeps the state fresh — the clients' poll, the gate, the wakeup. When it was
 // measured is in `data.at` (null = never measured, or measured with another account than the one signed in now).
-function usageInMemory() {
-  persistedReload();
-  return usageOf(accountNow());
+function usageInMemory(account = FIRST) {
+  const s = stateOf(account);
+  persistedReload(s);
+  return usageOf(accountNow(s), s);
 }
-async function fetchUsageLimits({ force = false } = {}) {
+async function fetchUsageLimits({ account: whose = FIRST, force = false } = {}) {
+  const s = stateOf(whose);
   // Look again AS LONG AS we sit on the fallback (`at === 0` means: no successful live fetch yet). A CHANGED raw
   // text is adopted — a state another path writes to `app_settings` later would otherwise stay invisible for the
   // life of the process, and a test could not RENEW its seed. A state fetched live (`at > 0`) is never
   // overwritten — it is fresher than anything stored. After the first successful fetch this line costs nothing.
-  persistedReload();
+  persistedReload(s);
   // force: auto-continue at the limit needs the state as of NOW. A cache up to 60 s old still shows
   // "56 %" after a limit hit — chooseWait would then find no exhausted window and the run would
   // probe blindly instead of waiting for the real reset.
-  if (!force && Date.now() - usageCache.at < 60_000) {
-    const own = usageOf(accountNow());
+  if (!force && Date.now() - s.cache.at < 60_000) {
+    const own = usageOf(accountNow(s), s);
     if (own) return own;
   }
   let account = null;
   try {
-    let cred = await claudeUsageCredential();
-    account = accountOf(cred);
+    let cred = await claudeUsageCredential(s);
+    account = accountOf(cred, s);
+    if (!cred && !isFirstAccount(whose)) throw new Error(T`The account “${accountLabel(whose)}” is signed out.`);
     if (!cred) throw new Error(T("No Claude Code token found (keychain, $CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json, ~/.claude/.credentials.json, CLAUDE_CODE_OAUTH_TOKEN)"));
     // Cooldown after 429: do NOT query the endpoint again (it only extends the rate limit) — the path below serves the
     // cache, without one this fails fast. The lock is the account's, another one may ask.
-    if (Date.now() < usageBackoff.until && usageBackoff.account === account) throw new Error(T("Usage endpoint: rate limit (429), waiting for the cooldown"));
+    if (Date.now() < s.backoff.until && s.backoff.account === account) throw new Error(T("Usage endpoint: rate limit (429), waiting for the cooldown"));
     if (cred.expiresAt && cred.expiresAt <= Date.now() + 60_000) {
-      await refreshClaudeCredentials();
-      cred = (await claudeUsageCredential()) || cred;
-      account = accountOf(cred);
+      await refreshClaudeCredentials(s);
+      cred = (await claudeUsageCredential(s)) || cred;
+      account = accountOf(cred, s);
     }
     let r = await requestClaudeUsage(cred.token);
     if (r.status === 401) {
       // Token no longer valid after all (unknown expiry, revoked server-side):
       // have it renewed once and retry exactly once — never in a loop.
-      await refreshClaudeCredentials();
-      const fresh = await claudeUsageCredential();
-      if (fresh && fresh.token !== cred.token) { account = accountOf(fresh); r = await requestClaudeUsage(fresh.token); }
+      await refreshClaudeCredentials(s);
+      const fresh = await claudeUsageCredential(s);
+      if (fresh && fresh.token !== cred.token) { account = accountOf(fresh, s); r = await requestClaudeUsage(fresh.token); }
     }
-    if (r.status === 429) usageBackoff = { until: Date.now() + usageBackoffMs(r.headers.get("retry-after")), account };
+    if (r.status === 429) s.backoff = { until: Date.now() + usageBackoffMs(r.headers.get("retry-after")), account };
     if (!r.ok) throw new Error(T`Usage endpoint: HTTP ${r.status}`);
     const j = await r.json();
     // All windows in one form (session | weekly_all | weekly_scoped with model reference).
@@ -303,15 +378,15 @@ async function fetchUsageLimits({ force = false } = {}) {
       ring: limits.ringPayload(wins),
       blocking: limits.blockingPayload(wins),
     };
-    usageCache = { at: Date.now(), data, account };
-    usageBackoff = { until: 0, account };
-    try { store.setSetting("usage_cache_v1", JSON.stringify({ ...data, account })); } catch {}
+    s.cache = { at: Date.now(), data, account };
+    s.backoff = { until: 0, account };
+    try { store.setSetting(setting("usage_cache_v1", s.id), JSON.stringify({ ...data, account })); } catch {}
     return data;
   } catch (e) {
     // Short outage (token/network/rate limit): keep serving the last known values so the display
     // does not disappear. at stays old → the next call tries live again. Only when it has NEVER
     // worked with this account, pass the error through.
-    const own = usageOf(account);
+    const own = usageOf(account, s);
     if (own) return own;
     throw e;
   }

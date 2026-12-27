@@ -51,7 +51,7 @@ const announcementsRead = (raw) => {
   if (!raw) return [];
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch { return []; }
 };
-// `session`/`provider`/`model` (schema "active-runs-consumption"): the session the running turn reported — a main
+// `session`/`provider`/`model`/`account` (schema "active-runs-consumption"; `account`: whose it is, store/accounts.js, "" = the first): the session the running turn reported — a main
 // turn books its consumption only at its end (runs/booking.js); if the process dies before, the restart books the
 // turn from this session file afterwards (runs/lateBooking.js), from `started_at`. Without the columns they read
 // empty. `turnAfter` (schema "active-runs-turn"): 0 for the turn the run began with and for every row written before the column —
@@ -61,19 +61,19 @@ export const listActiveRuns = () =>
     .all().map((r) => ({
       chatId: r.chat_id, kind: r.kind, prompt: r.prompt, goalDepth: r.goal_depth, attempts: r.attempts, startedAt: r.started_at,
       attachments: r.attachments ? JSON.parse(r.attachments) : null, announcements: announcementsRead(r.announcements),
-      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0, settled: Number(r.settled) || 0, inputFrom: Number(r.input_from) || 0,
+      session: r.session || "", provider: r.provider || "", model: r.model || "", account: r.account || "", turnAfter: Number(r.turn_after) || 0, settled: Number(r.settled) || 0, inputFrom: Number(r.input_from) || 0,
     }));
 /**
  * Record the session of the running turn (see listActiveRuns) — a missing row is not created. Returns whether set.
  * `startedAt`: only the row with THIS start (the clearing after a turn is booked, runs/booking.js — the row of a
  * retry with a new `started_at` stays untouched).
  */
-const setActiveRunSession = (chatId, { session = "", provider = "", model = "" } = {}, { startedAt = null } = {}) =>
+const setActiveRunSession = (chatId, { session = "", provider = "", model = "", account = "" } = {}, { startedAt = null } = {}) =>
   (startedAt === null
-    ? db.prepare("UPDATE active_runs SET session = ?, provider = ?, model = ? WHERE chat_id = ?")
-      .run(String(session || ""), String(provider || ""), String(model || ""), chatId)
-    : db.prepare("UPDATE active_runs SET session = ?, provider = ?, model = ? WHERE chat_id = ? AND started_at = ?")
-      .run(String(session || ""), String(provider || ""), String(model || ""), chatId, Number(startedAt))).changes > 0;
+    ? db.prepare("UPDATE active_runs SET session = ?, provider = ?, model = ?, account = ? WHERE chat_id = ?")
+      .run(String(session || ""), String(provider || ""), String(model || ""), String(account || ""), chatId)
+    : db.prepare("UPDATE active_runs SET session = ?, provider = ?, model = ?, account = ? WHERE chat_id = ? AND started_at = ?")
+      .run(String(session || ""), String(provider || ""), String(model || ""), String(account || ""), chatId, Number(startedAt))).changes > 0;
 export const bumpActiveRunAttempts = (chatId) =>
   db.prepare("UPDATE active_runs SET attempts = attempts + 1 WHERE chat_id = ?").run(chatId).changes;
 

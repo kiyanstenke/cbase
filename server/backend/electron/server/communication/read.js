@@ -113,7 +113,7 @@ function startViewRaw(chat, fence) {
         };
       }) : []),
     ],
-    hosts: agentHosts(),
+    hosts: agentHosts(chat.workspaceId),
     agents: [],
   };
 }

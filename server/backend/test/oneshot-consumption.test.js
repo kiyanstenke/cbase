@@ -173,7 +173,7 @@ test("runOnce (registry) passes the callback on; a throwing callback does not to
   withBins(t);
   const s = collator();
   assert.equal(await runOnce("Say ok.", { model: "claude::claude-haiku-4-5", cwd: DIR, atConsumption: s }), "ok");
-  assert.deepEqual(s.list, [{ provider: "claude", model: "claude-haiku-4-5", input: 127, output: 5, cached: 100, cacheWrite: 20, billing: "subscription" }]);
+  assert.deepEqual(s.list, [{ provider: "claude", model: "claude-haiku-4-5", input: 127, output: 5, cached: 100, cacheWrite: 20, billing: "subscription", account: "claude" }]);
   assert.equal(await runOnce("Say ok.", { model: "claude::claude-haiku-4-5", cwd: DIR, atConsumption: () => { throw new Error("x"); } }), "ok");
   assert.equal(await runOnce("Say ok.", { model: "codex::gpt-5.6-sol", cwd: DIR, atConsumption: () => { throw new Error("x"); } }), "ok");
   assert.equal(await runOnce("Say ok.", { model: "claude::claude-haiku-4-5", cwd: DIR }), "ok");

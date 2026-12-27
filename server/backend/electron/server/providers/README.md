@@ -12,6 +12,21 @@ contract (`contract.js`), not a byte proof.
   does a dynamic workflow stagger similar agents (`../dynworkflows/cap.js:createStagger`). `ev.usageStart` carries an
   optional upstream provider (the provider BEHIND a router that delivered the round) — display only, the calculation
   keeps using the catalog number.
+- `accounts.js` — **which account does this work use?** `accountFor({ workspaceId | chatId | projectId, provider })` is the ONE
+  answer: the choice of the workspace, otherwise the first account; nothing falls back. Asked once per start, handed on as
+  `spec.account` (runs, agents) or `account` (`runOnce`), fixed until that process or engine turn ends. Beside it: the accounts of a
+  provider (`accountsOf`, `severalOf`), whether one can work now (`accountUsable`: true, false, null = unknown = start), which others could be chosen (`otherAccounts`), the ONE name
+  on every screen (`accountLabel`; two accounts of a provider never share it: plan, else organisation, else a number is added) and what was last read of it (`seenOf`, `noteSeen` — display only, never a reason to refuse). An
+  account is NEVER named in a prompt. A leaf over the store (`../store/accounts.js`).
+- `account-folders.js` — the two folders of a further Claude or Codex account: `loginFolder` (the login file, in the folder every
+  project container mounts — a container can write there) and `configFolder` (what the CLI obeys in the backend, where none
+  reaches). Its head says which rules follow; no other file builds these paths.
+- `account-environment.js` — `accountEnvironment(workspaceId, instance, own)`: the logins of BOTH CLIs for every child of a run,
+  because an agent of any provider can type `claude` or `codex` itself. `{}` for first accounts. `withAccounts(env, …)` lays them over an
+  environment; every start of a run goes through it (`connectors/claude.js`, `connectors/codex.js`, `engine.js` for shells, hooks and
+  MCP servers, `../devtools/code-route.js` for a new shell).
+- `running.js` — the passage of `runChat` and `runOnce`: a start whose further account is signed out ends with a sentence for the
+  person and no process (`signedOutText`; no other account takes its place), and `runningWith(account)` says what runs with one now.
 - `index.js` — the **registry and the dispatch**: `registerConnector` (exactly the three providers of the contract in
   `../account/usage-contract.js` — claude, codex, openrouter; any other identifier THROWS; `foreignProviderIn(ref)`
   tells the routes that store a reference `provider::model` whether it names a provider that does not exist → 400),
@@ -32,8 +47,12 @@ contract (`contract.js`), not a byte proof.
   (`~/.claude/cache/model-catalog/*-cc.json`, `~/.codex/models_cache.json`): new models appear without a code change;
   disabled, hidden and too-new ones drop out, levels are cut to cbase's five. No catalog ⇒ the static `CLAUDE_MODELS` /
   `CODEX_MODELS` (the floor; what the tests see — the gate sets `CBASE_NATIVE_CATALOG_OFF=1`). Codex keeps its static
-  `onlyApiKey` entries on top.
-- `connectors/` — one file per wire format.
+  `onlyApiKey` entries on top. With several accounts of a provider the list is the union of theirs, the newest entry per model id.
+- `connectors/` — one file per wire format. Beside them, for the logins: `codex-login.js` (the first Codex login, one shared file),
+  `codex-home.js` (the CODEX_HOME of a further account per place: links to the normal home, only the login is its own),
+  `codex-account.js` and `codex-limits.js` (who is signed in since when, and the live limits — one state per account; with several
+  accounts the rollouts say nothing), `openrouter-refusal.js` (402 and a used-up key limit or budget are a limit: by status and
+  field, `error.limit`; the text begins with words every reader of limits knows).
   - **Native** (`caps.ownsAgentLoop: true`, bring their own agentic loop): `claude.js` (`claude -p`, `CLAUDE_MODELS`
     with `efforts` and `catalogLevel` per model, `buildClaudeChatArgs`, `claudeEfforts`/`mapClaudeEffort`) and
     `codex.js` (`codex exec --json`, `CODEX_MODELS` with `context`/`efforts`/`catalogLevel`/`onlyApiKey`,
@@ -56,7 +75,8 @@ contract (`contract.js`), not a byte proof.
     cbase's project memory (`../runs/system-prompt.js`). Secrets never stand in the argv: the headers of an HTTP MCP
     server go as `env_http_headers` and the instance token as `env_vars=["CBASE_TOKEN"]`, the VALUES travel through
     `mcpSecretEnvironment` in the environment of the Codex process. Without an instance every stdio server gets the
-    names of the backend's package caches in `env_vars` and its PATH via `withGitWrapperFront`.
+    names of the backend's package caches in `env_vars` and its PATH via `withGitWrapperFront`. With further accounts every stdio
+    server is also named the variables of their logins (`accountNames`): Codex hands on nothing of its own environment unasked.
     **Trap:** Codex's MCP tools never stand in the model request (they are deferred sub-tools of code mode) — a look
     at the request falsely reports "no tool"; measure through real calls.
   - Both native connectors attach `controlCbase(text)` to their child, the engine to its handle — the message to a
@@ -285,7 +305,7 @@ model?". A ChatGPT account rejects some Codex models with HTTP 400 — hence the
 never goes out, it is a measurement and not a contract with the client. The account kind comes via a **setter** that
 `GET /api/providers` fills at every fetch (`setAccountKind`), and it **survives the restart**. The default is
 explicitly an ANSWER and not a gap: unknown means show EVERYTHING. An EMPTY account kind deletes nothing; whoever
-wants to forget says so (`forgetAccountKind`, called at the Codex logout). `agentHosts()` hangs at the same place and
+wants to forget says so (`forgetAccountKind`, called at the Codex logout). `agentHosts(workspaceId)` hangs at the same place and
 with it every path that NAMES subagent models — a lock cannot be bolted on, it belongs at the one place everybody
 passes.
 

@@ -149,7 +149,8 @@ function curateHook({ chat, text, resultText, runStart, approval }) {
 // run sandboxed (../claude.js). An entry or a text too long for the merge prompt (mergeFits) is not merged: the text becomes an
 // entry of its own, linked to the one it belongs to.
 async function dumpIntoProject(pid, text, source = "dumpster") {
-  const cls = await classifyProjectDump({ text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator") });
+  const workspaceId = store.getProject(pid)?.workspaceId || "";
+  const cls = await classifyProjectDump({ text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator"), workspaceId });
   let target = null;
   try {
     const existing = store.listProjectContext(pid, { withBody: true });
@@ -162,7 +163,7 @@ async function dumpIntoProject(pid, text, source = "dumpster") {
   const related = target && !mergeFits(target.body, text) ? target : null;
   if (target && !related) {
     try {
-      const merged = await mergeProjectContext({ existing: target, incomingText: text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator") });
+      const merged = await mergeProjectContext({ existing: target, incomingText: text, categories: PROJECT_CATEGORIES, ...agentRunFor("curator"), workspaceId });
       const item = store.updateProjectContext(pid, target.id, { ...merged, source: target.source || source });
       // The FORM of the merged entry (context-form.js) — hints only: a model sorted the text, not the caller.
       const { formHints } = checkContextForm({ ...merged, category: merged.category ?? target.category });

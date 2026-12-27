@@ -18,6 +18,7 @@
 // when no catalog carries it. That an old journal still hits across the switch is handled in run.js (alias keys through
 // `predecessorOf`).
 import { agentHosts, defaultModelFor, providerForChat } from "../providers/index.js";
+import { accountFor } from "../providers/accounts.js";
 import { catalogKnows } from "../providers/openrouter-catalog.js";
 import { RETIRED_MODELS, runningModel } from "../providers/retired.js";
 
@@ -45,16 +46,16 @@ function selection(hosts) {
 /**
  * @param {string|undefined} raw   `opts.model` from the script
  * @param {Object} chat            the chat row (provider, model)
- * @param {{hosts?: Array<{id:string, models:Array<{id:string}>, catalog?: boolean}>}} [o]  the selectable providers (default: agentHosts())
+ * @param {{hosts?: Array<{id:string, models:Array<{id:string}>, catalog?: boolean}>}} [o]  the selectable providers (default: agentHosts() of its workspace)
  * @returns {{ provider: string, model: string, ref: string }}  `ref` = `provider::model` (for core and key)
  */
-export function resolveAgentModel(raw, chat, { hosts = agentHosts() } = {}) {
+export function resolveAgentModel(raw, chat, { hosts = agentHosts(chat?.workspaceId) } = {}) {
   const paar = (provider, model) => ({ provider, model, ref: `${provider}::${model}` });
   if (raw !== undefined && raw !== null && typeof raw !== "string") throw new ModelError(`agent(): model must be a string. ${selection(hosts)}`);
   const value = String(raw ?? "").trim();
   if (!value) {
     const provider = providerForChat(chat);
-    return paar(provider, runningModel(provider, String(chat?.model || defaultModelFor(provider) || "")));
+    return paar(provider, runningModel(provider, String(chat?.model || defaultModelFor(provider, accountFor({ workspaceId: chat?.workspaceId, provider })) || "")));
   }
   // Named explicitly (`provider::model`): for a catalog provider the whole catalog (unknown = yes); bare: only what it
   // provably carries — otherwise every unknown id would silently fall to OpenRouter.

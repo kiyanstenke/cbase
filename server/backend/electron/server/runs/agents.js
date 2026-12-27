@@ -21,6 +21,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, agentHosts, effortDesired, effortRunning, inputRoom, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
+import { accountEnvironment } from "../providers/account-environment.js";
+import { accountFor } from "../providers/accounts.js";
+import { answeredUnder, refusedElsewhere } from "./account-session.js";
 import { saverOn, saverField } from "./saver.js";
 import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree, worktreeCarriesWork } from "../providers/agent-runtime.js";
 import { adjustableClock } from "../providers/stall-watchdog.js";
@@ -84,10 +87,12 @@ const BLOCK_WAIT_MS = Number(process.env.CBASE_AGENT_BLOCK_WAIT_MS) || 5_000;
 // cores and thereby clears every wakeup — otherwise a wakeup from an ended server run would wake an agent into the
 // next one (tests run dozens of servers in one process).
 const parkWakeup = new Set();
-// `limit` (only an agent parked at a usage limit with a known reset): `{ provider, model, measured }` — with it the early wake
+// `limit` (only an agent parked at a usage limit with a known reset): `{ provider, account, model, measured }` — with it the early wake
 // (runs/park-early.js) finds the wakeups a newer measurement may fire before the reset. `since`: when it was set.
-function wakeup(ms, fn, limit = null) {
-  const entry = { t: null, fn, limit, since: Date.now() };
+// `owner` (everyone who waits for a limit or at the credit gate, with or without a known reset): `{ chatId, provider }` — with it
+// another account chosen for the workspace finds them (wakeAtAccount). A field of its own: whoever has a `limit` is woken by measurements.
+function wakeup(ms, fn, limit = null, owner = null) {
+  const entry = { t: null, fn, limit, owner, since: Date.now() };
   entry.t = setTimeout(() => { parkWakeup.delete(entry); fn(); }, Math.min(ms, 2 ** 31 - 1));
   entry.t.unref?.();
   parkWakeup.add(entry);
@@ -131,9 +136,9 @@ export function workEmpty(chatId) {
   });
 }
 
-/** A park wakeup for waiters that are not agents (a workflow agent at the credit gate before it starts) — the same
- *  set as the parked agents': `wakeParkedNow` wakes it too, the server end clears it. */
-export const setParkWakeup = (ms, fn) => wakeup(Math.max(0, Number(ms) || 0), fn);
+/** A park wakeup for waiters that are not agents (a workflow agent or an outer-loop run at the credit gate before it starts) — the same
+ *  set as the parked agents': `wakeParkedNow` wakes it too, the server end clears it. `owner`: see wakeup; not at the project lock. */
+export const setParkWakeup = (ms, fn, owner = null) => wakeup(Math.max(0, Number(ms) || 0), fn, null, owner);
 /** How many park wakeups are set — for guards (stop and delete take them along). */
 export const parkWakeupCount = () => parkWakeup.size;
 /** Fire every park wakeup NOW as if the reset were reached — the test seam that makes the parked state observable
@@ -144,7 +149,15 @@ export function wakeParkedNow() {
   return all.length;
 }
 
-/** The wakeups of agents parked at a usage limit that may fire early: `{ provider, model, measured, since, wake }`. `wake()` fires
+/** Another account of this provider was chosen: everyone of the chats `ours(chatId)` that waits at the limit or the gate of the old one
+ *  goes on now — agents, workflow agents, outer-loop runs. Each resolves its account anew when it starts. Returns the number woken. */
+export function wakeAtAccount(ours, provider) {
+  const all = [...parkWakeup].filter((e) => e.owner?.provider === provider && ours(e.owner.chatId));
+  for (const e of all) { clearTimeout(e.t); parkWakeup.delete(e); e.fn({ account: true }); }
+  return all.length;
+}
+
+/** The wakeups of agents parked at a usage limit that may fire early: `{ provider, account, model, measured, since, wake }`. `wake()` fires
  *  one as if the reset were reached, and tells the agent that it was early (`{ early: true }`). */
 export const parkedAtLimit = () => [...parkWakeup].filter((e) => e.limit).map((e) => ({
   ...e.limit, since: e.since,
@@ -198,23 +211,29 @@ export function agentCapFull(chatId, chat = null) {
  * ITS model, and without a waiting row: the pause belongs to the agent, not the chat. Unlike there, no evidence is
  * required (requireReset): the agent's turn HAS failed.
  *
- * @param {Object} a  { errorText, provider, model, sessionId, attempts, chat }
- * @param {{window:(provider:string, chat:Object)=>Promise<Object[]>, autoContinueOn:()=>boolean}} limit
+ * Another account chosen for the workspace while the turn ran, or while the windows are read here: the limit is one of the OLD account
+ * and the decision is made, so the agent goes on at once, without an attempt. Used-up credit parks nobody here, not even where another
+ * account could be chosen (a chat waits then, auto-continue.js): a parked agent is work, and it would hold a swap of the server for days.
+ *
+ * @param {Object} a  { errorText, provider, account, model, sessionId, attempts, chat }
+ * @param {{window:(provider:string, chat:Object, o:{account:string})=>Promise<Object[]>, autoContinueOn:()=>boolean}} limit
  * @returns {Promise<null|{dueAt:number, resetsAt:number, measured?:boolean}|{note:string}>}  `measured`: the reset comes from a
  *          measured window, not only from the error message (condition of the early wake, runs/park-early.js)
  */
-export async function agentLimitChoice({ errorText, provider, model, sessionId, attempts = 0, chat }, limit) {
+export async function agentLimitChoice({ errorText, provider, account = "", model, sessionId, attempts = 0, chat }, limit) {
   const now = Date.now();
   const hit = limits.detectLimitHit({ stderr: errorText, now });
   if (!hit.hit) return null;
   if (!limit?.autoContinueOn?.()) {
     return { note: T("Usage limit reached — auto-continue is switched off, the subagent does not wait.") };
   }
-  if (attempts >= limits.MAX_CONTINUES) {
+  const moved = () => Boolean(account) && account !== accountFor({ workspaceId: chat?.workspaceId, provider });
+  if (attempts >= limits.MAX_CONTINUES && !moved()) {
     return { note: T`Usage limit: giving up after ${attempts} continuations.` };
   }
   // Codex reads its windows from the thread's session file — the AGENT's, not the chat's.
-  const window = await Promise.resolve(limit.window(provider, { ...chat, model: model || chat?.model || "", claudeSessionId: sessionId || "" })).catch(() => []);
+  const window = await Promise.resolve(limit.window(provider, { ...chat, model: model || chat?.model || "", claudeSessionId: sessionId || "" }, { account })).catch(() => []);
+  if (moved()) return { dueAt: now, atGate: true, anew: true };
   const wait = limits.chooseWait({ windows: window || [], now, hintResetAt: hit.resetAt, creditsHint: hit.credits });
   if (wait.ok) return { dueAt: wait.resumeAt, resetsAt: wait.window?.resetsAt || hit.resetAt || 0, measured: Boolean(wait.window) };
   // Reset unknown: look again in growing steps — as for the run (probeDelayMs).
@@ -262,7 +281,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
   // Deliberately the same shape as the main run's spec (same permissions, same directories, same MCP set) — with three
   // differences: own system prompt, own MCP config (depth → no further delegation, no question, own browser profile)
   // and no builtin agent tool.
-  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, worktree = null, tools, skills, sessionId: sid, sessionLost = false, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null }) {
+  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, worktree = null, tools, skills, sessionId: sid, sessionLost = false, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null, account = "" }) {
     const agentInstance = (agentIdentifier || null) === coreIdentifier ? instance : instanceFromIdentifier(agentIdentifier);
     const agentLocation = locationOfTheAgents(runLocation, coreIdentifier, agentIdentifier);
     if (agentLocation !== runLocation) createLocation(agentLocation);
@@ -417,6 +436,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const codexCut = prov === "codex" && !ol ? codexIntersectionOfTheBuiltins(set.builtin, permissionMode) : { permissionMode };
     const spec = {
       cwd: agentCwd,
+      workspaceId: chat.workspaceId, account: account || accountFor({ workspaceId: chat.workspaceId, provider: prov }), // by ITS provider, not the chat's; fixed for a turn
       instance: agentInstance, // start in the project container; null = in the backend
       // CPU saver: every agent of this core is background work — with the toggle on `saver: true` (nice, waiting before
       // Bash), otherwise the field is missing (runs/saver.js). Read per turn.
@@ -652,7 +672,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
   // "SubagentStop" (see onFinish): the hooks from the settings, in the CORE's shell (its instance, its working
   // folder). Payload: `agent` = type, `result` or for "failed" `error`, at most 4,000 characters each, `cwd`,
   // `session_id` of the chat's session, plus `agent_id`; the matcher checks the type.
-  const subagentStopHook = (rep) => {
+  const subagentStopHook = (rep, info) => {
     if (!rep?.status || rep.status === "running") return;
     const hooks = loadAgentHooks().filter((h) => h.event === "SubagentStop");
     if (!hooks.length) return;
@@ -660,7 +680,8 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     const content = rep.status === "failed" ? { error: String(rep.error || "").slice(0, 4000) } : { result: String(rep.report || "").slice(0, 4000) };
     let sessionId = "";
     try { sessionId = store.getChat(chatId)?.claudeSessionId || ""; } catch { /* without a session empty */ }
-    fireAgentHook("SubagentStop", { agent: type, agent_id: String(rep.agentId || ""), ...content }, { hooks, instance: instance || null, cwd, name: type, sessionId })
+    fireAgentHook("SubagentStop", { agent: type, agent_id: String(rep.agentId || ""), ...content }, { hooks, instance: instance || null, cwd, name: type, sessionId,
+      env: { ...process.env, ...accountEnvironment(chat.workspaceId, instance || null, { provider: info.provider, account: info.account }) } })
       .catch((e) => console.error("[agent] SubagentStop hook:", e?.message || e));
   };
   const live = new Set(); // agentId of the live subagents
@@ -730,6 +751,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       store.addUsageEventWith({
         chatId, runId: "", step: 0, agentId, ...(booking || {}),
         provider: info.provider || providerName,
+        account: info.account || "", // the one its turn ran with
         model: info.model || "",
         // Reported cost (OpenRouter, USD; null ⇒ the tick asks or estimates), generation ids, the last round's provider.
         ...(metered ? meteredBooking(u) : subscriptionBooking(u)),
@@ -751,9 +773,9 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // What a subagent without a model inherits: the chat's model at the same provider, otherwise the default — the
     // same resolution as for the main run (`chat.model || defaultModelFor(…)`, runs/do-run.js).
     parentModel: chat.model || "",
-    defaultModel: (p) => { try { return defaultModelFor(p) || ""; } catch { return ""; } },
+    defaultModel: (p) => { try { return defaultModelFor(p, accountFor({ workspaceId: chat.workspaceId, provider: p })) || ""; } catch { return ""; } },
     agentDefs: () => agentDefs,
-    hosts: () => agentHosts(),
+    hosts: () => agentHosts(chat.workspaceId),
     resolveRef: (ref, fallback) => resolveModelRef(ref, fallback),
     // Against the chat's set PLUS the workspace skills an applicable workspace agent names in its definition
     // (toolchain/skill-catalog.js skillStock — the same computation as the type's description).
@@ -794,11 +816,13 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     forkTranscript: (p) => (PROVIDERS[p]?.caps?.ownsAgentLoop === false ? forkTranscript(chatId) : []),
     // Limit parking per agent: only with the run's limit connections (`context.limit` — they live in the runs cycle
     // this file must not import). Without them an agent fails at the limit.
-    atLimit: limit ? (a, errorText, { attempts, sessionId }) => agentLimitChoice({
-      errorText, provider: a.provider, model: a.model, sessionId, attempts, chat: store.getChat(chatId) || chat,
+    atLimit: limit ? (a, errorText, { attempts, sessionId, account }) => agentLimitChoice({
+      errorText, provider: a.provider, account, model: a.model, sessionId, attempts, chat: store.getChat(chatId) || chat,
     }, limit) : null,
     waitsForLogin: (agentId) => store.agentLoginPending(chatId, agentId),
     wakeup,
+    // The session of an agent under another account than the one that led it (account-session.js), as in the chat.
+    refusedElsewhere, answeredUnder,
     stallClock,
     // Workflow agents: 180 s, up to 5 restarts — the same watchdog, parameterised (agent-runtime.js).
     ...(own && workflowAgent ? { stallRule: workflowStallRule } : {}),
@@ -883,7 +907,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       // The "SubagentStop" hook: HERE, at the end of every subagent and workflow agent of every provider — `settle`
       // calls onFinish exactly once per end. Not when silenced (the chat is deleted), not for an outer-loop run (it
       // observes, it is no subagent). Not awaited: a hook never stops the core.
-      if (!ol) subagentStopHook(info.report);
+      if (!ol) subagentStopHook(info.report, info);
       bookConsumption(info, rec.agentId);
       // Nobody waited for the report (background agent or expired waiting time). If the turn holds, the report goes
       // into ITS process (reports). Otherwise as a completion notice via the wake path — unless the agent was
@@ -1121,7 +1145,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     stallState: (id) => runtime.stallState(id),
     list: () => runtime.list(),
     types: () => runtime.types(),
-    hosts: () => agentHosts(),
+    hosts: () => agentHosts(chat.workspaceId),
     close: () => {
       ownCores.delete(ctl);
       noAnswerComes();

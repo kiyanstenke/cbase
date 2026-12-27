@@ -37,6 +37,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { saverOn } from "./saver.js";
+import { accountEnvironment } from "../providers/account-environment.js";
 import { createMonitorRuntime } from "../providers/monitor-runtime.js";
 import * as store from "../store.js";
 import { sse } from "../runtime/sse.js";
@@ -466,7 +467,8 @@ function attemptResume(row) {
   row.attempts += 1;
   refreshInventory();
   try {
-    startMonitor(row.chatId, row.args, { cwd: row.cwd, instance, resume: { row },
+    // A new process: the accounts its workspace has chosen by now.
+    startMonitor(row.chatId, row.args, { cwd: row.cwd, env: { ...process.env, ...accountEnvironment(chat.workspaceId, instance) }, instance, resume: { row },
       deliver: (text) => delivery?.(row.chatId, text), meta: { taskId: row.taskId, startedAt: row.startedAt } });
   } catch (err) {
     failedAttempt(row, String(err?.message || err), "");

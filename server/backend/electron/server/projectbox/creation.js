@@ -709,6 +709,9 @@ export function neverMounted({ home, data, flat, addition = [] }) {
     h(".vscode-remote-containers", "helper of Dev Containers — B executes it"),
     h(".claude", "the CLI home of the user", false), h(".codex", "the Codex home of the user", false),
     h(".claude.json", "state of the Claude CLI"),
+    // What the CLIs obey when the backend runs them for a further account (providers/account-folders.js ACCOUNT_CONFIG, bound in
+    // accounts-folders.test.js). Only the login folders are shared: a `settings.json` written there by a container runs nothing in B.
+    h(".claude-accounts", "settings of further Claude accounts — B obeys them"), h(".codex-accounts", "Codex homes of further accounts — B obeys them"),
     // What OTHER domain folders never want to see mounted, whose literals do not belong here: the backups of the copies
     // `<data>/copies-backup` (stacks/location.js) — through the creation context (instance.js setNeverMountedAddition, set in
     // server.js), because projectbox/ never imports stacks/.

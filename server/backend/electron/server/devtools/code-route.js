@@ -12,6 +12,7 @@ import { abortOf, lspEditorResponse } from "../lsp/routes.js";
 import { folderTouched } from "../lsp/actions.js";
 import { codemapResponse } from "../codemap/index.js";
 import { createTerminal } from "../terminal.js";
+import { withAccounts } from "../providers/account-environment.js";
 import { terminalFolder } from "./terminal-folder.js";
 import { debugLaunch } from "../debug.js";
 import * as store from "../store.js";
@@ -702,7 +703,9 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
     let cwd;
     try { cwd = await terminalFolder(root, b.cwd, inst); }
     catch (e) { const text = String(e?.message || e); return done(Number(e?.status) || 400, { error: text, ...(e?.code ? { code: e.code } : {}) }); }
-    try { return done(201, { ...createTerminal({ cwd, cols: b.cols, rows: b.rows, tag: session, instance: inst }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
+    // `claude` and `codex` typed here use the accounts of the workspace, like its chats — those it has now: an open shell keeps its own.
+    const whose = (chatFromTag && store.getChat(chatFromTag)?.workspaceId) || opts.workspaceId || null;
+    try { return done(201, { ...createTerminal({ cwd, cols: b.cols, rows: b.rows, tag: session, instance: inst, env: withAccounts(process.env, whose, inst) }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
   }
 
   // The code map (codemap/): `POST /lsp/codemap/<status|graph|layout|rescan|base>` — BEFORE the generic `/lsp/<action>` below, project

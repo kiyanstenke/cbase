@@ -19,6 +19,7 @@ import { isRequestTooLong } from "./too-long.js";
 import { visionBlocks } from "./vision-blocks.js";
 // The run's hooks (process, deadline, stdin, instance, LFS environment) — ONE path with the core's "SubagentStop".
 import { fireAgentHook, executeHook, matchingHooks } from "./hook-run.js";
+import { withAccounts } from "./account-environment.js";
 // The reported costs of a round (OpenRouter `usage.cost`, see connectors/consumption.js) — all or nothing per run.
 import { generationsPlus, combinedCost, withCostMissing } from "./connectors/consumption.js";
 import { readInRuntimeFolder } from "../runs/runtime-limit.js";
@@ -140,6 +141,7 @@ const QUOTA_PATTERN = [
 
 /** Quota exhausted? Then repeating changes nothing — the finding belongs up at once. */
 export function isQuotaError(err) {
+  if (err?.limit) return true; // the connector knows it from the status (connectors/openrouter-refusal.js)
   const m = String(err?.message || err);
   return QUOTA_PATTERN.some((re) => re.test(m));
 }
@@ -453,8 +455,10 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // onBackgroundShell: sign of life of a `Bash(run_in_background)`. The notices are byte-equal with those of the
   // Claude CLI (system/task_started|task_updated) — runs/do-run.js keeps the run open through them and shows
   // "N tasks running", without a special path for the engine.
+  // `env`: the server's, with the CLI logins of the run's workspace — for its shells, its hooks and the MCP servers it starts, once per run.
+  const env = withAccounts(process.env, spec.workspaceId, spec.instance || null, { provider: connector.id, account: spec.account });
   const toolCtx = {
-    cwd, addDirs: spec.addDirs || [], env: process.env, signal: controller.signal, runId: sessionId,
+    cwd, addDirs: spec.addDirs || [], env, signal: controller.signal, runId: sessionId,
     // The run's instance: fixed at the turn start; Bash starts in its container, the environment then goes along as an
     // allowlist (runtime/inProject.js). `null` = no instance.
     instance: spec.instance || null,
@@ -602,7 +606,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // onServerRequest answers server→client requests: sampling/createMessage lets a server query the model of THIS run,
   // roots/list names the allowed working roots to it.
   const pool = await connectMcpServers(spec.mcpServers || {}, {
-    cwd,
+    cwd, env,
     instance: spec.instance || null,
     signal: controller.signal, // a stop ends the call that is open, not only the next one
     onServerRequest: async (method, params) => {
@@ -635,7 +639,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     }));
     if (params.systemPrompt) msgs.unshift({ role: "system", content: String(params.systemPrompt) });
     let t;
-    try { t = await connector.complete({ messages: msgs, tools: [], model, effort: "", signal: controller.signal, onDelta: () => {} }); }
+    try { t = await connector.complete({ account: spec.account, messages: msgs, tools: [], model, effort: "", signal: controller.signal, onDelta: () => {} }); }
     catch (e) { tallyAbort(connector.id, model, e, "main"); throw e; }
     tallyUsage(connector.id, model, t && t.usage, "main", t && t.provider);
     return { role: "assistant", content: { type: "text", text: thinkingAsResponse(t).text || "" }, model, stopReason: "endTurn" };
@@ -789,12 +793,12 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // (stdout {"additionalContext":"…"} or raw text). Executing and matching live in hook-run.js — ONE path for the
   // hooks of this run and the "SubagentStop" of the subagent core (runs/agents.js). It reads the deadline per hook.
   const matchHooks = (event, toolName) => matchingHooks(hooks, event, toolName);
-  const runHook = (command, payload) => executeHook(command, payload, { instance: spec.instance || null, cwd });
+  const runHook = (command, payload) => executeHook(command, payload, { instance: spec.instance || null, cwd, env });
   const parseHookOut = (s) => { try { return JSON.parse(String(s).trim()); } catch { return null; } };
   // Events without an effect back (SessionEnd, Notification, PreCompact, Stop): only report. The core fires "SubagentStop".
   async function fireNotifyHook(event, payload = {}) {
     if (!hooks.length) return;
-    await fireAgentHook(event, payload, { hooks, instance: spec.instance || null, cwd, sessionId });
+    await fireAgentHook(event, payload, { hooks, instance: spec.instance || null, cwd, env, sessionId });
   }
   async function firePreTool(toolName, toolInput) {
     for (const h of matchHooks("PreToolUse", toolName)) {
@@ -972,7 +976,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     for (;;) {
       let sawDelta = false;
       try {
-        const t = await conn.complete({ ...args, onDelta: (d) => { sawDelta = true; args.onDelta?.(d); } });
+        const t = await conn.complete({ ...args, account: spec.account, onDelta: (d) => { sawDelta = true; args.onDelta?.(d); } });
         return missingPrior ? { ...t, usage: { ...(t?.usage || {}), costMissing: true, ...(genPrior.length ? { generationsPrior: genPrior } : {}) } } : t;
       } catch (e) {
         if (e?.costMissing === true) missingPrior = true;
@@ -1001,7 +1005,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     const request = compactionRequest(groupAsText(fitMessages(messages.slice(1), room), nonce), { nonce });
     let summary = "";
     try {
-      const t = await conn.complete({ messages: [{ role: "user", content: request }], tools: [], model: useModel, effort: "", signal: controller.signal, onDelta: () => {} });
+      const t = await conn.complete({ account: spec.account, messages: [{ role: "user", content: request }], tools: [], model: useModel, effort: "", signal: controller.signal, onDelta: () => {} });
       // The (possibly large) summary request costs tokens too → add it to the run sum.
       tallyUsage(conn.id, useModel, t && t.usage, kind, t && t.provider);
       summary = formatSummary(thinkingAsResponse(t).text);

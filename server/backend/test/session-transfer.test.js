@@ -478,6 +478,12 @@ test("(7a) createCliHome: three folders, .claude.json once and only with oauthAc
       fs.writeFileSync(cj, "{\"own\":1}");
       assert.equal(createCliHome("p1", { home }).reason, "existing");
       assert.equal(fs.readFileSync(cj, "utf8"), "{\"own\":1}", "a second call overwrites nothing");
+      // Several Claude accounts: the shared file names whichever ran last, and a wrong name would go into the prompt.
+      // Counter-test: `severalOf` struck in cli-home.js => red.
+      store.initStore(data);
+      store.addProviderAccount({ id: "claude-0a1b2c3d" });
+      createCliHome("p2", { home });
+      assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, "projects", "p2", "home", ".claude", ".claude.json"), "utf8"))).sort(), ["hasCompletedOnboarding", "userID"]);
     });
   });
 });

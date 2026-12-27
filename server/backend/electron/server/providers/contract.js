@@ -52,6 +52,10 @@
  * @property {string[]} [promptedTools]          engine: full names of MCP tools this run's instructions demand — offered at once
  * @property {Array<{role:string,content:*}>} [transcript]  engine resume (stateless providers)
  * @property {string}   [chatId]
+ * @property {string}   [workspaceId]            whose work it is: decides the logins of everything the run starts beside its own
+ *                                               provider (providers/account-environment.js)
+ * @property {string}   [account]                the account of the run's OWN provider (providers/accounts.js accountFor): asked once
+ *                                               when the spec is built, it holds until the process or engine turn ends. Missing = the first.
  * @property {Object}   [engine]                 engine context (skills, permission callback, …)
  */
 

@@ -47,6 +47,7 @@ import * as store from "../store.js";
 import { DE } from "../i18n-de.js";
 import { T } from "../i18n.js";
 import { DIRS } from "../app-state.js";
+import { accountFor } from "../providers/accounts.js";
 import { startGateVerdict } from "../providers/index.js";
 import { MAX_CONTINUES, probeDelayMs } from "../limits.js";
 import { openAgents, setParkWakeup } from "../runs/agents.js";
@@ -135,12 +136,16 @@ function wakeupOff(runId) {
   try { w?.cancel(); } catch { /* a wakeup must not topple anything */ }
 }
 
-function setWakeup(runId, until) {
+// `atCreditGate`: another account chosen for the workspace of its chat wakes it as well (runs/agents.js wakeAtAccount).
+function setWakeup(runId, until, { atCreditGate = false } = {}) {
   wakeupOff(runId);
   const fn = () => { wakeup.delete(runId); wakeParked(runId); };
-  const cancel = setParkWakeup(Math.max(0, Number(until) - Date.now()), fn);
+  const cancel = setParkWakeup(Math.max(0, Number(until) - Date.now()), fn, atCreditGate ? ownerOf(store.outerLoopRun(runId)) : null);
   wakeup.set(runId, { cancel, fn });
 }
+
+// Whose limits a run waits for: the account the workspace of its chat uses at the provider of its agent.
+const ownerOf = (l) => (l ? { chatId: l.chatId, provider: store.outerLoopAgent(l.agentId)?.provider || l.provider } : null);
 
 /** Continue a parked run (gate) — from the wakeup, the tick (safety net), the restart grace or the gate wakeup (account switch). */
 export function wakeParked(runId) {
@@ -162,7 +167,7 @@ function park(runId, until, reason, { atCreditGate = false } = {}) {
   if (!z) return;
   if (atCreditGate) atGate.set(runId, Date.now()); else atGate.delete(runId);
   report(runId);
-  setWakeup(runId, until);
+  setWakeup(runId, until, { atCreditGate });
 }
 
 function end(runId, fields) {
@@ -503,8 +508,9 @@ export function wakeParkedOuterLoop() {
     if (wakeup.has(l.id) || cores.has(l.id)) continue;
     // Parked at the gate (recognised by the park reason): the gate wakeup may wake it early. `since` 0 — this process does
     // not know when it was parked; every stored measurement is at least as recent as the one the gate parked on.
-    if (isGateReason(store.outerLoopRun(l.id)?.error)) atGate.set(l.id, 0);
-    setWakeup(l.id, l.parkedUntil ?? Date.now());
+    const atCreditGate = isGateReason(store.outerLoopRun(l.id)?.error);
+    if (atCreditGate) atGate.set(l.id, 0);
+    setWakeup(l.id, l.parkedUntil ?? Date.now(), { atCreditGate });
     n += 1;
   }
   return n;
@@ -533,8 +539,9 @@ export function wakeOuterLoopAtGate() {
   for (const [runId, since] of [...atGate]) {
     if (closed) break;
     if (cores.has(runId)) continue;
-    if (store.outerLoopRun(runId)?.state !== "parked") { atGate.delete(runId); continue; }
-    if (!gateFreeForAllByMeasurement({ since })) continue;
+    const l = store.outerLoopRun(runId);
+    if (l?.state !== "parked") { atGate.delete(runId); continue; }
+    if (!gateFreeForAllByMeasurement({ account: accountFor(ownerOf(l)), since })) continue;
     wakeupOff(runId);
     wakeParked(runId);
     n += 1;

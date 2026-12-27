@@ -32,6 +32,7 @@ import { T, inUiLanguage } from "../i18n.js";
 import { providerForChat, resolveModelRef, agentHosts } from "../providers/index.js";
 import { chooseModel, hostsHint } from "../providers/model-choice.js";
 import { defaultModelFor } from "../account/providers.js";
+import { accountFor } from "../providers/accounts.js";
 import { broadcast } from "../runtime/sse.js";
 import { effortSavable } from "../workflows.js";
 import { deliverUserPrompt } from "../runs/queue.js";
@@ -226,8 +227,8 @@ function runValues(parent, b) {
     if (b.model.trim()) {
       try {
         Object.assign(out, chooseModel(b.model.trim(), own, {
-          resolveRef: resolveModelRef, defaultModel: (p) => { try { return defaultModelFor(p) || ""; } catch { return ""; } },
-          hint: () => hostsHint(agentHosts(), own.provider),
+          resolveRef: resolveModelRef, defaultModel: (p) => { try { return defaultModelFor(p, accountFor({ workspaceId: parent.workspaceId, provider: p })) || ""; } catch { return ""; } },
+          hint: () => hostsHint(agentHosts(parent.workspaceId), own.provider),
         }));
       } catch (e) { return { error: String(e?.message || e), reason: "model" }; }
     }

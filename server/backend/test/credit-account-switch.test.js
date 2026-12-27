@@ -199,21 +199,21 @@ test("Account switch: the gate parks until the old account's reset — a NEWER r
     seedAccount({ session: 3, week: 0, weekReset: now + 7 * 86_400_000, at: now, fable: 100 });
     check(gateFreeByMeasurement({ chat: { model: "claude-haiku-4-5-20251001" }, providerId: "claude", since: now - 1 }) === true,
       "Fable full does not hold a Haiku chat");
-    check(gateFreeForAllByMeasurement({ since: now - 1 }) === 0, "Fable full: not free for every model");
+    check(gateFreeForAllByMeasurement({ account: "claude", since: now - 1 }) === 0, "Fable full: not free for every model");
     //    b) Reading not newer than `since` ⇒ no statement; Claude only.
     seedAccount({ session: 3, week: 0, weekReset: now + 7 * 86_400_000, at: now + 1 });
     check(gateFreeByMeasurement({ chat: { model: "claude-haiku-4-5-20251001" }, providerId: "claude", since: now + 1 }) === false,
       "a reading that is not newer than the row does not wake");
     check(gateFreeByMeasurement({ chat: { model: "gpt-6-sol" }, providerId: "codex", since: 0 }) === false, "Codex: the gate does not judge");
-    check(gateFreeForAllByMeasurement({ since: now }) === now + 1, "free for every model ⇒ the measurement time");
-    check(gateFreeForAllByMeasurement({ since: now + 1 }) === 0, "the same reading twice ⇒ no statement");
+    check(gateFreeForAllByMeasurement({ account: "claude", since: now }) === now + 1, "free for every model ⇒ the measurement time");
+    check(gateFreeForAllByMeasurement({ account: "claude", since: now + 1 }) === 0, "the same reading twice ⇒ no statement");
     //    c) Judged at the time of the MEASUREMENT: a window that was full and still valid at measurement is not
     //       "free" just because its reset has passed meanwhile — that is the normal reset, and the timer wakes it.
     const earlier = Date.now() - 10_000;
     seedAccount({ session: 3, week: 100, weekReset: earlier + 1_000, at: earlier });
     check(gateFreeByMeasurement({ chat: { model: "claude-haiku-4-5-20251001" }, providerId: "claude", since: earlier - 1 }) === false,
       "a window full at measurement is not free because its reset has now passed");
-    check(gateFreeForAllByMeasurement({ since: earlier - 1 }) === 0, "the same for the strict question");
+    check(gateFreeForAllByMeasurement({ account: "claude", since: earlier - 1 }) === 0, "the same for the strict question");
 
     assert.deepEqual(error, []);
     finished = true;

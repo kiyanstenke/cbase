@@ -749,7 +749,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         }
         gateAttempt += 1;
         journal({ kind: "waiting", n: e.n, key: e.key, phase: e.ph, reason: "credit-gate", provider: target.provider, percent: gate.percent, window: gate.window, until: gate.until });
-        await run2.park.atGate({ until: gate.until, wakeup: setParkWakeup });
+        await run2.park.atGate({ until: gate.until, wakeup: setParkWakeup, owner: { chatId, provider: target.provider } });
         continue;
       }
       // Under both caps AND at the storage gate (cap.js): whoever waits for memory is in the journal as "waiting" with

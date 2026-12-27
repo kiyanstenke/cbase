@@ -33,7 +33,8 @@ export function amount(v) {
 // field means "unknown", and the report of a connector without both stays byte-identical.
 // `generationId`: the id of the OpenRouter response (`gen-…`) — with it the periodic inquiry asks for a missing amount
 // (account/openrouter-inquiry.js). Only if the connector knows it.
-export function reportConsumption(callback, { provider = "", model = "", input = 0, output = 0, cached = 0, cacheWrite = 0, billing = "", cost = null, upstream = "", generationId = "" } = {}) {
+// `account`: whose consumption it is — like the billing kind from providers/index.js runOnce, never from the connector.
+export function reportConsumption(callback, { provider = "", model = "", input = 0, output = 0, cached = 0, cacheWrite = 0, billing = "", cost = null, upstream = "", generationId = "", account = "" } = {}) {
   if (typeof callback !== "function") return;
   const warn = (e) => console.warn(`[consumption] callback of a one-time call failed: ${e?.message || e}`);
   const k = amount(cost);
@@ -42,7 +43,7 @@ export function reportConsumption(callback, { provider = "", model = "", input =
   try {
     const r = callback({ provider: String(provider || ""), model: String(model || ""), input: count(input), output: count(output), cached: count(cached),
       cacheWrite: count(cacheWrite), billing: BILLING.has(billing) ? billing : "", ...(k !== null ? { cost: k } : {}), ...(a ? { upstream: a } : {}),
-      ...(g ? { generationId: g } : {}) });
+      ...(g ? { generationId: g } : {}), ...(account ? { account: String(account) } : {}) });
     if (r && typeof r.then === "function") r.then(undefined, warn);
   } catch (e) { warn(e); }
 }

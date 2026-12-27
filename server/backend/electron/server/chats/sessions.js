@@ -139,8 +139,9 @@ export function cleanUpSessions(collection, { rootFallback = null, warn = consol
       report(`[session] ${sid} stays — cannot read whether someone still carries it (${err?.message || err})`);
       continue;
     }
-    if (supported) result.remained.push(sid);
-    else fallen.push([sid, e]);
+    if (supported) { result.remained.push(sid); continue; }
+    fallen.push([sid, e]);
+    try { store.forgetSessionAccount(sid); } catch (err) { report(`[session] ${sid}: the note of its account stays (${err?.message || err})`); }
   }
   if (!fallen.length) return result;
   let h;

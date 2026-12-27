@@ -30,6 +30,7 @@ import { originVerdict } from "./runtime/origin.js";
 import { requestBegin, requestEnd, startLoopWatch } from "./runtime/loop-watch.js";
 import { SCHEDULED_CHECK_MS, scheduledAtStart, scheduledTick } from "./scheduled/tick.js";
 import { accountRoutes, codexRoutes } from "./account/routes.js";
+import { accountsRoutes } from "./account/accounts-routes.js";
 import { activeRunsGateRoute, activeRunsRoute } from "./runs/routes.js";
 import { autocompactNotifyRoutes, settingsRoutes } from "./settings/routes.js";
 import { broadcast, eventStreamRoute, setRunState, sse } from "./runtime/sse.js";
@@ -939,6 +940,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     chatCreateRoute,
     loginRoutes, // /api/login-gate…, /api/chats/:id/login, /api/chats/:id/logins… (vault/routes.js) — before chatRoutes
     chatRoutes,
+    accountsRoutes,
     accountRoutes,
     workflowRunRoutes,
     codexRoutes,

@@ -13,6 +13,7 @@ import { agentRunFor, agentModelFor, autoModelFor } from "../settings/agent-mode
 import { broadcast, sse } from "../runtime/sse.js";
 import { autocompactPercent, clearChatContext, compactChatContext, compactionDue, switchChatProvider, unsummarized } from "../runs/post-run.js";
 import { defaultModelFor } from "../account/providers.js";
+import { accountFor } from "../providers/accounts.js";
 import { dismissAsk } from "../runs/ask.js";
 import { withdrawLogins } from "../runs/logins.js";
 import { stopStep } from "./step-work.js";
@@ -33,7 +34,7 @@ import { withEarmarked } from "./graph-message.js";
 function providerDue(chat, workflow) {
   const { provider, model } = wf.chatFieldsFromRun(workflow?.run);
   if (!provider || provider === providerForChat(chat) || !unsummarized(chat.id)) return null;
-  return { provider, model: model || defaultModelFor(provider) };
+  return { provider, model: model || defaultModelFor(provider, accountFor({ workspaceId: chat.workspaceId, provider })) };
 }
 
 // Starts a workflow in a chat. Returns: { run } — or { blocked, key, lock } when another run
@@ -284,7 +285,7 @@ async function judgeNodeDone(chat, node, lastOutput, vars, loop, model = "", { o
 function doneJudgeModel(run, chat = null) {
   const s = wf.normalizeRunSettings(run);
   if (s.doneModel) return s.doneProvider ? `${s.doneProvider}::${s.doneModel}` : s.doneModel;
-  if (isProviderId(s.doneProvider)) return `${s.doneProvider}::${defaultModelFor(s.doneProvider)}`;
+  if (isProviderId(s.doneProvider)) return `${s.doneProvider}::${defaultModelFor(s.doneProvider, accountFor({ workspaceId: chat?.workspaceId, provider: s.doneProvider }))}`;
   return agentModelFor("workflow", autoModelFor("workflow", chat));
 }
 // List of a loop without fixed elements.

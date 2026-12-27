@@ -1,7 +1,7 @@
 // Routes: workspaces. Each function takes ctx = { req, res, url, p, m } (sub-slices of a family additionally wid/sub/ws)
 // and returns NEXT when it is not responsible; any other return value means "answered". Call order: ROUTES in server.js.
 // Functions: workspaceListRoutes · workspaceRoutes (owner) · coreWorkspaceRoutes (base, overview) ·
-// deletionWorkspaceRoutes (./erase.js: deleting) ·
+// deletionWorkspaceRoutes (./erase.js: deleting) · accountsWorkspaceRoutes (./accounts-routes.js: which accounts it works with) ·
 // tailWorkspaceRoutes (agents, file-search, settings-json, setup-mcp, projects, context, browser/ensure, codeRoute).
 // A project is created only via POST …/projects.
 // workspaceRoutes owns the family: preamble (regex, lookup, 404), then the table of sub-slices in order.
@@ -30,6 +30,7 @@ import { dumpIntoProject, validateOkf } from "../projects/context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "../projects/context-form.js";
 
 import { managedPath, managedPathsOn, managedWsRoot } from "./git-auth.js";
+import { accountsWorkspaceRoutes, withAccounts } from "./accounts-routes.js";
 import { deletionWorkspaceRoutes } from "./erase.js";
 
 import { scheduledWorkspaceRoutes } from "../scheduled/routes.js";
@@ -65,7 +66,7 @@ export async function workspaceListRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
 
       // ── Workspaces ───────────────────────────────────────────────────────
-      if (p === "/api/workspaces" && m === "GET") return send(res, 200, store.listWorkspaces().map(withProjectFields));
+      if (p === "/api/workspaces" && m === "GET") return send(res, 200, store.listWorkspaces().map(withProjectFields).map(withAccounts));
       if (p === "/api/workspaces" && m === "POST") {
         const b = await readBody(req);
         let wsPath = String(b.path || "").trim();
@@ -87,7 +88,7 @@ export async function workspaceListRoutes(ctx) {
         try { seedAgendaKeeper(ws.id); } catch (e) { console.error("[outer-loop] seeding the agenda keeper failed:", e?.message || e); }
         // The timeline agent likewise — otherwise the start migration catches up.
         try { seedTimelineAgent(ws.id); } catch (e) { console.error("[outer-loop] seeding the timeline agent failed:", e?.message || e); }
-        return send(res, 201, ws);
+        return send(res, 201, withAccounts(ws));
       }
   return NEXT;
 }
@@ -102,6 +103,7 @@ export async function workspaceRoutes(ctx) {
         const fctx = { ...ctx, wid, sub, ws };
         for (const s of [
           coreWorkspaceRoutes,
+          accountsWorkspaceRoutes, // the choice of the accounts — workspaces/accounts-routes.js
           deletionWorkspaceRoutes, // the deletion and the question before it — workspaces/erase.js
           toolchainWorkspaceRoutes,
           skillHistoryWorkspaceRoutes, // history, recently deleted, deletion requests, switch of the skills (toolchain/skill-routes.js)
@@ -121,15 +123,15 @@ export async function workspaceRoutes(ctx) {
 export async function coreWorkspaceRoutes(ctx) {
   const { req, res, url, p, m, wid, sub, ws } = ctx;
 
-        if (sub === "" && m === "GET") return send(res, 200, withProjectFields(ws));
+        if (sub === "" && m === "GET") return send(res, 200, withAccounts(withProjectFields(ws)));
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
           if (typeof b.name === "string" && b.name.trim()) {
             const renamed = store.renameWorkspace(wid, b.name.trim());
             broadcast({ type: "workspace_renamed", workspaceId: wid, name: renamed.name });
-            return send(res, 200, renamed);
+            return send(res, 200, withAccounts(renamed));
           }
-          return send(res, 200, ws);
+          return send(res, 200, withAccounts(ws));
         }
         if (sub === "/overview" && m === "GET") {
           const exists = fs.existsSync(ws.path);
@@ -300,7 +302,7 @@ export async function tailWorkspaceRoutes(ctx) {
           // Put into the workspace dumpster archive (free categories).
           const toWorkspace = async () => {
             const cats = store.categories(wid).map((c) => c.category);
-            const cls = await classifyContext(text, cats, agentRunFor("classify"));
+            const cls = await classifyContext(text, cats, { ...agentRunFor("classify"), workspaceId: wid });
             const item = store.insertContext(wid, { ...cls, body: text, source: src, createdAt: Date.now() });
             // The FORM (projects/context-form.js) — hints only, here too (cbase_workspace_context_add).
             const { formHints } = checkContextForm({ title: cls.title, summary: cls.summary, body: text, category: cls.category });
@@ -323,7 +325,7 @@ export async function tailWorkspaceRoutes(ctx) {
           const hintsFor = (p) => store.listProjectContext(p.id, { withBody: false }).slice(0, 5).map((e) => e.title).filter(Boolean).join("; ");
           const projList = projects.map((p) => ({ id: p.id, name: p.name, hints: hintsFor(p) }));
           let routing = { decision: "none" };
-          try { routing = await routeDumpToProject({ text, projects: projList, ...agentRunFor("curator") }); } catch {}
+          try { routing = await routeDumpToProject({ text, projects: projList, ...agentRunFor("curator"), workspaceId: wid }); } catch {}
 
           if (routing.decision === "project" && routing.projectId) {
             const proj = projects.find((p) => p.id === routing.projectId);

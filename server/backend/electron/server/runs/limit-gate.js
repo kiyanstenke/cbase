@@ -6,6 +6,7 @@
 // back that does not get past both.
 
 import crypto from "node:crypto";
+import { accountFor, accountProvider, isFirstAccount } from "../providers/accounts.js";
 import { codexLiveCached, codexLiveLimits, codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
 import * as limits from "../limits.js";
 import { sessionSettled } from "./session-wait.js";
@@ -96,6 +97,10 @@ function limitGroupText(group, label = "") {
 // clockText, fallback described there. In the process's zone the user container would say UTC.
 const clockText = (ts) => clockTextValue(ts);
 
+// Whose limits count for the work of a chat at this provider: the account its workspace has chosen NOW. Everything below asks the
+// windows of one account; a measurement of another one says nothing, neither "full" nor "free".
+const accountOfChat = (chat, providerId) => accountFor({ workspaceId: chat?.workspaceId, provider: providerId });
+
 // Fetch the provider's limit windows. Claude: the usage endpoint (fresh, not from the 60 s cache). Codex: the
 // rate_limits snapshot from the thread's rollout file — purely local. Third-party providers (loop engine) have no
 // such source; then it stays with what the error message gives (reset hint) or with probing.
@@ -125,7 +130,7 @@ function lockingWindow({ gateRow = false, chat = null, providerId = "", windows 
 // (`gate.model`) that the row does not carry — for those the caller asks gateFreeForAllByMeasurement.
 function gateFreeByMeasurement({ chat = null, providerId = "", since = 0 } = {}) {
   if (providerId !== "claude") return false;
-  const usage = usageInMemory();
+  const usage = usageInMemory(accountOfChat(chat, providerId));
   const measuredAt = Number(usage?.at) || 0;
   if (!measuredAt || measuredAt <= since) return false;
   const windows = limits.windowForModel(limits.claudeWindows(usage), chat?.model || defaultModelFor(providerId));
@@ -134,9 +139,11 @@ function gateFreeByMeasurement({ chat = null, providerId = "", since = 0 } = {})
 // The stricter question for everything whose model no row carries (workflow agents at the gate, outer-loop runs at
 // the gate, parked verdicts and compactions): does the gate hold for NO model anymore (no time lock at the gate
 // threshold, model-specific windows included)? Then everyone woken starts, nobody parks again from the same
-// measurement. Evaluated at its time as above. → the measurement time or 0.
-function gateFreeForAllByMeasurement({ since = 0 } = {}) {
-  const usage = usageInMemory();
+// measurement. Evaluated at its time as above. → the measurement time or 0. `account`: whose measurement — never assumed; the gate
+// judges Claude accounts only, for every other one there is no statement.
+function gateFreeForAllByMeasurement({ account, since = 0 }) {
+  if (accountProvider(account) !== "claude") return 0;
+  const usage = usageInMemory(account);
   const measuredAt = Number(usage?.at) || 0;
   if (!measuredAt || measuredAt <= since) return 0;
   return limits.timeLocks(limits.claudeWindows(usage), { now: measuredAt, threshold: limits.START_GATE_PERCENT }).length ? 0 : measuredAt;
@@ -151,7 +158,9 @@ function waitTimeFor({ gateRow = false, chat = null, providerId = "", windows = 
   return limits.gateWaitTime({ windows, model: gateModel, now, hintResetAt });
 }
 
-async function limitWindowsFor(providerId, chat, { force = true } = {}) {
+// `account`: whose windows; left out: the one the chat's workspace has chosen.
+async function limitWindowsFor(providerId, chat, { force = true, account = "" } = {}) {
+  const whose = account || accountOfChat(chat, providerId);
   const model = chat?.model || defaultModelFor(providerId);
   try {
     if (providerId === "codex") {
@@ -159,16 +168,16 @@ async function limitWindowsFor(providerId, chat, { force = true } = {}) {
       // another bucket, `workspace_member_credits_depleted`, a window written as null), the provider is asked live
       // (codex-limits.js) — it knows the window and its reset. Only without both the homes of the user container: a
       // project home counts only with the rollout of its own thread (above).
-      const snap = codexRateLimitSnapshot({ threadId: chat?.claudeSessionId || "" });
+      const snap = codexRateLimitSnapshot({ threadId: chat?.claudeSessionId || "", account: whose });
       const own = snap ? limits.codexWindows(snap) : [];
       if (own.some(limits.isExhausted)) return limits.windowForModel(own, model);
-      const live = await codexLiveLimits({ force: true });
+      const live = await codexLiveLimits({ account: whose, force: true });
       if (live) return limits.windowForModel(limits.codexWindows(live.snapshot), model);
       if (snap) return limits.windowForModel(own, model);
-      const u = codexUsage("", { projectHomes: false });
+      const u = codexUsage("", { projectHomes: false, account: whose });
       return u?.connected ? limits.windowForModel(limits.codexWindows(u), model) : [];
     }
-    if (providerId === "claude") return limits.windowForModel(limits.claudeWindows(await fetchUsageLimits({ force })), model);
+    if (providerId === "claude") return limits.windowForModel(limits.claudeWindows(await fetchUsageLimits({ account: whose, force })), model);
   } catch (e) { console.error("[limit] windows not readable:", e?.message || e); }
   return [];
 }
@@ -181,19 +190,19 @@ async function limitWindowsFor(providerId, chat, { force = true } = {}) {
 // message (spend cap, a window the endpoint shows late) would look free at once. An image from before this field carries
 // none — then only Codex counts, whose live answer says itself whether work is possible.
 // The measurement in memory is taken while it is younger than LIMIT_RECHECK_MS (the clients poll it anyway); otherwise the
-// provider is asked, so parked agents cost at most one question per span.
+// provider is asked, so parked agents cost at most one question per span and account. `account`: the one the agent parked with.
 const LIMIT_RECHECK_MS = 5 * 60_000;
-async function limitFreeByMeasurement({ provider = "", model = "", measured, since = 0 } = {}) {
+async function limitFreeByMeasurement({ provider = "", account = provider, model = "", measured, since = 0 } = {}) {
   if (!(measured === true || (measured === undefined && provider === "codex"))) return false;
   const recent = (z) => (z && Date.now() - (Number(z.at) || 0) < LIMIT_RECHECK_MS ? z : null);
   let state = null;
   let windows = [];
   if (provider === "codex") {
-    state = recent(codexLiveCached()) || await codexLiveLimits();
+    state = recent(codexLiveCached(account)) || await codexLiveLimits({ account });
     if (state?.usage?.ordinaryUsageAllowed !== true) return false;
     windows = limits.codexWindows(state.snapshot);
   } else if (provider === "claude") {
-    state = recent(usageInMemory()) || await fetchUsageLimits({ force: false });
+    state = recent(usageInMemory(account)) || await fetchUsageLimits({ account, force: false });
     windows = limits.claudeWindows(state);
   } else return false;
   const measuredAt = Number(state?.at) || 0;
@@ -255,15 +264,30 @@ function detectCreditSwitch(text) {
 // the old cache (up to 60 s) or a provider that has not rolled yet — only a fresh fetch tells them apart. After that
 // the same rule as in the wake check applies: a window with a past reset does not lock. Otherwise the gate would
 // park anew every 20 s, each time with a gate row and a notification, without a cap.
-async function creditGateStatus(providerId, { model = "" } = {}) {
+//
+// A FURTHER account nobody looks at has no fresh value, and its first question can take long (an expired token is renewed by the CLI
+// first, up to a minute). A start waits GATE_ASK_MS for it at most: then nothing could be read, the turn starts, and the question goes
+// on alongside for the next one. The first account is asked as ever: a client looks at it all the time.
+const gateAskMs = () => Number(process.env.CBASE_GATE_ASK_MS) || 10_000; // read lazily, like the sweeper's tick
+function inTime(question, account) {
+  if (isFirstAccount(account)) return question;
+  let timer;
+  const over = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer for ${account} in time`)), gateAskMs()); });
+  return Promise.race([question, over]).finally(() => clearTimeout(timer));
+}
+async function askGate(account, model) {
+  let usage = await fetchUsageLimits({ account, force: false });
+  let window = limits.claudeWindows(usage);
+  if (limits.gateWindowStale(window, { model })) {
+    usage = await fetchUsageLimits({ account, force: true });
+    window = limits.claudeWindows(usage);
+  }
+  return { usage, window };
+}
+async function creditGateStatus(providerId, { model = "", account = providerId } = {}) {
   if (providerId !== "claude") return null;
   try {
-    let usage = await fetchUsageLimits({ force: false });
-    let window = limits.claudeWindows(usage);
-    if (limits.gateWindowStale(window, { model })) {
-      usage = await fetchUsageLimits({ force: true });
-      window = limits.claudeWindows(usage);
-    }
+    const { usage, window } = await inTime(askGate(account, model), account);
     const measuredAt = Number(usage?.at) || 0;
     return { window, measuredAt, ageMs: measuredAt ? Date.now() - measuredAt : Infinity };
   } catch (e) {
@@ -285,12 +309,17 @@ async function creditGateStatus(providerId, { model = "" } = {}) {
 //
 // → { ok:true, reason } · { ok:true, reason:"overruled"|"stale", window, percent }
 //   · { ok:false, reason:"credit-gate", window, percent, windows }
+//   `account`: whose windows; left out: the one the chat's workspace has chosen.
 //   `windows` are the windows of THIS chat (limits.windowForModel): the turn caller computes the wait time from
 //   them — with all windows it would take the reset of a foreign model.
-async function gateVerdict({ providerId, chatId = "", model = "", overruled = false } = {}) {
+async function gateVerdict({ providerId, account = "", chatId = "", model = "", overruled = false } = {}) {
   const gateOn = creditGateOn();
   if (!gateOn) return { ok: true, reason: "off" };
-  const state = await creditGateStatus(providerId, { model });
+  // Another account chosen while the gate was reading: the verdict would be about the old one. So the new one is asked — otherwise the
+  // start would wait for a reset nobody waits for any more, and the choice (account-switch.js) has found nothing to wake yet.
+  let state, whose;
+  const now = () => account || accountFor({ chatId, provider: providerId });
+  do state = await creditGateStatus(providerId, { model, account: whose = now() }); while (whose !== now());
   if (!state) return { ok: true, reason: "unknown" };
   const verdict = limits.mayStartTurn({ windows: state.window, gateOn, overruled, model });
   if (verdict.ok && verdict.reason !== "overruled") return { ok: true, reason: verdict.reason };
@@ -321,11 +350,11 @@ async function gateVerdict({ providerId, chatId = "", model = "", overruled = fa
 //
 // An error in the check itself lets the call through: the gate is a cost brake, not a safeguard — a oneshot failing
 // on a read error of the usage cache would be an outage without a benefit.
-async function gateVerdictHook({ provider, model = "", chatId = "", purpose = "oneshot", approval = false, overruled = false } = {}) {
+async function gateVerdictHook({ provider, account = "", model = "", chatId = "", purpose = "oneshot", approval = false, overruled = false } = {}) {
   if (approval === true) return { ok: true };
   const what = purpose === "agent" ? "Subagent" : "Oneshot";
   let u;
-  try { u = await gateVerdict({ providerId: provider, chatId, model, overruled: overruled === true }); }
+  try { u = await gateVerdict({ providerId: provider, account, chatId, model, overruled: overruled === true }); }
   catch (e) { console.error(`[credit-gate] start gate (${what}):`, e?.message || e); return { ok: true }; }
   if (u.ok) return { ok: true };
   console.log(`[credit-gate] ${what}${chatId ? ` (${chatId})` : ""}: ${u.window?.label || u.window?.group || "?"} at ${u.percent} % — not started`);
@@ -631,4 +660,4 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   try { drainQueue(chat.id); } catch (e) { console.error(`[run] ${chat.id}: queue after the gate:`, e?.message || e); }
 }
 
-export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, begunBefore, sentBefore, inputSent, waitPayload, waitTimeFor, wordingAround, rowMayWrite };
+export { inTime, accountOfChat, AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, begunBefore, sentBefore, inputSent, waitPayload, waitTimeFor, wordingAround, rowMayWrite };

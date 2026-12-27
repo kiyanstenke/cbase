@@ -11,6 +11,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { getActiveProviderId, getConnector, isProviderId, providerForChat } from "../providers/index.js";
 import { defaultModelFor } from "../account/providers.js";
+import { accountFor } from "../providers/accounts.js";
 import { deleteChatPermanently } from "../chats/erase.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 import { effortSavable } from "../workflows.js";
@@ -42,6 +43,9 @@ export function questionPrefs() {
   const effort = effortSavable(v.effort).kind === "level" || v.effort === "" ? v.effort : PREFS_DEFAULT.effort;
   return { provider, model, effort };
 }
+
+/** The default model of a provider with the account the workspace of the question works with. */
+const modelIn = (workspaceId, provider) => defaultModelFor(provider, accountFor({ workspaceId, provider }));
 
 /** Validate `{ provider, model, effort }` (all three required; `partial`: only those present). → `{ values }` or `{ error }`. */
 function runValues(b, { partial = false } = {}) {
@@ -151,7 +155,7 @@ export async function createThread(project, b) {
   const c = chipsFrom(b?.context);
   if (c.error) return fail(400, c.error);
   const prefs = questionPrefs();
-  const r = runValues({ provider: b?.provider ?? prefs.provider, model: b?.model ?? (b?.provider && b.provider !== prefs.provider ? defaultModelFor(b.provider) : prefs.model), effort: b?.effort ?? prefs.effort });
+  const r = runValues({ provider: b?.provider ?? prefs.provider, model: b?.model ?? (b?.provider && b.provider !== prefs.provider ? modelIn(project.workspaceId, b.provider) : prefs.model), effort: b?.effort ?? prefs.effort });
   if (r.error) return fail(400, r.error);
   // The instance the map shows (FK9): an identifier "<projectId>/<name>" or a bare name; null or "main" = the main instance.
   let raw = b?.instance ?? null;
@@ -212,10 +216,10 @@ export async function patchThread(chat, b) {
     // (post-run.js switchChatProvider) — not beside a turn, which still writes its session for the old provider.
     if (running.has(chat.id)) return fail(409, T("The thread is still answering"), { running: true });
     const provider = run.values.provider;
-    try { await switchChatProvider(chat, { provider, model: run.values.model || defaultModelFor(provider) }); }
+    try { await switchChatProvider(chat, { provider, model: run.values.model || modelIn(chat.workspaceId, provider) }); }
     catch (e) { return fail(409, e?.message || String(e), { code: "PROVIDER_NOT_SWITCHED" }); }
     await parkedAfterSwitch(store.getChat(chat.id));
-  } else if (run.values.model !== undefined) fields.model = run.values.model || defaultModelFor(providerForChat(chat));
+  } else if (run.values.model !== undefined) fields.model = run.values.model || modelIn(chat.workspaceId, providerForChat(chat));
   if (run.values.effort !== undefined) fields.effort = run.values.effort;
   if (body.archived !== undefined) {
     if (typeof body.archived !== "boolean") return fail(400, T("archived must be a boolean"));

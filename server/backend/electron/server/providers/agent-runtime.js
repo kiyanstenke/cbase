@@ -30,6 +30,8 @@ import { formatModelRef, mcpOfTheType, parseModelRef, withParent } from "./contr
 import { chooseModel, hostsHint } from "./model-choice.js";
 import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
+import { isFirstAccount } from "./accounts.js";
+import { inputRefusedStated } from "./input-refused.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
 import { counterFold, openFromImage, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
 import { LOGIN, NO_REPORT, parkedGoesOn, pasteboardImage, recordFromImage, supplyLaterFromImage } from "./agent-image.js";
@@ -282,7 +284,7 @@ export function createAgentRuntime({
   // so the core stays free of database and registry (answer of git.js projectRepos).
   repoCandidates = () => [],
   frame = SUBAGENT_FRAME,
-  // Limit parking per agent. `atLimit(agent, errorText, {attempts, sessionId})` decides after a failed turn:
+  // Limit parking per agent. `atLimit(agent, errorText, {attempts, sessionId, account})` decides after a failed turn:
   // `{ dueAt, resetsAt }` = park at the limit and resume at `dueAt`, `{ note }` = fail with this sentence in the
   // report, `null` = no limit. Without the callback the agent just fails.
   atLimit = null,
@@ -291,9 +293,14 @@ export function createAgentRuntime({
   waitsForLogin = () => false,
   // The alarm of the resumption — from the owner, so that it hangs on the SERVER RUN and not on this module. Returns a
   // function that switches it off again.
+  // `wakeup(ms, fn, limit, owner)`: `fn({ early })` before the reset, `fn({ account })` because another account was chosen (runs/agents.js).
   wakeup = (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
   // A resumption after the limit failed (also: its preparation threw) — for a row in the chat.
   atResumptionError = () => {},
+  // The session belongs to the account it was led under (runs/account-session.js): did the provider refuse it because another one led it? And
+  // which one it answered under.
+  refusedElsewhere = () => false,
+  answeredUnder = () => {},
   // The cap of concurrent subagents: counted by the OWNER per chat (runs/agents.js) — a core only sees its own agents,
   // the cap holds across all cores of the chat. Returns the error text if no slot is free, otherwise null. Asked BEFORE
   // the entry in `agents`, without an `await` in between — two concurrent starts cannot slip past the count.
@@ -322,7 +329,8 @@ export function createAgentRuntime({
   gitFor = () => null,
   // Consumption AFTER the end: an agent ended mid-turn settles before its process ends, and that reports the rest only
   // afterwards (Codex from the rollout, the engine in res.usage) — onFinish is over,
-  // `atLateConsumption(agent, { usage, increase, billing, provider, model })` books it.
+  // `atLateConsumption(agent, { usage, increase, billing, provider, account, model })` books it. Also what a parked agent has open, when it
+  // goes on with another account: that belongs to the one it was consumed with.
   atLateConsumption = () => {},
   // Is this provider billed per token (exact sums in `res.usage`, only when the process ends)? Known from the START: what the
   // stream of such an agent showed when it ends mid-turn is displayed, never booked — the exact sum comes late, once.
@@ -759,6 +767,10 @@ export function createAgentRuntime({
         if (evt.session_id && evt.session_id !== rec.sessionLive) { rec.sessionLive = String(evt.session_id); create(rec); }
         return;
       }
+      if (evt.type === "assistant" && evt.message?.model !== "<synthetic>" && !rec.answered) {
+        rec.answered = true;
+        answeredUnder(rec.sessionLive || rec.sessionId, rec.account);
+      }
       if (evt.type === "stream_event" && ["message_start", "message_delta", "consumption"].includes(evt.event?.type)) return;
       let out = evt;
       if (evt.type === "assistant" && evt.message?.usage) {
@@ -875,7 +887,9 @@ export function createAgentRuntime({
     // The extended input IS the task of this turn — if it parks at the limit before the first answer (without a
     // session), the resumption (further) takes `lastInput`; the messages are already out of `beforeStart`.
     if (inputValue !== input) rec.lastInput = inputValue;
+    let account = ""; // a turn ends on the account it began with, also in an attempt that is built anew
     const buildSpecValue = () => buildSpec({
+      account,
       agentId: rec.agentId,
       systemPrompt: rec.systemPrompt,
       input: inputValue,
@@ -929,6 +943,8 @@ export function createAgentRuntime({
       atTask: () => stallAbort(rec, deadline),
     });
     let res;
+    onAccount(rec, account = spec.account || "");
+    rec.answered = false; // has the model answered in this turn?
     // The consumption of ALL attempts of this turn: a restart (stall watchdog, human) overwrites `res`, but the killed
     // attempt has paid rounds behind it — the loop engine delivers them in `res.usage` even on abort.
     let attempts = null;
@@ -945,7 +961,8 @@ export function createAgentRuntime({
         attempts = consumptionPlus(attempts, res?.usage);
         // The CLI itself says that it no longer has the session (contract.js `sessionMissing`): the same turn once more without it, with
         // the agent's own history as text — as in the chat (runs/do-run.js).
-        if (res?.sessionMissing && sessionPrior && !rec.restart && !past()) {
+        // The same if the provider refuses the session because another account led it.
+        if ((res?.sessionMissing || sessionOfAnother(rec, sessionPrior, res)) && sessionPrior && !rec.restart && !past()) {
           sessionPrior = "";
           rec.sessionId = "";
           rec.sessionLost = true;
@@ -1049,9 +1066,24 @@ export function createAgentRuntime({
     if (!rec.settled) return;
     const increase = takeOpen(rec);
     if (!increase.input && !increase.output && !increase.cached && !increase.costMissing) return;
-    try { atLateConsumption(publicRec(rec), { usage: { ...rec.usage }, increase, billing: rec.billing, provider: rec.provider, model: rec.model }); }
+    try { atLateConsumption(publicRec(rec), { usage: { ...rec.usage }, increase, billing: rec.billing, provider: rec.provider, account: rec.account, model: rec.model }); }
     catch { /* the booking must not topple anything */ }
   }
+
+  // Its next turn runs with this account. What it still had open was consumed with the one before.
+  function onAccount(rec, account = "") {
+    if (isFirstAccount(account) && isFirstAccount(rec.account)) { rec.account = account; return; }
+    if (account === rec.account) return;
+    const increase = rec.open ? takeOpen(rec) : null;
+    if (increase) {
+      try { atLateConsumption(publicRec(rec), { usage: { ...rec.usage }, increase, billing: rec.billing, provider: rec.provider, account: rec.account, model: rec.model }); }
+      catch { /* the booking must not topple anything */ }
+    }
+    rec.account = account;
+    create(rec); // a crash in this turn is booked to it
+  }
+  const sessionOfAnother = (rec, session, res) => Boolean(session && !rec.answered && (rec.turnError || (res && res.code !== 0)))
+    && refusedElsewhere({ session, account: rec.account, stated: !res?.inputDropped && Boolean(res?.refusalStated || inputRefusedStated(rec.turnError)), words: `${rec.turnError}\n${res?.stderr || ""}` });
 
   function settle(rec, status, note = "") {
     if (rec.settled) return;
@@ -1094,7 +1126,7 @@ export function createAgentRuntime({
         // `usage`: the sum over all turns (budget, outer loop); `increase`: what is to be BOOKED (runs/agents.js); `late`
         // (a promise): it ended MID-turn, what its process still reports comes through atLateConsumption — metered the exact
         // sum, Codex the turn from its rollout, Claude the rest of its stream.
-        usage: usageNow(rec), increase, ...(rec.inTurn ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, model: rec.model,
+        usage: usageNow(rec), increase, ...(rec.inTurn ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, account: rec.account, model: rec.model,
         delivered: waiters.length > 0, report: rep,
         // Supplied later without delivery (see above): `{ text, kind: "report"|"message", report?, reason? }`.
         undelivered,
@@ -1122,7 +1154,7 @@ export function createAgentRuntime({
     let note = "";
     if (typeof atLimit === "function" && !rec.killRequested && !closed && !rec.settled) {
       let choice = null;
-      try { choice = await atLimit(publicRec(rec), rec.error, { attempts: rec.parkAttempts, sessionId: rec.sessionId }); }
+      try { choice = await atLimit(publicRec(rec), rec.error, { attempts: rec.parkAttempts, sessionId: rec.sessionId, account: rec.account }); }
       catch (err) { console.error("[agent] limit check failed:", err?.message || err); }
       if (choice?.dueAt && !rec.killRequested && !closed && !rec.settled) return park(rec, choice);
       note = String(choice?.note || "");
@@ -1139,8 +1171,9 @@ export function createAgentRuntime({
   // Parking: no process, no report, an alarm. The agent stays alive (not settled) — it counts as open background
   // work, keeps a holding turn open and occupies its slot under the chat's cap.
   // With `reason` (LOGIN: it waits for a person) there is no date and no alarm: `answer` resumes it. `atGate`: no request of its own hit
-  // the limit, so this is no attempt.
-  function park(rec, { dueAt, resetsAt = 0, measured, reason = "", atGate = false }) {
+  // the limit, so this is no attempt. `anew`: the limit was one of an account its workspace no longer uses; nothing of it counts.
+  function park(rec, { dueAt, resetsAt = 0, measured, reason = "", atGate = false, anew = false }) {
+    if (anew) limitAnew(rec);
     rec.completion = false; // the resumption after the reset takes along what was supplied later (run)
     rec.status = "parked";
     rec.child = null;
@@ -1169,9 +1202,12 @@ export function createAgentRuntime({
     const early = rec.resetsAt > (rec.earlyReset || 0) + 60_000;
     rec.wakeupOff = wakeup(Math.max(0, rec.parkedUntil - Date.now()), (how) => {
       if (how?.early) rec.earlyReset = rec.resetsAt;
+      if (how?.account) limitAnew(rec); // another account was chosen
       if (rec.supplyLater.some((e) => e.login)) void furtherAfterLogin(rec); else further(rec);
-    }, early ? { provider: rec.provider, model: rec.model, measured: rec.parkMeasured } : null);
+    }, early ? { provider: rec.provider, account: rec.account || rec.provider, model: rec.model, measured: rec.parkMeasured } : null, { chatId, provider: rec.provider });
   }
+  // Attempts and the early wake belong to the limit of one account.
+  function limitAnew(rec) { rec.parkAttempts = 0; rec.earlyReset = 0; }
 
   // After the reset: resume the same session. WITH a safety net — what throws here (the turn's preparation) becomes a
   // failed report plus a row in the chat, not a process end.

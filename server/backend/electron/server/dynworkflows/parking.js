@@ -30,27 +30,30 @@
 /** The reasons under which an AGENT stands parked, with its image in the journal: from it a restart picks the agent up again. */
 export const PARKED = Object.freeze(["limit", "login"]);
 
-// Everyone waiting at the gate in this process (one server, one user) — the gate's switch is global.
-const gateWaiting = new Set();
+// Everyone waiting at the gate in this process (one server, one user) — the gate's switch is global. With whose wait it is (`owner`:
+// `{ chatId, provider }`): a measurement is about one account, and so is a choice (runs/agents.js wakeAtAccount, through the wakeup).
+const gateWaiting = new Map(); // resolve → owner
 
-/** The gate was switched off: let every workflow agent waiting at the gate ask again NOW. Returns the count. */
-export function wakeGateWaiting() {
-  const all = [...gateWaiting];
-  for (const resolve of all) resolve();
+/** Let the workflow agents waiting at the gate ask again NOW: all (the gate was switched off), or those of the owners `which` names. Returns the count. */
+export function wakeGateWaiting(which = () => true) {
+  const all = [...gateWaiting].filter(([, owner]) => which(owner));
+  for (const [resolve] of all) resolve();
   return all.length;
 }
+/** Whose waits these are: `{ chatId, provider }` per waiting workflow agent. */
+export const gateWaitingOwners = () => [...gateWaiting.values()];
 
 /** How many workflow agents are waiting at the gate right now — for tests and the UI. */
 export const gateWaitingCount = () => gateWaiting.size;
 
 // Everyone waiting at the project lock in this process. ALL are always woken: each asks the lock again itself and
 // keeps waiting if ITS project is still busy — a list per project would be a second truth next to the lock.
-const projectWaiting = new Set();
+const projectWaiting = new Map();
 
 /** An instance is `ready` (or `error`), a lock released: let every workflow agent waiting at the lock ask again NOW.
  * Returns the count. */
 export function wakeProjectWaiting() {
-  const all = [...projectWaiting];
+  const all = [...projectWaiting.keys()];
   for (const resolve of all) resolve();
   return all.length;
 }
@@ -60,7 +63,7 @@ export const projectWaitingCount = () => projectWaiting.size;
 
 // Wait until `until` (through the caller's wakeup), until `all` is woken or the run closes — the one shape for gate
 // and project lock.
-function waitIn(all, here, { until, wakeup }) {
+function waitIn(all, here, { until, wakeup, owner = null }) {
   return new Promise((resolve) => {
     let out = null;
     const resolveValue = () => {
@@ -69,9 +72,9 @@ function waitIn(all, here, { until, wakeup }) {
       try { out?.(); } catch { /* a wakeup must not break the waking */ }
       resolve();
     };
-    all.add(resolveValue);
+    all.set(resolveValue, owner);
     here.add(resolveValue);
-    out = wakeup(Math.max(0, Number(until) - Date.now()), resolveValue);
+    out = wakeup(Math.max(0, Number(until) - Date.now()), resolveValue, owner);
   });
 }
 
@@ -80,8 +83,8 @@ function waitIn(all, here, { until, wakeup }) {
  *   parks(provider, agentId) / further(provider, agentId): an agent parks, or continues (or ends while parked).
  *   parked(provider): is an agent of this provider parked right now?
  *   wait(provider) → Promise: resolved as soon as no agent of this provider is parked (at once if none is).
- *   atGate({ until, wakeup }) → Promise: resolved at the reset (`until`, through the wakeup), when the gate is switched
- *     off or when the run closes — afterwards the caller asks the gate again.
+ *   atGate({ until, wakeup, owner }) → Promise: resolved at the reset (`until`, through the wakeup), when the gate is switched
+ *     off, another account is chosen (`owner`) or when the run closes — afterwards the caller asks the gate again.
  *   atProject({ until, wakeup }) → Promise: resolved when the project waiters are woken (wakeProjectWaiting), at the
  *     fallback check (`until`) or when the run closes — afterwards the caller asks the gate again.
  *   snapshot() → { provider: [agentId, …] }
@@ -124,9 +127,9 @@ export function createProviderPark() {
         waiting.get(provider).add(resolve);
       });
     },
-    atGate({ until, wakeup }) {
+    atGate({ until, wakeup, owner }) {
       if (closed) return Promise.resolve();
-      return waitIn(gateWaiting, atGateHere, { until, wakeup });
+      return waitIn(gateWaiting, atGateHere, { until, wakeup, owner });
     },
     atProject({ until, wakeup }) {
       if (closed) return Promise.resolve();

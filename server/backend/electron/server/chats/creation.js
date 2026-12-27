@@ -11,6 +11,7 @@
 // server/backend/test/ultracode-rule.test.js reads it there.
 import { getActiveProviderId, isProviderId } from "../providers/index.js";
 import { defaultModelFor } from "../account/providers.js";
+import { accountFor } from "../providers/accounts.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { BROWSER_MODES } from "../toolchain/playwright.js";
@@ -59,7 +60,7 @@ export function chatCreation(b, { modeRequired = false } = {}) {
   }
   const chatProvider = isProviderId(b.provider) ? b.provider : getActiveProviderId();
   // Never an empty model: missing/empty → the default model of this provider chosen in the settings.
-  const chatModel = (typeof b.model === "string" && b.model.trim()) ? b.model.trim() : defaultModelFor(chatProvider);
+  const chatModel = (typeof b.model === "string" && b.model.trim()) ? b.model.trim() : defaultModelFor(chatProvider, accountFor({ workspaceId: ws.id, provider: chatProvider }));
   // profile: an empty STRING is a choice ("no persona"), a missing field is not — old clients without the option still
   // end up on "default".
   const chatProfile = typeof b.profile === "string" ? b.profile.trim().slice(0, 120) : "default";

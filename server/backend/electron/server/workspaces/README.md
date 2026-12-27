@@ -20,6 +20,12 @@ what stayed after the rows stands in the answer and in the event (`leftBehind`).
 `clearPlaces`. Events `workspace_deleted` (ids of projects, chats, folders) and `workspace_renamed`; the gateway takes the vault's places and the public
 links from the first (`server/gateway/workspace-gone.js`). Guards `server/backend/test/workspace-delete.test.js`, `workspace-delete-running.test.js`, `workspace-delete-containers.test.js`, `workspace-unsaved.test.js`.
 
+**Accounts of a workspace (`accounts-routes.js`):** `PUT /api/workspaces/:wid/accounts { provider, account }` stores which account the workspace works
+with at a provider, tells every client (`workspace_accounts`) and lets go on what waits at the limit of the account before it
+(`../runs/account-switch.js`). Both fields are required; the same choice again changes and wakes nothing. `accounts` stands beside the row in the
+answers of `/api/workspaces` and `/api/workspaces/:wid`, always with all three providers. Fields and codes: `../account/accounts-contract.js`.
+Guard `server/backend/test/accounts-switch.test.js`.
+
 **Terms (→ file):** workspace, managed path, slug → `git-auth.js` · git access, askpass, auth error → `git-auth.js` · deleting a project folder (container) → `git-auth.js` · creating/renaming a workspace, overview, creating projects, context, settings.json → `routes.js` · instructions for agents (sections per workspace/project, scope, takeover) → `instructions-routes.js`, their one-time migration from the profile files → `instructions-migration.js`.
 
 **The three most common questions:**

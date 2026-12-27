@@ -7,16 +7,23 @@
 // gateFreeForAllByMeasurement: no time lock at the gate threshold, no model-specific window either) — the woken agents
 // ask the gate again themselves (dynworkflows/run.js), so none parks again on the same measurement. One measurement wakes
 // at most once.
-import { gateWaitingCount, wakeGateWaiting } from "./parking.js";
+//
+// A measurement is about ONE account: it wakes those whose workspace uses it, nobody else.
+import { gateWaitingOwners, wakeGateWaiting } from "./parking.js";
+import { accountFor } from "../providers/accounts.js";
 import { gateFreeForAllByMeasurement } from "../runs/limit-gate.js";
 
-let wokenMeasurement = 0;
+const wokenMeasurement = new Map(); // account → the measurement that last woke somebody
+const accountOf = (owner) => accountFor({ chatId: owner?.chatId, provider: owner?.provider || "claude" });
 
 /** → how many workflow agents waiting at the gate were woken (0: none waiting, no newer measurement, or the gate holds). */
 export function wakeGateWaitingIfFree() {
-  if (!gateWaitingCount()) return 0;
-  const measuredAt = gateFreeForAllByMeasurement({ since: wokenMeasurement });
-  if (!measuredAt) return 0;
-  wokenMeasurement = measuredAt;
-  return wakeGateWaiting();
+  let n = 0;
+  for (const account of new Set(gateWaitingOwners().map(accountOf))) {
+    const measuredAt = gateFreeForAllByMeasurement({ account, since: wokenMeasurement.get(account) || 0 });
+    if (!measuredAt) continue;
+    wokenMeasurement.set(account, measuredAt);
+    n += wakeGateWaiting((owner) => accountOf(owner) === account);
+  }
+  return n;
 }

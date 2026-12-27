@@ -7,7 +7,19 @@
 // token" red, always true => "in a project container" red; `account` not stored along, or `claude_account_v1` not written => "after a
 // restart" red; the organisation left out of the mark => "another organisation" red; the mark of a fixed token empty => "from the
 // environment" red; codex-limits.js codexLiveCached returns `cache` / codex.js without the `since` filter => the Codex tests red.
+//
+// SEVERAL ACCOUNTS of a provider (providers/accounts.js) — each promise with its counter-test, seen red:
+//   - every account has its cache, its pause and its stored value: `stateOf` always the first one's; `setting` without the id
+//   - a further account is read from its own login folder alone, also when it is signed out: `nearCredential` with the first one's places
+//   - an expired login is renewed by a CLI in the folders of THAT account: `cleanClaudeEnv()` without the account in refreshClaudeCredentials
+//   - the first Claude account keeps its usage and its name while another one runs, after a restart, and after that one was removed:
+//     cliAccount always believes the file; `rememberRemoved` struck; claudeStatus without `namesAnother`
+//   - Codex: a live answer, a failure and an open question per account, asked in the home of the account: `stateOf` always the first
+//     one's; the reader without its account
+//   - Codex rollouts name no account: with several they say nothing, and after one was removed nothing older counts, not even in a thread
+//     that goes on: codex.js without `severalOf`; codexAccountBegins struck; `ofAnother` struck
 import assert from "node:assert/strict";
+import { Readable } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +31,13 @@ const login = path.join(root, "login");
 const shim = path.join(root, "shim");
 for (const d of [home, login, shim]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(shim, "security"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-fs.writeFileSync(path.join(shim, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+// The CLI: writes down each call with its two folders, and says of the sign-in what the login and the `.claude.json` of its folders say.
+fs.writeFileSync(path.join(shim, "claude"), `#!/bin/sh
+echo "$*|$CLAUDE_CONFIG_DIR|$CLAUDE_SECURESTORAGE_CONFIG_DIR" >> "${root}/cli.txt"
+[ "$*" = "auth status --json" ] || exit 0
+[ -f "$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json" ] || { echo '{"loggedIn":false}'; exit 1; }
+printf '{"loggedIn":true,"email":"%s@example.com","orgId":"org","subscriptionType":"max"}' "$(sed -n 's/.*"accountUuid":"\\([^"]*\\)".*/\\1/p' "\${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)"
+`, { mode: 0o755 });
 Object.assign(process.env, { HOME: home, PATH: `${shim}:${process.env.PATH}`, CLAUDE_BIN: path.join(shim, "claude"), CLAUDE_SECURESTORAGE_CONFIG_DIR: login });
 for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[k];
 
@@ -30,7 +48,7 @@ const { accountRoutes } = await import("../electron/server/account/routes.js");
 const { CREDIT_GATE_SETTING, gateVerdictHook } = await import("../electron/server/runs/limit-gate.js");
 const { codexLiveCached, codexLiveLimits, codexRateLimitSnapshot, codexUsage } = await import("../electron/server/providers/index.js");
 const { setCodexLimitsReader } = await import("../electron/server/providers/connectors/codex-limits.js");
-const { codexAccountNow } = await import("../electron/server/providers/connectors/codex-account.js");
+const { codexAccountBegins, codexAccountNow } = await import("../electron/server/providers/connectors/codex-account.js");
 setDirs({ ...DIRS, data: path.join(root, "data") });
 fs.mkdirSync(path.join(root, "data"), { recursive: true });
 store.initStore(path.join(root, "data"));
@@ -61,7 +79,7 @@ test.after(() => { globalThis.fetch = realFetch; fs.rmSync(root, { recursive: tr
 
 const route = async (p, m = "GET") => {
   const res = { code: 0, body: null, writeHead(c) { this.code = c; }, end(s) { this.body = JSON.parse(s); } };
-  await accountRoutes({ req: {}, res, url: {}, p, m });
+  await accountRoutes({ req: Readable.from([]), res, url: new URL(p, "http://b"), p: p.split("?")[0], m });
   return res;
 };
 const shown = async (o) => (await fetchUsageLimits(o)).sevenDay.utilization;
@@ -185,6 +203,109 @@ test("signed out: no usage of the account that is gone, and the sign-out route f
   assert.equal(usageInMemory(), null);
 });
 
+// ── Several Claude accounts ─────────────────────────────────────────────────────────────────────────────────────────
+const { createAccountFolders, configFolder, loginFile, loginFolder } = await import("../electron/server/providers/account-folders.js");
+const { newAccountId } = await import("../electron/server/providers/accounts.js");
+const { marksOf, rememberRemoved } = await import("../electron/server/account/usage.js");
+/** A further account, signed in with `token` (none: signed out), whose CLI names it `name`. */
+function further(token, name = "", expiresAt = Date.now() + 8 * HOUR) {
+  const { id } = store.addProviderAccount({ id: newAccountId("claude") });
+  createAccountFolders(id);
+  if (token) fs.writeFileSync(loginFile(id), JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt } }));
+  if (name) fs.writeFileSync(path.join(configFolder(id), ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: name, organizationUuid: `org-${name}` } }));
+  return id;
+}
+const usedNow = (account, mod = { usageInMemory }) => mod.usageInMemory(account)?.sevenDay.utilization ?? null;
+const cliCalls = () => { try { return fs.readFileSync(path.join(root, "cli.txt"), "utf8").trim().split("\n"); } catch { return []; } };
+/** What a `claude -p` of an account leaves in the settings folder all runs share. */
+const ranAs = (name) => fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ x: name.repeat(1 + Math.floor(asked.length % 5)), oauthAccount: { accountUuid: name, organizationUuid: `org-${name}` } }));
+
+test("several accounts: each its own value, stored value and pause", async () => {
+  percentOf.set("placeholder-a", 100).set("placeholder-w", 7);
+  signIn("placeholder-a", "account-a");
+  const work = further("placeholder-w", "account-w");
+  assert.equal(await shown({ force: true }), 100);
+  assert.equal(usedNow(work), null, "nothing measured with it yet");
+  assert.equal(await shown({ account: work }), 7);
+  assert.deepEqual([usedNow("claude"), usedNow(work)], [100, 7]);
+  assert.deepEqual(["usage_cache_v1", `usage_cache_v1:${work}`].map((k) => JSON.parse(store.getSetting(k)).sevenDay.utilization), [100, 7]);
+  const anew = await restarted();
+  assert.deepEqual([usedNow("claude", anew), usedNow(work, anew)], [100, 7]);
+  limited = true;
+  assert.equal(await shown({ force: true }), 100);
+  limited = false;
+  const before = asked.length;
+  percentOf.set("placeholder-w", 8);
+  assert.deepEqual([await shown({ force: true }), await shown({ account: work, force: true })], [100, 8]);
+  assert.deepEqual(asked.slice(before), ["placeholder-w"], "the pause of the first one holds only the first one");
+  assert.equal((await route("/api/account/logout", "POST")).body.ok, true);
+  assert.deepEqual([usedNow("claude"), usedNow(work)], [null, 8], "signing out is for one account");
+});
+
+test("a further account without a login asks nobody, whatever lies in the places of the first one", async () => {
+  percentOf.set("placeholder-a", 41).set("placeholder-env", 42);
+  signIn("placeholder-a", "account-a");
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  fs.copyFileSync(credentials, path.join(home, ".claude", ".credentials.json"));
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-env";
+  try {
+    const empty = further(""), before = asked.length;
+    await assert.rejects(fetchUsageLimits({ account: empty, force: true }));
+    assert.deepEqual([usedNow(empty), asked.length], [null, before]);
+    assert.equal((await route(`/api/usage?account=${empty}`)).code, 503);
+    assert.equal((await route("/api/usage?account=claude-00000000")).code, 404);
+    assert.equal((await route("/api/usage")).body.sevenDay.utilization, 41);
+  } finally {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    fs.rmSync(path.join(home, ".claude"), { recursive: true });
+  }
+});
+
+test("an expired login is renewed in the folders of its account, and not where a container replaced them", async () => {
+  const work = further("placeholder-w", "account-w", Date.now() - HOUR), before = cliCalls().length;
+  percentOf.set("placeholder-w", 9);
+  assert.equal(await shown({ account: work, force: true }), 9);
+  assert.deepEqual(cliCalls().slice(before), [`doctor|${configFolder(work)}|${loginFolder(work)}`]);
+  const other = further("placeholder-w", "account-x", Date.now() - HOUR), aside = path.join(root, "aside");
+  fs.renameSync(loginFolder(other), aside);
+  fs.symlinkSync(aside, loginFolder(other));
+  await assert.rejects(fetchUsageLimits({ account: other, force: true }));
+  assert.equal(cliCalls().length, before + 1);
+});
+
+test("the first account keeps its usage and its name while others run, after a restart, and after one was removed", async () => {
+  percentOf.set("placeholder-a", 40);
+  signIn("placeholder-a", "account-a");
+  assert.equal((await route("/api/account")).body.email, "account-a@example.com");
+  assert.equal(await shown({ force: true }), 40);
+  const work = further("placeholder-w", "account-z"), before = asked.length;
+  const look = async (when) => {
+    const { body } = await route("/api/account");
+    assert.deepEqual([usedNow("claude"), await shown(), body.connected, body.email], [40, 40, true, "account-a@example.com"], when);
+    assert.equal(usedNow("claude", await restarted()), 40, `${when}, after a restart`);
+  };
+  ranAs("account-z");
+  await look("another one ran last");
+  ranAs("account-a");
+  await look("the first one ran last");
+  ranAs("account-z");
+  rememberRemoved(marksOf(work));
+  store.deleteProviderAccount(work);
+  await look("the other one was removed");
+  assert.equal(asked.length, before, "nobody was asked again");
+  // The first one runs: the file names it again. Who signs in with the login of the removed one from here on IS the first account.
+  ranAs("account-a");
+  await look("the first one ran again");
+  signIn("placeholder-z", "account-z");
+  percentOf.set("placeholder-z", 5);
+  assert.deepEqual([(await route("/api/account")).body.email, await shown()], ["account-z@example.com", 5]);
+  // Somebody else signs in as the first account: that is a change, also now.
+  percentOf.set("placeholder-b", 3);
+  signIn("placeholder-b", "account-b-longer");
+  assert.equal(usedNow("claude"), null);
+  assert.equal(await shown(), 3);
+});
+
 // ── Codex ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 const idToken = (sub, n) => `x.${Buffer.from(JSON.stringify({ sub, iat: n })).toString("base64url")}.x`;
 const codexHome = path.join(home, ".codex");
@@ -241,4 +362,60 @@ test("Codex, rollouts: what was written before the change of account does not co
   rollout("b", 12, change + 1);
   assert.equal(codexUsage().primary.usedPercent, 12);
   assert.equal(codexRateLimitSnapshot()?.primary.used_percent, 12);
+});
+
+test("Codex, several accounts: each its live answer, its pause and its question", async () => {
+  codexSignIn("workspace", "person-a");
+  const work = store.addProviderAccount({ id: newAccountId("codex") }).id, empty = store.addProviderAccount({ id: newAccountId("codex") }).id;
+  for (const id of [work, empty]) createAccountFolders(id);
+  fs.writeFileSync(loginFile(work), JSON.stringify({ tokens: { account_id: "workspace", id_token: idToken("person-w", 1) } }));
+  const reads = [], used = { codex: 100, [work]: 4 };
+  setCodexLimitsReader(async (account) => { reads.push(account); if (used[account] === undefined) throw new Error("not readable"); return answer(used[account]); });
+  const percent = (s) => s?.usage.primary.usedPercent ?? null;
+  try {
+    assert.deepEqual((await Promise.all(["codex", work, empty].map((account) => codexLiveLimits({ account })))).map(percent), [100, 4, null]);
+    assert.deepEqual(reads, ["codex", work], "a signed-out one is not asked");
+    assert.deepEqual(["codex", work, empty].map((a) => percent(codexLiveCached(a))), [100, 4, null]);
+    delete used.codex; // the first one cannot be read: that holds back nobody else
+    assert.equal(await codexLiveLimits({ force: true }), null);
+    used[work] = 5;
+    assert.equal(percent(await codexLiveLimits({ account: work, force: true })), 5);
+    const kept = JSON.parse(store.getSetting(`codex_account_v1:${work}`));
+    assert.notEqual(kept.mark, codexAccountNow().mark);
+  } finally { setCodexLimitsReader(null); }
+  for (const id of [work, empty]) store.deleteProviderAccount(id);
+});
+
+test("Codex, the real question is asked in the home of the account", async () => {
+  const work = store.addProviderAccount({ id: newAccountId("codex") }).id, bin = path.join(shim, "codex");
+  createAccountFolders(work);
+  fs.writeFileSync(loginFile(work), JSON.stringify({ OPENAI_API_KEY: "placeholder" }));
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$1|$CODEX_HOME" >> "${root}/codex.txt"\n`, { mode: 0o755 });
+  process.env.CODEX_BIN = bin;
+  try { assert.equal(await codexLiveLimits({ account: work }), null); } finally { delete process.env.CODEX_BIN; }
+  assert.equal(fs.readFileSync(path.join(root, "codex.txt"), "utf8"), `app-server|${configFolder(work)}\n`);
+  store.deleteProviderAccount(work);
+});
+
+test("Codex, rollouts with several accounts say nothing, and afterwards nothing from that time counts", async () => {
+  codexSignIn("workspace", "person-r");
+  fs.rmSync(path.join(codexHome, "sessions"), { recursive: true });
+  const { since } = codexAccountNow(), dir = path.join(codexHome, "sessions", "2026", "12", "21"), thread = "thread-of-the-other";
+  fs.mkdirSync(dir, { recursive: true });
+  const line = (percent, at) => JSON.stringify({ timestamp: new Date(at).toISOString(), payload: { rate_limits: { limit_id: "codex", rate_limit_reached_type: percent >= 100 ? "primary" : null, primary: { used_percent: percent, window_minutes: 300, resets_at: Math.floor((Date.now() + HOUR) / 1000) } } } });
+  const file = path.join(dir, `rollout-${thread}.jsonl`);
+  const write = (lines, at) => { fs.writeFileSync(file, `${lines.join("\n")}\n`); fs.utimesSync(file, at / 1000, at / 1000); };
+  const said = () => [codexUsage().primary?.usedPercent ?? null, codexRateLimitSnapshot()?.primary.used_percent ?? null, codexRateLimitSnapshot({ threadId: thread })?.primary.used_percent ?? null];
+  write([line(100, since + 1)], since + 1);
+  assert.deepEqual(said(), [100, 100, 100], "one account: as always");
+  const work = store.addProviderAccount({ id: newAccountId("codex") }).id;
+  assert.deepEqual([...said(), codexUsage("", { account: work }).connected], [null, null, null, false]);
+  store.deleteProviderAccount(work);
+  codexAccountBegins(since + 1000);
+  assert.deepEqual(said(), [null, null, null]);
+  write([line(100, since + 1), line(12, since + 2000)], since + 2000); // the thread goes on with the first account
+  assert.deepEqual(said(), [12, 12, 12]);
+  write([line(100, since + 1), JSON.stringify({ timestamp: new Date(since + 2000).toISOString(), payload: {} })], since + 2000); // it goes on, and says nothing of limits yet
+  assert.deepEqual(said(), [null, null, null]);
+  assert.equal(JSON.parse(store.getSetting("codex_account_v1")).since, since + 1000);
 });

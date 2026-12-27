@@ -137,7 +137,7 @@ function attempts(pid) {
   detectionBegins(pid);
   serviceScans.set(pid, { status: "running", startedAt: a.startedAt });
   const dismissed = [];
-  scanServices({ cwd: proj.path, ...run, instance, projectId: instance ? pid : null, atDismissed: (v) => dismissed.push(v) })
+  scanServices({ cwd: proj.path, ...run, instance, projectId: instance ? pid : null, workspaceId: proj.workspaceId, atDismissed: (v) => dismissed.push(v) })
     .then((services) => reconcile(proj, a, services, dismissed))
     .then((result) => end(pid, a, { result }))
     .catch((e) => {

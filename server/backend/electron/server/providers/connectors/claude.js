@@ -19,6 +19,8 @@ import { withLfsEnvironment } from "../../runs/lfs-environment.js";
 // EFFORT_LEVELS there).
 import { EFFORT_LEVELS, effortFallback } from "../../workflows.js";
 import { claudeCatalogModels } from "../native-catalog.js";
+import { configFolder, loginFolder } from "../account-folders.js";
+import { withAccounts } from "../account-environment.js";
 // CPU saver: nice in front of the CLI and the deadline of the wait hook — a leaf (mcp/cpu-saver.js).
 import { HOOK_DEADLINE_S, withNice } from "../../../mcp/cpu-saver.js";
 import { runOffers } from "../../../mcp/offering.js";
@@ -199,8 +201,13 @@ function blockList(fromSpec) {
 
 // Environment for Claude calls: the subscription/keychain login must not be trumped by a set API key or .env token —
 // so these variables are removed.
-export function cleanClaudeEnv() {
+// `account`: a further account (../accounts.js), for the calls that are ABOUT it — sign-in, status, sign-out, `claude doctor`. They run in
+// the backend with its login folder AND a config folder of its own that no container reaches: the CLI obeys a `settings.json` there
+// (../account-folders.js). A run is given only the login (../account-environment.js); its config folder is the shared one.
+export function cleanClaudeEnv(account = "claude") {
   const env = { ...process.env };
+  const login = String(account).startsWith("claude-") ? loginFolder(account) : null;
+  if (login) Object.assign(env, { CLAUDE_CONFIG_DIR: configFolder(account), CLAUDE_SECURESTORAGE_CONFIG_DIR: login });
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -337,7 +344,8 @@ export function buildClaudeOnceArgs({ material = false, model = "", effort = "",
 // `onlyRead` and `instance`: the service detection. `onlyRead` gives it the tools Read/Glob/Grep and the environment
 // DETECTION_ENVIRONMENT; with `instance` it runs in the project container (`inProject`, the names via `envAlways`)
 // and always in this form — without an instance in the backend like every oneshot (`spawn`).
-export function runOnceClaude(prompt, { cwd, timeoutMs = 90_000, model, effort = "", images = [], documents = [], withoutTools = false, onlyRead = false, instance = null, provider = "claude", atConsumption } = {}) {
+// `account`, `workspaceId`: whose login it uses, fixed by the registry (../index.js runOnce).
+export function runOnceClaude(prompt, { cwd, timeoutMs = 90_000, model, effort = "", images = [], documents = [], withoutTools = false, onlyRead = false, instance = null, provider = "claude", account = "claude", workspaceId = null, atConsumption } = {}) {
   // The same construction as with every other connector (contract.js): images and documents are two block kinds — the
   // API rejects a PDF as `image`. Here the neutral format is also the wire format, so it goes unchanged into the
   // stream-json line.
@@ -347,7 +355,7 @@ export function runOnceClaude(prompt, { cwd, timeoutMs = 90_000, model, effort =
     const read = onlyRead === true || Boolean(instance);
     const args = buildClaudeOnceArgs({ material: !!material, model, effort, withoutTools, onlyRead: read });
     // ONESHOT_ENVIRONMENT in EVERY oneshot (no background command that replaces the one response with a follow-up turn — see there).
-    const env = { ...cleanClaudeEnv(), ...(read ? DETECTION_ENVIRONMENT : {}), ...ONESHOT_ENVIRONMENT };
+    const env = { ...withAccounts(cleanClaudeEnv(), workspaceId, instance, { provider: "claude", account }), ...(read ? DETECTION_ENVIRONMENT : {}), ...ONESHOT_ENVIRONMENT };
     const child = instance
       ? inProject(instance, claudeBin(), args, { cwd, env, envAlways: [...Object.keys(DETECTION_ENVIRONMENT), ...Object.keys(ONESHOT_ENVIRONMENT)] })
       : spawn(claudeBin(), args, { cwd, env });
@@ -565,7 +573,7 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     // carries the LFS environment — its Bash and its hooks inherit it (runs/lfs-environment.js).
     // CPU saver: a background agent with the toggle on starts under `nice -n 10` (its Bash children inherit it).
     const [program, argv] = withNice(claudeBin(), args, spec.saver === true);
-    const child = inProject(spec.instance || null, program, argv, withLfsEnvironment(spec.instance || null, { cwd: spec.cwd, env: cleanClaudeEnv() }));
+    const child = inProject(spec.instance || null, program, argv, withLfsEnvironment(spec.instance || null, { cwd: spec.cwd, env: withAccounts(cleanClaudeEnv(), spec.workspaceId, spec.instance || null, { provider: "claude", account: spec.account }) }));
     // stdin stays open (input-format stream-json). The orchestrator controls the end:
     //  • cbaseInject(text)  — another user message into the RUNNING process (monitor wait phase)
     //  • cbaseEndInput()    — close stdin → the CLI exits after its current state

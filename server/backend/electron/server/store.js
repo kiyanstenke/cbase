@@ -14,6 +14,7 @@ export * from "./store/runs.js";
 export * from "./store/context.js";
 export * from "./store/projects.js";
 export * from "./store/account.js";
+export * from "./store/accounts.js";
 export * from "./store/provider.js";
 export * from "./store/subagents.js";
 export * from "./store/dynworkflows.js";
@@ -85,6 +86,7 @@ import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
 import { initLoginRequestsSchema } from "./store/login-requests.js";
 import { initPersonRowsSchema } from "./store/person-rows.js";
+import { initAccountsSchema } from "./store/accounts.js";
 
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
 // `schedule_id`, `schedule_run_id` its ALTER carried are created by the chat schema in store/db.js since), "channel-hooks-cleared"
@@ -266,3 +268,8 @@ registerSchema("login-requests", initLoginRequestsSchema);
 // Which user rows no person typed: table `messages_fts_unattended` and its trigger (store/person-rows.js). AFTER "chat-search", whose
 // table it asks beside it. Without this line every line of a scheduled run would lift a person's refusal of a sign-in.
 registerSchema("person-rows", initPersonRowsSchema);
+// The accounts of the providers: tables `provider_accounts`, `workspace_accounts`, `session_accounts` and the column `account` on
+// `usage_events` and `active_runs` (store/accounts.js). AFTER the base schema (it creates both tables), otherwise bound to no order.
+// Without this line every start would throw (which account does this workspace use?), every booking would fail (no such column,
+// silently caught), and deleting a workspace would throw (store/workspaces.js).
+registerSchema("accounts", initAccountsSchema);

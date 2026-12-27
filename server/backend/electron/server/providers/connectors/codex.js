@@ -20,6 +20,10 @@ import { reportConsumption } from "./consumption.js";
 // The prefix of a run (defaults + tool names), only if the thread does not carry it (see the header there).
 import { codexInput } from "./codex-prefix.js";
 import { healOwnCodexLogin } from "./codex-login.js";
+import { prepareCodexHome } from "./codex-home.js";
+import { accountEnvironment, withAccounts } from "../account-environment.js";
+import { usableLoginFolder } from "../account-folders.js";
+import { severalOf } from "../accounts.js";
 import { codexAccountNow } from "./codex-account.js";
 import { successorOf } from "../retired.js";
 import { isPromptTooLong } from "../too-long.js";
@@ -181,9 +185,13 @@ const codexCum = new Map(); // threadId → { input, output, cached }
 
 // Codex uses the ChatGPT subscription (auth.json). An OPENAI_API_KEY that may be set would force API billing instead —
 // hence removed, so that the subscription applies.
-export function cleanCodexEnv() {
+// `account`: a further account (../accounts.js), for the calls in the backend that are ABOUT it — sign-in, status, sign-out, limits. A
+// run is given the accounts of its workspace (../account-environment.js).
+export function cleanCodexEnv(account = "codex") {
   const env = { ...process.env };
   delete env.OPENAI_API_KEY;
+  const home = prepareCodexHome(account);
+  if (home) env.CODEX_HOME = home;
   return env;
 }
 
@@ -273,7 +281,8 @@ let modelVisible = () => true;
 export function setCodexVisibility(fn) { modelVisible = typeof fn === "function" ? fn : () => true; }
 
 // Translates a (possibly Claude) model name into a Codex model id. Empty/unknown → default.
-export function resolveCodexModel(model) {
+// `account`: whose account runs it (providers/accounts.js) — only the alias "haiku" asks.
+export function resolveCodexModel(model, account = "codex") {
   const m = String(model || "").trim();
   if (!m) return "";
   // A retired model runs as its successor (providers/retired.js): a client with stale state can store the old name
@@ -289,7 +298,7 @@ export function resolveCodexModel(model) {
   // Hard-wiring the alias to the next model would take the cheapest tier away where it runs, and "haiku" and "sonnet"
   // would point at THE SAME model. So the alias asks the same visibility as every other path (see modelVisible). With
   // a ChatGPT account "haiku" and "sonnet" do mean THE SAME model.
-  if (l.includes("haiku")) return modelVisible("gpt-5.4-mini") ? "gpt-5.4-mini" : "gpt-6-sol";
+  if (l.includes("haiku")) return modelVisible("gpt-5.4-mini", account) ? "gpt-5.4-mini" : "gpt-6-sol";
   if (l.includes("sonnet")) return "gpt-6-sol";
   if (l.includes("opus")) return "gpt-5.6-sol";
   if (l.includes("fable")) return "gpt-5.6-luna";
@@ -359,10 +368,12 @@ function mapEffort(effort, modelId = "") {
 }
 
 // Login status of the Codex CLI. → { connected, raw, authMethod }.
-export function codexAuthStatus() {
+export function codexAuthStatus(account = "codex") {
+  // A further account without a login folder is signed out, whatever a container has made of the place: no process, no first account.
+  if (account !== "codex" && !usableLoginFolder(account)) return Promise.resolve({ connected: false, raw: "", authMethod: "" });
   healOwnCodexLogin(); // a login or logout in a shell of B is seen here first (codex-login.js)
   return new Promise((resolve) => {
-    execFile(codexBin(), ["login", "status"], { env: cleanCodexEnv(), timeout: 15_000 }, (err, stdout, stderr) => {
+    execFile(codexBin(), ["login", "status"], { env: cleanCodexEnv(account), timeout: 15_000 }, (err, stdout, stderr) => {
       const raw = String((stdout || "") + (stderr || "")).trim();
       // "Logged in using ChatGPT" / "Logged in using an API key" → connected.
       const connected = /logged in/i.test(raw) && !err;
@@ -719,7 +730,12 @@ function limitWithoutWindowOver(lines, at, mtime, now = Date.now()) {
   return (until || (Number(mtime) || 0) + LIMIT_WITHOUT_WINDOW_MS) <= now;
 }
 
-export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
+// `account`: whose limits. A rollout names no account, and all of them write into one folder: with SEVERAL Codex accounts it says
+// nothing about any of them — not known, never another's; only the live answer counts (codex-limits.js). When one of them is removed
+// again, what was written up to then still does not count (`since`), nor do the lines of that time in a thread that goes on.
+const ofAnother = (line, since) => Date.parse(String(line?.timestamp || "")) < since;
+export function codexUsage(codexHome = "", { projectHomes = true, account = "codex" } = {}) {
+  if (account !== "codex" || severalOf("codex")) return { connected: false };
   try {
     const roots = codexSessionRoots(codexHome).filter((r) => (projectHomes || !r.project) && fs.existsSync(r.base));
     if (!roots.length) return { connected: false };
@@ -746,7 +762,7 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
         if (!lines[i].includes('"rate_limits"')) continue;
         let obj; try { obj = JSON.parse(lines[i]); } catch { continue; }
         const rl = findRateLimits(obj);
-        if (!rl) continue;
+        if (!rl || ofAnother(obj, since)) continue;
         // Only the bucket of ordinary work. The CLI keeps several (`codex`, `premium`, …); an exhausted `premium`
         // bucket (measured 20.12.2026: `workspace_member_credits_depleted`) said "100 %" although work went on.
         if (!ordinaryBucket(rl)) continue;
@@ -800,8 +816,9 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
 // (display: only usable, still open windows) EVERYTHING stays here, in particular `rate_limit_reached_type` (primary |
 // secondary | credits | spend_control_reached), `credits` and `spend_control_reached`. Exactly this field says WHICH
 // kind of limit struck. Prefers the rollout file of the given thread (= the run that just failed), otherwise the
-// newest of all.
-export function codexRateLimitSnapshot({ threadId = "", codexHome = "" } = {}) {
+// newest of all. `account` as in codexUsage: null with several.
+export function codexRateLimitSnapshot({ threadId = "", codexHome = "", account = "codex" } = {}) {
+  if (account !== "codex" || severalOf("codex")) return null;
   try {
     // From a project home only the rollout of the own thread (see rolloutText); from the backend all. The filter
     // already applies at listing: otherwise the own rollout would drop out of the newest ROLLOUTS_PER_HOME.
@@ -821,7 +838,7 @@ export function codexRateLimitSnapshot({ threadId = "", codexHome = "" } = {}) {
         if (!lines[i].includes('"rate_limits"')) continue;
         let obj; try { obj = JSON.parse(lines[i]); } catch { continue; }
         const rl = findRateLimits(obj);
-        if (rl) return rl;
+        if (rl && !ofAnother(obj, since)) return rl;
       }
     }
     return null;
@@ -848,7 +865,7 @@ function handOver(child, { stdin }) {
 // functions (classification/title read files at most).
 // The arguments of a oneshot — factored out so that a guard checks them without a fake binary. The prompt is the last
 // positional argument.
-export function buildCodexOnceArgs({ prompt, outFile, model = "", effort = "", cwd = "", withoutTools = false, images = [] } = {}) {
+export function buildCodexOnceArgs({ prompt, outFile, model = "", effort = "", cwd = "", withoutTools = false, images = [], account = "codex" } = {}) {
   // `--json`: only the JSONL stream carries `turn.completed` with the consumption; the result still comes from the
   // file behind `-o` (the same flag as in the chat, buildCodexChatArgs).
   // `images` (caps.vision): file paths, each as `-i <file>` — the CLI attaches them as `input_image` to the first user
@@ -862,7 +879,7 @@ export function buildCodexOnceArgs({ prompt, outFile, model = "", effort = "", c
   // without a choice; apply_patch stays (rejected by the sandbox, see CODEX_WITHOUT_FILE_ACCESS). Every other oneshot
   // loses Codex's own goal and question tools (CODEX_WITHOUT_OWN_TOOLS) — exactly one of the two lists, never both.
   args.push(...codexToolCut(withoutTools));
-  const m = resolveCodexModel(model);
+  const m = resolveCodexModel(model, account);
   if (m) args.push("-m", m);
   // The level as a config value as in the chat — clamped to the RESOLVED id.
   const level = effort ? mapEffort(effort, m) : "";
@@ -916,14 +933,14 @@ function errorFromRow(row) {
 // `images` ([{ mime, dataB64 }] — Codex carries `caps.vision`): one file per image in the call's throwaway folder,
 // passed as `-i` (buildCodexOnceArgs); the folder goes with the end of the process. Codex takes no documents
 // (caps.documents).
-export function runOnceCodex(prompt, { cwd, timeoutMs = 90_000, model, effort = "", provider = "codex", atConsumption, instance = null, withoutTools = false, images = [] } = {}) {
+export function runOnceCodex(prompt, { cwd, timeoutMs = 90_000, model, effort = "", provider = "codex", account = "codex", workspaceId = null, atConsumption, instance = null, withoutTools = false, images = [] } = {}) {
   healOwnCodexLogin(); // the project containers read the login through the shared folder (codex-login.js)
   if (instance) return Promise.reject(new Error(T("Detection in the project container only with Claude")));
   return new Promise((resolve, reject) => {
     const outFile = path.join(os.tmpdir(), `cbase-codex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}.txt`);
     const { folder: imageFolder, paths: imageList } = imagesAsFiles(images);
-    const args = buildCodexOnceArgs({ prompt, outFile, model, effort, cwd, withoutTools, images: imageList });
-    const child = spawn(codexBin(), args, { cwd, env: cleanCodexEnv() });
+    const args = buildCodexOnceArgs({ prompt, outFile, model, effort, cwd, withoutTools, images: imageList, account });
+    const child = spawn(codexBin(), args, { cwd, env: withAccounts(cleanCodexEnv(), workspaceId, null, { provider: "codex", account }) });
     let err = "";
     const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("Timeout")); }, timeoutMs);
     handOver(child, codexInputOf(prompt));
@@ -955,7 +972,7 @@ export function runOnceCodex(prompt, { cwd, timeoutMs = 90_000, model, effort = 
       try { fs.unlinkSync(outFile); } catch {}
       if (imageFolder) { try { fs.rmSync(imageFolder, { recursive: true, force: true }); } catch {} }
       if (stream) { consumption = consumptionFromRow(stream) || consumption; const f = errorFromRow(stream); if (f) streamError += f + "\n"; }
-      if (consumption) reportConsumption(atConsumption, { provider: provider || "codex", model: resolveCodexModel(model) || model || "", ...consumption });
+      if (consumption) reportConsumption(atConsumption, { provider: provider || "codex", model: resolveCodexModel(model, account) || model || "", ...consumption });
       if (code !== 0 && !text) return reject(new Error((streamError.slice(-500) + err.slice(-500)).slice(0, 500) || `exit ${code}`));
       resolve(String(text || "").trim());
     });
@@ -1008,7 +1025,9 @@ export function mcpSecretEnvironment(mcpServers) {
 // without them an npx/uvx server would not see them, measured at Codex 0.151.0, and load from the shared caches of
 // the project containers). Without the server-operation mark and with an instance unchanged: there Codex does not
 // carry the names anyway (inProject.js filters them).
-function pushMcpConfig(args, mcpServers, { inB = true } = {}) {
+// `accounts`: the names of the logins this run lays over its environment (../account-environment.js) — a server that starts `codex` or
+// `claude` itself would otherwise use the first account without a word. With first accounts there are none, and the argv is what it was.
+function pushMcpConfig(args, mcpServers, { inB = true, accounts = [] } = {}) {
   for (const [name, s] of Object.entries(mcpServers || {})) {
     if (!s) continue;
     if (s.type === "http" || s.type === "sse") {
@@ -1026,7 +1045,7 @@ function pushMcpConfig(args, mcpServers, { inB = true } = {}) {
       for (const k of secret) delete env[k];
       for (const [k, v] of Object.entries(env)) args.push("-c", `mcp_servers.${name}.env.${k}=${JSON.stringify(String(v))}`);
       const caches = inB ? bOwnInOps().filter((k) => !(k in env)) : [];
-      const further = [...secret, ...caches];
+      const further = [...secret, ...caches, ...accounts.filter((k) => !(k in env))];
       if (further.length) args.push("-c", `mcp_servers.${name}.env_vars=[${further.map((k) => JSON.stringify(k)).join(",")}]`);
     }
     // Time limit of a tool call (Claude config field `timeout` in ms → Codex `tool_timeout_sec`). Without it a longer
@@ -1066,7 +1085,7 @@ export function buildCodexChatArgs(spec) {
   pushCodexSandbox(args, spec.permissionMode);
   args.push("--color", "never", "-C", spec.cwd);
   for (const d of spec.addDirs || []) args.push("--add-dir", d);
-  const model = resolveCodexModel(spec.model);
+  const model = resolveCodexModel(spec.model, spec.account);
   if (model) args.push("-m", model);
   // Raise the window above the CLI default (see CODEX_MODELS). The CLI clamps to its catalog maximum, so a value that
   // is too large is never an error.
@@ -1075,7 +1094,7 @@ export function buildCodexChatArgs(spec) {
   // The clamp needs the RESOLVED id (mapEffort only knows the catalog, not the aliases).
   const eff = mapEffort(spec.effort, model);
   if (eff) args.push("-c", `model_reasoning_effort=${JSON.stringify(eff)}`);
-  pushMcpConfig(args, spec.mcpServers, { inB: !spec.instance });
+  pushMcpConfig(args, spec.mcpServers, { inB: !spec.instance, accounts: spec.accountNames });
   // Resume only without fork_pending (Codex cannot fork a session → fork = fresh thread).
   if (resuming) args.push("resume", spec.sessionId);
   return args;
@@ -1186,8 +1205,9 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
   return new Promise((resolve) => {
     // Environment of the child process: the real ~/.codex (skills come via `cbase_skill`) — the rest of the
     // environment is cleaned. Plus the secret values of the cbase server: Codex passes them on via `env_vars`
-    // (pushMcpConfig).
-    const cenv = { ...cleanCodexEnv(), ...mcpSecretEnvironment(spec.mcpServers) };
+    // (pushMcpConfig). The accounts are read ONCE here: a run of several processes stays on the one it began with.
+    const accounts = accountEnvironment(spec.workspaceId, spec.instance || null, { provider: "codex", account: spec.account });
+    const cenv = { ...cleanCodexEnv(), ...accounts, ...mcpSecretEnvironment(spec.mcpServers) };
 
     let stderr = "";
     let sessionId = spec.sessionId || null;
@@ -1362,6 +1382,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       let turnSettled = false;
       const turnSpec = {
         ...spec,
+        accountNames: Object.keys(accounts),
         sessionId: firstTurn ? spec.sessionId : sessionId,
         forkPending: firstTurn ? spec.forkPending : false,
       };

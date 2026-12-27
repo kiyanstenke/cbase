@@ -1,4 +1,4 @@
-// The ONE Codex login of the user. A leaf: only node:fs and node:path.
+// The Codex login of the FIRST account (a further one: codex-home.js). A leaf: only node:fs and node:path.
 //
 // WHY A FOLDER. Codex keeps its login in `$CODEX_HOME/auth.json` and has no setting for another place. Every project
 // container has its own CODEX_HOME (`<runtime>/home/.codex`), so the login used to reach it as a single-file bind of B's
@@ -38,7 +38,7 @@ const lstatOrNull = (p) => {
 const tmpName = (p) => `${p}.cbase-${process.pid}-${Date.now()}`;
 
 // Replace `link` by a link to `file` in ONE rename — never a moment without an auth.json.
-function placeLink(file, link) {
+export function placeLink(file, link) {
   const tmp = tmpName(link);
   fs.symlinkSync(file, tmp);
   try { fs.renameSync(tmp, link); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }

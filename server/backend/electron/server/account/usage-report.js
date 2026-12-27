@@ -12,6 +12,9 @@
 //   · The chat list does not truncate silently: at most 25, `chatsAdditional` says how many are missing.
 //   · The headline number is the API equivalent (account/equivalent.js) with its split — for OpenRouter the cost with its origin.
 //
+//   · SEVERAL ACCOUNTS (providers/accounts.js): `account` counts one. Without it `session` and `week` count the first — they begin at the
+//     reset of ONE account, a sum over all would belong to nobody —, `30d`, `total` and the history all; the response says which.
+//
 // Field order = contract (the objects are built in exactly the order of the lists; the guard compares the keys).
 
 import * as store from "../store.js";
@@ -19,6 +22,7 @@ import * as limits from "../limits.js";
 import { T } from "../i18n.js";
 import { codexLiveCached, codexUsage } from "../providers/index.js";
 import { catalogModel, openRouterBase, openRouterNetworkAllowed } from "../providers/openrouter-catalog.js";
+import { openRouterKey } from "../providers/accounts.js";
 import { usageInMemory } from "./usage.js";
 import { equivalent, equivalentModelId, equivalentPlus, equivalentPrices } from "./equivalent.js";
 import {
@@ -44,11 +48,11 @@ const afterContract = (list, values) => Object.fromEntries(list.map((k) => [k, v
  */
 // The Codex state without waiting: the last live answer while it is recent (the display keeps it warm), else the rollouts.
 const LIVE_RECENT_MS = 10 * 60_000;
-function codexStateNow() {
-  const live = codexLiveCached();
-  return live && Date.now() - live.at < LIVE_RECENT_MS ? live.usage : codexUsage();
+function codexStateNow(account) {
+  const live = codexLiveCached(account);
+  return live && Date.now() - live.at < LIVE_RECENT_MS ? live.usage : codexUsage("", { account });
 }
-export function windowOf(provider, window, { now = Date.now(), claudeState = () => usageInMemory(), codexState = codexStateNow } = {}) {
+export function windowOf(provider, window, { now = Date.now(), account = provider, claudeState = () => usageInMemory(account), codexState = () => codexStateNow(account) } = {}) {
   if (window === "total") return { from: null, until: now, windowKnown: true };
   const length = WINDOW_LENGTH[window];
   const sliding = { from: now - length, until: now, windowKnown: window === "30d" };
@@ -120,12 +124,13 @@ function sumsFrom(provider, a) {
  * GET /api/usage/consumption — `{ status, body }` (400 for a foreign provider or a window the provider does not know).
  * `priceOf(id)` returns the catalog prices (`catalogModel(id)?.prices`) — the guard's seam.
  */
-export function consumption({ provider, window }, { now = Date.now(), priceOf = (id) => catalogModel(id)?.prices || null, ...seams } = {}) {
+export function consumption({ provider, window, account = null }, { now = Date.now(), priceOf = (id) => catalogModel(id)?.prices || null, ...seams } = {}) {
   if (!PROVIDER.includes(provider)) return { status: 400, body: { error: T`unknown provider “${provider ?? ""}” — allowed: ${PROVIDER.join(", ")}` } };
   const allowed = isOR(provider) ? OPENROUTER_WINDOW : SUBSCRIPTION_WINDOW;
   if (!allowed.includes(window)) return { status: 400, body: { error: T`unknown window “${window ?? ""}” for ${provider} — allowed: ${allowed.join(", ")}` } };
-  const f = windowOf(provider, window, { now, ...seams });
-  const groups = store.usageGroups(provider, f.from ?? 0, f.until + 1);
+  const whose = account || (window === "session" || window === "week" ? provider : null); // the first account's id is the provider's
+  const f = windowOf(provider, window, { now, account: whose || provider, ...seams });
+  const groups = store.usageGroups(provider, f.from ?? 0, f.until + 1, whose);
 
   const total = empty();
   const models = new Map();
@@ -176,6 +181,7 @@ export function consumption({ provider, window }, { now = Date.now(), priceOf = 
       chatsAdditional: Math.max(0, chatAll.length - top.length),
       background: backgroundList,
       subagentsShare: total.output > 0 ? subOutput / total.output : null,
+      account: whose,
     }),
   };
 }
@@ -188,7 +194,7 @@ const dayText = (dayNumber) => { const d = new Date(dayNumber * DAY_MS); return 
  * GET /api/usage/history?provider=&days=1..90&offsetMin=−840..840 — per calendar day in the client's time zone (`offsetMin`
  * minutes east of UTC), GAPLESS (a day without consumption is there with zeros), oldest first, today last.
  */
-export function history({ provider, days, offsetMin }, { now = Date.now(), priceOf = (id) => catalogModel(id)?.prices || null } = {}) {
+export function history({ provider, days, offsetMin, account = null }, { now = Date.now(), priceOf = (id) => catalogModel(id)?.prices || null } = {}) {
   if (!PROVIDER.includes(provider)) return { status: 400, body: { error: T`unknown provider “${provider ?? ""}” — allowed: ${PROVIDER.join(", ")}` } };
   const t = Number(days), o = Number(offsetMin);
   if (!Number.isInteger(t) || t < 1 || t > 90) return { status: 400, body: { error: T("days must be a whole number from 1 to 90") } };
@@ -198,7 +204,7 @@ export function history({ provider, days, offsetMin }, { now = Date.now(), price
   const first = today - t + 1;
   const ofMs = first * DAY_MS - offset;
   const byKey = new Map();
-  for (const g of store.usagePerDay(provider, ofMs, offset)) {
+  for (const g of store.usagePerDay(provider, ofMs, offset, account)) {
     if (g.dayNumber < first || g.dayNumber > today) continue;
     const a = byKey.get(g.dayNumber) || empty();
     byKey.set(g.dayNumber, alongside(a, g, equivalentTheGroup(provider, g, priceOf)));
@@ -213,12 +219,12 @@ export function history({ provider, days, offsetMin }, { now = Date.now(), price
       costUsd: subscription ? null : (a.runs ? a.costUsd : 0),
     }));
   }
-  return { status: 200, body: afterContract(HISTORY_FIELDS, { provider, days: t, offsetMin: o, points }) };
+  return { status: 200, body: afterContract(HISTORY_FIELDS, { provider, days: t, offsetMin: o, points, account }) };
 }
 
 // ── Claude: all windows of the last snapshot ───────────────────────────────────────────────────────────────────────────────
 /** GET /api/usage/claude-limits — reads ONLY `usage_cache_v1` (no fetch, no `claude doctor`). */
-export function claudeLimits({ claudeState = () => usageInMemory() } = {}) {
+export function claudeLimits({ account = "claude", claudeState = () => usageInMemory(account) } = {}) {
   let state = null;
   try { state = claudeState() || null; } catch { state = null; }
   const measuredAt = Number(state?.at) > 0 ? Number(state.at) : null;
@@ -233,7 +239,7 @@ export function claudeLimits({ claudeState = () => usageInMemory() } = {}) {
 // ── OpenRouter: credit, live, cached for 60 s ──────────────────────────────────────────────────────────────────────────────
 const CREDIT_APPLIES_MS = 60_000;
 const CREDIT_DEADLINE_MS = 8_000;
-let creditBetween = { at: 0, key: "", value: null };
+const creditBetween = new Map(); // account → { at, key, value }
 const unknown = () => afterContract(CREDIT_FIELDS, { known: false });
 const amountUsd = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -242,10 +248,11 @@ const amountUsd = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null
  * rest of THIS key), both with the access's key. Without a key, without network (CBASE_OPENROUTER_OFFLINE against the real
  * base) or when `/credits` fails: `known: false`, all numbers null (never 0). A missing `/key` only leaves its two numbers empty.
  */
-export async function openRouterCredit({ now = Date.now(), retrieval = fetch } = {}) {
-  const keyName = String(store.openRouterAccess().apiKey || "");
+export async function openRouterCredit({ account = OPENROUTER_ID, now = Date.now(), retrieval = fetch } = {}) {
+  const keyName = openRouterKey(account);
   if (!keyName || !openRouterNetworkAllowed()) return unknown();
-  if (creditBetween.value && creditBetween.key === keyName && now - creditBetween.at < CREDIT_APPLIES_MS) return creditBetween.value;
+  const kept = creditBetween.get(account);
+  if (kept?.key === keyName && now - kept.at < CREDIT_APPLIES_MS) return kept.value;
   const base = openRouterBase();
   const fetch = async (path) => {
     const r = await retrieval(`${base}${path}`, { headers: { Authorization: `Bearer ${keyName}` }, signal: AbortSignal.timeout(CREDIT_DEADLINE_MS) });
@@ -263,9 +270,9 @@ export async function openRouterCredit({ now = Date.now(), retrieval = fetch } =
     keyLimitUsd: k ? amountUsd(k.limit) : null, keyRestUsd: k ? amountUsd(k.limit_remaining) : null,
     at: now,
   });
-  creditBetween = { at: now, key: keyName, value };
+  creditBetween.set(account, { at: now, key: keyName, value });
   return value;
 }
 
-/** Tests only: clear the credit cache. */
-export function forgetCredit() { creditBetween = { at: 0, key: "", value: null }; }
+/** A removed account, or (tests) all. */
+export function forgetCredit(account) { if (account) creditBetween.delete(account); else creditBetween.clear(); }

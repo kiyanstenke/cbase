@@ -100,10 +100,11 @@ const closedError = (name) => new Error(`MCP "${name}": cancelled, the run was s
 
 // ── stdio transport ────────────────────────────────────────────────────────────
 class StdioClient {
-  constructor(name, def, { cwd, instance = null, onServerRequest } = {}) {
+  constructor(name, def, { cwd, env = process.env, instance = null, onServerRequest } = {}) {
     this.name = name;
     this.def = def;
     this.cwd = cwd;
+    this.env = env; // the environment of the run: the backend's, with the CLI logins of its workspace
     this.instance = instance; // the run's instance (null = in the backend)
     this.child = null;
     this.buf = "";
@@ -117,10 +118,10 @@ class StdioClient {
   async start() {
     const { command, args = [], env } = this.def;
     if (!command) throw new Error(`MCP server "${this.name}": no command`);
-    // An own `env` SUPPLEMENTS the backend's environment, as with the Claude CLI: replacing it would run a server
+    // An own `env` SUPPLEMENTS the run's environment, as with the Claude CLI: replacing it would run a server
     // with an env of its own without PATH and without the backend's package caches. With an instance this changes
-    // nothing: the allowlist of inProject takes only what deviates from the backend — exactly the entries of the own env.
-    this.child = inProject(this.instance, command, args, { cwd: this.cwd, env: env ? { ...process.env, ...env } : process.env, stdio: ["pipe", "pipe", "pipe"], detached: !this.instance && process.platform !== "win32" });
+    // nothing: the allowlist of inProject takes only what deviates from the backend — the entries of the own env and the logins of the workspace.
+    this.child = inProject(this.instance, command, args, { cwd: this.cwd, env: env ? { ...this.env, ...env } : this.env, stdio: ["pipe", "pipe", "pipe"], detached: !this.instance && process.platform !== "win32" });
     trackGroup(this.child, { instance: this.instance || process.platform === "win32" });
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (d) => this._onData(d));
@@ -312,11 +313,11 @@ export function makeClient(name, def, opts) {
 // ── Pool: connect all servers, aggregate tools (mcp__<server>__<tool>) ────────────
 /**
  * @param {Object} serversMap  { name: {command,args,env} | {type:'http'|'sse',url,headers} }
- * @param {{cwd?:string, instance?:Object|null, onServerRequest?:Function, signal?:AbortSignal}} opts  `signal`: the run's abort. It closes
+ * @param {{cwd?:string, env?:Object, instance?:Object|null, onServerRequest?:Function, signal?:AbortSignal}} opts  `signal`: the run's abort. It closes
  *   every client, also one that is still connecting — an open call returns at once instead of at its time limit.
  * @returns {Promise<{tools:Array, call:Function, closeAll:Function, errors:Array}>}
  */
-export async function connectMcpServers(serversMap, { cwd, instance = null, onServerRequest, signal = null } = {}) {
+export async function connectMcpServers(serversMap, { cwd, env = process.env, instance = null, onServerRequest, signal = null } = {}) {
   const clients = new Map();
   const made = new Set(); // every client that may have a process, also before it is connected
   let closed = false;
@@ -335,7 +336,7 @@ export async function connectMcpServers(serversMap, { cwd, instance = null, onSe
   for (const [name, def] of Object.entries(serversMap || {})) {
     if (closed) break;
     if (!def) continue;
-    const client = makeClient(name, def, { cwd, instance, onServerRequest });
+    const client = makeClient(name, def, { cwd, env, instance, onServerRequest });
     made.add(client);
     try {
       await client.start();

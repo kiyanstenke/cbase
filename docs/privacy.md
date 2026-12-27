@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # cbase for iOS: privacy policy
 
-Last updated: 26 December 2026
+Last updated: 27 December 2026
 
 cbase for iOS is a client for a cbase server that you, your organisation or someone you trust runs ("your server"). The
 developer of the app does not operate a service for it, and the app itself sends nothing to the developer.
@@ -62,6 +62,10 @@ the user name of that login. You can turn notifications off at any time in the i
 Which AI providers your server uses, and what they receive, is decided by the operator of your server, not by the app. Messages
 you send to an agent are passed by your server to the provider the operator configured. Their terms and privacy policies apply
 to that part.
+
+Your server stores the sign-in or key of every provider account you connect. Agents that run in a project's container can read the sign-ins of
+all your connected Claude and Codex accounts, not only of the ones the workspace uses. If you choose another account for a workspace, its chats go on
+with their previous content under that account.
 
 ## Deleting your data
 

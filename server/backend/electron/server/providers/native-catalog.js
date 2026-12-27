@@ -26,6 +26,12 @@
 // floor every installation has, and what the tests see). The files are read lazily and again when their mtime changes, at
 // most every `RECHECK_MS` — the CLIs rewrite them during operation (Claude about hourly, Codex at each start).
 //
+// SEVERAL ACCOUNTS of a provider (accounts.js): levels and context windows are asked by model id all over the server, without an account,
+// so the list has to hold every model of every account: the UNION, the newest entry per id. Claude: the files of the organisations the
+// connected accounts belong to (the name of a file begins with it), and if none is known the newest alone. Codex: the file of every
+// account's home in the backend. With one account it is the newest file, as always — two accounts in turn would otherwise swap the
+// list from run to run. What a workspace may choose is not decided here (index.js modelsFor).
+//
 // A leaf: the server names the folders at start (`startNativeCatalogs`), tests set them directly (`setNativeCatalogsForTests`).
 // `CBASE_NATIVE_CATALOG_OFF=1` (set by the gate, tools/check/targets/check.mjs) keeps the start a no-op, so a test server on a
 // developer machine never reads that machine's real catalogs. Guard: server/backend/test/native-catalog.test.js.
@@ -112,35 +118,38 @@ function resetCache() {
   for (const c of Object.values(cache)) { c.key = ""; c.at = 0; c.list = null; }
 }
 
-// The newest Claude catalog file (by `fetchedAt`, then mtime) and its parsed content.
-function newestClaudeFile() {
-  const dir = path.join(claudeDir, "cache", "model-catalog");
-  let best = null;
-  let names = [];
-  try { names = fs.readdirSync(dir).filter((n) => n.endsWith("-cc.json")); } catch { return null; }
-  for (const name of names) {
-    const file = path.join(dir, name);
+// Whose catalogs count when a provider has several accounts (index.js puts it in): `claude` → their organisations, `codex` → their
+// homes in the backend. null = one account.
+let accounts = { claude: () => null, codex: () => null };
+export function setCatalogAccounts(of) { accounts = of; resetCache(); }
+
+// The parsed catalog files, newest first (by `fetchedAt`, then mtime); half-written or foreign ones are skipped.
+function read(files) {
+  const out = [];
+  for (const file of files) {
     try {
-      const stat = fs.statSync(file);
       const json = JSON.parse(fs.readFileSync(file, "utf8"));
-      const at = Number(json?.fetchedAt) || stat.mtimeMs;
-      if (!best || at > best.at) best = { file, at, mtime: stat.mtimeMs, json };
-    } catch { /* half-written or foreign: skip */ }
+      out.push({ json, at: Number(json?.fetchedAt) || Date.parse(json?.fetched_at) || fs.statSync(file).mtimeMs });
+    } catch { /* skip */ }
   }
-  return best;
+  return out.sort((a, b) => b.at - a.at).map((x) => x.json);
 }
-
-function claudeKey() {
-  const dir = path.join(claudeDir, "cache", "model-catalog");
-  try {
-    return fs.readdirSync(dir).filter((n) => n.endsWith("-cc.json"))
-      .map((n) => `${n}:${fs.statSync(path.join(dir, n)).mtimeMs}`).sort().join("|") + `@${claudeVersion}`;
-  } catch { return ""; }
+const claudeFiles = () => { const dir = path.join(claudeDir, "cache", "model-catalog"); return fs.readdirSync(dir).filter((n) => n.endsWith("-cc.json")).map((n) => path.join(dir, n)); };
+const codexFiles = () => [codexDir, ...(accounts.codex() || [])].map((dir) => path.join(dir, "models_cache.json"));
+/** One list out of several: the first one as it is, then what only the others have. null when none has a model. */
+function union(lists) {
+  const out = [];
+  for (const list of lists) for (const entry of list || []) if (!out.some((x) => x.id === entry.id)) out.push(entry);
+  return out.length ? out : null;
 }
-
-function codexKey() {
-  try { return `${fs.statSync(path.join(codexDir, "models_cache.json")).mtimeMs}`; } catch { return ""; }
+// Changed when a file, the CLI or the accounts change; "" without a file.
+function keyOf(files, more) {
+  const stat = (f) => { try { return `${f}:${fs.statSync(f).mtimeMs}`; } catch { return ""; } };
+  const there = files.map(stat).filter(Boolean).sort();
+  return there.length ? `${there.join("|")}@${more}` : "";
 }
+const claudeKey = () => { try { return keyOf(claudeFiles(), `${claudeVersion}@${accounts.claude()}`); } catch { return ""; } };
+const codexKey = () => keyOf(codexFiles(), "");
 
 function cached(kind, keyFn, load) {
   const c = cache[kind];
@@ -158,15 +167,16 @@ function cached(kind, keyFn, load) {
 export function claudeCatalogModels() {
   if (!claudeDir) return null;
   return cached("claude", claudeKey, () => {
-    const best = newestClaudeFile();
-    return best ? fromClaudeCatalog(best.json, { cliVersion: claudeVersion }) : null;
+    const files = claudeFiles(), organisations = accounts.claude() || [];
+    const theirs = read(files.filter((f) => organisations.some((org) => path.basename(f).startsWith(`${org}-`))));
+    return union((theirs.length ? theirs : read(files).slice(0, 1)).map((json) => fromClaudeCatalog(json, { cliVersion: claudeVersion })));
   });
 }
 
 /** Codex's models from the account catalog, or null. */
 export function codexCatalogModels() {
   if (!codexDir) return null;
-  return cached("codex", codexKey, () => fromCodexCatalog(JSON.parse(fs.readFileSync(path.join(codexDir, "models_cache.json"), "utf8"))));
+  return cached("codex", codexKey, () => union(read(codexFiles()).map(fromCodexCatalog)));
 }
 
 /**

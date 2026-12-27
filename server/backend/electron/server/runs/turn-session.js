@@ -31,11 +31,14 @@
 //   A restart in the middle of an attempt that is being answered keeps `{ lost }` and what the person reads of it (`settled`, ../store/runs.js).
 // What the CLI itself takes out (../providers/input-refused.js droppedByTheCli) is not sent again: its marker names no session. The second of those in a row
 // counts all the same, for then the reason may be what was said before.
+// REFUSED BECAUSE OF THE ACCOUNT. After another account was chosen for the workspace the provider may refuse the session itself: then the turn begins once more
+// after the FIRST refusal, without the session, with the conversation as text (./account-session.js, `elsewhere`).
 // A model's answer is one the model gave: the Claude CLI writes an API error as an assistant message of the model "<synthetic>".
 import { T } from "../i18n.js";
 import { providerForChat } from "../providers/index.js";
 import { LOOK_BACK } from "../providers/transcript.js";
 import * as store from "../store.js";
+import { answeredUnder, refusedElsewhere } from "./account-session.js";
 import { summaryBefore } from "./fork-history.js";
 import { COMPACTION_SOURCE, LIMITED_TURN_SOURCE, LOST_INPUT_SOURCE, RESTARTED_TURN_SOURCE, SESSION_TRANSFER_SOURCE, earmarkLostInput, hintsConsumed, ownWords, withHints, withdrawHints } from "./hints.js";
 import { inputLost } from "./input-lost.js";
@@ -51,9 +54,9 @@ export const hintSkipped = (attempt) => (h) => Boolean(attempt) && ((attempt.ext
  * `chat`: the row the turn began with. `ownsLoop`: a CLI with sessions of its own. `injectSummary`: this input carries the summary of a
  * compaction. `inputFrom()`: the history row the input of the RUNNING turn begins with, 0 = unknown. `from`: the session it resumes or branches off, "" without one.
  * `hintIds`: the hints its input carries, without cbase's own words. `text`: it carries the conversation, as text or as a look-back. `agenda`: … and the agenda.
- * `attempt`: the turn begins once more after a refusal.
+ * `attempt`: the turn begins once more after a refusal. `account`: whose account the process works with (../providers/accounts.js).
  */
-export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFrom, from = "", hintIds = [], text = false, agenda = false, attempt = null }) {
+export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFrom, from = "", hintIds = [], text = false, agenda = false, attempt = null, account = "" }) {
   let trying = attempt; // until the model has answered in it
   const memoryElsewhere = Boolean(chat.forkPending || injectSummary || (attempt && ownsLoop));
   let live = ""; // the session the CLI named in this turn
@@ -113,7 +116,10 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
       sessionSettled(chat.id); // a fork may be waiting for it
     } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
   };
+  // The provider refused the session: it was led under another account (./account-session.js).
+  let foreign = false;
   const missing = () => {
+    store.deleteAnswers(chat.id, errors.filter((id) => id >= inputBegins())); // the error the Claude CLI wrote as its answer: the input goes out once more
     const contextSummary = chat.contextSummary || summaryBefore(chat.id);
     store.updateChat(chat.id, { claudeSessionId: null, forkPending: 1, contextSummary });
     treeForgotten(chat.id); // digests are no rows: the text does not have them
@@ -135,6 +141,7 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
     answered() {
       stuck = null;
       if (!answers) {
+        if (ownsLoop && !everAnswered) answeredUnder(live || from, account);
         answers = everAnswered = true;
         try {
           if (trying) goesOnWithout();
@@ -157,7 +164,8 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
      * per turn, also of one whose process goes on with the next.
      * → may the words cbase put in front of the input be the reason? Not where a refused input already stood in the same request, nor in an attempt.
      */
-    refused({ turn, stated = false, dropped = false, begun = false }) {
+    refused({ turn, stated = false, dropped = false, begun = false, words = "" }) {
+      if (this.elsewhere({ stated: stated && !dropped, words })) return false;
       if (noted.has(turn)) return noted.get(turn);
       noted.set(turn, false);
       answers = false;
@@ -187,8 +195,12 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
         return noted.get(turn);
       } catch (e) { console.error("[run] refused input not noted:", chat.id, e?.message || e); return false; }
     },
-    /** Was the input of the running turn the second in a row, or refused in an attempt? Then nothing more goes into this session. */
-    get stuck() { return stuck !== null; },
+    /** Did the provider refuse the session the turn resumed because another account led it? Then the turn begins once more without it. */
+    elsewhere({ stated = false, words = "" }) {
+      return (foreign ||= Boolean(ownsLoop && from && !everAnswered) && refusedElsewhere({ session: from, account, stated, words }));
+    },
+    /** Was the input of the running turn the second in a row, or refused in an attempt, or the session refused? Then nothing more goes into this session. */
+    get stuck() { return stuck !== null || foreign; },
     /**
      * The next attempt at the turn whose input was just refused, or null: it is over. `had`: what stood in front of that input: `{ words, hints, extras }`, words of the board and
      * the tree, hints, anything at all (refused-attempts.js nextAttempt). The error the Claude CLI wrote as its answer goes, for the input goes out once more.

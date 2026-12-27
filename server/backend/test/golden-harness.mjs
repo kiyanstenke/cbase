@@ -239,6 +239,10 @@ const COPY_COLUMNS = { graph_starts: ["instance"], usage_events: ["cost_usd", "u
 // PATCH with `goalPaused: true` sets 1 (the scenario "targetGate" sets a goal, the judge clears it with pause 0).
 // Counter-proof: the entry removed => golden-runs.test.js red at every scenario (each has a chat row).
 const DEFAULT_COLUMNS = { chats: { effort_own: 0, goal_paused: 0 } };
+// `usage_events.account`: whose consumption. The first account of the provider is what every row meant before there was the column, so it is
+// left out, said ('claude' on a Claude row) or not (''); a further account would stand there. Counter-proof: this function always false =>
+// golden-runs.test.js red at every scenario with a usage row.
+const firstAccount = (t, k, r) => t === "usage_events" && k === "account" && (r.account === "" || r.account === r.provider);
 function dbRows(db) {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
     .map((r) => r.name).filter((n) => !/_fts(?:_|$)/.test(n));
@@ -251,6 +255,7 @@ function dbRows(db) {
       const z = {};
       for (const [k, v] of Object.entries(r)) {
         if (COPY_COLUMNS[t]?.includes(k) && (v === "" || v === null)) continue;
+        if (firstAccount(t, k, r)) continue;
         if (DEFAULT_COLUMNS[t] && Object.hasOwn(DEFAULT_COLUMNS[t], k) && v === DEFAULT_COLUMNS[t][k]) continue;
         z[k] = v instanceof Uint8Array ? `<blob ${v.byteLength} B>` : v;
       }

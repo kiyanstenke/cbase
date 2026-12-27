@@ -7,7 +7,10 @@
 //   2. ESTIMATE (catalog price, account/prices.js estimatedCost): a row without an id older than 1 h, and one with an id
 //      that could not be inquired for 24 h (OpenRouter does not keep generations retrievable forever). Cache without a
 //      split counts as read (the query delivers it that way). A model without a catalog price stays unknown — null, never 0.
-// At most INQUIRIES_PER_RUN retrievals per run, tick every INQUIRY_TICK_MS (10 min; `CBASE_OPENROUTER_TICK_MS`, 0 = off).
+// SEVERAL ACCOUNTS (providers/accounts.js): OpenRouter answers for a generation only to the account that made it. So every row is asked
+// for with the key of ITS account, and each account has the budget of a run to itself — a dead key would otherwise eat it for all, and
+// the rows of the others would never be asked for. The rows of a removed account are left to the estimate.
+// At most INQUIRIES_PER_RUN retrievals per run and account, tick every INQUIRY_TICK_MS (10 min; `CBASE_OPENROUTER_TICK_MS`, 0 = off).
 // Without a key or without network (CBASE_OPENROUTER_OFFLINE against the real base) only estimation happens. A set amount
 // is never overwritten (store/account.js setRowsCost: only `cost_usd IS NULL`). Started and stopped in server.js.
 // Guard: server/backend/test/usage-routes.test.js.
@@ -16,6 +19,7 @@ import * as store from "../store.js";
 import { OPENROUTER_ID } from "./usage-contract.js";
 import { catalogModel, openRouterBase, openRouterNetworkAllowed } from "../providers/openrouter-catalog.js";
 import { estimatedCost } from "./prices.js";
+import { accountsOf, openRouterKey } from "../providers/accounts.js";
 import { openRouterCost } from "../providers/connectors/consumption.js";
 
 export const INQUIRIES_PER_RUN = 50;
@@ -44,14 +48,15 @@ export function generationAmount(d) {
 export async function catchUpAmounts({ now = Date.now(), retrieval = fetch } = {}) {
   const result = { inquired: 0, estimated: 0, retrievals: 0 };
   try {
-    const key = String(store.openRouterAccess()?.apiKey || "");
-    if (key && openRouterNetworkAllowed()) {
-      const base = openRouterBase();
-      const rows = store.rowsToInquire(OPENROUTER_ID, { sinceMs: now - ESTIMATE_WITH_ID_AFTER_MS, untilMs: now + 1, limit: INQUIRIES_PER_RUN });
+    for (const account of accountsOf(OPENROUTER_ID)) {
+      const key = openRouterKey(account);
+      if (!key || !openRouterNetworkAllowed()) continue;
+      const base = openRouterBase(), before = result.retrievals;
+      const rows = store.rowsToInquire(OPENROUTER_ID, { sinceMs: now - ESTIMATE_WITH_ID_AFTER_MS, untilMs: now + 1, limit: INQUIRIES_PER_RUN, account });
       for (const z of rows) {
         const ids = String(z.generationId || "").split(/\s+/).filter(Boolean);
         if (!ids.length || ids.length > INQUIRIES_PER_RUN) continue; // more ids than one run asks for: it is estimated after 24 h
-        if (result.retrievals + ids.length > INQUIRIES_PER_RUN) break;
+        if (result.retrievals - before + ids.length > INQUIRIES_PER_RUN) break;
         let sum = 0;
         for (const id of ids) {
           result.retrievals++;

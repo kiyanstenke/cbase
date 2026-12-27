@@ -245,6 +245,33 @@ test("credit used up: no waiting, a clear refusal", () => {
   assert.equal(chooseWait({ windows: [], now: T0, creditsHint: true }).reason, "credits");
 });
 
+// The connector of OpenRouter recognises used-up money by the STATUS (connectors/openrouter-refusal.js) and begins its error with one of
+// these sentences; the answer of the provider stands behind it. Its own wording is no limit here: a sentence can change, and a 403 is
+// also a moderated input.
+// COUNTER-TEST: the word "credits" out of the connector's sentence, or `out of (?:usage )?credits` out of the two tables => red.
+test("OpenRouter: used-up credit and a budget are limits by the connector's sentence, whatever the provider writes behind it", () => {
+  const credit = [
+    'The OpenRouter account is out of credits — HTTP 402 Payment Required — {"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/settings/credits","code":402}}',
+    "The OpenRouter account is out of credits — HTTP 402: This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 1200.",
+    'OpenRouter spend limit reached — HTTP 403 Forbidden — {"error":{"message":"Key limit exceeded (total limit)."}}',
+  ];
+  for (const text of credit) {
+    const hit = detectLimitHit({ stderr: text, now: T0 });
+    assert.deepEqual([hit.hit, hit.credits, hit.resetAt], [true, true, null], text);
+    assert.deepEqual(((w) => [w.ok, w.reason])(chooseWait({ windows: [], creditsHint: hit.credits, hintResetAt: hit.resetAt, now: T0 })), [false, "credits"], text);
+  }
+  // A budget names when it begins anew: that is a time to wait for, although the word "limit exceeded" stands beside money.
+  const at = T0 + 3 * 3600_000;
+  const budget = detectLimitHit({ now: T0, stderr: `OpenRouter usage limit reached, resets ${new Date(at).toISOString()} — HTTP 403 Forbidden — {"error":{"message":"Budget limit exceeded (daily)."}}` });
+  assert.deepEqual([budget.hit, budget.credits, budget.resetAt], [true, false, at]);
+  const wait = chooseWait({ windows: [], creditsHint: budget.credits, hintResetAt: budget.resetAt, now: T0 });
+  assert.equal(wait.ok, true);
+  assert.ok(wait.resumeAt >= at);
+  for (const text of ['HTTP 403 Forbidden — {"error":{"message":"The chosen model requires moderation"}}', "HTTP 401 Unauthorized — No auth credentials found"]) {
+    assert.equal(detectLimitHit({ stderr: text, now: T0 }).hit, false, text);
+  }
+});
+
 test("reset unknown -> probe; absurdly long waiting time -> refusal", () => {
   const unknown = chooseWait({ windows: [{ group: GROUPS.SESSION, label: "session", percent: 100, resetsAt: null, reached: true }], now: T0 });
   assert.equal(unknown.ok, false);

@@ -84,6 +84,8 @@
 //                              `GET /key`, `GET /generation?id=` and `GET /models/<id>/endpoints`; the key comes through PUT
 //                              /api/openrouter, and the harness waits until the catalog is loaded and stores m1 as the default
 //                              model (without a stored one there is none). Model `openrouter::m1`.
+//                              `ctx.engine.keys[i]` is the key of `requests[i]`; `ctx.engine.refused` (Map key => { status, body })
+//                              refuses every completion of a key, as a provider does whose credit is used up.
 //   All three run at the same time in one server.
 //   opts.childProcess                   the server runs as its own PROCESS (agent-server-child.mjs) instead of in the test process — for a
 //                              hard restart (crash). Everything else goes over HTTP there anyway.
@@ -522,6 +524,8 @@ export const HARNESS_CREDIT = Object.freeze({ total: 10, consumed: 2.5 });
 
 async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, once = null, tool = null } = {}) {
   const requests = [];
+  const keys = []; // whose request it was: the key at the same place as in `requests`
+  const refused = new Map(); // key → { status, body }: every completion of this key is refused with it
   const query = [];
   let generation = 0;
   const srv = http.createServer(async (req, res) => {
@@ -551,6 +555,8 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, on
     let b = {};
     try { b = JSON.parse(raw); } catch {}
     requests.push(b);
+    keys.push(String(req.headers.authorization || "").replace(/^Bearer /, ""));
+    if (refused.has(keys.at(-1))) { const no = refused.get(keys.at(-1)); return json(no.status, no.body); }
     const genId = `gen-harness-${++generation}`;
     if (b.stream === false) {
       const said = once?.(b);
@@ -600,7 +606,7 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, on
   const { port } = srv.address();
   return {
     url: `http://127.0.0.1:${port}/v1`,
-    requests,
+    requests, keys, refused,
     query,
     close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }),
   };
@@ -830,7 +836,7 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
     let engineInfo = null;
     if (engine) {
       await logInOpenRouter({ base, dataRoot });
-      engineInfo = { id: "openrouter", model: "openrouter::m1", requests: preset.requests, query: preset.query };
+      engineInfo = { id: "openrouter", model: "openrouter::m1", requests: preset.requests, keys: preset.keys, refused: preset.refused, query: preset.query };
     }
     const gate = {
       reached: (name) => waitForTruthy(() => fs.existsSync(path.join(root, "gates", `${name}.waiting`)), `gate ${name}`),

@@ -51,12 +51,14 @@ const GENERATION_MAX = 8000;
  * Book a consumption row. `cacheRead` (number) makes the row SPLIT — `cacheWrite` is then 0 if missing, and `cached`
  * is their sum (a passed `cached` does not count). Without `cacheRead` it stays unsplit with `cached` (the old
  * shape). `at` (ms): only the late booking after a crash (runs/lateBooking.js) books at the time of the session
- * rows — otherwise now. Returns the id of the row (0 without a provider).
+ * rows — otherwise now. `account`: whose consumption it is (an account id, store/accounts.js) — the account the work RAN
+ * with, never the one its workspace has now; '' = nobody said, read as the first. Returns the id of the row (0 without a
+ * provider).
  */
 export function addUsageEvent({
   provider, model = "", input = 0, output = 0, cached = 0, cacheRead = null, cacheWrite = null,
   billing = "metered", kind = "main", chatId = "", runId = "", step = 0, secs = 0, source = "", agentId = "",
-  costUsd = null, upstream = "", generationId = "", costOrigin = "", at = null,
+  costUsd = null, upstream = "", generationId = "", costOrigin = "", at = null, account = "",
 }) {
   if (!provider) return 0;
   const q = USAGE_SOURCES.has(String(source ?? "")) ? String(source ?? "") : "";
@@ -70,8 +72,8 @@ export function addUsageEvent({
   const genRaw = kindName === "metered" ? String(generationId || "").trim() : "";
   const gen = genRaw.length > GENERATION_MAX ? "" : genRaw;
   return Number(db.prepare(`INSERT INTO usage_events (provider, model, input, output, cached, at, billing, kind, chat_id, run_id, step, secs, source,
-                agent_id, cost_usd, upstream_provider, cache_read, cache_write, generation_id, cost_origin)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                agent_id, cost_usd, upstream_provider, cache_read, cache_write, generation_id, cost_origin, account)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(
       provider, model || "",
       tokenCount(input), tokenCount(output), sum,
@@ -81,7 +83,7 @@ export function addUsageEvent({
       chatId || "", runId || "", Math.max(0, Math.round(Number(step) || 0)), Math.max(0, Math.round(Number(secs) || 0)),
       q, agentId == null ? "" : String(agentId),
       amount, String(upstream || "").slice(0, 200),
-      read, write, gen, origin,
+      read, write, gen, origin, String(account || ""),
     ).lastInsertRowid);
 }
 
@@ -115,29 +117,37 @@ const SUMS_SQL = `SUM(${FRESH}) AS input, SUM(output) AS output,
     SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unknown`;
 // The role of a background row: for 'once' the role in agent_id, for 'retrieval'/'outer_loop' the source itself, otherwise ''.
 const ROLE_SQL = "CASE source WHEN 'once' THEN agent_id WHEN '' THEN '' ELSE source END";
+// Whose a row is: its account id, and "" — booked while there was one account, or by an older release — is the first one's, whose id is
+// the provider's own (store/accounts.js). The ONE place that reads it. `account` null = all of them.
+const WHOSE = "(CASE account WHEN '' THEN provider ELSE account END)";
+const ofAccount = (account) => (account ? [` AND ${WHOSE} = ?`, [String(account)]] : ["", []]);
 const limitValue = (v, preset) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : preset);
 
 /**
  * The rows of a provider in `[from, until)`, grouped by chat, role, kind and model — enough for every list of the
  * page (sums, models, chats, background, subagent share): the computing happens in account/usage-report.js, because
  * the equivalent value holds per MODEL. `chatId` '' = without a chat; `role` '' = a run (main turn or subagent),
- * otherwise a role of the one-off calls.
+ * otherwise a role of the one-off calls. `account`: only the rows of this one, null = all of the provider.
  */
-const usageGroups = (provider, from = 0, until = Number.MAX_SAFE_INTEGER) =>
-  db.prepare(`SELECT chat_id AS chatId, ${ROLE_SQL} AS role, kind, model, ${SUMS_SQL}, MAX(at) AS last
-              FROM usage_events WHERE provider = ? AND at >= ? AND at < ?
+function usageGroups(provider, from = 0, until = Number.MAX_SAFE_INTEGER, account = null) {
+  const [where, value] = ofAccount(account);
+  return db.prepare(`SELECT chat_id AS chatId, ${ROLE_SQL} AS role, kind, model, ${SUMS_SQL}, MAX(at) AS last
+              FROM usage_events WHERE provider = ? AND at >= ? AND at < ?${where}
               GROUP BY chat_id, role, kind, model`)
-    .all(String(provider || ""), limitValue(from, 0), limitValue(until, Number.MAX_SAFE_INTEGER));
+    .all(String(provider || ""), limitValue(from, 0), limitValue(until, Number.MAX_SAFE_INTEGER), ...value);
+}
 
 /**
  * The same sums per calendar day (`offsetMs` = offset of the client's time zone) and model, from the start of the
  * first day `ofMs`. `dayNumber` = days since 1970 in the client's time zone; account/usage-report.js fills the gaps.
  */
-const usagePerDay = (provider, ofMs, offsetMs = 0) =>
-  db.prepare(`SELECT CAST((at + ?) / 86400000 AS INTEGER) AS dayNumber, model, ${SUMS_SQL}
-              FROM usage_events WHERE provider = ? AND at >= ?
+function usagePerDay(provider, ofMs, offsetMs = 0, account = null) {
+  const [where, value] = ofAccount(account);
+  return db.prepare(`SELECT CAST((at + ?) / 86400000 AS INTEGER) AS dayNumber, model, ${SUMS_SQL}
+              FROM usage_events WHERE provider = ? AND at >= ?${where}
               GROUP BY dayNumber, model ORDER BY dayNumber ASC`)
-    .all(limitValue(offsetMs, 0), String(provider || ""), limitValue(ofMs, 0));
+    .all(limitValue(offsetMs, 0), String(provider || ""), limitValue(ofMs, 0), ...value);
+}
 
 /** Titles of the chats (if one is missing, it is deleted) — `Map<id, title>`. */
 function chatTitle(ids) {
@@ -167,11 +177,13 @@ const meteredModels = (provider) =>
               GROUP BY u.model ORDER BY u.model ASC`).all(String(provider || ""), String(provider || ""));
 
 // ── Inquire and estimate amounts (OpenRouter, generation id) ─────────────────────────────────────────────────────────────────
-/** metered rows without an amount WITH generation ids, booked in `[sinceMs, untilMs)`, oldest first. */
-const rowsToInquire = (provider, { sinceMs = 0, untilMs = Number.MAX_SAFE_INTEGER, limit = 50 } = {}) =>
-  db.prepare(`SELECT id, model, generation_id AS generationId, at FROM usage_events
-              WHERE provider = ? AND billing = 'metered' AND cost_usd IS NULL AND generation_id <> '' AND at >= ? AND at < ?
-              ORDER BY id ASC LIMIT ?`).all(String(provider || ""), limitValue(sinceMs, 0), limitValue(untilMs, Number.MAX_SAFE_INTEGER), Math.max(1, Math.min(500, limitValue(limit, 50))));
+/** metered rows of an account without an amount WITH generation ids, booked in `[sinceMs, untilMs)`, oldest first. */
+function rowsToInquire(provider, { sinceMs = 0, untilMs = Number.MAX_SAFE_INTEGER, limit = 50, account = null } = {}) {
+  const [where, value] = ofAccount(account);
+  return db.prepare(`SELECT id, model, generation_id AS generationId, at FROM usage_events
+              WHERE provider = ? AND billing = 'metered' AND cost_usd IS NULL AND generation_id <> '' AND at >= ? AND at < ?${where}
+              ORDER BY id ASC LIMIT ?`).all(String(provider || ""), limitValue(sinceMs, 0), limitValue(untilMs, Number.MAX_SAFE_INTEGER), ...value, Math.max(1, Math.min(500, limitValue(limit, 50))));
+}
 
 /**
  * metered rows without an amount to ESTIMATE, booked before `untilMs`: without a generation id — and with an id if

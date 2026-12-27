@@ -62,7 +62,7 @@ function bookOpenImage(a) {
   if (!u.input && !u.output && !u.cached && !(Array.isArray(u.generations) && u.generations.length)) return false;
   const metered = a.billing === "metered";
   store.addUsageEvent({
-    chatId: a.chatId, runId: "", step: 0, agentId: a.agentId, provider: a.provider, model: a.model || "",
+    chatId: a.chatId, runId: "", step: 0, agentId: a.agentId, provider: a.provider, account: a.account || "", model: a.model || "",
     ...(metered ? meteredBooking(u) : subscriptionBooking(u)), kind: "sub", secs: 0, upstream: metered ? u.upstream || "" : "",
   });
   return true;

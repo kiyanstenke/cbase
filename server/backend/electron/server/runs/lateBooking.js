@@ -4,7 +4,7 @@
 // Claude one row per response in `projects/<slug>/<session>.jsonl` (message.usage, `timestamp`), Codex one token_count row per
 // model call in the rollout (`last_token_usage`, `timestamp`). From that the restart books what was added since the last
 // booked state:
-//   • interrupted main turns — the `active_runs` row still stands, `session`/`provider`/`model` were recorded by
+//   • interrupted main turns — the `active_runs` row still stands, `session`/`provider`/`model`/`account` were recorded by
 //     rememberTurnSession at the init event; counted from `started_at` (every doRun resets it, an already booked attempt lies before it);
 //   • subagents still carried as `running` — from `booked_until` (the last booking, store/subagents.js subagentBooked),
 //     else from their start (a session copied from a fork carries older rows this agent never consumed).
@@ -110,7 +110,7 @@ export function lateBookingRestartGrace({ now = Date.now(), consumption = consum
     try {
       const v = consumption(r.provider, r.session, Number(r.startedAt) || 0);
       if (!v) continue;
-      store.addUsageEvent({ chatId: r.chatId, provider: r.provider, model: r.model || "", ...subscriptionBooking(v), kind: "main", secs: 0, at: v.untilMs || null });
+      store.addUsageEvent({ chatId: r.chatId, provider: r.provider, account: r.account || "", model: r.model || "", ...subscriptionBooking(v), kind: "main", secs: 0, at: v.untilMs || null });
       // Booked: the row names no session any more — the resumed run reports its own, a second restart books nothing twice.
       store.setActiveRunSession(r.chatId, { session: "", provider: "", model: "" });
       turns++;
@@ -125,7 +125,7 @@ export function lateBookingRestartGrace({ now = Date.now(), consumption = consum
     try {
       const v = consumption(a.provider, a.sessionId, since);
       if (!v) continue;
-      store.addUsageEvent({ chatId: a.chatId, provider: a.provider, model: a.model || "", agentId: a.agentId, ...subscriptionBooking(v), kind: "sub", secs: 0, at: v.untilMs || null });
+      store.addUsageEvent({ chatId: a.chatId, provider: a.provider, account: a.account || "", model: a.model || "", agentId: a.agentId, ...subscriptionBooking(v), kind: "sub", secs: 0, at: v.untilMs || null });
       store.subagentBooked(a.chatId, a.agentId, Math.max(now, v.untilMs || 0));
       agents++;
     } catch (e) { console.error(`[usage] late booking of the subagent ${a.agentId} failed:`, e?.message || e); }

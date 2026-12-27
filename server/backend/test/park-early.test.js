@@ -166,7 +166,7 @@ test("(3) woken early once per reset; the same limit again waits for the clock, 
   let wait = parked();
   await rt.start({ prompt: "Do something", run_in_background: true });
   await wait;
-  assert.deepEqual(parks[0].limit, { provider: "codex", model: "gpt-6-sol", measured: true });
+  assert.deepEqual(parks[0].limit, { provider: "codex", account: "codex", model: "gpt-6-sol", measured: true });
   wait = parked(); parks[0].fn({ early: true }); await wait;
   assert.equal(parks[1].limit, null, "the same reset again: only the clock");
   resetsAt += 5 * HOUR;

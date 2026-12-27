@@ -5,7 +5,8 @@
 // (`../openrouter-catalog.js`: only models with tools, vision and context per model), `reportsCost` always true. The
 // ACCESS stays in the row `providers.openrouter` (key and `extra_body.provider` with the two privacy toggles,
 // PUT /api/openrouter) — it comes in as a callback and is read per call: a new key takes effect without
-// re-registration. Without the key the provider is "not connected" (authStatus without a fetch).
+// re-registration. A further account has a key of its own (../accounts.js); WHICH account is fixed for the run, its key is read per
+// request — replacing the key of the same account works at once, choosing another account never splits a turn. Without the key the provider is "not connected" (authStatus without a fetch).
 //
 // X-Title is the app attribution OpenRouter asks for. All five effort levels go out: OpenRouter itself maps onto the
 // nearest level the model supports (connectors/openai-chat.js, REASONING_EFFORT).
@@ -14,12 +15,12 @@ import { catalogUse, catalogList, catalogModel, catalogStatus, openRouterBase } 
 import { makeOpenAiChatConnector } from "./openai-chat.js";
 
 /**
- * @param {{ access: () => { apiKey: string, extraBody: Object }, defaultModel?: () => string }} deps
- *   access        the access from the row providers.openrouter (the key stays in the server)
+ * @param {{ access: (account?: string) => { apiKey: string, extraBody: Object }, defaultModel?: () => string }} deps
+ *   access        the access of an account (the key stays in the server); the two toggles are common to all accounts
  *   defaultModel  the ONE default model of the provider (`defaultModelFor`)
  */
 export function makeOpenRouterConnector({ access, defaultModel } = {}) {
-  const read = () => { try { return access?.() || {}; } catch { return {}; } };
+  const read = (account) => { try { return access?.(account) || {}; } catch { return {}; } };
   // The connector's model entries — mapped ONCE per catalog state (hundreds of entries, asked often).
   let projectionStatus = -1;
   let projection = [];
@@ -35,7 +36,7 @@ export function makeOpenRouterConnector({ access, defaultModel } = {}) {
     id: OPENROUTER_ID,
     label: "OpenRouter",
     baseUrl: () => openRouterBase(),
-    getApiKey: () => String(read().apiKey || ""),
+    getApiKey: (account) => String(read(account).apiKey || ""),
     models: models,
     headers: { "X-Title": "cbase" },
     extraBody: () => read().extraBody || {},

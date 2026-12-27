@@ -27,6 +27,8 @@
 //                       (measured, Node 22/24: dangling ENOENT, otherwise nothing created);
 //         without-container  the deletion of the project: only after its last container is gone, nobody can put a link there any
 //                       more (when that is, is held by projectbox-rm-in-b.test.js);
+//         opened-folder    one name INSIDE a folder that was opened and checked before (runtime/real-path.js inFolderInArea, `at(name)`):
+//                       nothing on the way to it can be swapped any more, and the call does not follow the name itself;
 //         individual       not recursive, ONE name that does not exist in B (random id): a link there fails by itself.
 //       Red: a line without guard and without entry, a kind outside the list, an entry without reason, a count that is off (the
 //       table may only shrink), a `behind` missing in the body, an `over` that is called where no guard stands before it.
@@ -110,7 +112,7 @@ const PATTERN = [
   /["']node:fs\/promises["']/,
   new RegExp(`import\\s*\\{[^}]*\\b(?:${WRITE}|promises)\\b[^}]*\\}\\s*from\\s*["']node:fs["']`),
 ];
-const KINDS = new Set(["g2-branch", "without-instance", "b-location", "own-tmp", "anchor-kind", "individual", "without-container"]);
+const KINDS = new Set(["g2-branch", "without-instance", "b-location", "own-tmp", "anchor-kind", "individual", "without-container", "opened-folder"]);
 const WITH_BEHIND = new Set(["g2-branch", "without-instance"]);
 
 // The named sites (header, (2c)). `rows`: ONE hit line per entry that contains the wording (listed twice = two lines); `fn`: the
@@ -194,6 +196,15 @@ const ALLOWED = [
   // The package caches in projectbox/instance.js are no longer a b-location: the sources with `create` are created by
   // `createSourcesOn` — at the guard (`if (!createFolderInRuntimeFolder(m.source)) fs.mkdirSync(…)`), because `cli-vscode-server`
   // lives in the runtime folder; the caches in the home of B take the old path behind the guard.
+  { file: "providers/connectors/codex-home.js", fn: "adoptLogin", kind: "opened-folder", behind: "inFolderInArea(folder, realRoots([mount], [mount]), ({ at }) => {",
+    rows: ["fs.linkSync(plain, at(tmp));", 'try { fs.renameSync(at(tmp), at("auth.json")); } catch (e) { fs.rmSync(at(tmp), { force: true }); throw e; }', 'fs.chmodSync(at("auth.json"), 0o600);'],
+    reason: "the login folder of a further Codex account, a real folder directly in the shared login folder (usableLoginFolder)" },
+  { file: "providers/connectors/codex-home.js", fn: "removeCodexLogin", kind: "opened-folder", behind: "inFolderInArea(folder, realRoots([mount], [mount]), ({ at }) => {",
+    rows: ['fs.rmSync(at("auth.json"), { force: true });'],
+    reason: "the same login folder: the login file of an account that signs out" },
+  { file: "providers/connectors/codex-home.js", fn: "placeLinks", kind: "opened-folder", behind: "inFolderInArea(home, areaInRuntimeFolder(home), ({ at }) => {",
+    rows: ["fs.symlinkSync(target, at(name));", "else if (st) fs.renameSync(at(name), at(`${name}.set-aside-${Date.now()}`));"],
+    reason: "the Codex home of a further account: links to the project's normal home and to the login of the account" },
   { file: "providers/connectors/codex.js", fn: "runOnceCodex", kind: "own-tmp",
     rows: ["try { fs.unlinkSync(outFile); } catch {}", "if (imageFolder) { try { fs.rmSync(imageFolder, { recursive: true, force: true }); } catch {} }"],
     reason: "the result file of a oneshot in os.tmpdir() (random name) and the own image folder (mkdtemp, imagesAsFiles); codex.js imports the sheet only to READ the rollouts from project homes (`openFromRuntimeFolder`)" },

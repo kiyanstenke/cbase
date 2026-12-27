@@ -120,8 +120,11 @@ function extractJsonArray(text) {
   return jsonIn(text, "[", "]", (v) => v.every((x) => x && typeof x === "object")) ?? [];
 }
 
+// `workspaceId` in the functions below: whose accounts the call uses (providers/accounts.js accountFor) — a call without a chat has no
+// other way to say it.
+
 // Classifies a text draft -> {category, title, summary, tags[]}. Sandboxed (see above).
-export async function classifyContext(text, existingCategories = [], { model = "", effort = "" } = {}) {
+export async function classifyContext(text, existingCategories = [], { model = "", effort = "", workspaceId = "" } = {}) {
   const catHint = existingCategories.length
     ? `Existing categories (reuse preferably, otherwise choose a new concise one): ${existingCategories.join(", ")}.`
     : "There are no categories yet; choose a concise one.";
@@ -139,7 +142,7 @@ export async function classifyContext(text, existingCategories = [], { model = "
   ].join("\n");
 
   try {
-    const result = await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("context_categorize") });
+    const result = await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, workspaceId, atConsumption: onceBooking("context_categorize") });
     const obj = extractJson(result);
     return {
       category: String(obj.category || "Other").slice(0, 60).trim() || "Other",
@@ -170,7 +173,7 @@ export const mergeFits = (entryBody, incomingText) =>
 // Project dumpster: sorts a pasted free text into the STRUCTURED project context. Chooses EXACTLY ONE fixed category slug and
 // prepares title/summary/body (markdown)/tags. Unlike classifyContext (free workspace categories) restricted to the 10 project
 // slugs. A text longer than the prompt carries (DUMP_TEXT_MAX) keeps its own words as the body. Sandboxed (see above).
-export async function classifyProjectDump({ text, categories, model, effort = "" } = {}) {
+export async function classifyProjectDump({ text, categories, model, effort = "", workspaceId = "" } = {}) {
   const cats = Array.isArray(categories) ? categories : [];
   const catList = cats.map((c) => `${c.slug} (${c.label})`).join(", ");
   const slugs = new Set(cats.map((c) => c.slug));
@@ -190,7 +193,7 @@ export async function classifyProjectDump({ text, categories, model, effort = ""
     '"""',
   ].join("\n");
   try {
-    const result = await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("project_categorize") });
+    const result = await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, workspaceId, atConsumption: onceBooking("project_categorize") });
     const obj = extractJson(result);
     if (!obj.title && !obj.body) throw new Error("no usable answer");
     const seenWhole = String(text || "").length <= DUMP_TEXT_MAX;
@@ -210,7 +213,7 @@ export async function classifyProjectDump({ text, categories, model, effort = ""
 // Dumpster (fully autonomous): merges NEWLY pasted knowledge into an EXISTING context entry (merge/update) instead of duplicating.
 // The result is ONE coherent, current entry. Sandboxed (see above): stock and new text stand completely in the prompt — if they do
 // not fit (mergeFits) or the answer carries no body, it throws, and the caller files the text as an entry of its own.
-export async function mergeProjectContext({ existing, incomingText, categories, model, effort = "" } = {}) {
+export async function mergeProjectContext({ existing, incomingText, categories, model, effort = "", workspaceId = "" } = {}) {
   if (!mergeFits(existing?.body, incomingText)) throw new Error("too long to merge without a loss");
   const cats = Array.isArray(categories) ? categories : [];
   const catList = cats.map((c) => `${c.slug} (${c.label})`).join(", ");
@@ -236,7 +239,7 @@ export async function mergeProjectContext({ existing, incomingText, categories, 
     '{"category":"<slug>","title":"concise title","summary":"1-2 sentences","body":"# Title\\n\\n- …","tags":["keyword"]}',
     "No prose, no markdown around it.",
   ].join("\n");
-  const obj = extractJson(await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("project_merge") }));
+  const obj = extractJson(await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, workspaceId, atConsumption: onceBooking("project_merge") }));
   if (!obj.body) throw new Error("no merged body");
   return {
     category: slugs.has(obj.category) ? obj.category : (existing?.category || cats[0]?.slug || "overview"),
@@ -250,7 +253,7 @@ export async function mergeProjectContext({ existing, incomingText, categories, 
 // Workspace dump routing: recognizes which project a pasted text belongs to.
 // -> { decision: "project"|"none"|"unsure", projectId, candidates[], question, reason }. Sandboxed (see above): the project list with
 // keywords stands in the prompt.
-export async function routeDumpToProject({ text, projects = [], model, effort = "" } = {}) {
+export async function routeDumpToProject({ text, projects = [], model, effort = "", workspaceId = "" } = {}) {
   const ids = new Set(projects.map((p) => p.id));
   const list = projects.map((p, i) => `${i + 1}. id=${p.id} · ${p.name}${p.hints ? ` — ${p.hints}` : ""}`).join("\n") || "(no Projects)";
   const prompt = [
@@ -274,7 +277,7 @@ export async function routeDumpToProject({ text, projects = [], model, effort = 
     '{"decision":"project|none|unsure","projectId":"<id or null>","candidates":["<id>"],"question":"…","reason":"short"}',
   ].join("\n");
   try {
-    const obj = extractJson(await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, atConsumption: onceBooking("project_assign") }));
+    const obj = extractJson(await runOnce(prompt, { ...sandboxed(), timeoutMs: 90_000, model, effort, workspaceId, atConsumption: onceBooking("project_assign") }));
     let decision = ["project", "none", "unsure"].includes(obj.decision) ? obj.decision : "unsure";
     const projectId = ids.has(obj.projectId) ? obj.projectId : null;
     const candidates = Array.isArray(obj.candidates) ? [...new Set(obj.candidates.filter((c) => ids.has(c)))] : [];
@@ -338,7 +341,7 @@ export const SERVICE_FIELD_MAX = Object.freeze({ name: 80, container: 120, tech:
 // inProject) and asks its project's lock (start gate); without an instance in B as before. Always `onlyRead`: Read/Glob/Grep and the
 // hardened environment (providers/connectors/claude.js DETECTION_ENVIRONMENT).
 // `atDismissed({ seq, name, fields })`: per service the fields that looked like a secret (see above), without values.
-export async function scanServices({ cwd, model, effort = "", instance = null, projectId = null, atDismissed = null }) {
+export async function scanServices({ cwd, model, effort = "", instance = null, projectId = null, workspaceId = "", atDismissed = null }) {
   const prompt = [
     "You are a service scanner. Examine the project in the current working directory with your",
     "file tools (Glob/Read/Grep): package.json, docker-compose*, Dockerfile*, README*, .env*/.env.example,",
@@ -369,7 +372,7 @@ export async function scanServices({ cwd, model, effort = "", instance = null, p
     "No prose, no markdown around it, only the array.",
   ].join("\n");
 
-  const result = await runOnce(prompt, { cwd, timeoutMs: 300_000, model, effort, onlyRead: true, instance, projectId, atConsumption: onceBooking("services") });
+  const result = await runOnce(prompt, { cwd, timeoutMs: 300_000, model, effort, onlyRead: true, instance, projectId, workspaceId, atConsumption: onceBooking("services") });
   const arr = extractJsonArray(result);
   const clean = [];
   (Array.isArray(arr) ? arr : []).forEach((s, i) => {

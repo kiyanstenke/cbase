@@ -9,11 +9,17 @@
 // contract has a call site, except `outer_loop` (the outer loop books through its core, runs/agents.js booking). Plus the booking
 // itself (runs/booking.js onceBooking) against a real database.
 //
+// And every site says WHERE the call belongs: `chatId`, `workspaceId` or `projectId` in the same options. Without it the call would use
+// the first account of its provider, whatever the workspace has chosen (providers/accounts.js accountFor). The functions of claude.js
+// that make the call for somebody else take the workspace from their callers: those are read too.
+//
 // COUNTER-TESTS (each shown red once):
 //   (a) runs/post-run.js: delete `atConsumption: onceBooking("title", chat.id)` => "every call site ..." red
 //       ("runs/post-run.js:... without atConsumption") and "every role ..." red (title without a call site);
 //   (b) claude.js: mistype the role "compaction" as "compacting" => "every call site ..." red (role not in the contract);
 //   (c) runs/booking.js onceBooking without `source: "once"` => "the booking ..." red (source '').
+//   (d) claude.js routeDumpToProject: runOnce without `workspaceId`; projects/scans.js: scanServices without it => "every site and
+//       every caller ..." red
 // The built-in sabotages in the last test hold the analysis itself (a site without a callback, a foreign role, options in a variable
 // without a callback), otherwise an empty findings list would say nothing.
 import assert from "node:assert/strict";
@@ -82,6 +88,19 @@ function argsValue(call) {
   return out;
 }
 
+const ORIGIN = /(?<![.\w])(?:chatId|workspaceId|projectId)(?=\s*[:,}])/;
+// claude.js: they make the call for their callers, and get the workspace from them.
+const FOR_OTHERS = ["classifyContext", "classifyProjectDump", "mergeProjectContext", "routeDumpToProject", "scanServices"];
+/** The calls of these functions in a source text, each with whether it hands on the workspace (a `projectId` there may be null). */
+function callersIn(text) {
+  const out = [];
+  for (const m of text.matchAll(new RegExp(`(?<![.\\w])(${FOR_OTHERS.join("|")})\\(`, "g"))) {
+    if (/function\s*$|\/\/.*$|^\s*\*/.test(text.slice(text.lastIndexOf("\n", m.index) + 1, m.index))) continue;
+    out.push({ name: m[1], origin: /(?<![.\w])workspaceId(?=\s*[:,}])/.test(argsValue(m[1] + upTo(text, m.index + m[1].length)).at(-1) || "") });
+  }
+  return out;
+}
+
 /**
  * The runOnce sites of a source text with their role (or a finding). → `[{ row, role, finding }]`.
  * Comment lines, the definition (`function runOnce`) and the dispatch (`.runOnce(`) do not count.
@@ -100,11 +119,12 @@ function placesIn(text) {
       const decl = new RegExp(`(?:const|let)\\s+${options}\\s*=\\s*\\{`).exec(text);
       options = decl ? upTo(text, decl.index + decl[0].length - 1, "{", "}") : "";
     }
+    const origin = ORIGIN.test(options);
     const e = /atConsumption:\s*onceBooking\(\s*"([^"]*)"/.exec(options);
     const b = /atConsumption:\s*\([^)]*\)\s*=>\s*(\w+)\(/.exec(options);
-    if (e) out.push({ row, role: e[1], finding: ONCE_ROLES.includes(e[1]) ? "" : `role "${e[1]}" is not in the contract (ONCE_ROLES)` });
-    else if (b && BOOKER[b[1]]) out.push({ row, role: BOOKER[b[1]], finding: "" });
-    else out.push({ row, role: "", finding: "without atConsumption carrying a role (onceBooking(\"<role>\") or a booker from BOOKER)" });
+    if (e) out.push({ row, origin, role: e[1], finding: ONCE_ROLES.includes(e[1]) ? "" : `role "${e[1]}" is not in the contract (ONCE_ROLES)` });
+    else if (b && BOOKER[b[1]]) out.push({ row, origin, role: BOOKER[b[1]], finding: "" });
+    else out.push({ row, origin, role: "", finding: "without atConsumption carrying a role (onceBooking(\"<role>\") or a booker from BOOKER)" });
   }
   return out;
 }
@@ -126,6 +146,19 @@ test("every runOnce site under electron/server/ books with a role of the contrac
   assert.ok(places.length >= 11, `too few sites found (${places.length}); does the analysis still read?`);
   const findings = places.filter((s) => s.finding).map((s) => `${s.file}:${s.row} ${s.finding}`);
   assert.deepEqual(findings, [], findings.join("\n"));
+});
+
+test("every site and every caller of the functions of claude.js says where the call belongs", () => {
+  const without = allPlaces().filter((s) => !s.origin).map((s) => `${s.file}:${s.row}`);
+  assert.deepEqual(without, [], "runOnce without chatId, workspaceId or projectId");
+  const callers = jsFiles(SERVER).filter((f) => path.relative(SERVER, f) !== "claude.js")
+    .flatMap((f) => callersIn(fs.readFileSync(f, "utf8")).map((c) => ({ file: path.relative(SERVER, f), ...c })));
+  assert.deepEqual([...new Set(callers.map((c) => c.name))].sort(), [...FOR_OTHERS].sort(), "all of them found");
+  assert.deepEqual(callers.filter((c) => !c.origin).map((c) => `${c.file}: ${c.name}`), []);
+  // The analysis itself: a call without it is seen, and a value that only contains the word is none.
+  assert.equal(placesIn('await runOnce(p, { purpose: "x", name: row.chatId });')[0].origin, false);
+  assert.equal(placesIn("await runOnce(p, { chatId: chat.id });")[0].origin, true);
+  assert.deepEqual(callersIn("const r = await scanServices(list, { cwd });\nawait scanServices(list, { workspaceId: w });").map((c) => c.origin), [false, true]);
 });
 
 test("every role of the contract has a site (except the named ones without runOnce)", () => {

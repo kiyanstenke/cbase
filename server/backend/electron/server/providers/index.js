@@ -26,6 +26,9 @@ import { runningModel } from "./retired.js";
 import { makeOpenRouterConnector } from "./connectors/openrouter.js";
 import { catalogKnows } from "./openrouter-catalog.js";
 import { PROVIDER, OPENROUTER_ID } from "../account/usage-contract.js";
+import { accountFor, accountsOf, configFolder, isFirstAccount, noteSeen, openRouterKey, seenOf, severalOf, workspaceOf } from "./accounts.js";
+import { setCatalogAccounts } from "./native-catalog.js";
+import { beginsWith, chatOfSpec, signedOutText } from "./running.js";
 // The level order, its clamp and the storage verdict: the leaf workflows.js (no imports of its own except
 // autocompact.js) — the edge costs no cycle.
 import { effortFallback, effortSavable } from "../workflows.js";
@@ -122,7 +125,7 @@ export const listConnectors = () => [...registry.values()];
 // OpenRouter (built in, connectors/openrouter.js): the access from the row providers.openrouter per call, the default
 // model via THE SAME function as every run (`defaultModelFor`, further below — long present at call time).
 const openRouterConnector = makeOpenRouterConnector({
-  access: () => { try { return store.openRouterAccess(); } catch { return { apiKey: "", extraBody: {} }; } },
+  access: (account) => { try { return store.openRouterAccess(account || OPENROUTER_ID); } catch { return { apiKey: "", extraBody: {} }; } },
   defaultModel: () => defaultModelFor(OPENROUTER_ID),
 });
 
@@ -136,7 +139,7 @@ registerConnector(openRouterConnector);
 // instead of imported there: index.js imports codex.js, the way back would be a cycle. So it stays ONE computation
 // (`visibleModels`) with two callers. The assignment runs at load, the function itself only during a run —
 // `accountKinds` is further below and long present at call time.
-setCodexVisibility((id) => visibleModels("codex", codexModels()).some((mo) => mo.id === id));
+setCodexVisibility((id, account) => visibleModels("codex", codexModels(), account).some((mo) => mo.id === id));
 
 // ── Active provider & resolution ──────────────────────────────────────────────────
 export const isProviderId = (id) => registry.has(id);
@@ -185,7 +188,10 @@ export async function startGateVerdict(o = {}) {
 // opts.model may have the form "provider::model" (app agent settings): the embedded provider wins then — that way
 // model strings carry the provider choice through all lib functions without every signature needing a provider
 // parameter.
-// opts.chatId (optional): the chat in whose context the call stands — only for the start gate; the connectors do not
+// opts.workspaceId, opts.chatId, opts.projectId: where the call comes from — one of them decides the ACCOUNT it runs with
+// (accounts.js accountFor), fixed here before the gate and handed on as `account` to the gate, the connector and the consumption
+// report. opts.account, where the caller already knows it, counts as it is.
+// opts.chatId (optional): the chat in whose context the call stands — also for the start gate; the connectors do not
 // read it. Likewise `opts.approval` (the call follows a turn whose gate has already decided) and `opts.overruled` (the
 // human explicitly released this start): both go unchanged to the hook, which knows the meaning — here it is only
 // passed on, not decided.
@@ -218,12 +224,28 @@ async function runOnceCounted(prompt, opts) {
   const ref = parseModelRef(model);
   if (ref.provider && isProviderId(ref.provider)) { provider = ref.provider; model = ref.model; }
   const id = isProviderId(provider) ? provider : getActiveProviderId();
+  const account = opts.account || accountFor({ workspaceId: opts.workspaceId, chatId: opts.chatId, projectId: opts.projectId, provider: id });
+  let runModel = model || "";
+  if (!runModel) { try { runModel = defaultModelFor(id, account); } catch { runModel = ""; } }
+  const ended = beginsWith(account, opts.chatId);
+  try {
+    const signedOut = signedOutText(account);
+    if (signedOut) throw new Error(signedOut);
+    return await runOnceWith(prompt, opts, { id, model, runModel, account });
+  } catch (e) {
+    // Where it failed: an app agent may run at another provider than its chat, and a wait at the limit has to look at the windows
+    // of THIS provider, account and model. What a thrower already said counts.
+    if (Object.isExtensible(e)) for (const [k, v] of Object.entries({ provider: id, account, model: runModel })) e[k] ??= v;
+    throw e;
+  } finally { ended(); }
+}
+async function runOnceWith(prompt, opts, { id, model, runModel, account }) {
   const connector = getConnector(id);
   if (startGate) {
     // `instance` and `projectId` of a oneshot that runs in the project container (service detection) — the per-project
     // lock then judges its project, even without a chat (runs/project-lock.js).
     const u = await startGate({
-      provider: id, model, chatId: opts.chatId || "", purpose: "oneshot",
+      provider: id, account, model, chatId: opts.chatId || "", purpose: "oneshot",
       approval: opts.approval === true, overruled: opts.overruled === true,
       projectId: opts.projectId || null, instance: opts.instance || null,
     });
@@ -244,7 +266,7 @@ async function runOnceCounted(prompt, opts) {
   // one without material. This is the net underneath; the connector additionally filters itself because it can also be
   // called directly.
   const opt = {
-    ...opts,
+    ...opts, account, workspaceId: workspaceOf(opts), // the workspace also decides the login of the OTHER CLI in its environment
     ...(connector?.caps?.vision ? {} : { images: [] }),
     ...(connector?.caps?.documents ? {} : { documents: [] }),
   };
@@ -252,8 +274,6 @@ async function runOnceCounted(prompt, opts) {
   // level of the provider, clamped to the model that really runs (without a model the provider default). A model
   // without levels (Haiku 4.5) yields "" — no flag, no field. A clamp is only reported if someone explicitly WANTED a
   // level; the default on Haiku (title, goal, factory verdicts) is not a finding that deserves a line per call.
-  let runModel = model || "";
-  if (!runModel) { try { runModel = defaultModelFor(id); } catch { runModel = ""; } }
   const effort = effortRunning(id, runModel, opts.effort, { report: effortSavable(opts.effort).kind === "level" });
   // The consumption: every connector reports it via `opts.atConsumption`; here the callback is wrapped so that a
   // missing provider/model name comes from THIS resolution and a throwing callback never fails the call
@@ -263,7 +283,7 @@ async function runOnceCounted(prompt, opts) {
   // `res.usage` metered, tally subscription).
   const billing = connector?.caps?.ownsAgentLoop ? "subscription" : "metered";
   const atConsumption = typeof opts.atConsumption === "function"
-    ? (v) => reportConsumption(opts.atConsumption, { ...v, provider: v?.provider || id, model: v?.model || runModel, billing })
+    ? (v) => reportConsumption(opts.atConsumption, { ...v, provider: v?.provider || id, model: v?.model || runModel, billing, account })
     : undefined;
   return connector.runOnce(prompt, { ...opt, provider: id, model, effort, atConsumption });
 }
@@ -356,11 +376,16 @@ const ACCOUNT_KIND_SETTING = (id) => `account_kind_${id}`;
  * says so (forgetAccountKind).
  *
  * Written only on CHANGE: the clients poll this route every second.
+ *
+ * `account` (here and below): whose kind. A further account keeps its own with what was last read of it (accounts.js `seen`);
+ * without the argument, or with the first account, it is the setting of the provider as always.
  */
-export function setAccountKind(providerId, authMethod) {
+export function setAccountKind(providerId, authMethod, account = providerId) {
   const id = String(providerId || "");
   const value = String(authMethod || "");
-  if (!id || !value || accountKinds.get(id) === value) return;
+  if (!id || !value) return;
+  if (!isFirstAccount(account)) { noteSeen(account, { kind: value }); return; }
+  if (accountKinds.get(id) === value) return;
   accountKinds.set(id, value);
   try { store.setSetting(ACCOUNT_KIND_SETTING(id), value); } catch { /* without a store it holds for this session */ }
 }
@@ -370,9 +395,10 @@ export function setAccountKind(providerId, authMethod) {
  * EVERYTHING: nobody here knows which account logs in next, and a leftover block would take two models away from a
  * key account for no reason.
  */
-export function forgetAccountKind(providerId) {
+export function forgetAccountKind(providerId, account = providerId) {
   const id = String(providerId || "");
   if (!id) return;
+  if (!isFirstAccount(account)) { noteSeen(account, { kind: "" }); return; }
   accountKinds.delete(id);
   try { store.setSetting(ACCOUNT_KIND_SETTING(id), ""); } catch { /* see above */ }
 }
@@ -383,7 +409,8 @@ export function forgetAccountKind(providerId) {
  * and the wrong direction is the harmless one: it hides two models a few seconds too long instead of sending a
  * subagent into the 400.
  */
-function accountKind(providerId) {
+function accountKind(providerId, account = providerId) {
+  if (!isFirstAccount(account)) { try { return String(seenOf(account).kind || ""); } catch { return ""; } }
   const id = String(providerId || "");
   const seen = accountKinds.get(id);
   if (seen) return seen;
@@ -394,12 +421,15 @@ function accountKind(providerId) {
  * The models of a provider that THIS account kind can run — without the cbase-internal mark `onlyApiKey`. That never
  * goes out: it is a measurement, not a contract with the client.
  */
-export function visibleModels(providerId, models) {
-  const subscription = accountKind(providerId) === "chatgpt";
+export function visibleModels(providerId, models, account = providerId) {
+  const subscription = accountKind(providerId, account) === "chatgpt";
   return (models || [])
     .filter((mo) => !(subscription && mo?.onlyApiKey))
     .map((mo) => { const { onlyApiKey, ...rest } = mo; return rest; });
 }
+
+/** The models an account of this provider can run — what pickers, prompts and defaults of a workspace ask for. */
+export const modelsFor = (providerId, account = providerId) => visibleModels(providerId, PROVIDERS[providerId]?.models, account);
 
 // Providers that can supply a SUBAGENT of the native cbase agent tool — that is ALL of them: agent-runtime.js runs
 // every subagent as its own run via runChat. So a native CLI (Claude/Codex) is possible as a subagent too — and a Codex
@@ -426,17 +456,20 @@ function openRouterShortlist(models) {
   for (const id of used) take(id);
   return ids.map((id) => ({ id, label: byIdMap.get(id)?.label || id }));
 }
-export function agentHosts() {
+// `workspaceId`: the list for the accounts this workspace works with (without it: the first accounts). An account is NEVER named
+// in it: the list stands in every system prompt, and with one account it has to stay the same byte for byte.
+export function agentHosts(workspaceId = null) {
+  const accountOf = (provider) => (workspaceId ? accountFor({ workspaceId, provider }) : provider);
   const out = [];
   for (const c of listConnectors()) {
     if (c.id === OPENROUTER_ID) {
-      let access = null;
-      try { access = store.openRouterAccess(); } catch { /* store not open yet */ }
-      if (!access?.apiKey) continue;
+      let key = "";
+      try { key = openRouterKey(accountOf(c.id)); } catch { /* store not open yet */ }
+      if (!key) continue;
       out.push({ id: c.id, label: c.label, catalog: true, models: openRouterShortlist(c.models) });
       continue;
     }
-    out.push({ id: c.id, label: c.label, models: visibleModels(c.id, c.models).filter((m) => m.id).map((m) => ({ id: m.id, label: m.label })) });
+    out.push({ id: c.id, label: c.label, models: visibleModels(c.id, c.models, accountOf(c.id)).filter((m) => m.id).map((m) => ({ id: m.id, label: m.label })) });
   }
   return out;
 }
@@ -456,12 +489,18 @@ export function modelSelectable(providerId, model) {
 export function runChat({ providerId, spec, onEvent, onSpawn }) {
   const id = isProviderId(providerId) ? providerId : getActiveProviderId();
   const connector = getConnector(id);
+  const signedOut = signedOutText(spec?.account);
+  if (signedOut) return Promise.resolve({ code: 1, sessionId: spec.sessionId || null, resultText: null, errorText: signedOut, stderr: signedOut });
+  const ended = beginsWith(spec?.account || id, chatOfSpec(spec));
   // Native connectors bring their own tool loop; completion connectors are driven by the generic loop engine (which
   // turns connector.complete into an agentic run).
-  if (connector.caps.ownsAgentLoop) return connector.runChat({ spec, onEvent, onSpawn });
   // The engine stays registry-blind (it only knows its own connector). Subagents — also at ANOTHER provider — it
   // starts only via cbase_agent and the core (agent-runtime.js), which resolves the models itself.
-  return runChatViaEngine(connector, { spec, onEvent, onSpawn });
+  let run;
+  try { run = connector.caps.ownsAgentLoop ? connector.runChat({ spec, onEvent, onSpawn }) : runChatViaEngine(connector, { spec, onEvent, onSpawn }); }
+  catch (e) { ended(); throw e; }
+  Promise.resolve(run).then(ended, ended);
+  return run;
 }
 
 /**
@@ -475,10 +514,10 @@ export function inputRoom(providerId, spec) {
   return Math.max(0, Math.min(window, connector.inputRoom ? connector.inputRoom(spec) : Infinity));
 }
 
-// Model resolution (Codex maps Claude ids → Codex ids; Claude and OpenRouter pass through).
-export function resolveModelFor(id, model) {
+// Model resolution (Codex maps Claude ids → Codex ids, one of them by what the `account` can run; Claude and OpenRouter pass through).
+export function resolveModelFor(id, model, account = id) {
   const connector = getConnector(id);
-  return connector ? connector.resolveModel(model) : (model || "");
+  return connector ? connector.resolveModel(model, account) : (model || "");
 }
 
 // ── Which level really runs ───────────────────────────────────────────────────────────────────
@@ -523,14 +562,15 @@ export const DEFAULT_MODEL_FALLBACK = { claude: "claude-sonnet-5-5", codex: "gpt
 export const DEFAULT_EFFORT_FALLBACK = Object.freeze({ claude: "high" });
 
 // Default model per provider — selectable in the settings (the picker never says "default" but always a concrete
-// name). Sent explicitly as --model on every run.
-export function defaultModelFor(provider) {
+// name). Sent explicitly as --model on every run. The default is one per PROVIDER; `account` only decides whether it can run (the
+// models of its kind) — if not, the fallback below applies.
+export function defaultModelFor(provider, account = provider) {
   const p = isProviderId(provider) ? provider : "claude";
   // VISIBLE, not just known: the Codex catalog lists two models that a ChatGPT account rejects with 400. If
   // `default_model_codex` stood on one of them, `/api/providers` would deliver a `defaultModel` that is missing from
   // its OWN `models` list, and every chat without its own model would spawn the measured 400. A default that cannot
   // run is not a default.
-  const models = visibleModels(p, PROVIDERS[p]?.models);
+  const models = visibleModels(p, PROVIDERS[p]?.models, p === provider ? account : p);
   const runnable = (id) => !!id && models.some((mo) => mo.id === id);
   // A retired default model counts as its successor (providers/retired.js) — the same table as the migration, which
   // rewrites the value once; without this line a retired name stored again by an old client would fall to the fallback
@@ -648,16 +688,23 @@ export function effortRunning(providerId, model, set, { report = false } = {}) {
 }
 
 // Login status of a provider (Codex/OpenRouter: own authStatus; Claude: null → account/routes.js asks separately).
-export function providerAuthStatus(id) {
+export function providerAuthStatus(id, account = id) {
   const connector = getConnector(id);
-  return connector && connector.authStatus ? connector.authStatus() : Promise.resolve(null);
+  return connector && connector.authStatus ? connector.authStatus(account) : Promise.resolve(null);
 }
 
 // Re-exports that account/routes.js, runs/limit-gate.js and aux claude.js expect.
 export { buildClaudeChatArgs, cleanClaudeEnv, codexRateLimitSnapshot, codexUsage };
 export { codexLiveCached, codexLiveLimits } from "./connectors/codex-limits.js";
 // Since when the signed-in Codex account is the one it is (connectors/codex-account.js) has to survive a restart.
+export { runningWith } from "./running.js";
+// With several accounts the model lists are the union of theirs (native-catalog.js).
+setCatalogAccounts({
+  claude: () => (severalOf("claude") ? accountsOf("claude").map((a) => seenOf(a).org).filter(Boolean) : null),
+  codex: () => (severalOf("codex") ? accountsOf("codex").filter((a) => !isFirstAccount(a)).map(configFolder) : null),
+});
+const CODEX_MARK = (account) => (isFirstAccount(account) ? "codex_account_v1" : `codex_account_v1:${account}`);
 setCodexAccountMemory({
-  read: () => JSON.parse(store.getSetting("codex_account_v1", "") || "null"),
-  write: (state) => store.setSetting("codex_account_v1", JSON.stringify(state)),
+  read: (account) => JSON.parse(store.getSetting(CODEX_MARK(account), "") || "null"),
+  write: (state, account) => store.setSetting(CODEX_MARK(account), state ? JSON.stringify(state) : ""),
 });

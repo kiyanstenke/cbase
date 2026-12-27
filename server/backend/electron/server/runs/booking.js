@@ -34,7 +34,7 @@ const bookable = (t) => Boolean(t && (t.input || t.output || t.cached || withGen
 
 /**
  * Book a turn's consumption. `assignment`: `{ chatId, runId?, step?, secs }` (the workflow assignment from the RUN START);
- * `res`: the result of runChat; `tally`: the event stream's counter; `providerId`/`model`: the run; `runBegin`: the
+ * `res`: the result of runChat; `tally`: the event stream's counter; `providerId`/`account`/`model`: the run (the account it RAN with); `runBegin`: the
  * `started_at` of its active_runs row (see below). Never throws — the booking must not disturb a run.
  *
  * With the booking, in the SAME synchronous step, the active_runs row loses its session: otherwise only doRun's finally cleared the
@@ -42,8 +42,8 @@ const bookable = (t) => Boolean(t && (t.input || t.output || t.cached || withGen
  * found session and `started_at` and booked the same turn a second time (runs/lateBooking.js). Only the row of THIS turn
  * (`started_at` = `runBegin`): a retry has its own.
  */
-export function bookTurn({ assignment, res, tally, providerId, model = "", runBegin = null }) {
-  try { bookTurnRows({ assignment, res, tally, providerId, model }); }
+export function bookTurn({ assignment, res, tally, providerId, account = "", model = "", runBegin = null }) {
+  try { bookTurnRows({ assignment, res, tally, providerId, account, model }); }
   catch (e) { console.error("[usage] turn not booked:", e?.message || e); }
   // Also after a throw: the turn is over (there is `res`) — a late booking from its session would now be wrong in every case.
   if (assignment?.chatId && runBegin) {
@@ -51,7 +51,7 @@ export function bookTurn({ assignment, res, tally, providerId, model = "", runBe
   }
 }
 
-function bookTurnRows({ assignment, res, tally, providerId, model }) {
+function bookTurnRows({ assignment, res, tally, providerId, account, model }) {
   const u = res?.usage;
   const parts = !u ? [] : Array.isArray(u.parts) && u.parts.length
     ? u.parts
@@ -64,6 +64,7 @@ function bookTurnRows({ assignment, res, tally, providerId, model }) {
       store.addUsageEvent({
         ...assignment,
         provider: part.provider || providerId,
+        account: (part.provider || providerId) === providerId ? account : "",
         model: part.model || u.model || model,
         ...meteredBooking(part),
         kind: part.kind === "sub" ? "sub" : "main",
@@ -79,6 +80,7 @@ function bookTurnRows({ assignment, res, tally, providerId, model }) {
     store.addUsageEvent({
       ...assignment,
       provider: providerId,
+      account,
       model: model,
       ...subscriptionBooking(t),
       kind,
@@ -88,9 +90,9 @@ function bookTurnRows({ assignment, res, tally, providerId, model }) {
 }
 
 /** Record the running turn's session in its `active_runs` row (see header). Never throws. */
-export function rememberTurnSession(chatId, { session, provider, model = "" }) {
+export function rememberTurnSession(chatId, { session, provider, model = "", account = "" }) {
   if (!chatId || !session) return;
-  try { store.setActiveRunSession(chatId, { session, provider, model }); } catch { /* without the column: no late booking, the run goes on */ }
+  try { store.setActiveRunSession(chatId, { session, provider, model, account }); } catch { /* without the column: no late booking, the run goes on */ }
 }
 
 /**
@@ -103,7 +105,7 @@ export function onceBooking(role, chatId = "") {
     if (!v || !v.provider) return;
     try {
       store.addUsageEvent({
-        provider: v.provider, model: v.model || "",
+        provider: v.provider, model: v.model || "", account: v.account || "",
         ...bookingCounts(v),
         upstream: v.billing === "metered" ? v.upstream || "" : "",
         chatId: chatId ? String(chatId) : "", source: "once", agentId: String(role || ""),

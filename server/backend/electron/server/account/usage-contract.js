@@ -42,10 +42,12 @@ export const ONCE_ROLES = Object.freeze([
 ]);
 
 // ── GET /api/usage/consumption?provider=<PROVIDER>&window=<SUBSCRIPTION_WINDOW|OPENROUTER_WINDOW> ─────────────────────────────────
-// Unknown provider, or a window the provider does not know ⇒ 400. Reads ONLY the database and the stored
+// Unknown provider, or a window the provider does not know ⇒ 400. `&account=<id>` counts one account; without it `session` and `week`
+// count the FIRST one (they begin at the reset of one account), `30d`, `total` and the history all of the provider. Reads ONLY the database and the stored
 // snapshots (usage_cache_v1, Codex rollouts) — never /api/usage, never a network fetch.
 export const CONSUMPTION_FIELDS = Object.freeze([
   "provider", "window", "from", "until", "windowKnown", "sums", "models", "chats", "chatsAdditional", "background", "subagentsShare",
+  "account", // whose consumption it is (an account id), null = all accounts of the provider
 ]);
 /**
  * The sums of a window. `cacheUnsplit`: cache of rows from before the split (only `cached` known) — the UI shows it
@@ -75,7 +77,7 @@ export const BACKGROUND_FIELDS = Object.freeze([
 
 // ── GET /api/usage/history?provider=<PROVIDER>&days=<1..90>&offsetMin=<−840..840> ──────────────────────────────────────────
 /** Per day (calendar day in the client's time zone, `offsetMin` = minutes east of UTC), gapless, oldest first. */
-export const HISTORY_FIELDS = Object.freeze(["provider", "days", "offsetMin", "points"]);
+export const HISTORY_FIELDS = Object.freeze(["provider", "days", "offsetMin", "points", "account"]);
 export const POINT_FIELDS = Object.freeze(["day", "input", "output", "cacheRead", "cacheWrite", "equivalentUsd", "costUsd"]);
 
 // ── GET /api/usage/claude-limits ───────────────────────────────────────────────────────────────────────────────────────

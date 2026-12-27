@@ -142,52 +142,58 @@ export function usageFromLive(snapshot) {
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-let cache = null; // { at, snapshot, usage, account }
-let failed = { until: 0, account: "" };
-let pending = null; // { account, answer }
+// One per account id (../accounts.js): answer, pause and open question of one say nothing about another.
+const fresh = () => ({ cache: null, failed: { until: 0, account: "" }, pending: null }); // cache: { at, snapshot, usage, account }, pending: { account, answer }
+const states = new Map();
+const stateOf = (id) => { if (!states.has(id)) states.set(id, fresh()); return states.get(id); };
 let warned = false;
-let reader = () => readCodexRateLimits();
+const realReader = (account) => readCodexRateLimits({ env: cleanCodexEnv(account) });
+let reader = realReader;
 
 /**
  * The live state `{ at, snapshot, usage }` or null (not readable — the caller falls back to the rollouts). From the
  * cache while it is younger than LIVE_TTL_MS; `force` asks anew (the limit gate after a failed turn). Reads at the
- * same time share one process.
+ * same time share one process. `account`: whose limits — asked in ITS home. A further account that is signed out is not asked.
  */
-export async function codexLiveLimits({ force = false } = {}) {
-  const now = Date.now();
-  const account = codexAccountNow(now).mark;
-  if (!force && cache?.account === account && now - cache.at < LIVE_TTL_MS) return cache;
-  if (!force && failed.account === account && failed.until > now) return null;
-  if (pending?.account === account) return pending.answer;
+export async function codexLiveLimits({ account: whose = "codex", force = false } = {}) {
+  const now = Date.now(), s = stateOf(whose);
+  const account = codexAccountNow(now, whose).mark;
+  if (whose !== "codex" && !account) return null;
+  if (!force && s.cache?.account === account && now - s.cache.at < LIVE_TTL_MS) return s.cache;
+  if (!force && s.failed.account === account && s.failed.until > now) return null;
+  if (s.pending?.account === account) return s.pending.answer;
   const own = { account, answer: null };
   own.answer = (async () => {
     try {
-      const snapshot = liveSnapshot(await reader());
+      const snapshot = liveSnapshot(await reader(whose));
       if (!snapshot) throw new Error("account/rateLimits/read: answer without limits");
       const state = { at: Date.now(), snapshot, usage: usageFromLive(snapshot), account };
       // The account changed while the question ran: the answer is nobody's anymore.
-      if (codexAccountNow().mark !== account) return null;
-      cache = state;
-      failed = { until: 0, account };
+      if (codexAccountNow(Date.now(), whose).mark !== account) return null;
+      s.cache = state;
+      s.failed = { until: 0, account };
       return state;
     } catch (e) {
-      failed = { until: Date.now() + LIVE_ERROR_MS, account };
+      s.failed = { until: Date.now() + LIVE_ERROR_MS, account };
       if (!warned) { warned = true; console.warn(`[codex] limits not readable live, using the rollouts: ${e?.message || e}`); }
       return null;
-    } finally { if (pending === own) pending = null; }
+    } finally { if (s.pending === own) s.pending = null; }
   })();
-  pending = own;
+  s.pending = own;
   return own.answer;
 }
 
-/** The last live state of the account signed in now, without waiting (any age, or null) — for the synchronous readers. */
-export const codexLiveCached = () => (cache && cache.account === codexAccountNow().mark ? cache : null);
+/** The last live state of who is signed in to this account now, without waiting (any age, or null) — for the synchronous readers. */
+export function codexLiveCached(account = "codex") {
+  const { cache } = stateOf(account);
+  return cache && cache.account === codexAccountNow(Date.now(), account).mark ? cache : null;
+}
+/** Signed out or removed: nothing read before counts. */
+export const forgetCodexLimits = (account = "codex") => { states.delete(account); };
 
-/** Test seam: replace the reader (null = the real one) and forget the cache. */
+/** Test seam: replace the reader (it is given the account; null = the real one) and forget the caches. */
 export function setCodexLimitsReader(fn) {
-  reader = fn || (() => readCodexRateLimits());
-  cache = null;
-  failed = { until: 0, account: "" };
-  pending = null;
+  reader = fn || realReader;
+  states.clear();
   warned = false;
 }

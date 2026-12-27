@@ -198,6 +198,7 @@ test("Form detection: a marker in a file other than server.js makes no monolith"
 // Literal GET routes added since the split — each with its reason. The tree carries those of the monolith PLUS exactly these;
 // whoever builds a new route lists it here.
 const NEW_SINCE_SPLIT = [
+  "/api/accounts", // the accounts of the providers (account/accounts-routes.js)
   "/api/workspaces/{ws}/dyn-workflows", // the library of dynamic workflows
   "/api/dyn-workflow-cap", // the per-user cap of the workflow agents (settings/routes.js)
   "/api/dyn-workflow-size", // the size guideline of dynamic workflows (settings/routes.js)
@@ -299,6 +300,7 @@ test("GONE_WITHOUT_GET: removed non-GET routes are in the monolith and in no fil
 // same sub-route would mean one of them lies dead in the dispatcher).
 // COUNTER-TEST: without projectbox/lfs-access.js in the set ⇒ red ("… missing in the tree"), with a second file ⇒ red.
 const NEW_WITHOUT_GET = [
+  { sub: "/accounts", method: "PUT", file: "workspaces/accounts-routes.js", cause: "choose the account of a provider the workspace works with (GET is a field of the workspace)" },
   { sub: "/scheduled", method: "POST", file: "scheduled/routes.js", cause: "create a scheduled job with its chat" },
   { sub: "/skill-write", method: "POST", file: "toolchain/skill-routes.js", cause: "the route behind cbase_skill_write, only the main agent of a coding chat" },
   { sub: "/skill-settings", method: "PUT", file: "toolchain/skill-routes.js", cause: "set the switch \"agents may change skills\"" },

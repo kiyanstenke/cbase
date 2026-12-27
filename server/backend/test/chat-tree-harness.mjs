@@ -29,7 +29,8 @@
 //   `atRequest({ 2: steps })`: what the second main request from now on meets first (`gate`, `reject`, `fail`), before the provider looks at its words.
 //   If the file hold-start lies there, a CLI waits at the gate "start" before its first word: no session is known yet.
 //   A subagent or workflow agent answers FINDING, behind the gate {GATE:name} of its task; a compaction waits at the
-//   gate "summary" if the file hold-summary lies there.
+//   gate "summary" if the file hold-summary lies there. `agentRefused(provider, message, text)`: an agent that resumes its session with
+//   this message is refused with this text, once, as `reject` does it for a chat.
 //   Every turn is written down in turns.jsonl: `{ p, text, system }` — the input as the model gets it and its instructions (Codex has
 //   none: they stand in its input) —, with `sub` for an agent and `sees`: everything in front of the model in this turn. For Codex that is its
 //   thread since the last compaction, for OpenRouter every message of the request; for Claude input and instructions (its session is
@@ -131,6 +132,15 @@ const CLAUDE = fakeClaude({ main: `
   fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ p: "claude", sub: true, text, system: arg("--append-system-prompt"), sees: arg("--append-system-prompt") + "\\n" + text, resume: arg("--resume") || null, fork: argv.includes("--fork-session") }) + "\\n");
   const at = text.match(/\\{GATE:(\\w+)\\}/);
   if (at) await gate(at[1]);
+  const refused = path.join(LOCATION, "agent-refused-claude");
+  if (arg("--resume") && fs.existsSync(refused) && text.includes(JSON.parse(fs.readFileSync(refused, "utf8"))[0])) {
+    const word = JSON.parse(fs.readFileSync(refused, "utf8"))[1];
+    fs.rmSync(refused);
+    say({ type: "assistant", message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: word }] } });
+    finished(1);
+    say({ type: "result", subtype: "success", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", api_error_status: 400, result: word, session_id: arg("--resume") });
+    return;
+  }
   say({ type: "assistant", message: { content: [{ type: "text", text: "FINDING" }] } });
   finished();
   say({ type: "result", result: "FINDING", session_id: "sub-" + process.pid });
@@ -215,6 +225,14 @@ const gate = (name) => { const f = path.join(LOCATION, "gates", name); fs.writeF
   say({ type: "turn.started" });
   const answer = (t) => { line({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: t }] } }); say({ type: "item.completed", item: { id: "a" + n++, type: "agent_message", text: t } }); };
   let n = 0, said = false;
+  const refused = path.join(LOCATION, "agent-refused-codex"); // a resumed agent brings no system block: its message names it
+  if (at >= 0 && fs.existsSync(refused) && text.includes(JSON.parse(fs.readFileSync(refused, "utf8"))[0])) {
+    const word = JSON.parse(fs.readFileSync(refused, "utf8"))[1];
+    fs.rmSync(refused);
+    say({ type: "error", message: word });
+    say({ type: "turn.failed", error: { message: word } });
+    process.exit(1);
+  }
   if (isSub) {
     const g = text.match(/\\{GATE:(\\w+)\\}/);
     if (g) await gate(g[1]);
@@ -363,7 +381,7 @@ export const withProviders = (fn, opts = {}) => {
 export const withTree = (fn, opts = {}) => withAgentsServer(async (ctx) => {
   const lines = (name) => { try { return fs.readFileSync(path.join(ctx.root, name), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const call = async (method, url, body) => {
-    const res = await fetch(`${ctx.base}${url}`, { method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const res = await fetch(`${ctx.base}${url}`, { method, headers: { "Content-Type": "application/json", Connection: "close" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
   const messages = async (chatId) => (await json(`${ctx.base}/api/chats/${chatId}/log`)).filter((r) => r.role === "user" && isMessage(r.text)).map((r) => readMessage(r.text));
@@ -376,6 +394,7 @@ export const withTree = (fn, opts = {}) => withAgentsServer(async (ctx) => {
     compactions: () => [
       ...lines("oneshots.jsonl").map((text) => ({ p: "claude", text })), ...lines("turns.jsonl").filter((t) => t.p === "codex"), ...lines("compactions.jsonl"),
     ].filter((c) => c.text.includes("You are compacting")).map(({ p, text }) => ({ p, text })),
+    agentRefused: (provider, message, text) => fs.writeFileSync(path.join(ctx.root, `agent-refused-${provider}`), JSON.stringify([message, text])),
     providerRelents: () => fs.rmSync(path.join(ctx.root, "refused-words.jsonl"), { force: true }),
     atRequest: (steps) => {
       const before = lines("turns.jsonl").filter((t) => !t.sub).length;

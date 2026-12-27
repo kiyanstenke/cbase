@@ -137,11 +137,11 @@ test("every place a login may have changed heals: server start, status check, bo
     assert.ok(i >= 0, `missing: ${head}`);
     return text.slice(i, i + 400);
   };
-  assert.match(bodyOf(codex, "export function codexAuthStatus()"), /healOwnCodexLogin\(\)/, "codexAuthStatus");
+  assert.match(bodyOf(codex, "export function codexAuthStatus("), /healOwnCodexLogin\(\)/, "codexAuthStatus");
   assert.match(bodyOf(codex, "export function runOnceCodex("), /healOwnCodexLogin\(\)/, "runOnceCodex");
   assert.match(bodyOf(codex, "export function runChatCodex("), /healOwnCodexLogin\(\)/, "runChatCodex");
   const routes = src("account/routes.js");
-  const logout = routes.slice(routes.indexOf('"/api/account/codex/logout"'), routes.indexOf('"/api/account/codex/logout"') + 900);
+  const logout = routes.slice(routes.indexOf('"/api/account/codex/logout"'), routes.indexOf('"/api/account/codex/logout"') + 1800);
   assert.match(logout, /forgetAccountKind\("codex"\);\s*healOwnCodexLogin\(\);/, "the logout route");
   assert.match(src("server.js"), /healOwnCodexLogin\(\);[^\n]*\n\s*setCodexHomeSource\(/, "the server start");
 });

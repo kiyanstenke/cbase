@@ -157,6 +157,13 @@ Each user signs in to their LLM providers **inside their own container**, under 
   build it into the image or start the backend yourself.
 - **OpenRouter:** an API key in the same settings page — it lives in the user's container database.
 
+**Several accounts.** Each provider can have further accounts beside the first; a workspace chooses one per provider in its settings. The first
+login stays where it always was, a further one lies in `~/.claude-login/<id>` or `~/.codex-login/<id>`. These folders are mounted in every project
+container, so an agent there can read all of them: the choice says which account is used, it does not separate them. VS Code windows and services keep the
+first account. Without the desktop app a further Codex account signs in with **Use a code instead** in its sign-in window: no
+callback, the code is entered on the provider's page. An older release ignores the further accounts and
+runs every workspace on the first one; they are there again after the next update.
+
 Which of these a provider permits for a self-hosted, multi-user tool is the provider's decision; see "Provider terms" in the root README.
 
 ## Security / limits

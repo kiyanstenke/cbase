@@ -13,6 +13,7 @@
 // (store-facade.test.js).
 import { db, inOneTransaction } from "./db.js";
 import { parseJson } from "./_util.js";
+import { providerAccountKey } from "./accounts.js";
 
 const OR = "openrouter";
 
@@ -24,12 +25,15 @@ const PROVIDER_MODEL_TABLES = Object.freeze(["outer_loop_agents"]);
 const HISTORY = Object.freeze([["outer_loop_runs", "provider"], ["subagents", "provider"], ["pending_resumes", "provider"], ["usage_events", "provider"]]);
 
 // ── The access to OpenRouter ───────────────────────────────────────────────────────────────────────────────────────────────
-/** `{ existing, apiKey, extraBody }` from the row `providers.openrouter` (if missing: not existing, empty). */
-function openRouterAccess() {
+/**
+ * `{ existing, apiKey, extraBody }` from the row `providers.openrouter` (if missing: not existing, empty). `account`: whose
+ * key — a further account has its own (accounts.js; none = empty, never the first one's), the switches are common to all.
+ */
+function openRouterAccess(account = OR) {
   const r = db.prepare("SELECT api_key, extra_body FROM providers WHERE id = ?").get(OR);
-  if (!r) return { existing: false, apiKey: "", extraBody: {} };
-  const extra = parseJson(r.extra_body, {});
-  return { existing: true, apiKey: String(r.api_key || ""), extraBody: extra && typeof extra === "object" && !Array.isArray(extra) ? extra : {} };
+  const extra = parseJson(r?.extra_body, {});
+  const extraBody = extra && typeof extra === "object" && !Array.isArray(extra) ? extra : {};
+  return { existing: Boolean(r), apiKey: account === OR ? String(r?.api_key || "") : providerAccountKey(account), extraBody };
 }
 
 /**

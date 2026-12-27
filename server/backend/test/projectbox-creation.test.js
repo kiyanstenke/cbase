@@ -63,6 +63,7 @@ import {
   EXCEPTION_RULES, B_CACHE_FOLDER, LEVEL2_AREA, HASH_EXCEPTION_RULES, HOME_EXCEPTIONS, INNER_POOL, COPY_RULES, LABEL_MOUNTS, LABEL_MOUNTS_V2, BLOCK_LIST, VSCODE_SERVER, creationArgs, creationViolations, exceptionTable,
   containerName, mountRules, mountRulesCopy, mountsFor, mountsHash, mountsHashV1, networkArgs, networkFromSubnet, networkName, neverMounted, routesFrom, volumeName, selectSubnet,
 } from "../electron/server/projectbox/creation.js";
+import { ACCOUNT_CONFIG, SHARED_LOGIN } from "../electron/server/providers/account-folders.js";
 import { GIT_PROJECTS_FILE, GIT_ACCESS_FILE } from "../electron/server/projectbox/git-assignment.js";
 import { POST_WORK_FOLDER } from "../electron/server/runs/git-post-work.js";
 import { dockerfileStages, stagesEnv } from "../../../tools/check/lib/projectbox.mjs";
@@ -452,6 +453,28 @@ test("git-post-work, git-access key and git-projects are in \"never mounted\" as
     const q = path.join(b.data, POST_WORK_FOLDER);
     const v = creationViolations([...args.slice(0, -1), "--mount", bind(q, q), args.at(-1)], b.ctx);
     assert.ok(v.some((x) => x.includes(`touches ${q} (never mounted`)), JSON.stringify(v));
+  } finally { b.cleanUp(); }
+});
+
+// ── What a CLI obeys in B is never mounted, and a further login needs no new mount ──
+// The logins of further accounts lie in the two login folders every container already mounts, their settings beside them
+// (providers/account-folders.js; creation.js imports nothing, this test does the binding). Counter-tests: `.claude-accounts` out of
+// neverMounted => red; SHARED_LOGIN pointing beside `.claude-login` => red (no mount covers it).
+test("further accounts: their login is inside an existing mount, list and hash stay; their settings folders are never mounted", () => {
+  const b = tree();
+  try {
+    const mounts = mountsFor({ ...b.ctx, exists: b.exists }), hash = mountsHash(mounts);
+    for (const p of ["claude", "codex"]) {
+      const login = path.join(b.home, SHARED_LOGIN[p], `${p}-0a1b2c3d`), settings = path.join(b.home, ACCOUNT_CONFIG[p]);
+      for (const d of [login, path.join(settings, `${p}-0a1b2c3d`)]) fs.mkdirSync(d, { recursive: true });
+      assert.ok(mounts.some((m) => m.rw !== false && liesUnder(login, m.source)), `${login} is in no mount`);
+      assert.ok(b.ctx.neverMounted.some((n) => n.path === settings && n.below), `${settings} is missing in "never mounted"`);
+      const args = argsFor(b);
+      const v = creationViolations([...args.slice(0, -1), "--mount", bind(settings, settings), args.at(-1)], b.ctx);
+      assert.ok(v.some((x) => x.includes(`touches ${settings} (never mounted`)), JSON.stringify(v));
+    }
+    const after = mountsFor({ ...b.ctx, exists: b.exists });
+    assert.deepEqual([after.map((m) => m.source), mountsHash(after)], [mounts.map((m) => m.source), hash]);
   } finally { b.cleanUp(); }
 });
 

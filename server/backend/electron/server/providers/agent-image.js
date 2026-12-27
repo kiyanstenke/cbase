@@ -2,6 +2,7 @@
 // begins with when it picks an agent up from there.
 import { createUsageTally } from "../usage-tally.js";
 import { effortSavable } from "../workflows.js";
+import { isFirstAccount } from "./accounts.js";
 import { mcpOfTheType } from "./contract.js";
 
 /** `parkReason` of an agent that waits for a sign-in: parked without a date (agent-runtime.js park). */
@@ -23,6 +24,7 @@ export const pasteboardImage = (rec) => ({
   state: stateOf(rec), status: rec.status, stoppedOf: rec.stoppedOf || "",
   background: rec.background, inheritContext: rec.inheritContext, cwd: rec.cwd, worktree: rec.worktree || null,
   ...(rec.worktreeRepo ? { worktreeRepo: rec.worktreeRepo } : {}),
+  ...(isFirstAccount(rec.account) ? {} : { account: rec.account }), // whose its last turn is; only of a further one, for the same reason
   ...(rec.instance ? { instance: rec.instance } : {}), // only with an instance — without, the image stays byte-equal
   parentToolUseId: rec.parentToolUseId, outputFile: rec.outputFile, tools: rec.tools ?? null, skills: rec.skills,
   ...(rec.outputMissing ? { outputMissing: rec.outputMissing } : {}), // only if the file is missing — otherwise the image stays byte-equal
@@ -71,6 +73,7 @@ export function recordFromImage(agentId, image, { parentProvider, cwd, defaultMo
     begunAt: Number(image.begunAt) || 0, // only of one that was continued since (agent-runtime.js send)
     endedAt: Number(image.endedAt) || Date.now(),
     provider: String(image.provider || parentProvider),
+    account: String(image.account || ""),
     // An old image carries "" without a model — it then ran with its provider's default. It resumes with that.
     model: String(image.model || "") || String(defaultModel(String(image.provider || parentProvider)) || ""),
     effort: effortSavable(image.effort).kind === "level" ? image.effort : "",
