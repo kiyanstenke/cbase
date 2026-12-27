@@ -286,10 +286,11 @@ test("(2) equivalent at the catalog price with split, chats at most 25 with chat
 test("(3) history gapless per calendar day in the client's time zone (offsetMin), bounds 400", async () => {
   await withAgentsServer(async ({ base }) => {
     const now = Date.now();
-    const o = 600; // +10 h
+    // +10 h; but never within ten minutes of that client's midnight: a row "a minute ago" lies on the day before then (red every day at 14:00 UTC).
+    const o = DAY - ((now + 600 * MIN) % DAY) < 10 * MIN || (now + 600 * MIN) % DAY < 10 * MIN ? 540 : 600;
     const offset = o * MIN;
     const today = Math.floor((now + offset) / DAY);
-    // 01:00 on the previous day at the client = 15:00 UTC two days before: bundled by UTC the row would lie one day too early.
+    // 01:00 on the previous day at the client = 15:00 or 16:00 UTC two days before: bundled by UTC the row would lie one day too early.
     const previousDay = (today - 1) * DAY - offset + H;
     subscription("claude", { input: 2, output: 30, at: previousDay });
     subscription("claude", { input: 3, output: 40, at: now - MIN });

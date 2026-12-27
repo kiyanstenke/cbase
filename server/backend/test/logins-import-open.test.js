@@ -44,7 +44,7 @@ async function world(fn) {
   await withServer(async ({ base, wsPath }) => {
     const ws = await makeWorkspace(base, "LO", wsPath), w = `ws:${ws.id}`, scope = { kind: "workspace", id: ws.id };
     const chat = async () => { const c = await ok(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, projectId: null, provider: "claude" }) }); store.addMessage(c.id, "user", "x"); return c.id; };
-    const open = async (id) => { const r = await json(`${base}/api/chats/${id}/browser/ensure`, { method: "POST" }), s = await noDownloads(getBrowser(r.body.id)); return Object.assign(s, { finish: () => closeUserBrowser(s.scopeKey) }); };
+    const open = async (id) => { const r = await json(`${base}/api/chats/${id}/browser/ensure`, { method: "POST" }); assert.ok(r.body.id, JSON.stringify(r.body)); const s = await noDownloads(getBrowser(r.body.id)); return Object.assign(s, { finish: () => closeUserBrowser(s.scopeKey) }); };
     // As behind a gateway: without one, the websites of this machine are this server's own.
     const ask = async (method, way, body) => {
       process.env.CBASE_CONTAINER = "1";

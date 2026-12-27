@@ -62,7 +62,7 @@ async function world(fn) {
     const ws = await makeWorkspace(base, "LL", wsPath), w = `ws:${ws.id}`;
     const project = async (name) => (await makeProject(base, ws.id, path.join(wsPath, name), name)).id;
     const chat = async (projectId = null) => { const c = await ok(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, projectId, provider: "claude" }) }); store.addMessage(c.id, "user", "x"); return c.id; };
-    const started = async (way) => { const r = await json(`${base}${way}/browser/ensure`, { method: "POST" }); assert.equal(r.status, 200, JSON.stringify(r.body)); const s = await noDownloads(getBrowser(r.body.id)); return Object.assign(s, { finish: () => closeUserBrowser(s.scopeKey) }); };
+    const started = async (way) => { const r = await json(`${base}${way}/browser/ensure`, { method: "POST" }); assert.ok(r.status === 200 && r.body.id, JSON.stringify(r.body)); const s = await noDownloads(getBrowser(r.body.id)); return Object.assign(s, { finish: () => closeUserBrowser(s.scopeKey) }); };
     const open = (chatId) => started(`/api/chats/${chatId}`);
     const place = (of) => stock.cookiesOf(of).map((r) => `${r.cookie.name}=${r.cookie.value}`).sort();
     await fn({ base, ws, w, project, chat, open, started, place });
