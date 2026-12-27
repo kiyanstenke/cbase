@@ -91,7 +91,7 @@ test("(3) nobody watches for a while", { skip }, async () => {
   const begin = async () => p.take(await p.into(t, "[name=password]"));
   const atCode = async () => { const id = await begin(); await p.gate.approve(id, ADA()); await p.state(id, "code"); return id; };
   /** The last viewer goes, and the while is over at once: what is put behind it in the queue comes after it. */
-  const away = async () => { process.env.CBASE_LOGIN_LEFT_MS = "0"; try { p.viewer.close(); } finally { delete process.env.CBASE_LOGIN_LEFT_MS; } await new Promise((r) => { setTimeout(r, 0); }); };
+  const away = async () => { process.env.CBASE_LOGIN_LEFT_MS = "0"; try { p.viewer.close(); } finally { delete process.env.CBASE_LOGIN_LEFT_MS; } let behind = false; setTimeout(() => { behind = true; }, 0); await waitFor(() => behind, "what is put behind it in the queue"); };
   /** Somebody watches again. → what they hear of a sign-in */
   const back = async () => { const from = p.said("login").length; await p.watch(); return p.said("login").slice(from); };
   let id = await atCode();

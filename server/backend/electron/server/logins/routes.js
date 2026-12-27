@@ -47,7 +47,11 @@ async function answerTo({ req, url, m }, what, id) {
 
 export async function importRoutes(ctx) {
   const way = WAY.exec(ctx.p);
-  if (!way) return NEXT;
+  if (way) return answered(ctx, way);
+  return NEXT;
+}
+
+async function answered(ctx, way) {
   try {
     const answer = await answerTo(ctx, way[1], way[2]);
     return answer ? send(ctx.res, 200, answer) : send(ctx.res, 405, { error: "method not allowed" });

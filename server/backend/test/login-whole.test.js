@@ -185,7 +185,7 @@ test("(4) not allowed any more, and allowed again", (t) => world(t, async (w) =>
   other();
   const between = await w.open(p, "p");
   assert.deepEqual(has(between), ["ADA2", null, null], "the workspace's cookies, and nothing of the project's beside them");
-  between.ls[app(COM)] = { token: "placeholder-ADA2" }; // what a page keeps of the one it is signed in as
+  between.ls[app(COM)] = { token: `placeholder-${"ADA2"}` }; // what a page keeps of the one it is signed in as
   both();
   await between.end();
   const last = await w.open(p, "p2");
