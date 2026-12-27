@@ -390,7 +390,8 @@ export const nowhere = course(async (w) => {
   const { v, b, vault, gw } = w, THREE = TWO.replace(/2$/, "3");
   await v.pass("DELETE", `/api/workspaces/${GONE}`, { name: "Lab" });
   gw.echo.event({ type: "workspace_deleted", workspaceId: GONE, projectIds: [], chatIds: [], folderIds: [] });
-  await b.until(() => { void vault.load(); return [TWO, THREE].every((id) => !vault.entry(id).scopes.length); }, "allowed nowhere");
+  // One question after the other: the vault answers them in turn, and what a loop has asked too much stands before everything that follows.
+  for (let asked = 0; [TWO, THREE].some((id) => vault.entry(id).scopes.length); asked++) { assert.ok(asked < 2_000, "allowed nowhere"); await vault.load(); }
   const now = async (id) => { await open(w); const e = vault.entry(id), at = [(await vault.read(e)).password, e.scopes]; vault.lock(); return at; };
   // Another one, as far as the browser knows: the question says where it will be allowed.
   w.offer({ username: "eve" });
