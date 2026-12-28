@@ -22,6 +22,7 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
 | `storage-gate.js` | leaf: the save gate (`storageSituation`) |
 | `storage-queue.js` | leaf without imports: the shared arbiter of waiting for memory (`setStorageQueueSource`, `wakeStorageQueue`, `storageQueueSoon`) |
 | `worktree.js` | leaf: the own git worktree of a run (`createGraphWorktree`, `graphWorktreeChanged`, `removeGraphWorktree`, `graphWorktreeRepos`) |
+| `half-tree.js` | the folder of a child chat that does not exist yet: noted before it is made, cleared when nobody wants the chat any more or at the next start |
 
 ## Rules worth knowing
 

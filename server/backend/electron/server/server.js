@@ -221,6 +221,7 @@ import { setSupersededSource, setServicesSeam, startDesiredServices, stopService
 import { servicesSeam, nativeServicesStatus } from "./projectbox/services.js";
 import { setBackendAccess } from "./runs/backend-access.js";
 import { childWorktreeClosed } from "./chats/child-chats.js";
+import { clearHalfTrees } from "./workflows/half-tree.js";
 import { waitsForPerson, setLoginVerbs } from "./runs/logins.js";
 import { importRoutes } from "./logins/routes.js";
 import { loginRoutes } from "./vault/routes.js";
@@ -1223,6 +1224,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       atClose(() => clearInterval(autoArchiveTimer), haltAutoArchive);
       // The scheduled jobs: at start clean up runs an earlier server run left as "running" (parked counts as running), then the
       // tick.
+      void clearHalfTrees().catch((e) => console.error("[child-chats] folders left half:", e?.message || e));
       try { graphWaitsAtStart(); } catch (e) { console.error("[graph-background] open waits:", e?.message || e); }
       try { scheduledAtStart(); } catch (e) { console.error("[scheduled] cleanup:", e?.message || e); }
       const scheduledTimer = setInterval(() => {

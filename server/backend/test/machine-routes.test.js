@@ -3,7 +3,7 @@
 //
 // SABOTAGE (each seen red; the names are those of the tests):
 //   machines/place.js     `allowed` without `confirmed` → "every no …"; the wake call left out → "a running turn …"; `openWorkOf` empty →
-//                         "work in the background …"; the second look behind `folderThere` left out → "what changes while …"
+//                         "work in the background …"; the second look behind `folderApproved` left out → "what changes while …"
 //   machines/routes.js    the word of the machine not asked → "what the gateway says …"; `removed` passed over → the same
 //   machines/channel.js   `refusalOf` without the halt → "every no …"; `disconnect` without the give-up → "a machine that is removed …"
 //   machines/routes.js    `forget` without `endChatTerminals` → "a machine that is removed …"; `backOnServer` → null there → "a chat goes back …"
@@ -70,7 +70,7 @@ async function talker(port, id, about, answers = {}) {
     if (f.t === "op") ws.send(JSON.stringify({ t: "result", id: f.id, ok: true, body: answers[f.op]?.(f.args) ?? {} }));
   });
   const welcome = new Promise((r) => { ws.once("message", r); });
-  ws.send(JSON.stringify({ t: "hello", v: 1, version: "1", platform: { os: "linux", arch: "x64", name: "Linux" }, paths: "posix", can: ["node"], roots: { copies: "/c", chats: "/h", tmp: "/t" }, confirmed: [], checks: {}, boot: "b", procs: [], ...about }));
+  ws.send(JSON.stringify({ t: "hello", v: 1, version: "1", platform: { os: "linux", arch: "x64", name: "Linux" }, paths: "posix", can: ["node"], roots: { copies: "/c", chats: "/h/chats", tmp: "/t" }, confirmed: [], checks: {}, boot: "b", procs: [], ...about }));
   await welcome;
   return { can: (more) => ws.send(JSON.stringify({ t: "can", can: ["node"], checks: {}, ...more })), close: () => new Promise((r) => { ws.once("close", r); ws.close(); }) };
 }

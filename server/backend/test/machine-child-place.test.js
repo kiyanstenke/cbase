@@ -45,6 +45,7 @@ for (const provider of ["claude", "codex"]) test(`${provider}: a child in a fold
   const { requestId } = await card(b.here.id);
   const row = JSON.parse(store.listMessages(b.here.id).filter((m) => m.role === "approval").at(-1).text);
   assert.ok([folder, "MacBook", "Notes"].every((x) => row.description.includes(x)) && row.airlock, row.description);
+  assert.match(row.description, /arbeiten\? .*Es geht um einen neuen Kind-Chat/, "the person reads it in the language of the interface, the agent its answers in English");
   assert.deepEqual(children(b.here.id), [], "nothing before the word");
   await b.call("POST", `/api/chats/${b.here.id}/permission-decision`, { requestId, behavior: "deny" });
   const refused = await answers(b.server, 1);
@@ -103,7 +104,7 @@ test("whatever stands against a folder is an error for the parent, before the ca
   await card(b.here.id);
   await known(false);
   await decide(b, b.here.id, "allow");
-  assert.equal((await asked).body.code, "MACHINE_NOT_ALLOWED");
+  assert.equal((await asked).body.code, "MACHINE_NOT_CONFIRMED");
   await known(true);
   asked = start(b, { folder });
   await card(b.here.id);

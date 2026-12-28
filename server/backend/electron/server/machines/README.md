@@ -236,6 +236,16 @@ copy elsewhere is made from that folder. So nothing goes from one machine to the
 copy of its parent, and the report says that (`away` in `../chats/report-message.js`). Out of a folder of the person nothing is fetched, so nothing is carried from there. A
 fork that begins elsewhere than its parent on a machine reads the history as text: the newest part of the session is still over there.
 
+**What may have changed while somebody was waited for?** Everything, so all of it is asked again, and the child comes last. The card names a machine and a real path: the
+machine is held by its id, since names change, and the path is measured once more in the moment the chat is bound; if a link has taken its place, that is an
+error (`folderApproved`, the same for a chat that moves). A turn that was stopped, an archived parent, a permission taken back or a task somebody else has taken: no child. Its folder here is made before its
+row, so a crash leaves a folder at most, which the next start clears (`../workflows/half-tree.js`). A parent in the middle of a merge, a rebase or the like is told
+to finish it first; repositories that were made there, are gone here or were removed there, and submodules, are named to both. When such a child is deleted and has
+done nothing, its folder goes with it although it holds the open changes of its parent (`stillGiven` in `home.js`).
+
+**Which folders can nobody choose?** Those of cbase itself: below its copies, which go to the trash with all that is in them, and below the folder of its service. A copy in
+which such a folder was chosen before that rule stays as long as a chat works there (`worksWithin`).
+
 **Who may take a move back?** Its agent, by asking for the place it is at, until its turn is over; a person at any time. **Stop** takes back what only the agent asked for
 (`turnStopped` in `place.js`); a place a person chose stays chosen, but nothing begins there by itself then. When a person and the agent ask for the same, it is one move, and
 the agent is woken.

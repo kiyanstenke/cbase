@@ -2634,6 +2634,8 @@ export const DE = {
   "Nobody has allowed this on {}, or agents are stopped there.": "Das hat auf {0} niemand erlaubt, oder die Agenten sind dort angehalten.",
   "Agents are stopped on {}. Start them again there, or with a phone the machine knows.": "Auf {0} sind die Agenten angehalten. Starte sie dort wieder, oder mit einem Telefon, das die Maschine kennt.",
   "There is no such folder on {}: {}": "Diesen Ordner gibt es auf {0} nicht: {1}",
+  "{} belongs to cbase on {}: its copies and its own data lie there, and a copy is removed with all that is in it. Choose another folder.": "{0} gehört auf {1} cbase: Dort liegen seine Kopien und seine eigenen Daten, und eine Kopie wird mit allem entfernt, was in ihr liegt. Wähle einen anderen Ordner.",
+  "The folder on {} is not the same any more: {} now leads to {}. Choose it again.": "Der Ordner auf {0} ist nicht mehr derselbe: {1} führt jetzt zu {2}. Wähle ihn noch einmal.",
   "{} does not let cbase read this folder: {}": "{0} lässt cbase diesen Ordner nicht lesen: {1}",
   "This chat works on a connected machine. Choose another place at the place of the chat.": "Dieser Chat arbeitet auf einer verbundenen Maschine. Einen anderen Ort wählst du am Ort des Chats.",
   "This chat now works on {}, in {}.": "Dieser Chat arbeitet jetzt auf {0}, in {1}.",

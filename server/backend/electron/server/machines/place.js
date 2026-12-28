@@ -51,7 +51,7 @@ import { stopChat } from "../workflows/stop-chat.js";
 import { letGo } from "./adopt.js";
 import { machineOnline, refusalOf } from "./channel.js";
 import { beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endLeaving, endWith, homeOf, leaveCopy, leavingOf, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
-import { folderRow, folderThere, foldersOf } from "./folders.js";
+import { folderApproved, folderChosen, folderRow } from "./folders.js";
 import { allowed, refusalAt, scopeOf } from "./permission.js";
 
 const no = noFromMachine;
@@ -135,7 +135,7 @@ function backTo(chat, copy, to) {
 }
 
 // The turn that is running, as long as it is this one: the row of the next has another beginning.
-const turnOf = (chatId) => (running.has(chatId) ? store.listActiveRuns().find((r) => r.chatId === chatId)?.startedAt ?? 0 : null);
+export const turnOf = (chatId) => (running.has(chatId) ? store.listActiveRuns().find((r) => r.chatId === chatId)?.startedAt ?? 0 : null);
 const stopping = new Set(); // chats whose turn is stopped for the sake of their move
 /** → is the turn `turn` of this chat over? */
 async function stopTurn(chatId, turn) {
@@ -297,18 +297,19 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
     const open = openWorkOf(chatId);
     if (open.length && !endWork) throw openWorkError(open);
     if (place !== "server") {
-      // The folder by the name its disk gives it: two spellings of one folder are one place.
-      const { path } = await foldersOf(store.getMachine(place), folder, scopeOf({ chat }));
-      const there = await folderThere(chat, place, path);
+      // The folder by the name its disk gives it: two spellings of one folder are one place. An agent brings the real path its person said yes to.
+      const { projectId } = chat;
+      const real = await folderChosen(store.getMachine(place), folder, scopeOf({ chat }));
+      const measured = await folderApproved(place, by === "agent" ? folder : real);
       // It took a while: whatever was true before is asked again, now that nothing waits any more.
       chat = movable(chatId);
       const refusal = refusalAt(place, scopeOf({ chat }));
       if (refusal) throw refusal;
       if (placeNow(chat).copy?.kind === "copy") throw busyChanging();
-      if (there.projectId !== (chat.projectId || null)) throw no("MACHINE_PLACE", T("The project of this chat changed meanwhile. Choose its place again."));
+      if ((projectId || null) !== (chat.projectId || null)) throw no("MACHINE_PLACE", T("The project of this chat changed meanwhile. Choose its place again."));
       const late = openWorkOf(chatId);
       if (late.length && !endWork) throw openWorkError(late);
-      instance = `machine-${there.id}`;
+      instance = `machine-${folderRow(chat, place, measured).id}`;
       if (instance === chat.instance) return { chat, place, state: "now" };
     }
     const turn = turnOf(chatId);

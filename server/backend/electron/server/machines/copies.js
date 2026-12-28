@@ -9,7 +9,10 @@
 //   onSettled(fn) · settle(chatId)    fn(chatId) when the place a chat was to begin in stands, will not, or was chosen anew → ends it
 //   makingLost(machineId)             before a machine is forgotten: what was being made there will not be → call it when the machine is gone
 //   homeOf(id, chat, to)              the folder of its own the chat goes on in here with its work (home.js), or null
-//   codeInto(id, chat)                the code fetched last, with its open changes, in a folder of its own here for a new chat (child-place.js) → { dir, branch, left }
+//   codeInto(id, chat, { still, signal })   what stands there now, open changes too, in a folder of its own here for a chat that is to be (child-place.js)
+//                                     → { dir, branch, left, came }, `came` as of `fetchCode`. `still()` throws when nobody wants it any more, `signal` ends the way;
+//                                     an error leaves no folder
+//   worksWithin(machineId, root)      does a chat work in a folder of the person at or below `root`?
 //   setMover({ openWork, endWork, backTo, arrive, leave, failed })   place.js: what moves a chat; `about` is handed through to it ({ endWork, wake, by, … })
 //   fetchCode(id, o)                  → { branches, news, notes, fetchedAt }; one at a time per copy. `branches`: all that stands here of it now
 //                                     [{ repo, branch, commits, open, aside, state:"new"|"moved"|"same" }], `open`: the one with the open changes
@@ -51,6 +54,7 @@ import { machineOnline, machineRoots, operate, refusalOf } from "./channel.js";
 import { bringIn, codeBack } from "./code-back.js";
 import { codeOut, filesOutside, hiddenRefs, mirrorKey, placeThere, repoAt } from "./code-out.js";
 import { CodeError, ask, wasAway } from "./code-way.js";
+import { insideThere } from "./folders.js";
 import { comeHome, comeHomeOrNot } from "./home.js";
 
 /** The program runs in the container of the project: one that is stopped or being worked on is waited for, a stopped one is started by the question. */
@@ -394,15 +398,22 @@ export function homeOf(id, chat, to) {
   }));
 }
 
-export function codeInto(id, chat) {
-  const copy = readyCopy(id), target = targetOf(copy);
-  if (!target || (target.inst?.instance || "main") !== (chat.instance || "main")) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
-  return inLine(id, () => carries(copy, async (signal) => {
-    await containerReady(target.inst, signal);
-    const home = await comeHome({ chat, copy: readyCopy(id), project: store.getProject(copy.projectId), inst: target.inst, given: true });
-    if (!home?.dir) throw new CodeError("CODE_FAILED", "The commits of the copy are not in the project here.");
-    return home;
-  }));
+/** One way from the look at the copy to the folder here: a fetch in between (the end of a turn, another child) would bring a state nobody has looked at. */
+export function codeInto(id, chat, { still, signal: wanted }) {
+  const cancel = new AbortController(), end = () => cancel.abort();
+  return inLine(id, () => {
+    if (wanted.aborted) end(); else wanted.addEventListener("abort", end, { once: true });
+    return carries(readyCopy(id), async (signal) => {
+      const came = await fetchIt(id, { signal });
+      still(came);
+      const copy = readyCopy(id), target = targetOf(copy);
+      if (!target || (target.inst?.instance || "main") !== (chat.instance || "main")) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
+      await containerReady(target.inst, signal);
+      const home = await comeHome({ chat, copy, project: store.getProject(copy.projectId), inst: target.inst, given: { still } });
+      if (!home?.dir) throw new CodeError("CODE_FAILED", "The commits of the copy are not in the project here.");
+      return { ...home, came };
+    }, cancel);
+  }).finally(() => wanted.removeEventListener("abort", end));
 }
 
 /** The person wants it no longer: what lies there of it goes. */
@@ -480,7 +491,7 @@ async function fetchIt(id, { all = false, signal }) {
   const missed = shortened(result.notes.map((n) => (n.kind === "new-repo" && files.has(n.repo) ? { ...n, file: files.get(n.repo) } : n)));
   const fetchedAt = Date.now();
   // Whoever worked in it while this was looking has a fetch of their own behind them.
-  store.changeMachineCopy(id, { repos: result.repos, fetchedAt, error: "", about: { ...store.getMachineCopy(id).about, missed }, ...(works || begun.get(id) !== turns ? {} : { dirty: false }) });
+  store.changeMachineCopy(id, { repos: result.repos, fetchedAt, error: "", about: { ...readyCopy(id).about, missed }, ...(works || begun.get(id) !== turns ? {} : { dirty: false }) });
   tell(id);
   return { branches: branchesOf(store.getMachineCopy(id), result), news: result.news, notes: result.notes, fetchedAt };
 }
@@ -553,10 +564,13 @@ export function copiesIdle(ids) {
   });
 }
 
+const workIn = (id) => store.chatsInMachineCopy(id).length > 0 || store.listActiveRuns().some((r) => r.machineCopy === id);
+/** Nobody can choose a folder in a copy any more, but one may have been chosen before. */
+export const worksWithin = (machineId, root) => Boolean(root) && Boolean(store.getMachine(machineId)) && store.listMachineCopies({ machineId }).some((c) => c.kind === "folder" && insideThere(machineId, root, c.root, c.caseSensitive) && workIn(c.id));
 export async function removeCopy(id, { force = false } = {}) {
   const copy = store.getMachineCopy(id);
   if (!copy || copy.state === "removed") throw new CodeError("NOT_FOUND", T("There is no such folder."), { status: 404 });
-  const used = () => store.chatsInMachineCopy(id).length || store.listActiveRuns().some((r) => r.machineCopy === id);
+  const used = () => workIn(id) || (copy.kind === "copy" && worksWithin(copy.machineId, copy.root));
   const inUse = () => new CodeError("COPY_IN_USE", T("A chat works in this folder."));
   if (used()) throw inUse();
   // Its row is all that keeps the chat from beginning on this server: only another place takes that away (place.js).

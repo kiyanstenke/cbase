@@ -145,8 +145,10 @@ function chatWorktree(chatId) {
 }
 /** The chats that work in this folder, the first one first. */
 const chatsInWorktree = (dir) => db.prepare("SELECT chat_id AS id FROM chat_worktrees WHERE json_valid(info) AND json_extract(info, '$.dir') = ? ORDER BY created_at, rowid").all(String(dir)).map((r) => r.id);
+/** Those of a chat that does not exist (workflows/half-tree.js). */
+const worktreesWithoutChat = () => db.prepare("SELECT chat_id AS id FROM chat_worktrees WHERE chat_id NOT IN (SELECT id FROM chats) ORDER BY created_at, rowid").all().map((r) => r.id);
 function deleteChatWorktree(chatId) {
   db.prepare("DELETE FROM chat_worktrees WHERE chat_id = ?").run(String(chatId ?? ""));
 }
 
-export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, chatsInWorktree, deleteChatWorktree };
+export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, chatsInWorktree, worktreesWithoutChat, deleteChatWorktree };

@@ -22,7 +22,7 @@ export const branchesSession = (chat, provider = providerForChat(chat)) => provi
 
 /**
  * Fork `chat`. → the new chat row.
- * `child` (an agent's child chat, ./child-chats.js): `{ title, parentChatId, run }` — the fork then carries that title and parent, `run` =
+ * `child` (an agent's child chat, ./child-chats.js): `{ id, title, parentChatId, run }` — the fork then carries that title and parent, `run` =
  * its provider, model and effort (without it the original's), `instance` = where it begins, `asText`: without the session, which lies elsewhere,
  * and it says itself where it works (./child-chats.js), so no hint about a copy is deposited. Without it the human's
  * fork as before: title "Fork: …", no parent, it begins in main.
@@ -52,7 +52,7 @@ export function forkChat(chat, { child = null } = {}) {
   // The target goes along with its pause (`goalPaused`): otherwise a paused target would wake in the fork at
   // the first run — in the system prompt, with judge and continuation — without the human having resumed it.
   const forked = store.createFork(id, ultracodeFollowUp(null, {
-    id: crypto.randomUUID(), workspaceId: chat.workspaceId, projectId: chat.projectId, folderId: forkFolder,
+    id: child?.id || crypto.randomUUID(), workspaceId: chat.workspaceId, projectId: chat.projectId, folderId: forkFolder,
     title: child ? child.title : `Fork: ${chat.title}`.slice(0, 120), profile: chat.profile, kind: "normal",
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
     provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",

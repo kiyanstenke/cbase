@@ -150,6 +150,7 @@ export const TABLE = [
   { file: "server/stacks/start.js", call: "store.projectInstance", count: 1, reason: ROW_THIS_INSTANCE },
   { file: "server/stacks/state.js", call: "store.projectInstance", count: 4, reason: `${ROW_THIS_INSTANCE}; plus explicitly the row MAIN of the project — mainInError: if it stands on "error", the sentence of a waiting copy names the way; likewise the row of the BASE of the copy (main or its template, baseStopped): if it is stopped, the sentence names the tab "Instances"` },
   { file: "server/toolchain/mcp-load.js", call: "instanceForProject", count: 1, reason: "\"Load tools\" of a project MCP server (coding MCP airlock): comes from the UI, no chat — the server runs in the namespace of main like its configuration; a RUN starts it through the airlock with the instance of its chat" },
+  { file: "server/chats/child-chats.js", call: "instanceForProject", count: 1, reason: "the worktree of a child chat is made before its row (a crash leaves no child without a task), so there is no chat to ask yet: the name is the one that row gets (`parent.instance`); one that cannot be resolved is refused as CopyLocked, never main instead" },
   { file: "server/workflows/worktree.js", call: "instanceForProject", count: 1, reason: "instanceOf: the default (main) when the caller passes no instance; createGraphWorktree gets the instance of the run chat (instanceOfChat, graph-start.js) and notes it in info.identifier" },
 ];
 

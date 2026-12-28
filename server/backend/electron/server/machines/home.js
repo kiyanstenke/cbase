@@ -7,8 +7,11 @@
 //       branch the one its work stands on now, in words (runs/own-worktree.js branchNow)
 //       former [{ repo, branch }] branches of this folder the work did not go on from: they stay, and what was committed on them here is not in it
 //       left   the repositories whose folder could not follow, with the reason: their work stands on its branches (copies.js branchesOf)
-//       given  `chat` is a new one and the work that of the chat that started it: it gets a folder also where nothing was done, for the project folder may have
-//              gone on since, and one that does not come whole is an error and leaves nothing behind
+//       given  { still }: `chat` is one that is to be (the fields of its row) and the work that of the chat that starts it: it gets a folder also where nothing was
+//              done, for the project folder may have gone on since. One that does not come whole is an error and leaves nothing behind, and so is one nobody
+//              wants any more when it stands (`still()` throws). Its row says `half` until there is the chat (whoever creates that sets it again without):
+//              what a crash leaves is cleared at the next start (workflows/half-tree.js)
+//   stillGiven(info) → does this folder hold exactly what was given to its chat (`info.given`)? Then nothing in it is work of that chat
 //
 // ITS FOLDER is that of a child chat with a worktree (workflows/worktree.js, kind "machine"; `store.chatWorktree`), marked `fromMachine`. A chat that has one
 // already, from an earlier way or since its start, goes on in it: but only if nobody changed it since its state went to the machine (`stood`, or what was
@@ -18,7 +21,8 @@ import path from "node:path";
 import { branchNow, ownTree } from "../runs/own-worktree.js";
 import { locationForProject, worktreeRoot } from "../runs/runtime-location.js";
 import * as store from "../store.js";
-import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.js";
+import { dropTree, halfTree } from "../workflows/half-tree.js";
+import { createGraphWorktree, instanceOfThe } from "../workflows/worktree.js";
 import { CodeError, ask, wasAway } from "./code-way.js";
 
 const relOf = (info, r) => r.relPath ?? path.relative(info.dir, r.target).split(path.sep).join("/");
@@ -27,7 +31,7 @@ const WHY = {
   changed: "its folder here was changed meanwhile", missing: "its state did not come whole", unfinished: "a merge or rebase is not finished here", locked: "another Git process works here", exists: "files outside Git are in the way",
 };
 
-export async function comeHome({ chat, copy, project, inst, given = false }) {
+export async function comeHome({ chat, copy, project, inst, given = null }) {
   // As it is there now; one nobody has fetched yet has no `head`.
   const work = copy.repos.filter((e) => e.head !== undefined && !e.bundle);
   if (!given && !work.some((e) => e.head !== e.base || (e.open || null) !== e.sentOpen)) return null;
@@ -43,14 +47,17 @@ export async function comeHome({ chat, copy, project, inst, given = false }) {
       if (e.head && has && !has.lacks.length) bases.set(e.rel, e.head);
     }
     if (!bases.size) return null;
-    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases });
+    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases, plan: given && halfTree(chat.id) }).catch(async (e) => { if (given) await dropTree(chat.id); throw e; });
     info.fromMachine = store.getMachine(copy.machineId)?.name || copy.machineId;
-    if (given) info.given = true;
+    if (given) Object.assign(info, { half: true, given: {} });
   }
   if (given) {
-    try { return await follow({ chat, copy, inst, work, info, fresh, left, former, given }); } catch (e) {
-      const { error } = await removeGraphWorktree(info, { force: true }); // everything in it stands on the branches of the chat it is from
-      if (error.length) console.warn(`[machine] ${chat.id}: the folder it was to begin in stays: ${error.join(" · ")}`);
+    try {
+      const home = await follow({ chat, copy, inst, work, info, fresh, left, former, given });
+      given.still();
+      return home;
+    } catch (e) {
+      await dropTree(chat.id); // everything in it stands on the branches of the chat it is from
       throw e;
     }
   }
@@ -75,14 +82,25 @@ async function follow({ chat, copy, inst, work, info, fresh, left, former, given
     if (done.state !== "done" && given) throw new CodeError("CODE_FAILED", `The code${rel ? ` of ${rel}` : ""} did not come whole: ${WHY[done.reason] || done.reason}.`);
     if (done.state !== "done") { left.push({ repo: rel, reason: WHY[done.reason] || done.reason }); continue; }
     now[rel] = to;
+    if (given) info.given[rel] = to;
     r.now = done.branch;
     if (done.left) former.push({ repo: rel, branch: done.left });
   }
   // What no working folder here took: a repository without one (made there, or without a checkout here).
-  for (const e of work) if (!rels.includes(e.rel) && (e.head !== e.base || (e.open || null) !== e.sentOpen)) left.push({ repo: e.rel, reason: "it has no folder of its own here" });
+  for (const e of work) if (!rels.includes(e.rel) && (given || e.head !== e.base || (e.open || null) !== e.sentOpen)) left.push({ repo: e.rel, reason: "it has no folder of its own here" });
   if (fresh || Object.keys(now).length) store.setChatWorktree(chat.id, { ...info, stood: { copyId: copy.id, repos: { ...stood, ...now } } });
   else return { dir: null, branch: null, left, former };
   return { dir: info.dir, branch: branchNow(info), left, former };
+}
+
+/** Asked of the same program that filled the folder: the commit it makes of open changes is the same for the same ones. */
+export async function stillGiven(info) {
+  const rels = info.repos.map((r) => relOf(info, r));
+  const { repos, others } = await ask({ inst: instanceOfThe(info), cwd: info.dir }, { do: "look", root: info.dir, worktrees: true });
+  return !others.length && repos.length === rels.length && repos.every((r) => {
+    const given = rels.includes(r.rel) ? info.given[r.rel] || { head: r.head, open: null } : null; // of one the copy did not have, it got the last commit here
+    return given && !r.leftOut.length && !r.unfinished && r.head === given.head && r.open.commit === given.open;
+  });
 }
 
 /** The same for the way out: no error of a folder here holds a chat on a machine. → what comeHome says, or { dir: null, branch: null, left, former } */

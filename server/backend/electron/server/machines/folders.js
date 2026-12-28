@@ -1,25 +1,52 @@
 // A folder a person chose on a connected machine, as the place of a chat, and the folders to choose from. The machine names the real path and
 // measures its case rule.
+//
+// THE PLACE SOMEBODY SAID YES TO IS THE PLACE THAT IS USED. What is asked about is a real path (`folderChosen`). Until the word is there a link may have
+// taken its place, so the machine is asked once more, and only the same path counts (`folderApproved`). Whoever binds a chat to it does so in the same
+// tick (`folderRow` waits for nothing): between the answer of the machine and the binding nothing can change here.
+// NEVER ONE OF CBASE'S OWN: what lies below the copies goes to the trash with its copy, and the folder of the service holds its key and its sign-ins.
 import { chatInstanceSet } from "../runs/instance-switch.js";
 import { machineCopyOf, machineInstanceName } from "../runs/instance.js";
 import { commandRun } from "../runtime/git-run.js";
 import { T } from "../i18n.js";
+import { pathOf, relIn } from "../runtime/machine-paths.js";
 import * as store from "../store.js";
 import { machineRoots, operate } from "./channel.js";
 
 export const FOLDERS_MAX = 500;
 const invalid = (text) => Object.assign(new Error(text), { status: 400, code: "FOLDER_INVALID" });
 
-/** The row of `folder` for this chat's project: the one the chat stands in, one that is there, or a new one. `about.main`: it is a worktree, and this the
- *  folder of its repository (machine/files.js). It keeps where on the server the chat
- *  came from (`fromInstance`), also from one folder to the next: that is where it goes back to. */
-export const folderThere = async (chat, machineId, folder) => folderRow(chat, machineId, await folderMeasured(machineId, folder));
-
 /** What the machine says of a folder: its real path, its case rule, and of a worktree the folder of its repository. */
-export const folderMeasured = (machineId, folder) => operate(machineId, "place", { folder }).catch((e) => {
+const folderMeasured = (machineId, folder) => operate(machineId, "place", { folder }).catch((e) => {
   throw ["NOT_FOUND", "OP_BAD"].includes(e?.code) ? invalid(T`There is no such folder on ${store.getMachine(machineId)?.name || machineId}: ${folder}`) : e;
 });
-/** The row of a measured folder, without waiting for anything. */
+/** Is `target` the folder `root` of this machine or inside it? Upper and lower case are one only where its disk was measured to take them so: elsewhere
+ *  ~/Cbase may be a folder of the person beside ~/cbase. */
+export function insideThere(machineId, root, target, caseSensitive = null) {
+  const { paths } = store.getMachine(machineId), fold = caseSensitive === false ? (s) => s.normalize("NFC").toLowerCase() : (s) => s;
+  return relIn({ kind: "machine", paths }, fold(root), fold(target)) !== null;
+}
+function notOurs(machineId, { root, caseSensitive = null }) {
+  const { copies, chats } = machineRoots(machineId), { name, paths } = store.getMachine(machineId);
+  const ours = [copies, pathOf({ kind: "machine", paths }).dirname(chats)];
+  if (ours.some((r) => insideThere(machineId, r, root, caseSensitive))) throw Object.assign(invalid(T`${root} belongs to cbase on ${name}: its copies and its own data lie there, and a copy is removed with all that is in it. Choose another folder.`), { ours: true });
+}
+/** The real path of `folder`, if a chat may work there at all; before anybody is asked about it. `scope` as in `foldersOf`. */
+export async function folderChosen(machine, folder, scope) {
+  const { path } = await foldersOf(machine, folder, scope);
+  notOurs(machine.id, { root: path });
+  return path;
+}
+/** The folder at `path` as it is now, if it still is this one → for `folderRow`, to be used at once */
+export async function folderApproved(machineId, path) {
+  const there = await folderMeasured(machineId, path);
+  if (there.root !== path) throw invalid(T`The folder on ${store.getMachine(machineId)?.name || machineId} is not the same any more: ${path} now leads to ${there.root}. Choose it again.`);
+  notOurs(machineId, there);
+  return there;
+}
+/** The row of a measured folder for this chat's project: the one the chat stands in, one that is there, or a new one. Waits for nothing. `about.main`: it is a
+ *  worktree, and this the folder of its repository (machine/files.js). It keeps where on the server the chat came from (`fromInstance`), also from one
+ *  folder to the next: that is where it goes back to. */
 export function folderRow(chat, machineId, { root, caseSensitive, main }) {
   const fields = { machineId, workspaceId: chat.workspaceId, projectId: chat.projectId || null, kind: "folder", root };
   const now = store.getChat(chat.id)?.instance || "";
@@ -33,7 +60,7 @@ export function folderRow(chat, machineId, { root, caseSensitive, main }) {
 
 /** Binds `chat` to `folder`: its next turn works there. Without any question; whoever may choose is asked in place.js. → the row */
 export async function openFolder(chat, machineId, folder, { separator = true } = {}) {
-  const copy = await folderThere(chat, machineId, folder);
+  const copy = folderRow(chat, machineId, await folderMeasured(machineId, folder));
   chatInstanceSet(chat.id, machineInstanceName(copy.id), { separator, ofHuman: true });
   return copy;
 }

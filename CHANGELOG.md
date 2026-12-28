@@ -13,10 +13,19 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   there, no child is started. If another chat works in that folder, both agents are told.
 - A chat that works in a copy on a machine can send a child to the server or to another of your machines (`machine`: `"server"` or its name). The child gets a folder of
   its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
-  copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible.
+  copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible. In the middle of a merge, a rebase or the like
+  no child is started, and the parent hears how to end it. Repositories the child does not have, submodules among them, are named to both.
+
+### Changed
+
+- A folder below cbase's own copies, or below the folder of its service, can no longer be chosen as the place of a chat on a machine: a copy goes to the trash with all
+  that is in it. A chat that works in such a folder already goes on there, and that copy is not removed as long as it does.
 
 ### Fixed
 
+- A chat its agent moves to a folder on a machine works in exactly the folder on the card. If a link has taken its place before you answered, the chat stays where it is.
+- A child chat with a worktree of its own is created only when that worktree stands. If the turn that asked for it is stopped, its chat archived or the server ends meanwhile,
+  there is no child without a task any more, and the half-made worktree is cleared away.
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
 
 ## [0.20.0] - 2026-12-28

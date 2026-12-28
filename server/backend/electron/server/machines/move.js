@@ -5,6 +5,7 @@
 //                                       { action: "move", machine?, folder? } → { changed, place, state, hint }, or { error, code } where the words stand below
 //   machinesFor(chat)                   what `list` says
 //   machineOfChild(parent, name, provider)   the machine a child chat of `parent` is to work on; throws like machineForAgent
+//   machineStays(parent, id, provider)       the same machine later on, whatever it is called by then; throws if the child may not begin there any more
 //   machineOfPerson(id, fields)         the same for a chat a person sets up (a scheduled job)
 //   beginOnMachine(chat, id, { from?, by })   that chat begins there: nothing of it runs before its copy stands
 //
@@ -30,7 +31,7 @@ import * as store from "../store.js";
 import { CARDS_DEADLINE_MS, holdingStream } from "../toolchain/airlock-routes.js";
 import { machineOnline } from "./channel.js";
 import { copyOf, leavingOf, newCopy } from "./copies.js";
-import { foldersOf } from "./folders.js";
+import { folderChosen } from "./folders.js";
 import { holdersOf } from "./gate.js";
 import { allowed, changePlace, machineForAgent, mayGoThere, refusalAt, scopeOf } from "./place.js";
 import { systemText } from "./prompt.js";
@@ -109,7 +110,10 @@ async function move(chat, { machine: name = "", folder = "" }, signal) {
   }
   let there = "";
   if (folder) {
-    there = (await foldersOf(machine, folder, scopeOf({ chat }))).path;
+    try { there = await folderChosen(machine, folder, scopeOf({ chat })); } catch (e) {
+      if (!e?.ours || now?.machineId !== machine.id || now.root !== folder) throw e; // the copy it works in already
+      there = now.root;
+    }
     if (now?.machineId === machine.id && now.root === there) return { changed: false, place: machine.name, state: "now", hint: HINTS.stays(`on "${machine.name}" in ${now.root}`) };
     mayGoThere(chat.id, machine.id); // nobody is asked about something that cannot be
     await askForFolder(chat, machine, there, signal);
@@ -119,12 +123,13 @@ async function move(chat, { machine: name = "", folder = "" }, signal) {
 }
 
 // ── The place of a child chat ─────────────────────────────────────────────────────────────────────────────────────────────
-export function machineOfChild(parent, name, providerId) {
-  const machine = machineForAgent(parent, name);
+export const machineOfChild = (parent, name, providerId) => machineStays(parent, machineForAgent(parent, name).id, providerId);
+export function machineStays(parent, id, providerId) {
+  const refusal = refusalAt(id, scopeOf({ chat: parent }));
+  if (refusal) throw refusal;
+  const machine = store.getMachine(id);
   const cli = machine.checks?.cli?.[providerId];
   if (cli && (!cli.version || cli.signedIn === false)) throw noFromMachine("MACHINE_SIGNIN", `${missingOn(machine, providerId).at(-1)} on "${machine.name}". The human can change that at the chat's place menu.`);
-  const refusal = refusalAt(machine.id, scopeOf({ chat: parent }));
-  if (refusal) throw refusal;
   return machine;
 }
 

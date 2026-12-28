@@ -16,6 +16,7 @@ import { T, inUiLanguage } from "../i18n.js";
 import { recordNotice } from "../services.js";
 import * as store from "../store.js";
 import { operate } from "./channel.js";
+import { worksWithin } from "./copies.js";
 import { mirrorKey } from "./code-out.js";
 import { wasAway } from "./code-way.js";
 
@@ -42,8 +43,9 @@ function goes(row) {
   going.set(row.copyId, run);
   return run;
 }
-async function throwAway({ copyId, machineId, projectId, mirrors }) {
+async function throwAway({ copyId, machineId, projectId, mirrors, root }) {
   if (store.getMachineCopy(copyId)) { store.dropMachineTrash(copyId); return "done"; }
+  if (worksWithin(machineId, root)) { store.dropMachineTrash(copyId); return "left"; } // a chat of another workspace works in it
   const last = !store.listMachineTrash(machineId).some((r) => r.projectId === projectId && r.copyId !== copyId) && !store.listMachineCopies({ machineId, projectId }).some((c) => c.kind === "copy");
   let left;
   try { ({ left } = await operate(machineId, "remove", { copyId, ...(last ? { mirrors } : {}) })); } catch (e) {

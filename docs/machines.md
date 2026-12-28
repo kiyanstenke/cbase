@@ -53,7 +53,7 @@ Choose the machine where you choose the instance of a chat, for a new chat or fo
 
 An agent can move its own chat to a machine too, and start child chats there, but only on machines that are allowed for its project. For a folder of yours
 it asks every time, for a child chat as well. From a copy on one machine it can send a child to another one or to the server, with its commits and open changes;
-out of a folder of yours nothing is carried away.
+out of a folder of yours nothing is carried away. The folders cbase keeps there itself, its copies among them, cannot be chosen.
 
 **When the machine is away** (asleep, no network), what runs there goes on as long as the machine is awake, and the chat shows what it missed when the
 machine is back. An OpenRouter chat finishes its running command and then waits, because its model works on the server.
