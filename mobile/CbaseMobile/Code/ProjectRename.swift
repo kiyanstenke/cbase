@@ -50,14 +50,14 @@ struct ProjectRenameSheet: View {
         }
     }
 
-    private struct Body: Encodable { let name: String }
+    private struct Wish: Encodable { let name: String }
 
     private func save() async {
         let wanted = next
         guard !wanted.isEmpty, !long, wanted != project.name, !saving else { return }
         saving = true
         defer { saving = false }
-        guard await told.send({ try await client.send("/api/projects/\(project.id)", method: .patch, body: Body(name: wanted)) }) else { return }
+        guard await told.send({ try await client.send("/api/projects/\(project.id)", method: .patch, body: Wish(name: wanted)) }) else { return }
         state.projectRenamed(project.id, to: wanted)
         dismiss()
     }

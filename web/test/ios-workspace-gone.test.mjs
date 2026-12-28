@@ -365,7 +365,7 @@ const sheet = (source) => runSwift({
 @MainActor final class AppState { var named: [String] = []; func projectRenamed(_ id: String, to name: String) { named.append("\\(id)=\\(name)") } }
 struct Project { let id, name: String }\n`,
   "Sheet.swift": `import Foundation\n@MainActor final class Sheet {\n    static let most = ${/static let most = (\d+)/.exec(source)[1]}\n    let client = APIClient(), state = AppState(), told = Told(), project = Project(id: "p1", name: "shop"); var name = "shop", saving = false, dismissed = false\n    func dismiss() { dismissed = true }
-${cut(source, "    private var next: String", "    var body: some View {")}${source.slice(source.indexOf("    private struct Body: Encodable")).replace("private func save", "func save")}`,
+${cut(source, "    private var next: String", "    var body: some View {")}${source.slice(source.indexOf("    private struct Wish: Encodable")).replace("private func save", "func save")}`,
 }, `import Foundation
 var out: [[String]] = []
 @MainActor func main() async {
@@ -382,7 +382,7 @@ const SENT = [['patch /api/projects/p1 {"name":"source code"}', "p1=source code"
 test("(6) the sheet sends the trimmed name, and nothing else", () => {
   const paths = (rows) => rows.map(([sent, ...rest]) => [sent.replaceAll("\\/", "/"), ...rest]);
   assert.deepEqual(paths(sheet(RENAME)), SENT);
-  for (const [old, fresh] of [["body: Body(name: wanted)", "body: Body(name: name)"], ["guard !wanted.isEmpty, !long, wanted != project.name, !saving", "guard !saving"], ["        state.projectRenamed(project.id, to: wanted)\n", ""]]) {
+  for (const [old, fresh] of [["body: Wish(name: wanted)", "body: Wish(name: name)"], ["guard !wanted.isEmpty, !long, wanted != project.name, !saving", "guard !saving"], ["        state.projectRenamed(project.id, to: wanted)\n", ""]]) {
     assert.notDeepEqual(paths(sheet(replaced(RENAME, [old, fresh]))), SENT, `stayed green: ${old}`);
   }
 });
