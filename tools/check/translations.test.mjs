@@ -33,11 +33,14 @@ test("counter-test: a key the German file lacks is reported on every side", () =
     put("client/autofill/b.js", 'const b = say("At a form");\n');
     put("client/machine/i18n-de.js", 'export const DE = {\n  "Its own": "Eigenes",\n  "Left over": "Rest",\n};\n');
     put("client/machine/page.js", 'const c = [t("Its own"), t("Known")];\n');
+    put("client/i18n-de.js", 'export const DE = {\n  "Edit": "Bearbeiten",\n};\n');
+    put("client/main.js", 'const e = [say("Edit"), say("Reload")];\n');
+    put("client/menu.js", 'export const f = (say) => say("Undo");\n');
     put("client/machine.js", 'const d = say("In the main process");\n');
     const keys = (r) => r.missing.map(([k]) => k);
     assert.deepEqual(keys(web(root)), ["Not there", "Also missing##ctx", "One", "Several"]);
     assert.deepEqual(keys(server(root)), ["Missing here", "Missing {} too", "Missing in a choice"]);
     assert.deepEqual(keys(ios(root)), ["Gone"]);
-    assert.deepEqual([keys(client(root)), client(root).unused], [["Lost {x}", "At a form", "Known", "In the main process"], ["Nobody asks", "Left over"]]);
+    assert.deepEqual([keys(client(root)), client(root).unused], [["Reload", "Undo", "Lost {x}", "At a form", "Known", "In the main process"], ["Nobody asks", "Left over"]]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

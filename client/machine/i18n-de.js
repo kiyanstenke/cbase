@@ -1,5 +1,8 @@
 // The German of the window for connected machines (page.js) and of what ../machine.js says. English is the source and the key.
 export const DE = {
+  "Connection…": "Verbindung …",
+  "Show Log": "Protokoll anzeigen",
+  "Stop Agents on This Machine": "Agenten auf dieser Maschine stoppen",
   "It did not work.": "Das hat nicht geklappt.",
   "It did not work: {reason}": "Das hat nicht geklappt: {reason}",
   "One moment …": "Einen Moment …",

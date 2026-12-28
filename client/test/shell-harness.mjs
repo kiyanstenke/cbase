@@ -237,7 +237,7 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
     },
     emit(ev, ...args) { for (const fn of appHandler.get(ev) || []) fn(...args); },
     whenReady: () => Promise.resolve(),
-    getPreferredSystemLanguages: () => ["en-US"],
+    getPreferredSystemLanguages: () => world.languages,
     commandLine: { removed: [], removeSwitch(name) { this.removed.push(name); }, hasSwitch: (name) => switches.includes(name) },
     exit(code) { this.exitCode = code; },
     quit() { let go = true; this.emit("before-quit", { preventDefault() { go = false; }, get defaultPrevented() { return !go; } }); if (go) this.ended = true; },
@@ -252,6 +252,7 @@ export function buildWorld({ fakes = {}, isPackaged = true, switches = [] } = {}
     ipc,
     window,
     extern,
+    languages: ["en-US"], // of macOS
     permissionsHandler: null, // `session.defaultSession.setPermissionRequestHandler`
     dialogs,
     dialogResponses,
@@ -376,7 +377,18 @@ export function webThemeModes() {
 
 // Run a preload (CommonJS, `require("electron")`, `location`) with a fake bridge. Returned is what
 // it exposes on `window` and what it sends via IPC.
-export function loadPreload(file, { location = { protocol: "http:", origin: "http://127.0.0.1:7718" }, serverUrl = "", answer } = {}) {
+/** What a preload sees of its page: `<html lang>`, read once `ready()`, and changed with `speak(lang)`. */
+export function pageWith(lang) {
+  let ready = () => {}, changed = () => {};
+  const html = { lang };
+  return {
+    document: { documentElement: html, addEventListener: (what, fn) => { if (what === "DOMContentLoaded") ready = fn; } },
+    MutationObserver: class { constructor(fn) { this.fn = fn; } observe(node, { attributeFilter }) { if (node === html && attributeFilter.includes("lang")) changed = this.fn; } },
+    ready: () => ready(),
+    speak: (l) => { html.lang = l; changed(); },
+  };
+}
+export function loadPreload(file, { location = { protocol: "http:", origin: "http://127.0.0.1:7718" }, serverUrl = "", answer, page = pageWith("en") } = {}) {
   const exposed = {};
   const sent = [];
   const electron = {
@@ -394,7 +406,7 @@ export function loadPreload(file, { location = { protocol: "http:", origin: "htt
     if (m !== "electron") throw new Error(`the preload requires "${m}" — only "electron" is faked`);
     return electron;
   };
-  new Function("require", "location", source)(req, location);
+  new Function("require", "location", "document", "MutationObserver", source)(req, location, page.document, page.MutationObserver);
   return { exposed, sent };
 }
 

@@ -9,7 +9,9 @@ import nodeNet from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installBrowser } from "./browser.js";
+import { DE } from "./i18n-de.js";
 import { installMachine } from "./machine.js";
+import { roleMenus } from "./menu.js";
 import { installVault } from "./vault/window.js";
 import { clipboardRefused, deviceRefused, externalTarget, ipcSenderAllowed, oauthRelayTarget, REFUSED_SWITCHES, sameServer, schemaOf, securedServerUrl } from "./shell-rules.js";
 import {
@@ -212,6 +214,27 @@ ipcMain.on("cbase:theme", onlyOf("server", (ev, mode) => {
   setTrafficLight(win, true);
 }));
 
+// ── Language of the menu ────────────────────────────────────────────────────────────────────────
+// The page's own language: the preload reads `<html lang>` and reports it at start and on every switch, whatever web bundle the server
+// has. Stored like the theme, so the next start has it before the page does, and the connect page, which has none, keeps it. Before the
+// first report the language of macOS counts, the same rule the page starts with (web/src/lib/i18n.ts).
+let lang = "en";
+const say = (text) => (lang === "de" ? DE[text] ?? text : text);
+
+function firstLanguage() {
+  const { language } = readSettings();
+  return language === "de" || language === "en" ? language : /^de\b/i.test(app.getPreferredSystemLanguages()[0] ?? "") ? "de" : "en";
+}
+
+ipcMain.on("cbase:language", onlyOf("server", (_ev, chosen) => {
+  if (chosen !== "de" && chosen !== "en") return;
+  const s = readSettings();
+  if (s.language !== chosen) writeSettings({ ...s, language: chosen });
+  if (chosen === lang) return;
+  lang = chosen;
+  buildMenu();
+}));
+
 // ── Text size of the whole app ──────────────────────────────────────────────────────────────────
 // The page reports its chosen level (preload.cjs → cbaseShell.setTextSize, channel `cbase:textSize`)
 // at start and on every change; that sets the check mark under "View → Text size". ONLY from that
@@ -222,7 +245,7 @@ ipcMain.on("cbase:theme", onlyOf("server", (ev, mode) => {
 // What has reported is a page, not a window: a navigation (reload, switching server) forgets the
 // report, and the new page reports again by itself. Anything but the five levels is rejected.
 const TEXT_LEVELS = ["compact", "small", "normal", "large", "veryLarge"];
-const TEXT_NAMES = { compact: "Compact", small: "Small", normal: "Normal", large: "Large", veryLarge: "Extra large" };
+const textNames = () => ({ compact: say("Compact"), small: say("Small"), normal: say("Normal"), large: say("Large"), veryLarge: say("Extra large") });
 const textLevels = new WeakMap(); // webContents → last reported level
 const textListeners = new WeakSet(); // webContents that already carry the navigation listener (one per webContents)
 
@@ -838,17 +861,18 @@ ipcMain.handle("cbase:get-server", onlyOf("connect", () => serverUrl(), () => ""
 function viewMenu() {
   const current = mainWindow && !mainWindow.isDestroyed() ? textLevels.get(mainWindow.webContents) : undefined;
   const command = (b) => (_item, win) => textCommand(win, b);
+  const names = textNames();
   return {
-    label: "View",
+    label: say("View"),
     submenu: [
-      { label: "Larger text", accelerator: "CmdOrCtrl+Plus", click: command("+1") },
-      { label: "Larger text", accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: command("+1") },
-      { label: "Smaller text", accelerator: "CmdOrCtrl+-", click: command("-1") },
-      { label: "Default size", accelerator: "CmdOrCtrl+0", click: command("0") },
+      { label: say("Larger text"), accelerator: "CmdOrCtrl+Plus", click: command("+1") },
+      { label: say("Larger text"), accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: command("+1") },
+      { label: say("Smaller text"), accelerator: "CmdOrCtrl+-", click: command("-1") },
+      { label: say("Default size"), accelerator: "CmdOrCtrl+0", click: command("0") },
       {
-        label: "Text size",
+        label: say("Text size"),
         submenu: TEXT_LEVELS.map((s) => ({
-          label: TEXT_NAMES[s],
+          label: names[s],
           type: "radio",
           checked: current === s,
           // Without a report the shell does not know which level applies — and the page could not set it.
@@ -858,48 +882,49 @@ function viewMenu() {
       },
       { type: "separator" },
       {
-        label: "Whole interface",
+        label: say("Whole interface"),
         submenu: [
-          { role: "zoomIn", accelerator: "Alt+CmdOrCtrl+Plus" },
-          { role: "zoomIn", accelerator: "Alt+CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true },
-          { role: "zoomOut", accelerator: "Alt+CmdOrCtrl+-" },
-          { role: "resetZoom", accelerator: "Alt+CmdOrCtrl+0" },
+          { role: "zoomIn", label: say("Zoom In"), accelerator: "Alt+CmdOrCtrl+Plus" },
+          { role: "zoomIn", label: say("Zoom In"), accelerator: "Alt+CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true },
+          { role: "zoomOut", label: say("Zoom Out"), accelerator: "Alt+CmdOrCtrl+-" },
+          { role: "resetZoom", label: say("Actual Size"), accelerator: "Alt+CmdOrCtrl+0" },
         ],
       },
       { type: "separator" },
-      { role: "reload" },
-      { role: "forceReload" },
-      { role: "toggleDevTools" },
+      { role: "reload", label: say("Reload") },
+      { role: "forceReload", label: say("Force Reload") },
+      { role: "toggleDevTools", label: say("Toggle Developer Tools") },
       { type: "separator" },
-      { role: "togglefullscreen" },
+      { role: "togglefullscreen", label: say("Toggle Full Screen") },
     ],
   };
 }
 
 function buildMenu() {
+  const roles = roleMenus(say, app.name);
   const template = [
-    { role: "appMenu" },
+    roles.app,
     {
-      label: "Server",
+      label: say("Server"),
       submenu: [
         {
-          label: "Switch server…",
+          label: say("Switch server…"),
           accelerator: "CmdOrCtrl+Shift+K",
           click: () => {
             leaveServerOrigin(() => mainWindow?.loadFile(path.join(__dirname, "connect.html")));
           },
         },
         {
-          label: "Reload",
+          label: say("Reload"),
           accelerator: "CmdOrCtrl+R",
           click: () => mainWindow && loadTarget(mainWindow),
         },
       ],
     },
-    ...(machineWindow ? [{ label: "This Machine", submenu: machineWindow.menu() }] : []),
-    { role: "editMenu" },
+    ...(machineWindow ? [{ label: say("This Machine"), submenu: machineWindow.menu(lang) }] : []),
+    roles.edit,
     viewMenu(),
-    { role: "windowMenu" },
+    roles.window,
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -915,6 +940,7 @@ if (!gotLock) {
     // The last reported theme already applies to the first window (see "cbase:theme").
     const remembered = readSettings().theme;
     if (THEME_MODES.has(remembered)) setThemeSource(remembered);
+    lang = firstLanguage();
     buildMenu();
     // The UI's "openExternal" permission: Chromium starts the program of a foreign scheme even without us — from an
     // embedded frame, bypassing `will-navigate` — and asks this permission for it, which is silently granted without a

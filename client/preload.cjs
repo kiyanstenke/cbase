@@ -13,6 +13,13 @@ if (location.protocol === "file:") {
   let serverOrigin = "";
   try { serverOrigin = new URL(ipcRenderer.sendSync("cbase:get-server-sync") || "").origin; } catch { /* no server set */ }
   if (serverOrigin && location.origin === serverOrigin) {
+    // The menu speaks the page's language (main.js "cbase:language"): what stands in `<html lang>` once the page is read, and every change of it.
+    document.addEventListener("DOMContentLoaded", () => {
+      const html = document.documentElement;
+      const tell = () => ipcRenderer.send("cbase:language", html.lang);
+      new MutationObserver(tell).observe(html, { attributes: true, attributeFilter: ["lang"] });
+      tell();
+    });
     // Theme and window buttons: `setTheme(mode)` reports the CHOSEN mode (light · dark · system);
     // main.js sets `nativeTheme.themeSource` with it, and AppKit draws the traffic lights visibly
     // even in an unfocused window. Its mere PRESENCE is the version switch: an older client lacks

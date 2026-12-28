@@ -26,6 +26,10 @@
    "reason": "translation table (gateway): German is the point"
   },
   {
+   "path": "client/i18n-de.js",
+   "reason": "translation table (menu of the desktop app): German is the point"
+  },
+  {
    "path": "client/machine/i18n-de.js",
    "reason": "German table of the desktop app's window for connected machines"
   },

@@ -4,6 +4,7 @@
 //   server  T("…") / T`… ${x}`         → server/backend/electron/server/i18n-de.js   (a template's key has "{}" per value)
 //   iOS     L("…")                     → mobile/CbaseMobile/Kit/LocDE*.swift
 //   client  t("…") / say("…")          → client/vault/i18n-de.js   (the vault window and the chip of the desktop app)
+//                                        client/i18n-de.js (its menu)
 //                                        client/machine/i18n-de.js (its window for connected machines)
 //
 // Only literal first arguments can be read from the source, also as the branches of a choice (`one ? "Run" : "runs"`). Calls with a computed argument are counted
@@ -82,7 +83,7 @@ export function server(root = REPO) {
 }
 export function client(root = REPO) {
   const sum = { keys: 0, used: 0, dynamic: 0, missing: [], unused: [] };
-  for (const [table, dirs, more] of [["client/vault/i18n-de.js", ["client/vault", "client/autofill"], []], ["client/machine/i18n-de.js", ["client/machine"], ["client/machine.js"]]]) {
+  for (const [table, dirs, more] of [["client/i18n-de.js", [], ["client/main.js", "client/menu.js"]], ["client/vault/i18n-de.js", ["client/vault", "client/autofill"], []], ["client/machine/i18n-de.js", ["client/machine"], ["client/machine.js"]]]) {
     const de = objectKeys(path.join(root, table));
     const list = [...dirs.flatMap((dir) => files(root, dir, /\.js$/)), ...more].filter((p) => !/i18n-de\.js$/.test(p));
     const { used, dynamic } = callsJs(root, list, new Set(["t", "say"]), () => ts.ScriptKind.JS);

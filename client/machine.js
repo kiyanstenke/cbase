@@ -30,7 +30,7 @@ export const PAGE_FILES = Object.freeze(["page.html", "page.css", "page.js", "..
 export const packageFetch = (url, options) => net.fetch(url, { ...options, credentials: "omit" });
 
 /** `senderMay`: the check of the server's page; `mainWindow`, `serverUrl`: main.js. → `leave(then)`, asked before this window's parent or its server goes; `stands()`: no page may
- *  open a window of its own now; `menu()`: its entries. */
+ *  open a window of its own now; `menu(lang)`: its entries, in the language of the app's menu. */
 export function installMachine({ mainWindow, serverUrl, senderMay }) {
   const server = () => (serverUrl() || "").replace(/\/+$/, "");
   let win = null, lang = "en", first = null;
@@ -45,7 +45,8 @@ export function installMachine({ mainWindow, serverUrl, senderMay }) {
     account: async () => (server() ? (await session.defaultSession.cookies.get({ url: server(), name: "cbase_gw" })).map((c) => c.value).join(" ") : ""),
     openFolder: (folder) => { void shell.openPath(folder); },
   });
-  const say = (text) => (lang === "de" ? DE[text] ?? text : text);
+  const inLanguage = (l) => (text) => (l === "de" ? DE[text] ?? text : text);
+  const say = (text) => inLanguage(lang)(text);
 
   async function language() {
     // As in the vault window: what was chosen in the web client, and only one of the two.
@@ -154,11 +155,11 @@ export function installMachine({ mainWindow, serverUrl, senderMay }) {
   app.on("before-quit", (ev) => { if (!ev.defaultPrevented && leave(() => app.quit())) ev.preventDefault(); }); // after the vault's: its "Stay" counts for this window too
   return {
     leave, stands: () => Boolean(win),
-    menu: () => [
-      { label: "Connection…", click: () => { show("connect"); } },
-      { label: "Show Log", click: () => { if (!show("log") && !desk.working()) send("log"); } },
+    menu: (l, t = inLanguage(l)) => [
+      { label: t("Connection…"), click: () => { show("connect"); } },
+      { label: t("Show Log"), click: () => { if (!show("log") && !desk.working()) send("log"); } },
       { type: "separator" },
-      { label: "Stop Agents on This Machine", click: stopNow },
+      { label: t("Stop Agents on This Machine"), click: stopNow },
     ],
   };
 }

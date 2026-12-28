@@ -1158,6 +1158,7 @@
     "vault-streamed.test.mjs",
     "vault-window.test.mjs",
     "machine-connect.test.mjs",
+    "menu.test.mjs",
     "machine-electron.test.mjs",
     "machine-ends.test.mjs",
     "machine-halt.test.mjs",
@@ -1614,6 +1615,11 @@
         "file": "client/test/machine-connect.test.mjs",
         "title": "what the window may ask for is a closed list",
         "reason": "as above"
+      },
+      {
+        "file": "client/test/menu.test.mjs",
+        "title": "(1) the menus of the roles are Electron's own, and German where they are asked to be",
+        "reason": "starts the real Electron: the app is one for macOS; what the main process and the preload do with the language is tested everywhere in the same file"
       },
       {
         "file": "client/test/machine-electron.test.mjs",

@@ -29,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - iOS: what you wrote is no longer lost unasked. Discarding the unsaved text of a file asks first, and so does leaving the hooks page, a chat's role, a new
   project, a repository to clone and its access, a start command, a new user, and the access of a provider, GitLab or ngrok; an answer typed into a question
   or a waiting workflow, and a note not filed yet, are still there when you come back.
+- The menu of the desktop app is German when the app is.
 
 ## [0.19.0] - 2026-12-28
 

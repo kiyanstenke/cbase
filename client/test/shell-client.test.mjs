@@ -1052,6 +1052,7 @@ const CHANNELS = {
   on: {
     "cbase:theme": ["server", ["dark"]],
     "cbase:textSize": ["server", ["large"]],
+    "cbase:language": ["server", ["de"]],
     "cbase:get-server-sync": ["window", []],
     // What it does and for whom is in vault-window.test.mjs.
     "cbase:vault:imports": ["server", []],
@@ -1078,6 +1079,7 @@ test("IPC sender client: EVERY channel of main.js checks the sender — subframe
     for (const [name, a] of [...foreign, ["foreign origin in the main frame", foreignOrigin(win)], ["connect page", connectionPage]]) {
       world.send("cbase:theme", a, "dark");
       world.send("cbase:textSize", a, "large");
+      world.send("cbase:language", a, "de"); // the menu below keeps its English names
       assert.deepEqual(world.nativeTheme.assignments, [], `cbase:theme ← ${name} set the theme`);
       const stages = world.menu.find((m) => m.label === "View").submenu.find((p) => p.label === "Text size").submenu;
       assert.equal(stages.some((r) => r.enabled), false, `cbase:textSize ← ${name} reported the text size`);
