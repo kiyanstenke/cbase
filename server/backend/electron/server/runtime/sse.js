@@ -4,6 +4,7 @@
 // setRunState, set in startServer — runtime/ imports nothing from runs/ (import-direction.test.js).
 
 import { listBrowsers } from "../browsers.js";
+import { getUiLang, getUiZone } from "../i18n.js";
 import { NEXT } from "./http.js";
 import { HEARTBEAT_MS } from "./heartbeat.js";
 import { beat, writeStream } from "./stream-write.js";
@@ -60,7 +61,8 @@ export async function eventStreamRoute(ctx) {
         const workflows = run().workflows();
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
         // Initial state: currently running chats, open dynamic workflows and active browsers, so the UI is in sync at once.
-        writeStream(res, `data: ${JSON.stringify({ type: "init", running: running, dynWorkflows: workflows, browsers: listBrowsers() })}\n\n`);
+        // `uiLang`: what server texts are written in (settings/routes.js); a client in use that speaks another one reports its own.
+        writeStream(res, `data: ${JSON.stringify({ type: "init", running: running, dynWorkflows: workflows, browsers: listBrowsers(), uiLang: { lang: getUiLang(), zone: getUiZone() } })}\n\n`);
         globalStreams.add(res);
         req.on("close", () => globalStreams.delete(res));
         return;

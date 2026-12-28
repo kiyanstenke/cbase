@@ -9,6 +9,7 @@ import { effortSavable } from "../workflows.js";
 import { WAKE_NOTICE_DEFAULT, WAKE_NOTICE_MAX, setTreeWakeNotice, treeWakeNotice } from "../chats/tree-notice.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
+import { broadcast } from "../runtime/sse.js";
 import { T, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
 import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
@@ -57,11 +58,15 @@ export async function settingsRoutes(ctx) {
         // extra the client reads from the device — Chromium reports "Etc/Unknown" when the system zone cannot be
         // determined, and the browser's ICU knows zones the container's does not. So: language saved, zone left
         // unchanged, and both the response (`zoneRejected`) and the log say so.
+        const before = `${getUiLang()} ${getUiZone()}`;
         setUiLang(b.lang);
         store.setSetting("ui_lang", getUiLang());
         const zoneRejected = b.zone !== undefined && !zoneValid(b.zone);
         if (zoneRejected) console.log(`[ui-lang] zone ${JSON.stringify(String(b.zone).slice(0, 80))} is not a valid IANA time zone — ignored, language ${getUiLang()} applied.`);
         else if (b.zone !== undefined) store.setSetting("ui_zone", setUiZone(b.zone));
+        // Several clients of one person speak different languages; the one in use counts. Another one learns here that its report no longer holds, and
+        // sends it again when its person comes back to it, never because of this event (web/src/lib/language-report.ts).
+        if (before !== `${getUiLang()} ${getUiZone()}`) broadcast({ type: "ui_lang", lang: getUiLang(), zone: getUiZone() });
         return send(res, 200, { ok: true, lang: getUiLang(), zone: getUiZone(), ...(zoneRejected ? { zoneRejected: true } : {}) });
       }
 

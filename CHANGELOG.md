@@ -37,6 +37,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   is connected already is renamed in the settings of your machines.
 - Your devices in the settings of the logins, and what an import of sign-ins came from, name a Mac as its person named it, no longer as the network calls it.
   A Mac that is listed already keeps its name until Touch ID is switched on there anew.
+- The server writes in the language of the app you are using. With one device in German and another in English, the one opened last decided until the next
+  start, so a line about a chat that moved could stand in English in a German app. The web and the desktop app now say theirs whenever you come back to them
+  or click, if another device has said something else meanwhile.
+- HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28

@@ -108,6 +108,8 @@ function openGlobalStream(): void {
       if (msg.open) openWorkflows.set(msg.runId, msg.chatId); else openWorkflows.delete(msg.runId);
     } else if (msg.type === "browsers" && Array.isArray(msg.list) && lastInit) {
       lastInit = { ...lastInit, browsers: msg.list };
+    } else if (msg.type === "ui_lang" && lastInit) {
+      lastInit = { ...lastInit, uiLang: { lang: msg.lang, zone: msg.zone } };
     }
     // Dispatch over a copy: a consumer may unsubscribe meanwhile.
     for (const sub of [...eventSubs]) {

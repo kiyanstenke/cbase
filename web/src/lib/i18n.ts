@@ -41,19 +41,24 @@ export async function setLang(l: Lang) {
   listeners.forEach((fn) => fn());
 }
 
-// Backend sync (server-side error messages/auto titles). Also called at app
-// start (TopNav) so DB setting and localStorage never drift. Carries the device's time zone:
+/** The device's IANA time zone; "" where it cannot be read. */
+export function deviceZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+
+// Backend sync (server-side error messages/auto titles). Also called whenever this client is used and
+// the server holds another language (lib/language-report.ts). Carries the device's time zone:
 // the server writes clock times in history and notifications (clockText in server/backend/electron/server/i18n.js) — in the
 // container otherwise in UTC.
-export async function syncLangToBackend(l?: Lang) {
-  let zone = "";
-  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* without Intl: omit the field */ }
+export async function syncLangToBackend(l?: Lang): Promise<{ zoneRejected?: boolean }> {
+  const zone = deviceZone();
   const r = await fetch("/api/ui-lang", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(zone ? { lang: l ?? getLang(), zone } : { lang: l ?? getLang() }),
   });
   if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `HTTP ${r.status}`);
+  return ((await r.json().catch(() => null)) as { zoneRejected?: boolean } | null) ?? {};
 }
 
 function subscribe(fn: () => void) {

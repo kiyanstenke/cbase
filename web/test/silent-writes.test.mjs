@@ -25,7 +25,7 @@ const WEB_ON_PURPOSE = {
   "lib/api/lsp.ts:post": "questions to the language server and the buffers it answers from; no file is changed",
   "components/terminal-input.tsx:endTerminalBehind": "the terminal's surface is gone, there is no place left to say it",
   "components/settings/ProviderSettings.tsx:leave": "the page is gone in the middle of a sign-in; the account created for it stands in the list and can be removed there",
-  "components/TopNav.tsx:TopNav": "the language at the start: nobody chose anything, the next start sends it again",
+  "lib/language-report.ts:report": "the language of the app that is used: nobody chose anything, the next time it is used it is sent again",
   "lib/gateway.tsx:startEnvironment": "every request of the app goes to that environment and says itself what is wrong with it",
   "lib/tts.ts:toggleSpeak": "changes nothing; without the server's voice the system's reads",
   "components/vault/FreshSheet.tsx:go": "the refusal that led there is said; a password that could not be taken back stands among the suggested ones, with a button for it",

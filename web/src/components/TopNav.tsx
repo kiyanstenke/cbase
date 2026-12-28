@@ -15,7 +15,8 @@ import { SETTINGS_OPEN, SETTINGS_CLOSE, settingsFromAddress, openSettings } from
 import { ADMINISTRATION_PAGE, furtherAccount, loadProviders, usageJump, usagePath } from "@/lib/api";
 import { useAccountChoice } from "@/lib/accounts";
 import { useActiveScope } from "@/lib/active-scope";
-import { syncLangToBackend, useT, dateLocale } from "@/lib/i18n";
+import { useT, dateLocale } from "@/lib/i18n";
+import { reportLanguageInUse } from "@/lib/language-report";
 import { useGateway } from "@/lib/gateway";
 import { ProviderMark } from "@/components/ProviderMarks";
 import { CbaseLens } from "@/components/CbaseLens";
@@ -244,9 +245,8 @@ export function TopNav() {
   }, []);
   // Gateway mode (client/server): user chip + sign out; without gateway → null, no chrome.
   const gw = useGateway();
-  // Report the UI language to the backend once (server-side messages then speak the same language).
-  // Unheard: nobody chose anything here, and the next start sends it again.
-  useEffect(() => { void syncLangToBackend().catch(() => {}); }, []);
+  // Server-side messages speak the language of the client that is being used.
+  useEffect(() => reportLanguageInUse(), []);
 
   // The rings belong to the accounts the open workspace works with. Until those are known nothing is asked, and when one changes its last
   // value goes first: a failed poll would otherwise leave the numbers of the account before.

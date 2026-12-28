@@ -86,6 +86,12 @@ test("A replayed “init” carries the CURRENT state, not the one from page loa
     // Live events reach everyone currently subscribed (passed through unchanged).
     assert.deepEqual(header.at(-1), { type: "browsers", list: [{ id: "b1" }] });
 
+    // And for the language the server writes in: a page opened later (lib/language-report.ts) must not go by the one of the first moment.
+    es.emit({ type: "ui_lang", lang: "de", zone: "UTC" });
+    const page = [];
+    subscribeGlobalEvents((e) => page.push(e))();
+    assert.deepEqual(page[0].uiLang, { lang: "de", zone: "UTC" });
+
     // When the last consumer leaves, the connection is closed — and the next attach brings its own initial state,
     // so nothing stale is replayed.
     offHeader();
