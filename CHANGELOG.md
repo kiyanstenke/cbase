@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
 ### Added
 
 - When a provider refuses a turn even after cbase has left out everything that may be the reason, the chat says once what is left: other words, or /clear, which
@@ -1491,7 +1493,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/kiyanstenke/cbase/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/kiyanstenke/cbase/compare/v0.16.0...v0.17.0
