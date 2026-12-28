@@ -174,6 +174,7 @@ struct AccountSheetView: View {
 
     @State private var name = ""
     @State private var key = ""
+    @State private var prefilled = false
     @State private var busy = false
     @State private var error = ""
     @State private var held: AccountInUse?
@@ -226,8 +227,8 @@ struct AccountSheetView: View {
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([name, key], ready: prefilled, identifier: "account-close", label: L("Close"), locked: busy)
             .toolbar {
-                SheetClose(identifier: "account-close", locked: busy) { dismiss() }
                 if !ends {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(busy ? "…" : action) { Task { await submit() } }
@@ -237,9 +238,9 @@ struct AccountSheetView: View {
                 }
             }
         }
-        .interactiveDismissDisabled(busy)
         .onAppear {
             name = account?.name ?? ""
+            prefilled = true
             typing = asksName
         }
     }

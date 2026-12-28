@@ -4,7 +4,7 @@
 // height in ONE place. Without a guard the old variety would silently return with the next sheet: a `.sheet` without the block
 // compiles, looks "almost right" in the simulator and is again the opaque sheet among glass ones.
 //
-// Six checks, text reading only (also runs on Linux — NOT under `onlyMacOS`):
+// Seven checks, text reading only (also runs on Linux — NOT under `onlyMacOS`):
 //   1. The closure of EVERY `.sheet(…) { … }` carries `.cbSheet(` — at the place that presents (the same type is partly
 //      embedded on a page). Exceptions only from `SHEET_EXCEPTIONS` (file + needle in the closure) and `FILE_EXCEPTIONS`
 //      (whole file), each with a reason. An exception that hits nothing any more is red — otherwise it would stay as a free pass.
@@ -20,6 +20,8 @@
 //      pulled away and the ✕ asks. What is typed there lives nowhere else. Exceptions only from `EDITOR_EXCEPTIONS` (type name), each
 //      with a reason; `LONG_FIELDS` names the sheets whose long text stands in a growing `TextField`. In the app:
 //      `LateAnswersUITests/testATypedTextIsNotThrownAway`.
+//   7. A type with a `TextField` or `SecureField` and a bare ✕ (`SheetClose`) closes through `.cbEditorClose(` too, or stands in `SHORT_FIELDS`
+//      with the reason why nothing is lost there. A field in a part of its own is not seen.
 //
 // What is read is the CODE: comments and strings are dropped first (the explanatory texts name `.sheet` and `.cbSheet` on purpose),
 // rows and columns stay so the message names the place. The reader is a copy of `onlyCode` from `tools/check/ios-font.test.mjs`
@@ -67,6 +69,31 @@ export const EDITOR_EXCEPTIONS = {
 };
 /** Sheets in which a long text is written without a `TextEditor`. */
 export const LONG_FIELDS = ["JobDialog", "ProjectTimelineDismissSheet", "ProjectTimelineRevisionSheet"];
+
+/** Sheets with a field and a bare ✕: what is typed there goes unasked. Each with the reason why that is no loss, or how it is held. */
+export const SHORT_FIELDS = {
+  BoardFormSheet: "a draft, kept on the device until it is sent or discarded",
+  BoardReplyFormSheet: "a draft, kept on the device until it is sent or discarded",
+  LoginSheet: "holds the sheet and asks itself, for closing and for declining",
+  PasswordChangeSheet: "holds the sheet and asks itself",
+  VaultEntryEditor: "holds the sheet and asks itself",
+  WorkflowNodeSheet: "every change is handed to the editor at once, which asks",
+  CodePane: "the field is the search; the ✕ belongs to the sheet with the other version of a file",
+  ProjectLayoutPage: "the field is a name in an alert; the ✕ belongs to the choice of a folder",
+  CreateEntrySheet: "one name",
+  RenameEntrySheet: "one path, prefilled",
+  CreateProjectSheet: "one name",
+  CreateWorkspaceSheet: "one name",
+  GitlabRenameSheet: "one name, prefilled",
+  WorkspaceSettingsSheet: "one name, prefilled",
+  CopyCreateSheet: "one optional name",
+  GitBranchesSheet: "one name, beside a list",
+  GitStashSheet: "one optional line, beside a list",
+  BrowserKeepSheet: "one user name",
+  DeleteAccountSheet: "a password that confirms; it shall not outlive the sheet",
+  VaultPasswordAction: "a password that confirms; it shall not outlive the sheet",
+  VaultPasswordSheet: "a password that opens; it shall not outlive the sheet",
+};
 
 const PRESENTATION = /\.presentation(Detents|Background\w*|DragIndicator|CornerRadius)\b/g;
 
@@ -244,18 +271,28 @@ function types(code) {
 }
 
 /** Check 6 over `{ rel: source }`. */
-export function editors(files, { exceptions = EDITOR_EXCEPTIONS, long = LONG_FIELDS } = {}) {
+export function editors(files, { exceptions = EDITOR_EXCEPTIONS, long = LONG_FIELDS, short = SHORT_FIELDS } = {}) {
   const error = [], used = new Set(), seen = new Set();
   for (const [rel, src] of Object.entries(files).sort()) {
     for (const [name, code] of Object.entries(types(onlyCode(src)))) {
+      const editor = /\bTextEditor\(/.test(code), field = /\b(?:TextField|SecureField)\(/.test(code) && /\bSheetClose\b/.test(code);
+      if (Object.hasOwn(short, name)) {
+        used.add(name);
+        if (editor) error.push(`(7) ${rel}: ${name} — a long text among the short ones`);
+        continue;
+      }
+      if (field && !editor && !long.includes(name) && !code.includes(".cbEditorClose(")) {
+        error.push(`(7) ${rel}: ${name} — what is typed goes with the ✕ unasked (.cbEditorClose, or a reason in SHORT_FIELDS)`);
+        continue;
+      }
       if (long.includes(name)) seen.add(name);
-      else if (!/\bTextEditor\(/.test(code)) continue;
+      else if (!editor && !field) continue;
       if (Object.hasOwn(exceptions, name)) { used.add(name); continue; }
       if (!code.includes(".cbEditorClose(")) error.push(`(6) ${rel}: ${name} — a text is written here, and one pull throws it away (.cbEditorClose)`);
       else if (/\bSheetClose\b/.test(code)) error.push(`(6) ${rel}: ${name} — a second ✕ beside .cbEditorClose, which does not ask`);
     }
   }
-  for (const name of Object.keys(exceptions)) if (!used.has(name)) error.push(`Editor exception without hit: ${name} — strike`);
+  for (const name of [...Object.keys(exceptions), ...Object.keys(short)]) if (!used.has(name)) error.push(`Editor exception without hit: ${name} — strike`);
   for (const name of long) if (!seen.has(name)) error.push(`Sheet with a long field not found: ${name}`);
   return error;
 }
@@ -284,7 +321,7 @@ test("every bottom sheet goes through .cbSheet — height and background only in
   assert.deepEqual(error, [], "Sheets outside the one form:\n" + error.join("\n"));
 });
 
-test("(6) a sheet in which somebody writes asks before it throws the text away", () => {
+test("(6, 7) a sheet in which somebody writes asks before it throws the text away", () => {
   const files = swiftFiles(ROOT), error = editors(files);
   assert.deepEqual(error, [], error.join("\n"));
   const block = onlyCode(files["Kit/EditorClose.swift"]);
@@ -379,12 +416,23 @@ test("sabotage (5): a popover without compact adaptation is red", () => {
 });
 
 test("sabotage (6): an editor with a bare ✕, one with both, and an exception without a hit are red", () => {
-  const none = { exceptions: {}, long: [] };
+  const none = { exceptions: {}, long: [], short: {} };
   const sheet = (close) => ({ "Code/H.swift": `private struct H: View {\n    var body: some View { Form { TextEditor(text: $t) }${close} }\n}\nstruct Other: View { var body: some View { Text("") } }\n` });
   assert.deepEqual(editors(sheet(".cbEditorClose(t)"), none), []);
   assert.match(editors(sheet(".toolbar { SheetClose { dismiss() } } /* .cbEditorClose(t) */"), none).join(), /^\(6\) Code\/H\.swift: H — a text/);
   assert.match(editors(sheet(".cbEditorClose(t).toolbar { SheetClose { dismiss() } }"), none).join(), /a second ✕/);
-  assert.match(editors(sheet(".cbEditorClose(t)"), { exceptions: { Gone: "x" }, long: ["Away"] }).join(), /without hit: Gone.*not found: Away/);
+  assert.match(editors(sheet(".cbEditorClose(t)"), { ...none, exceptions: { Gone: "x" }, long: ["Away"] }).join(), /without hit: Gone.*not found: Away/);
+});
+
+test("sabotage (7): a field with a bare ✕ is red without a reason, and a reason does not cover a long text", () => {
+  const none = { exceptions: {}, long: [], short: {} };
+  const sheet = (field, close) => ({ "Code/J.swift": `struct J: View {\n    var body: some View { Form { ${field}(text: $t) }${close} }\n}\n` });
+  const bare = ".toolbar { SheetClose { dismiss() } }";
+  for (const field of ["TextField", "SecureField"]) assert.match(editors(sheet(field, bare), none).join(), /^\(7\) Code\/J\.swift: J — what is typed/);
+  assert.deepEqual(editors(sheet("TextField", ".cbEditorClose(t)"), none), []);
+  assert.deepEqual(editors(sheet("TextField", bare), { ...none, short: { J: "one name" } }), []);
+  assert.match(editors(sheet("TextEditor", bare), { ...none, short: { J: "one name" } }).join(), /a long text among the short ones/);
+  assert.match(editors(sheet("Toggle", bare), { ...none, short: { Gone: "x" } }).join(), /without hit: Gone/);
 });
 
 test("reader: strings with brackets, interpolation and raw strings do not shift a closure", () => {

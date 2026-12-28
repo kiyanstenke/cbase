@@ -429,6 +429,7 @@ final class AppState: ObservableObject {
     @Published private(set) var codeModel: CodeBrowserModel?
     /// The Code tab's unsaved texts, for every project and instance — they outlive the models and the app (CodeEditing.swift).
     let codeDrafts = CodeDrafts(file: .applicationSupportDirectory.appending(path: "code-drafts.json"))
+    let contextDrops = ContextDrops()
     private var account = ""
     /// Per project a counter of the `project/layout` events; the "Outline" page reloads on it.
     @Published var layoutEvents: [String: Int] = [:]
@@ -634,6 +635,8 @@ final class AppState: ObservableObject {
         debugModel = nil
         codeInstance = nil
         overview = nil
+        contextDrops.forget()
+        AnswerDrafts.forget()
         workspaces = []
         activeWorkspaceId = nil
         enteredProject = nil

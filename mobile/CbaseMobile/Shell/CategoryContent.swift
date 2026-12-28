@@ -103,10 +103,10 @@ struct CategoryContent: View {
                 .id("mcp-\(state.scopeKey)")
         case .context:
             if let project = state.enteredProject {
-                ProjectContextPane(client: client, projectId: project.id, projectName: project.name)
+                ProjectContextPane(client: client, projectId: project.id, projectName: project.name, drops: state.contextDrops)
                     .id("ctx-\(project.id)")
             } else {
-                WorkspaceContextPane(client: client, workspaceId: workspace.id)
+                WorkspaceContextPane(client: client, workspaceId: workspace.id, drops: state.contextDrops)
                     .id("ctx-ws-\(workspace.id)")
             }
         case .vars:

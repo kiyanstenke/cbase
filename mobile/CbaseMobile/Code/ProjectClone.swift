@@ -42,35 +42,38 @@ enum GitAccesses {
 
 /// User and token for ONE host, as form sections: in the clone sheet and in the "Add access" sheet of a failed row.
 struct GitAccessSection: View {
+    /// What is typed: it belongs to the sheet around it, which asks before it goes.
+    struct Typed: Equatable {
+        var username = "", secret = ""
+    }
     let host: String
     let button: String
+    @Binding var typed: Typed
     let save: (_ username: String, _ secret: String) async throws -> Void
-    @State private var username = ""
-    @State private var secret = ""
     @State private var busy = false
     @State private var error = ""
 
     var body: some View {
         Section {
-            TextField(L("Username"), text: $username)
+            TextField(L("Username"), text: $typed.username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textContentType(.username)
                 .accessibilityIdentifier("git-access-user")
-            SecureField(L("Token / password"), text: $secret)
+            SecureField(L("Token / password"), text: $typed.secret)
                 .textContentType(.password)
                 .accessibilityIdentifier("git-access-token")
             Button {
                 Task {
                     busy = true
                     error = ""
-                    do { try await save(username, secret) } catch { self.error = error.localizedDescription }
+                    do { try await save(typed.username, typed.secret) } catch { self.error = error.localizedDescription }
                     busy = false
                 }
             } label: {
                 Text(busy ? L("Saving…") : button)
             }
-            .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || secret.isEmpty)
+            .disabled(busy || typed.username.trimmingCharacters(in: .whitespaces).isEmpty || typed.secret.isEmpty)
             .accessibilityIdentifier("git-access-save")
             if !error.isEmpty { InlineError(message: error) }
         } header: {
@@ -89,11 +92,12 @@ struct GitAccessSheet: View {
     let projectId: String
     let host: String
     let finished: () async -> Void
+    @State private var typed = GitAccessSection.Typed()
 
     var body: some View {
         NavigationStack {
             CbForm {
-                GitAccessSection(host: host, button: L("Save & retry")) { u, s in
+                GitAccessSection(host: host, button: L("Save & retry"), typed: $typed) { u, s in
                     try await GitAccesses.save(client, workspaceId, host: host, username: u, secret: s)
                     try await client.send("/api/projects/\(projectId)/setup/again")
                     await finished()
@@ -102,7 +106,7 @@ struct GitAccessSheet: View {
             }
             .navigationTitle(L("Git access for {host}", ["host": host]))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { SheetClose(label: L("Cancel")) { dismiss() } }
+            .cbEditorClose(typed)
         }
     }
 }
@@ -118,6 +122,7 @@ struct CloneSourceSheet: View {
     private enum Load { case loading, error, list([GitAccesses.Entry]) }
     @State private var accesses: Load = .loading
     @State private var accessOpen = false
+    @State private var typed = GitAccessSection.Typed()
 
     private func load() async { accesses = await GitAccesses.list(client, workspaceId).map { .list($0) } ?? .error }
 
@@ -170,10 +175,11 @@ struct CloneSourceSheet: View {
                         }
                     }
                     if accessOpen {
-                        GitAccessSection(host: host, button: L("Save access")) { u, s in
+                        GitAccessSection(host: host, button: L("Save access"), typed: $typed) { u, s in
                             try await GitAccesses.save(client, workspaceId, host: host, username: u, secret: s)
                             await load()
                             accessOpen = false
+                            typed = .init()
                         }
                         .id(host)
                         if detail != nil {
@@ -188,8 +194,8 @@ struct CloneSourceSheet: View {
             }
             .navigationTitle(L("Git repository"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([url, branch, typed.username, typed.secret])
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Add")) {
                         guard addReady, let a = detail else { return }
@@ -201,6 +207,8 @@ struct CloneSourceSheet: View {
                 }
             }
             .task { await load() }
+            // An access is for one host: what was typed for another must not go to this one.
+            .onChange(of: host) { typed = .init() }
         }
     }
 }

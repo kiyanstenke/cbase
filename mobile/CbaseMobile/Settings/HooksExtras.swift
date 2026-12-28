@@ -194,6 +194,8 @@ struct HooksApprovalsSection: View {
     @ObservedObject var machines: MachinesStore
     /// The role of the list the section sits in (`HooksSettingsView`) — for scrolling the input row after the keyboard.
     var role: ScrollViewProxy? = nil
+    /// The page asks before it is left with something typed here (`cbPageBack`).
+    @Binding var unsaved: Set<String>
 
     /// The input row scrolls itself to the MIDDLE once the keyboard appears. The list's keyboard avoidance pushed it, on the
     /// FIRST focus of a run, measured seven times out of twelve BEHIND the sheet's glass header bar (button y 73–106 against
@@ -283,6 +285,7 @@ struct HooksApprovalsSection: View {
                     .accessibilityIdentifier("permrule-add")
             }
             .id(Self.inputRow)
+            .cbUnsaved(!draft.trimmingCharacters(in: .whitespaces).isEmpty, "permrules", in: $unsaved)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 inputCentered()
             }
@@ -362,6 +365,7 @@ struct HooksApprovalsSection: View {
 /// to a self-hosted SearxNG instance, the key only to Brave and Tavily, DuckDuckGo needs neither.
 struct HooksWebSearchSection: View {
     @EnvironmentObject private var session: SessionStore
+    @Binding var unsaved: Set<String>
 
     @State private var provider = "duckduckgo"
     /// What the server holds — "Save" stands there only once something differs.
@@ -394,6 +398,7 @@ struct HooksWebSearchSection: View {
             // locked is the more honest statement than a choice that claims a setting.
             .disabled(!loaded)
             .accessibilityIdentifier("websearch-provider")
+            .cbUnsaved(loaded && changed, "websearch", in: $unsaved)
             // What was typed was meant for the provider before.
             .onChange(of: provider) { key = "" }
             // See the comment in the approvals block: loading hangs on a row that stands in every state; `.disabled` does
@@ -505,6 +510,7 @@ struct HooksWebSearchSection: View {
 /// the page would be an error message without cause.
 struct HooksReadAloudSection: View {
     @EnvironmentObject private var session: SessionStore
+    @Binding var unsaved: Set<String>
 
     @State private var key = ""
     @State private var hasKey = false
@@ -532,6 +538,7 @@ struct HooksReadAloudSection: View {
                 .autocorrectionDisabled()
                 .disabled(!loaded)
                 .accessibilityIdentifier("tts-key")
+                .cbUnsaved(loaded && changed, "tts", in: $unsaved)
                 // See the comment in the approvals block: loading hangs on a row that stands in every state; `.disabled`
                 // does not stop the task.
                 .task {
@@ -567,7 +574,7 @@ struct HooksReadAloudSection: View {
 
             // In a List every button belongs in a row of its own: three tappable zones side by side are hard to hit at phone
             // width.
-            if loaded, voice != savedVoice || !key.trimmingCharacters(in: .whitespaces).isEmpty {
+            if loaded, changed {
                 Button(L("Save")) { Task { await save() } }
                 // Unread, `voice` is "" — and an empty `voiceId` makes the server set its default voice. The chosen voice
                 // would be reset without anyone having touched it.
@@ -636,6 +643,8 @@ struct HooksReadAloudSection: View {
             status = error.localizedDescription
         }
     }
+
+    private var changed: Bool { voice != savedVoice || !key.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private var missingVoices: [String] {
         (savedVoice == voice ? [voice] : [savedVoice, voice]).filter { id in !id.isEmpty && !voices.contains { $0.id == id } }

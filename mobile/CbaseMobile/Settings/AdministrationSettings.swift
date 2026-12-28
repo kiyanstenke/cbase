@@ -614,8 +614,8 @@ private struct AdministrationCreateSheet: View {
             }
             .navigationTitle(L("Create user"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([username, password, role], locked: running)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(running ? L("Creating…") : L("Create")) { Task { await create() } }
                         .disabled(running || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
@@ -668,8 +668,8 @@ private struct AdministrationPasswordSheet: View {
             }
             .navigationTitle(L("Set password for “{name}”", ["name": n.username]))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(password, locked: running)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(running ? L("Saving…") : L("Save")) { Task { await save() } }
                         .disabled(running || password.isEmpty)

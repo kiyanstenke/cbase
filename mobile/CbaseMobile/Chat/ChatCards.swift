@@ -18,10 +18,13 @@ struct AskCardView: View {
         self.ask = ask
         self.submit = submit
         // One field per question — a card's questions are fixed (they hang on its requestId).
-        _picked = State(initialValue: ask.questions.map { _ in [] })
-        _free = State(initialValue: ask.questions.map { _ in "" })
-        _writing = State(initialValue: ask.questions.map { _ in false })
+        let kept = AnswerDrafts.draft(ask.requestId, questions: ask.questions.count)
+        _picked = State(initialValue: kept?.picked ?? ask.questions.map { _ in [] })
+        _free = State(initialValue: kept?.free ?? ask.questions.map { _ in "" })
+        _writing = State(initialValue: kept?.writing ?? ask.questions.map { _ in false })
+        _index = State(initialValue: kept?.page ?? 0)
     }
+    private var draft: AnswerDrafts.Draft { live ? .init(picked: picked, free: free, writing: writing, page: index) : .init() }
 
     /// Page of the pager (index in `ask.questions`). Clamped on reading, never on writing:
     /// a card's questions are fixed, but an index from user data should be clamped anyway.
@@ -107,6 +110,7 @@ struct AskCardView: View {
             }
         }
         .cbCard()
+        .onChange(of: draft) { _, now in AnswerDrafts.keep(now, ask.requestId) }
     }
 
     /// A question with its options and free text. `index` is the position in `ask.questions` — in the pager

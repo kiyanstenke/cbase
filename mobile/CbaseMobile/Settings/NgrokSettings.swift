@@ -289,8 +289,8 @@ private struct NgrokAccessSheet: View {
             }
             .navigationTitle(L("ngrok access"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([authtoken, apiKey], locked: running)
             .toolbar {
-                SheetClose(label: L("Cancel"), locked: running) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(running ? L("Checking…") : L("Save")) { Task { await send() } }
                         .disabled(running || (value(authtoken) == nil && value(apiKey) == nil))

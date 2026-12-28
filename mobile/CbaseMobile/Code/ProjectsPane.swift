@@ -1638,6 +1638,7 @@ struct StartCommandSheet: View {
     let initial: String
     let save: (String) async throws -> Void
     @State private var command = ""
+    @State private var prefilled = false
     @State private var saving = false
     @StateObject private var told = Told()
 
@@ -1658,8 +1659,8 @@ struct StartCommandSheet: View {
             }
             .navigationTitle(serviceName)
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(command, ready: prefilled, locked: saving)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Save")) {
                         let value = command.trimmingCharacters(in: .whitespaces)
@@ -1673,7 +1674,10 @@ struct StartCommandSheet: View {
                     .disabled(saving)
                 }
             }
-            .onAppear { if command.isEmpty { command = initial } }
+            .onAppear {
+                if command.isEmpty { command = initial }
+                prefilled = true
+            }
         }
     }
 }

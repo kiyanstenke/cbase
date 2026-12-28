@@ -512,6 +512,8 @@ struct CodePane: View {
     @State private var codeMode: FileViewMode = .source
     /// The other version of a file changed elsewhere, to look at before choosing.
     @State private var showingTheirs = false
+    /// The file whose unsaved text is about to be thrown away.
+    @State private var asksRevert: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -560,7 +562,7 @@ struct CodePane: View {
                 }
                 Spacer()
                 if model.dirty {
-                    PillButton(title: L("Dismiss")) { model.editing.revert() }
+                    PillButton(title: L("Dismiss")) { asksRevert = model.openPath }
                 }
                 PillButton(
                     title: model.saving ? "…" : L("Save"),
@@ -576,6 +578,12 @@ struct CodePane: View {
             .padding(.vertical, 8)
             // On the page ground, below it only a hairline — no surface of its own.
             .overlay(alignment: .bottom) { CbHairline() }
+            .confirmationDialog(L("Discard unsaved changes?"), isPresented: Binding(get: { asksRevert != nil }, set: { if !$0 { asksRevert = nil } }), titleVisibility: .visible, presenting: asksRevert) { path in
+                Button(L("Discard changes"), role: .destructive) { if model.openPath == path { model.editing.revert() } }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: { path in
+                Text(verbatim: path)
+            }
 
             InlineError(message: model.error)
             if let inquiry = model.inquiry, !model.deleted { choice(inquiry) }

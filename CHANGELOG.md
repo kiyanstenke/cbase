@@ -21,6 +21,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - `deploy machine --unsigned` says that the package was only built, not "rolled out", and refuses `--commit`.
 - iOS: uploading files, folders or photos into a project folder asks before it overwrites files that are there already, as the web does: overwrite, skip, or
   cancel. If the folder cannot be read, nothing is uploaded.
+- iOS: what you wrote is no longer lost unasked. Discarding the unsaved text of a file asks first, and so does leaving the hooks page, a chat's role, a new
+  project, a repository to clone and its access, a start command, a new user, and the access of a provider, GitLab or ngrok; an answer typed into a question
+  or a waiting workflow, and a note not filed yet, are still there when you come back.
 
 ## [0.19.0] - 2026-12-28
 

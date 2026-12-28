@@ -22,9 +22,23 @@ import SwiftUI
 // Dumpster or memory is still chosen in the left drawer (`ContextSidebar`), as is the category.
 
 // ── Workspace context ───────────────────────────────────────────────────────
+/// What stands in a drop-in field and is not filed yet, per workspace and project. A page goes with every change of category and place, and a note
+/// can be long: so its text outlives the page. In memory only, and it goes with the account (AppState `detach`).
+@MainActor
+final class ContextDrops: ObservableObject {
+    struct Drop: Equatable { var text = "", source = "" }
+    @Published private var drops: [String: Drop] = [:]
+    subscript(place: String) -> Drop {
+        get { drops[place] ?? Drop() }
+        set { drops[place] = newValue == Drop() ? nil : newValue }
+    }
+    func forget() { drops = [:] }
+}
+
 struct WorkspaceContextPane: View {
     let client: APIClient
     let workspaceId: String
+    @ObservedObject var drops: ContextDrops
     @EnvironmentObject private var state: AppState
 
     @State private var items: [WorkspaceContextItem] = []
@@ -35,8 +49,6 @@ struct WorkspaceContextPane: View {
     @State private var loaded = false
     @State private var error = ""
     @StateObject private var told = Told()
-    @State private var dumpText = ""
-    @State private var dumpSource = ""
     @State private var dumpTarget = "auto"
     @State private var dumpBusy = false
     @State private var dumpState: DropInStatus = .empty
@@ -94,13 +106,13 @@ struct WorkspaceContextPane: View {
     private var dumpster: some View {
         ScrollView {
             ContextDropIn(
-                text: $dumpText,
+                text: $drops[workspaceId].text,
                 textIdentifier: "dumpster-text",
                 sendIdentifier: "dumpster-send",
                 statusIdentifier: "dumpster-status",
                 busy: dumpBusy,
                 snapshot: dumpState,
-                source: $dumpSource,
+                source: $drops[workspaceId].source,
                 send: { Task { await dump() } }
             ) {
                 targetMenu
@@ -243,9 +255,9 @@ struct WorkspaceContextPane: View {
     }
 
     private func dump() async {
-        let text = dumpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = drops[workspaceId].text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let source = dumpSource
+        let source = drops[workspaceId].source
         dumpBusy = true
         dumpState = .running(dumpTarget == "auto" ? L("LLM is detecting the project…") : L("LLM is filing it…"))
         struct Body: Encodable {
@@ -265,8 +277,8 @@ struct WorkspaceContextPane: View {
                 )
             )
             // Only what was sent is cleared: the next note may already stand there.
-            if dumpText.trimmingCharacters(in: .whitespacesAndNewlines) == text { dumpText = "" }
-            if dumpSource == source { dumpSource = "" }
+            if drops[workspaceId].text.trimmingCharacters(in: .whitespacesAndNewlines) == text { drops[workspaceId].text = "" }
+            if drops[workspaceId].source == source { drops[workspaceId].source = "" }
             // An unclear drop lands in the workspace dumpster.
             if response.target == "project" {
                 dumpState = .ok(L("Project \"{name}\": {status} — \"{title}\".", [
@@ -300,6 +312,7 @@ struct ProjectContextPane: View {
     let client: APIClient
     let projectId: String
     let projectName: String
+    @ObservedObject var drops: ContextDrops
     @EnvironmentObject private var state: AppState
 
     @State private var schema: [ProjectContextSchemaEntry] = []
@@ -315,7 +328,6 @@ struct ProjectContextPane: View {
     private var error: String { Part.allCases.compactMap { unread[$0] }.first ?? "" }
     private enum Part: CaseIterable { case items, suggestions, counts, schema, adopt }
     @StateObject private var told = Told()
-    @State private var dumpText = ""
     @State private var dumpBusy = false
     @State private var dumpState: DropInStatus = .empty
     @State private var draft: ProjectContextDraft?
@@ -451,7 +463,7 @@ struct ProjectContextPane: View {
     private var dumpster: some View {
         ScrollView {
             ContextDropIn(
-                text: $dumpText,
+                text: $drops[projectId].text,
                 textIdentifier: "project-dumpster-text",
                 sendIdentifier: "project-dumpster-send",
                 statusIdentifier: "project-dumpster-status",
@@ -708,7 +720,7 @@ struct ProjectContextPane: View {
     }
 
     private func dump() async {
-        let text = dumpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = drops[projectId].text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         dumpBusy = true
         dumpState = .running(L("Sorting in…"))
@@ -719,7 +731,7 @@ struct ProjectContextPane: View {
                 body: Body(text: text)
             )
             if response.status == "created" || response.status == "updated" {
-                if dumpText.trimmingCharacters(in: .whitespacesAndNewlines) == text { dumpText = "" } // the next note may already stand there
+                if drops[projectId].text.trimmingCharacters(in: .whitespacesAndNewlines) == text { drops[projectId].text = "" } // the next note may already stand there
                 dumpState = .ok(response.status == "created"
                     ? L("New memory entry created")
                     : L("Existing memory entry extended"))

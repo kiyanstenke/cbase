@@ -10,6 +10,8 @@ struct HooksSettingsView: View {
     @State private var events: [String] = ["PreToolUse", "PostToolUse", "UserPromptSubmit"]
     @State private var status = ""
     @State private var loaded = false
+    /// The blocks below with something typed and not saved.
+    @State private var unsaved: Set<String> = []
 
     var body: some View {
         // `ScrollViewReader`: the approvals input scrolls itself to the middle once the keyboard appears
@@ -66,13 +68,14 @@ struct HooksSettingsView: View {
             // The three further blocks of the hooks page — as in the web client, in the same order. Each brings its own
             // state, its own loading and its own status (HooksExtras.swift) so that the failure of one route does not take
             // the other two with it.
-            HooksApprovalsSection(machines: state.machines, role: role)
-            HooksWebSearchSection()
-            HooksReadAloudSection()
+            HooksApprovalsSection(machines: state.machines, role: role, unsaved: $unsaved)
+            HooksWebSearchSection(unsaved: $unsaved)
+            HooksReadAloudSection(unsaved: $unsaved)
         }
         }
         .navigationTitle(L("Hooks"))
         .navigationBarTitleDisplayMode(.inline)
+        .cbPageBack(unsaved: hooks != saved || !unsaved.isEmpty, identifier: "hooks-back")
         .task { await load() }
     }
 

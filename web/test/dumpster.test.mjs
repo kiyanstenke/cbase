@@ -170,7 +170,7 @@ cases(test, assert, {
 
 test("(5) iOS clears only what was sent", () => {
   const swift = fs.readFileSync(new URL("../../mobile/CbaseMobile/Code/ContextPanes.swift", import.meta.url), "utf8");
-  const clears = swift.split("\n").filter((l) => /\bdumpText = ""/.test(l) && !/@State/.test(l));
+  const clears = swift.split("\n").filter((l) => /\bdrops\[\w+\]\.text = ""/.test(l));
   assert.ok(clears.length >= 2, "both dumpsters clear their field; adjust this anchor");
-  for (const l of clears) assert.match(l, /if dumpText\.trimmingCharacters\(in: \.whitespacesAndNewlines\) == text \{ dumpText = "" \}/);
+  for (const l of clears) assert.match(l, /if drops\[(\w+)\]\.text\.trimmingCharacters\(in: \.whitespacesAndNewlines\) == text \{ drops\[\1\]\.text = "" \}/);
 });

@@ -19,7 +19,7 @@ const has = (file, ...parts) => (s) => parts.every((p) => s[file].includes(p));
 /** what holds → [how it is seen, the file, what stands there, what stands there instead] */
 const CUTS = {
   "one reading per session, emptied with it": [has("state", "        machines.attach(client: client, account: account)\n", "        machines.detach()\n"), "state", "        machines.detach()\n", ""],
-  "a standing permission names its machine": [(f) => has("hooks", "HooksApprovalsSection(machines: state.machines, role: role)")(f) && has("rules", "MachineRules.permissionRule(rule, own: machines.own, here: machines.here)", "Text(shown.call)", "Text(shown.place)")(f), "rules", "Text(shown.call)", "Text(rule)"],
+  "a standing permission names its machine": [(f) => has("hooks", "HooksApprovalsSection(machines: state.machines, role: role, ")(f) && has("rules", "MachineRules.permissionRule(rule, own: machines.own, here: machines.here)", "Text(shown.call)", "Text(shown.place)")(f), "rules", "Text(shown.call)", "Text(rule)"],
   "the stream for everybody reaches it": [has("state", "        machines.heard(event)\n"), "state", "        machines.heard(event)\n", ""],
   "a notification without a chat leads to the machines": [has("state", 'if string("kind") == "machine", chatId.isEmpty { return openSettings("machines") }'), "state", 'if string("kind") == "machine", chatId.isEmpty', 'if string("kind") == "machines", chatId.isEmpty'],
   "the chat's own stream says what its turn there does, also right after it opened": [has("stream", "    private func handle(_ event: JSONValue) {\n        machines?.heardAtChat(event)"), "stream", "        machines?.heardAtChat(event)", "        // "],

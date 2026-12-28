@@ -164,8 +164,9 @@ struct GraphRunCard: View {
                 if let form = card.response {
                     // Identity hangs on WHAT is waited for: a new question, card or cap round gets a fresh form
                     // (empty fields, no selection, no old hint); the same one keeps its input.
-                    GraphRunResponse(model: model, run: run, form: form)
-                        .id("\(form.kind)|\(form.requestId)|\(run.wait?.question ?? "")")
+                    let waits = "\(form.kind)|\(form.requestId)|\(run.wait?.question ?? "")"
+                    GraphRunResponse(model: model, run: run, form: form, waits: "\(run.startId)|\(waits)")
+                        .id(waits)
                         .padding(.top, 2)
                 }
                 if let signIn {
@@ -220,6 +221,8 @@ struct GraphRunResponse: View {
     @ObservedObject var model: ChatViewModel
     let run: GraphRuns.View
     let form: GraphRuns.Form
+    /// What is waited for: its typed answer is kept under this (`AnswerDrafts`).
+    let waits: String
 
     @State private var text = ""
     /// Per question of the ask card the chosen labels (in tap order).
@@ -232,6 +235,7 @@ struct GraphRunResponse: View {
     @State private var error: String?
 
     private var isQuestion: Bool { form.route == "ask-answer" }
+    private var typed: AnswerDrafts.Draft { .init(picked: selection, free: [text]) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -256,6 +260,12 @@ struct GraphRunResponse: View {
             }
         }
         .disabled(sends)
+        .onAppear {
+            guard typed.isEmpty, let kept = AnswerDrafts.typed(waits) else { return }
+            text = kept.free.first ?? ""
+            selection = kept.picked
+        }
+        .onChange(of: typed) { _, now in AnswerDrafts.keep(now, waits) }
     }
 
     /// `wait.question`, wrapped; a long one is truncated to four lines, "more" shows it whole.

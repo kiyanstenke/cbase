@@ -473,8 +473,8 @@ private struct GitlabConnectSheet: View {
             }
             .navigationTitle(L("Connect GitLab"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose([label, host, token], locked: running)
             .toolbar {
-                SheetClose(label: L("Cancel"), locked: running) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(running ? L("Checking…") : L("Connect")) { Task { await send() } }
                         .disabled(running || trimmed(token).isEmpty)
@@ -527,8 +527,8 @@ private struct GitlabTokenSheet: View {
             }
             .navigationTitle(L("Replace token"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(token, locked: running)
             .toolbar {
-                SheetClose(label: L("Cancel"), locked: running) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(running ? L("Checking…") : L("Save")) { Task { await send() } }
                         .disabled(running || trimmed(token).isEmpty)

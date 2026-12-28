@@ -234,8 +234,8 @@ struct ChatRoleSheet: View {
             }
             .navigationTitle(L("Role of this chat"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(draft, identifier: "chat-role-close", locked: busy)
             .toolbar {
-                SheetClose(identifier: "chat-role-close", label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Saving…") : L("Save")) { Task { await persist() } }
                         .disabled(busy || tooLong)
@@ -243,8 +243,6 @@ struct ChatRoleSheet: View {
                 }
             }
         }
-        // Typed text does not go with a swipe, only with the ✕.
-        .interactiveDismissDisabled(busy || draft != role)
     }
 
     private func persist() async {

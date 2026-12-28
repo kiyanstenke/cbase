@@ -22,6 +22,8 @@ struct ProjectCreateSheet: View {
 
     private struct Entry: Identifiable { let seq: Int; let q: SelectedSource; var id: Int { seq } }
     private enum Choice { case folder, files, zip }
+    /// What would be lost with the sheet.
+    private struct Written: Equatable { let name: String; let sources: [Int]; let steps: [LayoutStep] }
 
     @State private var name = ""
     @State private var sources: [Entry] = []
@@ -132,8 +134,8 @@ struct ProjectCreateSheet: View {
             }
             .navigationTitle(L("New project"))
             .navigationBarTitleDisplayMode(.inline)
+            .cbEditorClose(Written(name: name, sources: sources.map(\.seq), steps: steps), locked: busy)
             .toolbar {
-                SheetClose(label: L("Cancel")) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? L("Creating…") : L("Create")) { Task { await create() } }
                         .disabled(locked)
