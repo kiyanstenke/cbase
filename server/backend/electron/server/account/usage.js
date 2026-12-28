@@ -101,9 +101,10 @@ function keychainCredential(account) {
 async function dropClaudeLogin(account) {
   if (isFirstAccount(account)) {
     const file = path.join(process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), ".credentials.json");
-    if (process.platform === "darwin" && !fs.existsSync(file)) console.warn(`[accounts] the refused login of ${account} lies in the keychain of this Mac and stays there: sign out there, or sign in as somebody else`);
+    const inKeychain = process.platform === "darwin" && !fs.existsSync(file);
+    if (inKeychain) console.warn(`[accounts] the refused login of ${account} lies in the keychain of this Mac and stays there: sign out there, or sign in as somebody else`);
     fs.rmSync(file, { force: true });
-    return; // the name in the file all runs share is that of the account it was refused for, and is known as such (namesAnother)
+    return inKeychain ? "keychain" : ""; // the name in the file all runs share is that of the account it was refused for, and is known as such (namesAnother)
   }
   // Whom its own file names counts as somebody else than the first account (marksOf), and it may have been refused for being that one.
   const file = accountFile(account);
@@ -115,12 +116,13 @@ async function dropClaudeLogin(account) {
     fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
     fs.renameSync(tmp, file);
   }
-  if (process.platform !== "darwin") return;
+  if (process.platform !== "darwin") return "";
   await new Promise((resolve, reject) => {
     execFile("security", ["delete-generic-password", "-s", keychainService(account)], { timeout: 5_000 }, (err) => {
       if (!err || err.code === 44) resolve(); else reject(new Error(`its keychain entry could not be deleted (${err.code ?? err.message})`)); // 44: there is none
     });
   });
+  return "";
 }
 // Access token for the Anthropic usage endpoint. Sources in this order:
 //  1. macOS keychain — where the Claude Code login of a backend on the Mac lives (local runs only;

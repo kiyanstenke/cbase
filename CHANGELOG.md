@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Fixed
 
 - A sign-in from the vault is sent also when the page rebuilds itself just as the password has gone in; before, it was taken for sent and ended as unclear.
+- A further Codex account whose new sign-in is broken off is shown signed out: Codex has taken the old login back by then, and every chat with it failed.
+  On a Mac the refusal of a first Claude account that is connected already says that its login stays in the keychain.
 
 ## [0.19.0] - 2026-12-28
 

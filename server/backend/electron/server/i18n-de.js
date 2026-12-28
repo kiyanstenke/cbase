@@ -2862,6 +2862,7 @@ export const DE = {
   "There is no such workspace.": "Diesen Workspace gibt es nicht.",
   "This key is already connected as “{}”.": "Dieser Schlüssel ist bereits als „{0}“ verbunden.",
   "This account is already connected as “{}”.": "Dieses Konto ist bereits als „{0}“ verbunden.",
+  "This account is already connected as “{}”. Its login stays in the keychain of this computer until you sign in here as somebody else.": "Dieses Konto ist bereits als „{0}“ verbunden. Seine Anmeldung bleibt im Schlüsselbund dieses Computers, bis du dich hier als jemand anderes anmeldest.",
   "Work in the background": "Arbeit im Hintergrund",
   "{}: no key is saved — add one under Settings → Providers.": "{0}: Es ist kein Schlüssel hinterlegt — trage unter Einstellungen → Anbieter einen ein.",
   "The provider does not go on with this session under the account “{}” — the agent goes on with the history of this chat as text; the oldest part may be missing.": "Der Anbieter führt diese Sitzung unter dem Konto „{0}“ nicht fort — der Agent arbeitet mit dem Verlauf dieses Chats als Text weiter; der älteste Teil kann fehlen.",

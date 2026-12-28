@@ -17,7 +17,7 @@ import path from "node:path";
 import { areaInRuntimeFolder, createFolderInRuntimeFolder, removeInRuntimeFolder } from "../../runs/runtime-write.js";
 import { locationFor } from "../../runs/runtime-location.js";
 import { inFolderInArea, realRoots } from "../../runtime/real-path.js";
-import { ACCOUNT_CONFIG, configFolder, loginFile, usableLoginFolder } from "../account-folders.js";
+import { ACCOUNT_CONFIG, configFolder, loginFile, readLogin, usableLoginFolder } from "../account-folders.js";
 import { placeLink } from "./codex-login.js";
 
 const isFurther = (account) => /^codex-/.test(String(account || "")) && Boolean(loginFile(account));
@@ -110,6 +110,21 @@ export function removeLoginFile(account) {
   inFolderInArea(folder, realRoots([mount], [mount]), ({ at }) => {
     fs.rmSync(at(path.basename(loginFile(account))), { force: true });
   });
+}
+/**
+ * `codex login` takes the login it finds back at the provider and removes the link to it before the browser opens (0.179.0). Whoever then closes the
+ * window has none any more, but the file is still there, and the link to it is placed again. → what is called once the CLI has ended: the login goes
+ * if the CLI has been at the link and no new one has come. Called before the CLI starts, with the home in its layout.
+ */
+export function watchCodexSignIn(account) {
+  const link = path.join(codexHome(account), "auth.json");
+  const at = () => { const st = fs.lstatSync(link, { bigint: true, throwIfNoEntry: false }); return st ? `${st.ino}/${st.ctimeNs}` : ""; };
+  const login = () => JSON.stringify(readLogin(account));
+  const before = { link: at(), login: login() };
+  return () => {
+    if (at() === before.link || fs.lstatSync(link, { throwIfNoEntry: false })?.isFile()) return;
+    if (login() === before.login) removeLoginFile(account);
+  };
 }
 /** The homes of a removed account in the projects — links only; the sessions and skills they point to stay. Returns what could not be removed. */
 export function removeCodexHomes(account, projectIds) {

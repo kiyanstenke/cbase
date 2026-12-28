@@ -17,10 +17,13 @@
 // THE FIRST CLAUDE ACCOUNT has its name in the file every Claude run writes ITS name into (usage.js). It is judged by what the file says right after its
 // sign-in went well, while no other account of Claude is at work; otherwise it counts as it always did.
 //
+// BROKEN OFF: a further Codex account has lost its login by then (codex-home.js watchCodexSignIn), and is shown signed out. One of Claude keeps it.
+//
 // Guard: server/backend/test/accounts-twice.test.js.
 import { T } from "../i18n.js";
 import { accountLabel, accountProvider, accountsOf, isFirstAccount, seenOf, severalOf } from "../providers/accounts.js";
 import { codexIdentity } from "../providers/connectors/codex-account.js";
+import { watchCodexSignIn } from "../providers/connectors/codex-home.js";
 import { runningWith } from "../providers/index.js";
 import * as store from "../store.js";
 import { endTerminal } from "../terminal.js";
@@ -41,7 +44,9 @@ export function signInBegins(account, start) {
   const provider = accountProvider(account);
   if (!severalOf(provider)) return start();
   const it = { account, provider, before: seenOf(account), over: null, counts: undefined, terminal: null };
+  const brokenOff = provider === "codex" && !isFirstAccount(account) ? watchCodexSignIn(account) : null;
   it.terminal = start((over) => {
+    try { brokenOff?.(); } catch (e) { console.error(`[accounts] ${account}: the login its sign-in took back is still there: ${e?.message || e}`); }
     it.over = over;
     readAccount(account).catch((e) => console.error(`[accounts] ${account}: after its sign-in: ${e?.message || e}`)); // nobody else may ask
   });
@@ -91,15 +96,16 @@ async function twinOf({ account, provider }, who) {
 
 async function refuse(it, name) {
   const { account, before } = it;
+  let stays = false;
   if (!it.over) await endTerminal(it.terminal.id);
   // An account that was never signed in was made for this sign-in.
   if (!isFirstAccount(account) && !("address" in before) && store.deleteProviderAccount(account).deleted) await clearAway(account, { refused: true });
   else {
-    try { await dropLogin(account); } catch (e) { console.error(`[accounts] ${account} was refused, but its login is not deleted in full: ${e?.message || e}`); }
+    try { stays = (await dropLogin(account)) === "keychain"; } catch (e) { console.error(`[accounts] ${account} was refused, but its login is not deleted in full: ${e?.message || e}`); }
     signedOut(account);
   }
   if (it.provider === "claude") forgetUsage(account);
-  refused.set(account, T`This account is already connected as “${name}”.`);
+  refused.set(account, stays ? T`This account is already connected as “${name}”. Its login stays in the keychain of this computer until you sign in here as somebody else.` : T`This account is already connected as “${name}”.`);
   if (refused.size > REFUSED_MAX) refused.delete(refused.keys().next().value);
   accountsChanged();
 }

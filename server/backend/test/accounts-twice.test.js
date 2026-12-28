@@ -10,14 +10,15 @@
 //   (8) of two that sign in at once the second is judged when the first one counts, also when that took its time
 //   (9) the first account of a provider is refused the same way, Codex also with the login its projects share. In (2), (4), (9), (10): no logout is called, by
 //       no CLI, and the login of the other account is the same as before; nothing of the refused one is left in a folder
-//   (10) on a Mac the keychain entry of a further account goes by its exact name, unread; that of the first one stays
+//   (10) on a Mac the keychain entry of a further account goes by its exact name, unread; that of the first one stays, and the refusal says so
+//   (11) a sign-in anew that is broken off: Codex has taken the old login back by then, so a further account is signed out; one the CLI never touched, and Claude, stay
 //
 // SABOTAGE (each seen red): keyTaken false, without `but`, or not asked by PUT /api/openrouter → (1); sign-in.js twinOf always null → (2), (4), (5), (6);
 // `org` or the workspace left out of who it is → (2); `clearAway` left out, or the row kept → (2); the terminal not ended → (2) hangs; `same` false →
 // (3), (4 for the older row) ; `refused.delete` struck → (4); `it.over.well` not looked at, or without `closed` → (5); runningWith not looked at → (5); `!who` as somebody → (6);
 // account-status.js: what is read noted before the gate → (2); judged side by side instead of in turn → (6); another account's open sign-in not looked
 // at → (7) hangs or lets it in; `same` as the end of it → (7); `accepted` left out → (8); the logout put back in
-// `refuse` or in `clearAway` → (2), (4), (9), (10); healOwnCodexLogin or removeLoginFile left out of dropLogin → (9), (4); the name left in its file → (4)
+// `refuse` or in `clearAway` → (2), (4), (9), (10); healOwnCodexLogin or removeLoginFile left out of dropLogin → (9), (4); `brokenOff` not called, or without a look at the link → (11); `stays` always false → (10); the name left in its file → (4)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -45,11 +46,12 @@ const script = (name, text) => fs.writeFileSync(path.join(shim, name), `#!/bin/s
 // 44: there is no such entry.
 script("security", `echo "$*" >> "${root}/keychain"; exit 44\n`);
 // `<root>/person`: who picks what in the browser, "address/organisation". `<root>/stay`: the CLI does not end after it. `<root>/closed`: nobody signs in, and a closed window
-// ends without an error. A pipe `<root>/browser`: the login waits for it. A pipe `slow` in a login folder: its status waits for it.
+// ends without an error. `<root>/mac`: the first Claude account's login lies in no file (its keychain entry: `entry`). A pipe `<root>/browser`: the login waits for it. A pipe `slow` in a login folder: its status waits for it.
 const LOGIN = `[ -f "${root}/closed" ] && { tail -f /dev/null & trap "kill $!; exit 0" HUP; touch "${root}/in"; wait; }
     [ -p "${root}/browser" ] && { touch "${root}/in"; cat "${root}/browser"; }`, STAY = `[ -f "${root}/stay" ] && exec cat`;
 script("claude", `F="\${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 L="$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json"
+case "$L" in "${root}"/login-*) [ -f "${root}/mac" ] && L="${root}/entry" ;; esac
 case "$*" in
   "auth logout") echo "out $L" >> "${root}/calls"; rm -f "$L"; echo '{}' > "$F" ;;
   "auth login") ${LOGIN}
@@ -65,7 +67,7 @@ script("codex", `L="$CODEX_HOME/auth.json"
 case "$*" in
   logout) echo "out $L" >> "${root}/calls"; rm -f "$L" ;;
   "login status") [ -f "$L" ] && { echo "Logged in using ChatGPT"; exit 0; }; echo "Not logged in"; exit 1 ;;
-  login*) ${LOGIN}
+  login*) rm -f "$L"; ${LOGIN}
     rm -f "$L"; cp "${root}/auth" "$L"; touch "${root}/in"; ${STAY}; exit 0 ;;
 esac
 `);
@@ -82,7 +84,7 @@ beforeEach(() => {
   mine = new Set(["claude", "codex"]);
   const data = path.join(root, `data-${n}`), login = path.join(root, `login-${n}`), codex = path.join(home, ".codex");
   for (const d of [home, data, login, codex]) fs.mkdirSync(d);
-  for (const f of ["calls", "stay", "closed", "in", "browser", "asked", "keychain"]) fs.rmSync(path.join(root, f), { force: true });
+  for (const f of ["calls", "stay", "closed", "in", "browser", "asked", "keychain", "mac", "entry"]) fs.rmSync(path.join(root, f), { force: true });
   for (const k of NAMES) delete process.env[k];
   Object.assign(process.env, { HOME: home, PATH: `${shim}:${saved.PATH}`, CLAUDE_BIN: path.join(shim, "claude"), CODEX_BIN: path.join(shim, "codex"), CODEX_HOME: codex, CLAUDE_SECURESTORAGE_CONFIG_DIR: login });
   setDirs({ ...DIRS, data });
@@ -331,4 +333,28 @@ test("(10) in the keychain of a Mac only the entry of that very login folder is 
   fs.rmSync(path.join(root, "keychain"), { force: true });
   await withoutLogout(work, () => signIn("claude", WORK));
   assert.deepEqual(lines("keychain").filter((l) => l.startsWith("delete")), [], "the first one's entry is the person's own");
+  flag("mac");
+  await signIn("claude", WORK);
+  assert.deepEqual((await list("claude")).refused.at(-1), { account: "claude", error: T`This account is already connected as “${"work@example.com"}”. Its login stays in the keychain of this computer until you sign in here as somebody else.` });
+});
+
+test("(11) a sign-in anew that is broken off leaves nobody connected with a login that is taken back", async () => {
+  for (const provider of ["claude", "codex"]) {
+    await signIn(provider, ADA);
+    const work = await add(provider);
+    await signIn(work, WORK);
+    flag("closed");
+    killTerminal(await opens(work));
+    await until(() => !signInOpen(work));
+    fs.rmSync(path.join(root, "closed"));
+    const stays = provider === "claude";
+    assert.deepEqual([(await list(provider)).is, Boolean(readLogin(work))], [["ada@example.com true", `work@example.com ${stays}`], stays], provider);
+    assert.deepEqual(await signIn(work, WORK), { is: ["ada@example.com true", "work@example.com true"], refused: [] });
+  }
+  const work = (await ask("GET", "/api/accounts")).body.accounts.filter((a) => a.provider === "codex").at(-1).id, bin = process.env.CODEX_BIN;
+  process.env.CODEX_BIN = "/nonexistent/codex"; // it never came to the login
+  await ask("POST", "/api/account/codex/connect", { account: work });
+  await until(() => !signInOpen(work));
+  process.env.CODEX_BIN = bin;
+  assert.equal((await list("codex")).is.at(-1), "work@example.com true");
 });

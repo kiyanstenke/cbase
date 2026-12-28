@@ -37,7 +37,7 @@ export async function signOut(id) {
   if (err) throw err;
 }
 
-/** Deletes the login of an account here, without a CLI and so without a word to the provider. Throws when it is still there. */
+/** Deletes the login of an account here, without a CLI and so without a word to the provider. Throws when it is still there; "keychain": it stays there (usage.js). */
 export async function dropLogin(id) {
   if (!isFirstAccount(id)) removeLoginFile(id);
   if (accountProvider(id) === "claude") return dropClaudeLogin(id);
