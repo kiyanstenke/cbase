@@ -7,9 +7,11 @@
 //   (4) Another sign-in holds the browser, or there is no browser.
 //   (5) A one-time code is waited for and the browser ends, or the caller gives up while it is typed.
 //   (6) The time is over while the page is just being read: what had stood there for seconds counts all the same.
+//   (7) The page cannot be read for a moment after the last value is in it: the form is sent all the same, once.
 //
 // Sabotages, each red in the test of its number: `look` without `until` (1); no targetCrashed, no targetDestroyed, no `abort`, no `deadline`, `throwAway` not
-// called (2); a look that was cut off taken for one that shows nothing (6); dialogs not answered (3); `forget` left out where the lock is refused (4); `letGo` without deleting (5).
+// called (2); a look that was cut off taken for one that shows nothing (6); dialogs not answered (3); `forget` left out where the lock is refused (4); `letGo` without deleting (5);
+// `look` instead of `lookAgain` in `sentItself`, or in `send` (7).
 //
 // Waits for states, never for a duration.
 // Run:  node --test --test-reporter=tap server/backend/test/vault-fill-broken.test.js
@@ -164,4 +166,21 @@ test("(6) the time is over in the middle of a look", { skip }, async (t) => {
   const r = await signIn(s, `${LOGIN}/form`, { times: { answer: 6_000, stood: 500 } });
   assert.deepEqual([r.status, looks >= 10], ["signed_in", true]);
   await harmless(s, r, "cut off");
+});
+
+// A page that builds itself anew just when it is read: the browser has no answer about it at that moment. That is no sign that the form has gone out.
+test("(7) the page cannot be read for a moment when the password is in it", { skip }, async (t) => {
+  for (const [name, nth] of [["when it is asked whether it has sent the form itself", 1], ["right before the button is pressed", 2]]) await t.test(name, async (t) => {
+    const s = await browser(), request = s.cdp.request.bind(s.cdp);
+    let typed = false, looks = 0;
+    t.mock.method(s.cdp, "request", async (who, method, params, sessionId) => {
+      if (method === "DOM.getFlattenedDocument" && typed && ++looks === nth) throw new Error("the document was just replaced");
+      const r = await request(who, method, params, sessionId);
+      if (method === "Runtime.callFunctionOn" && params.arguments?.[0]?.value === "put" && params.arguments[1].value.last) typed = true;
+      return r;
+    });
+    const r = await signIn(s, `${LOGIN}/form`);
+    assert.deepEqual([r.status, r.posts.filter((p) => p !== "/tick"), looks > nth], ["signed_in", ["/session"], true]); // (6) may still ask in another tab
+    await harmless(s, r, name);
+  });
 });

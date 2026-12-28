@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- A sign-in from the vault is sent also when the page rebuilds itself just as the password has gone in; before, it was taken for sent and ended as unclear.
+
 ## [0.19.0] - 2026-12-28
 
 ### Added

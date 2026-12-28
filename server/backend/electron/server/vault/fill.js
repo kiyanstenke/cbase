@@ -527,12 +527,19 @@ class Run {
       const loads = [...this.requests.values()].some((q) => !q.done || q.asking);
       if (Date.now() - from > this.times.itself || (!loads && Date.now() - Math.max(from, this.lastMove) >= quiet)) break;
     }
-    const now = await this.look({ hit: false });
+    const now = await this.lookAgain(kind);
     return !now || identity(now) !== identity(seen);
+  }
+  // A look that shows nothing says nothing: a page that is just rebuilding itself cannot be read for a moment, and its form still waits for the button.
+  async lookAgain(kind) {
+    for (const until = Date.now() + this.times.button; ; await this.wait(pause(this.times.look))) {
+      const now = await this.look({ hit: false });
+      if (now || this.went(kind) || Date.now() >= until) return now;
+    }
   }
   async send(seen, kind) {
     const until = Date.now() + this.times.button;
-    const now = await this.look({ hit: false }); // the button may be another one since the fields are full
+    const now = await this.lookAgain(kind); // the button may be another one since the fields are full
     if (this.went(kind)) return; // meanwhile, by itself
     if (!now || identity(now) !== identity(seen)) throw new Stop("page_changed");
     this.unbroken();
