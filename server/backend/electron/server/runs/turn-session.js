@@ -25,7 +25,7 @@
 //                    `open`: it counts. `session`: where it stands and is sent again (`LOOK_BACK` at the loop engine), "" = nowhere; `apart`: in the session that
 //                    was branched off that one, and is given up. `doubt`: refused only beside another refused input, so it may be sound: the first attempt has it again.
 //                    `hints`: what it carried, if the refusal was stated. Once the model answers in that session, it has read the input, and the
-//                    marker goes; every other one is closed, at a compaction by cbase all of them (./post-run.js).
+//                    marker goes; every other one is closed, at a compaction by cbase and at /clear all of them (./post-run.js).
 //   `input` row `{ lost }`   the model answered only without the conversation: what stood before the input it answered, `lost` rows of the person long, is sent to
 //                    nobody again (./history-boundary.js).
 //   A restart in the middle of an attempt that is being answered keeps `{ lost }` and what the person reads of it (`settled`, ../store/runs.js).

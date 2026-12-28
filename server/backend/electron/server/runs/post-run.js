@@ -297,6 +297,7 @@ function clearChatContext(chat) {
     withdrawHints(id, CONVERSATION_SOURCES); // … nor of the message that waited
   }
   withdrawLogins(id, ""); // the agent that asked no longer knows what for
+  store.closeRefusals(id, store.openRefusals(id)); // no session has them any more: the next refusal is the first of a row again
   const at = Date.now();
   store.updateChat(id, {
     claudeSessionId: null,

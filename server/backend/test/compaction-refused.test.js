@@ -6,12 +6,14 @@
 //   (2) a turn refused in its middle: nothing of it in the request, in the transcript file, or beside the summary (its task list, its files)
 //   (3) the automatic compaction, behind the turn that was answered without the refused message
 //   (4) the change to another provider: the old one writes the summary
+//   (6) /clear behind a refused message: the next refusal is the first of a row again, and nothing of the conversation before is told of
 //   (5) a history the provider refused as a whole: the summary knows that something is missing
 //
 // Counter-tests (sabotage => red):
 //   post-run.js: the section read without its markers                      => (1) to (4)
 //   post-run.js: `withoutRefused` not passed                               => (1), (2), (4) openrouter
 //   post-run.js: the open markers not closed                               => (1)
+//   post-run.js clearChatContext: the open markers not closed              => (6)
 //   post-run.js: files of the refused turn kept                            => (2)
 //   after-compaction.js: the task list of the refused turn kept            => (2)
 //   post-run.js: without `lostBefore`                                      => (5)
@@ -117,6 +119,15 @@ for (const p of PROVIDERS) {
     assert.deepEqual(compactions().map((c) => c.p), [p], "the old provider could write it");
     const [t, ...more] = await send(id, "HARMLESS", say("ANSWER"));
     assert.deepEqual([t.p, more.length, answers(id).at(-1), ...counts(t.sees, "SUMMARY", "LOST-MESSAGE")], [other, 0, "ANSWER", 1, 0], t.sees.slice(-2500));
+  }));
+
+  test(`(6) ${p}: /clear behind a message the provider refused`, () => scene(async ({ call, send, refusedOnce }) => {
+    const id = await refusedOnce(p), notices = () => store.messagesOf(id, ["hint"]).map((r) => r.text);
+    assert.deepEqual([store.openRefusals(id).length, (await call("POST", `/api/chats/${id}/clear`, {})).body.ok, store.openRefusals(id).length], [1, true, 0]);
+    const before = notices().length, n = (await send(id, `${BAD} ALSO-LOST`, [REFUSE])).length;
+    assert.deepEqual([n, notices().slice(before).map((t) => t.includes("content rejected"))], [1, [true]], "one request, and only its refusal is told: nothing is given up");
+    const t = (await send(id, "HARMLESS", say("ANSWER"))).at(-1);
+    assert.deepEqual([answers(id).at(-1), ...counts(t.sees, "OPENING", "LOST-MESSAGE")], ["ANSWER", 0, 0], t.sees.slice(-2500));
   }));
 
   test(`(5) ${p}: /compact where the history before was refused as a whole`, () => scene(async ({ chatAt, root, send, compact, compactions }) => {
