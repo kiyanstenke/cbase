@@ -46,6 +46,7 @@ const PAGE = `<!doctype html><title>Agent page</title><h1>Hello</h1>
 <script>addEventListener("load", () => { if (location.hash === "#popup") window.popup = open("/second", "_blank", "popup"); });</script>`;
 const web = http.createServer((req, res) => {
   if (req.url === "/file") { res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="report.txt"' }); return res.end("the report"); }
+  if (req.url === "/favicon.ico") { res.writeHead(404); return res.end(); } // the browser asks for it when it likes, or not at all: it must set no cookie
   res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `${/^\/\?(\w+)$/.exec(req.url)?.[1] ?? "signedin"}=yes; Max-Age=86400; Path=/` });
   return res.end(PAGE);
 });

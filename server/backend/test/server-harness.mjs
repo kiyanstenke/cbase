@@ -195,6 +195,7 @@ async function withServer(run, { restartGraceMs = 24 * 3_600_000 } = {}) {
   let ran = false;      // has the body begun …
   let finished = false;    // … and did it run through without an error?
   let error = null;
+  const upgraded = new Set();
   try {
     process.env.CBASE_RESTART_GRACE_MS = String(restartGraceMs);
     fs.writeFileSync(bin, fakeClaude);
@@ -214,6 +215,7 @@ async function withServer(run, { restartGraceMs = 24 * 3_600_000 } = {}) {
       pickDirectory: null,
       notify: null,
     });
+    server.on("upgrade", (_req, socket) => { upgraded.add(socket); socket.once("close", () => upgraded.delete(socket)); });
     base = `http://127.0.0.1:${port}`;
     ran = true;
     await run({
@@ -242,7 +244,8 @@ async function withServer(run, { restartGraceMs = 24 * 3_600_000 } = {}) {
     }
     // `closeAllConnections` BEFORE the close: a test that fails an assertion leaves its SSE reader open — without this line
     // server.close() would wait for it forever, and the failure would look like a hang.
-    if (server) { server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
+    // The same for a WebSocket: an upgraded connection is none of those any more.
+    if (server) { server.closeAllConnections?.(); for (const socket of upgraded) socket.destroy(); await new Promise((resolve) => server.close(resolve)); }
     for (const [k, v] of Object.entries(prev)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
