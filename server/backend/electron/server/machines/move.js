@@ -30,7 +30,7 @@ import { noFromMachine } from "../runtime/onMachine.js";
 import * as store from "../store.js";
 import { CARDS_DEADLINE_MS, holdingStream } from "../toolchain/airlock-routes.js";
 import { machineOnline } from "./channel.js";
-import { copyOf, leavingOf, newCopy } from "./copies.js";
+import { copyOf, leavingOf, madeFor, newCopy } from "./copies.js";
 import { folderChosen } from "./folders.js";
 import { holdersOf } from "./gate.js";
 import { allowed, changePlace, machineForAgent, mayGoThere, refusalAt, scopeOf } from "./place.js";
@@ -97,7 +97,7 @@ async function move(chat, { machine: name = "", folder = "" }, signal) {
   const now = store.getMachineCopy(machineCopyOf(chat.instance));
   if (name.trim().toLowerCase() === SERVER) {
     if (folder) throw no(400, "FOLDER_INVALID", "Only a place on a machine has a `folder`.");
-    if (!now && !copyOf(chat.id)) return { changed: false, place: SERVER, state: "now", hint: HINTS.stays("on the server") };
+    if (!now && !copyOf(chat.id) && !madeFor(chat.id)) return { changed: false, place: SERVER, state: "now", hint: HINTS.stays("on the server") };
     const { state } = await changePlace(chat.id, { place: SERVER, by: "agent" });
     return { changed: true, place: SERVER, state, hint: !now ? HINTS.takenBack("on the server") : now.kind === "copy" ? HINTS.leaves() : HINTS.leavesFolder() };
   }

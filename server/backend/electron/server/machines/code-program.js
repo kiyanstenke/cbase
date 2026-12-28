@@ -205,7 +205,9 @@ export function codeProgram(require, process) {
       const hidden = parts(git(repo, ["ls-files", "-v", "-z"], { env: own })).filter((l) => /^[a-z] /.test(l)).map((l) => l.slice(2));
       if (hidden.length) git(repo, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], { env: own, input: raw(`${hidden.join("\0")}\0`) });
       const { fresh, leftOut } = untracked(repo, inner, own);
-      const added = ask(repo, ["add", "-u", "--ignore-errors", "--", "."], { env: own });
+      // One that is just being written cannot be read whole: a moment later it can.
+      let added = null;
+      for (let n = 0; n < 3 && added?.code !== 0; n++) added = ask(repo, ["add", "-u", "--ignore-errors", "--", "."], { env: own });
       if (added.code !== 0) for (const name of parts(git(repo, ["diff-files", "-z", "--name-only"], { env: own }))) leftOut.push({ path: shown(name), reason: "unreadable" });
       if (fresh.length) git(repo, ["update-index", "--add", "--remove", "-z", "--stdin"], { env: own, input: raw(`${fresh.join("\0")}\0`) });
       const tree = word(repo, ["write-tree"], { env: own });

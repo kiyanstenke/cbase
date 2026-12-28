@@ -1,5 +1,5 @@
 // At most one place of a copy is worked in at any time, and it is the one its chats belong to (machines/away.js, "AT MOST ONE PLACE"). What a random order of events
-// does to that is in machine-away-any-order.test.js, whose word counts in machine-away-word.test.js.
+// does to that is in machine-away-any-order.test.js, whose word counts in machine-away-word.test.js, one that stays in the folder in machine-away-stays.test.js.
 //
 // SABOTAGE of machines/away.js (each seen red; the names are those of the tests): `chatsThere` without the archive and `onItsWay` without `join` → "taken out of the archive …";
 // quiet() without `busy` → "nothing goes back while …"; onItsWay() without the look at the folder, or cannotGoBack() without it → "the folder of the departure is gone …"

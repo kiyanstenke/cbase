@@ -52,7 +52,7 @@ import { stopGraphStart } from "../workflows/graph-start.js";
 import { stopChat } from "../workflows/stop-chat.js";
 import { letGo } from "./adopt.js";
 import { machineOnline, refusalOf } from "./channel.js";
-import { awayCopyOf, beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endAway, endLeaving, endWith, goesBackInto, homeOf, leaveCopy, leavingOf, letWaysGo, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
+import { awayCopyOf, beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endAway, endLeaving, endWith, goesBackInto, homeOf, leaveCopy, leavingOf, letWaysGo, namesOf, newCopy, setMover, settle, staysHere, stillWanted } from "./copies.js";
 import { folderApproved, folderChosen, folderRow } from "./folders.js";
 import { allowed, refusalAt, scopeOf } from "./permission.js";
 
@@ -235,7 +235,7 @@ function carriedBack(copy, came, { home, to, folder }) {
 }
 setMover({
   openWork: openWorkOf, endWork: endWorkOf, backTo,
-  arrive: (chatId, copy) => moveChat(chatId, `machine-${copy.id}`, { wake: copy.about.wake, by: copy.about.by, agent: copy.about.agent, carried: carriedOut(copy) }),
+  arrive: (chatId, copy) => moveChat(chatId, `machine-${copy.id}`, { wake: copy.about.wake && !store.getChat(chatId).archivedAt, by: copy.about.by, agent: copy.about.agent, carried: carriedOut(copy) }),
   leave: (chatId, copy, { to, ...o }) => leaveTo(store.getChat(chatId), copy, to, o),
   failed: (chatId, agent, reason) => { if (agent) wakeWith(chatId, placeFailedText(store.getChat(chatId).instance, reason)); },
 });
@@ -280,8 +280,9 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
     let instance;
     if (place === "server") {
       if (before.place === "server") {
-        const waited = Boolean(beginsIn(chatId)), making = copyOf(chatId);
-        endAway(awayCopyOf(chatId)?.id, chatId, by); // it stays: also when its machine is back
+        const waited = Boolean(beginsIn(chatId));
+        await staysHere(chatId, by); // also when its machine is back, and when a new copy is being made for its folder
+        const making = copyOf(chatId); // one for this chat alone
         await beginsHere(chatId);
         await cancelCopy(making?.id);
         // It ended its turn to be woken there.
@@ -306,9 +307,9 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
         const turn = turnOf(chatId);
         if (turn !== null && when === "now") await stopTurn(chatId, turn);
         returner(left);
-        return { chat: store.getChat(chatId), place, state: "afterTurn", copy: { id: left.id } };
+        return { chat: store.getChat(chatId), place, state: left.state === "building" ? "building" : "afterTurn", copy: { id: left.id } };
       }
-      endAway(awayCopyOf(chatId)?.id, chatId, by);
+      await staysHere(chatId, by, { goes: true });
       if (!folder) return await toCopy(chat, place, { when, endWork, by });
       if (!beginsIn(chatId)) await cancelCopy(copyOf(chatId)?.id); // one it is to begin in counts until the folder does: without either it would begin here
     }

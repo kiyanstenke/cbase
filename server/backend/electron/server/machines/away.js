@@ -55,13 +55,15 @@ import { endsThere, leftOverOf, machineOnline, machineRoots, onArrival, onChange
 import { codeAgain } from "./code-again.js";
 import { placeThere, repoAt } from "./code-out.js";
 import { CodeError, ask, wasAway } from "./code-way.js";
-import { awayCopyOf, containerReady, endAway, endLeaving, fetchCode, homeOf, leavingOf, letWaysGo, namesOf, newCopy, withCopy, worksNow } from "./copies.js";
+import { awayCopyOf, containerReady, endAway, endLeaving, fetchCode, goesAlong, homeOf, leavingOf, letWaysGo, namesOf, newCopy, withCopy, worksNow } from "./copies.js";
 import { allowed, bind, endWorkOf, openWorkOf, refusalAt, scopeOf, setReturner, some, stayedOf, tellAgent } from "./place.js";
 
 export const AWAY_MS = 5 * 60_000, BACK_MS = 2 * 60_000;
 /** What stood against a move is asked again after this long: a sign-in, a merge or a workflow may be done with by then. */
 export const AGAIN_MS = 5 * 60_000;
 export const MOST = 3, WITHIN_MS = 6 * 3600_000;
+/** So often the way back begins anew because something was saved in the folder here during it. After that the chats go, and it is named. */
+export const LATE = 3;
 const ORDER_MAX = 60_000, SAID_MAX = 4_000;
 const fromEnvironment = (name, usual) => { const n = Number(process.env[name]); return Number.isFinite(n) && process.env[name] ? n : usual; };
 
@@ -222,8 +224,8 @@ async function onlyHere(copy, folder, { beside: before, branches }, there = null
   return names;
 }
 /** The same for the agent, and for a person in the language of the interface. */
-const inWords = (names) => some(names.map((n) => n.file ?? (n.stash === undefined ? `more ignored files in ${n.more}` : `the stash ${JSON.stringify(n.stash)} of ${n.repo}`)));
-const forThePerson = (names) => names.slice(0, 20).map((n) => n.file ?? (n.stash === undefined ? T`more ignored files in ${n.more}` : T`the stash “${n.stash}”`)).join(", ") + (names.length > 20 ? T` and ${names.length - 20} more` : "");
+const inWords = (names) => some(names.map((n) => n.file ?? (n.changed ? `what was saved in ${n.changed} at the last moment` : n.stash === undefined ? `more ignored files in ${n.more}` : `the stash ${JSON.stringify(n.stash)} of ${n.repo}`)));
+const forThePerson = (names) => names.slice(0, 20).map((n) => n.file ?? (n.changed ? T`what was saved in ${n.changed} at the last moment` : n.stash === undefined ? T`more ignored files in ${n.more}` : T`the stash “${n.stash}”`)).join(", ") + (names.length > 20 ? T` and ${names.length - 20} more` : "");
 /** What an agent whose session ends before this turn has to hear of it: the order, and what it had said since. The memory of OpenRouter is here and has both. */
 function orderOf(chat) {
   const row = store.getActiveRun(chat.id);
@@ -297,7 +299,9 @@ async function settleNow(id) {
     changeAway(id, { owed });
     if (chat && (store.getChat(chatId)?.instance || null) === now.instance) tellGone(store.getMachineCopy(id), { ...about, away: now }, chatId, its, lacks);
   }
-  for (const { chat, by } of away.stays) endAway(id, chat, by);
+  // Once: from here on the word stands with the chat, and a newer one of the person is not taken back by the next server.
+  for (const { chat, by } of store.getMachineCopy(id)?.about.away?.stays || []) endAway(id, chat, by);
+  changeAway(id, { stays: [] });
 }
 function tellGone(copy, { missed = [], away }, chatId, { turn, order, work }, lacks) {
   const at = copy.fetchedAt ? `that was fetched on ${new Date(copy.fetchedAt).toISOString()}` : "that went there when the copy was made";
@@ -358,7 +362,7 @@ export function onItsWay(chatId) {
 function close(id) { closed.add(id); told(everyone(store.getMachineCopy(id))); }
 
 /** Is this chat here only until its machine is back? Whoever was put elsewhere, or is to stay, is not; one that began in the folder here is. */
-const goesBack = ({ projectId, about: { away } }, c) => Boolean(c && away) && (c.instance || null) === away.instance && c.projectId === projectId && !pinned(c.id) && !store.chatWorktree(c.id)?.stays;
+const goesBack = ({ projectId, about: { away } }, c) => Boolean(away) && goesAlong(c, { projectId, instance: away.instance });
 function group(copy) {
   const { away } = copy.about;
   const mine = away.chats.map((c) => store.getChat(c)).filter((c) => goesBack(copy, c));
@@ -424,7 +428,7 @@ function cannotGoBack(copy, chats) {
 const BUSY = new Error("somebody works in one of the two places");
 /** The way back itself; the copy is closed. `goes()`: its row as long as nothing speaks against it. */
 async function backNow(id, goes) {
-  for (let looked = 0; ;) {
+  for (let looked = 0, late = 0; ;) {
     // First of all what these chats had running there: it was told to end with the first word of this server, and nothing is looked at before it has.
     await waitForRunEnd("", Infinity, () => goes() && !quiet(goes()));
     if (!goes()) return;
@@ -447,12 +451,18 @@ async function backNow(id, goes) {
         });
         if (result.state !== "done") return result;
         const names = await onlyHere(row, away.folder, away, { ...placeThere(machine, { copyId: row.id, workspaceId: row.workspaceId, projectId: row.projectId }, copies), signal });
-        return { ...result, names };
+        // Nobody works here, but a person may have saved a file meanwhile.
+        const last = await ask({ inst, cwd: away.folder, signal }, { do: "look", root: away.folder, worktrees: true });
+        const changed = last.repos.filter((r) => result.stood[r.rel]?.head !== r.head || (result.stood[r.rel]?.open || null) !== (r.open.commit || null)).map((r) => r.rel);
+        // A file git could not read counts as open work nobody has seen.
+        const unread = last.repos.flatMap((r) => r.leftOut.filter((x) => x.reason === "unreadable").map((x) => (r.rel ? `${r.rel}/${x.path}` : x.path))).filter((f) => !names.some((n) => n.file === f));
+        return { ...result, names: [...names, ...unread.map((file) => ({ file })), ...changed.map((rel) => ({ changed: rel || "." }))], late: changed.length + unread.length > 0 };
       });
     } catch (e) { if (e === BUSY) continue; throw e; }
     if (!goes()) return;
     if (!quiet(goes())) continue;
     if (done.state === "unfit" && done.reason === "changed" && !looked++) continue; // since the fetch: once more, with what stands there now
+    if (done.late && late++ < LATE) continue;
     // Nothing waits from here on.
     if (done.state === "unfit") { anew(goes(), group(goes()), done); return; }
     for (const c of store.chatsInWorktree(away.folder)) { const tree = store.chatWorktree(c); store.setChatWorktree(c, { ...tree, stood: { copyId: id, repos: { ...(tree.stood?.copyId === id ? tree.stood.repos : {}), ...done.stood } } }); }

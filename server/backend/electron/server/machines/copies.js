@@ -26,7 +26,9 @@
 //   letWaysGo(id)                     what is on its way from or to a machine that is away ends here, as if the connection had said so
 //   worksNow(id), onWorkBegan(fn)     does a turn or an agent work in this copy? · fn(id) when one begins (backup.js)
 //   awayCopyOf(chatId)                the copy whose machine went away while this chat worked in it and that it goes back to by itself (away.js), or null
-//   endAway(id, chatId?)              it does not go back by itself any more: somebody chose
+//   endAway(id, chatId?)              it does not go back by itself any more: somebody chose · staysHere(chatId, by)   the same word, also while a new copy is made for its folder
+//   goesAlong(chat, { projectId, instance })   may this chat go to the machine together with the others of its folder? The one place that says who does
+//   madeFor(chatId)                   the new copy that is being made for the chats of its folder (`about.folder`, `about.with`), or null
 //   turnBegan, turnEnded, machineIsBack, copiesIdle   what server.js tells
 //   holdCopies(workspaceId), copiesGoOn(workspaceId)   its workspace is being deleted: nothing is carried for its copies · it was not, or it is gone
 //
@@ -36,6 +38,8 @@
 // MAKING ONE  outlives the request, the connection, the service there and this server: the row says that it is wanted, and `machineIsBack` goes on with
 // it. A turn that runs here ends first; one that began meanwhile (a queued message) makes the copy old, so it is made once more — what the mirror there has
 // does not travel twice. The chat moves in the same tick in which nothing has run since.
+// FOR SEVERAL (`about.folder`, away.js)  who goes is asked anew in that very tick (`goersOf`), never remembered from the beginning: whoever was put on the server meanwhile stays, those in
+// the archive go along, and any of them may lead. Work beside a turn that ends by itself is waited for, whichever of them it belongs to.
 // WHO ASKED  stands in the row (`about`, and each wish in `about.leaving`): `by` "human" as soon as a person did, "agent" if only the agent of the chat did, "parent" or
 // "start" for one the chat begins in; `agent`: its agent has asked too, so it ended its turn for this and is woken either way.
 // FETCHING  at the end of every turn there, and of an agent beside it that outlived its turn, before one leaves, before one goes, and when somebody asks. `dirty` stands from the beginning of a turn until a
@@ -237,6 +241,28 @@ export function onSettled(fn) { settled.add(fn); return () => settled.delete(fn)
 export function settle(chatId) { for (const fn of settled) fn(chatId); }
 export const copyOf = (chatId) => store.listMachineCopies({ chatId }).find((c) => c.kind === "copy" && c.state === "building") || null;
 
+/** Not the child chat of a workflow, which works where its run began, and nobody who is to stay on the server. */
+export const goesAlong = (chat, { projectId, instance }) => Boolean(chat) && (chat.instance || null) === (instance || null) && chat.projectId === projectId && !store.graphStartOfChild(chat.id) && !store.chatWorktree(chat.id)?.stays;
+const membersOf = ({ chatId, about }) => [...new Set([chatId, ...(about.with || []), ...store.chatsInWorktree(about.folder)])];
+/** Those that go into this copy as things are now; whoever leads comes first, and one in the archive never does. */
+function goersOf(copy) {
+  const chats = membersOf(copy).map((c) => store.getChat(c)).filter((c) => goesAlong(c, { projectId: copy.projectId, instance: copy.fromInstance }));
+  return [...chats.filter((c) => !c.archivedAt), ...chats.filter((c) => c.archivedAt)];
+}
+export const madeFor = (chatId) => store.listMachineCopies().find((c) => c.kind === "copy" && c.state === "building" && c.about.folder && (store.chatInstance(chatId) || null) === c.fromInstance && membersOf(c).includes(chatId)) || null;
+const ledBy = (copy, [first, ...others]) => store.changeMachineCopy(copy.id, { chatId: first.id, about: { ...copy.about, with: others.map((c) => c.id) } });
+/** The word of somebody that this chat stays on the server. `goes`: it only leaves this folder, for another place. */
+export async function staysHere(chatId, by = "human", { goes = false } = {}) {
+  endAway(awayCopyOf(chatId)?.id, chatId, by);
+  const copy = madeFor(chatId);
+  if (!copy) return;
+  const tree = store.chatWorktree(chatId);
+  if (tree?.dir === copy.about.folder) store.setChatWorktree(chatId, { ...tree, stays: by });
+  const rest = goersOf(copy).filter((c) => c.id !== chatId);
+  if (!goes) inUiLanguage(() => store.addMessage(chatId, "hint", T("The chat stays on the server.")));
+  if (rest[0] && !rest[0].archivedAt) { ledBy(copy, rest); tell(copy.id); } else await cancelCopy(copy.id);
+}
+
 export function newCopy(chat, machineId, about = {}) {
   const fromInstance = String(chat.instance || "").startsWith("copy-") ? chat.instance : null;
   const { whenAway } = (about.from && store.getMachineCopy(machineCopyOf(store.chatInstance(about.from) || ""))?.about) || (chat.projectId ? store.machineProject(chat.projectId) : {});
@@ -283,8 +309,8 @@ function make(id) {
 }
 
 function notMade(copy, why) {
+  for (const c of copy.about.folder ? goersOf(copy) : [store.getChat(copy.chatId)]) if (c) store.addMessage(c.id, "hint", T`The chat stays here. Its copy on ${nameOf(copy.machineId)} could not be made: ${why}`);
   if (!store.getChat(copy.chatId)) return;
-  store.addMessage(copy.chatId, "hint", T`The chat stays here. Its copy on ${nameOf(copy.machineId)} could not be made: ${why}`);
   mover.failed(copy.chatId, copy.about.agent, `The copy on the machine could not be made: ${why}`);
 }
 /** The row of one a chat was to begin in outlives its machine (it names none any more, `about.gone` how it was called): without it the chat would begin here. */
@@ -305,18 +331,31 @@ const shortened = (notes) => (notes.length <= 200 ? notes : [{ kind: "more", rep
 async function makeIt(id, signal) {
   for (let ended = false; ;) {
     let copy = store.getMachineCopy(id);
-    const chat = copy && store.getChat(copy.chatId);
-    const stays = () => { const now = store.getChat(copy.chatId); return now && !now.archivedAt && now.projectId === copy.projectId && (now.instance || null) === copy.fromInstance; };
     if (!copy || copy.state !== "building" || signal.aborted) return;
-    if (!chat || !stays()) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
-    await waitForRunEnd(chat.id, Infinity, () => running.has(chat.id) && !signal.aborted);
-    if (signal.aborted) return;
     const folder = copy.about.folder || null; // of chats that go together (away.js): what any of them does in it meanwhile has to be in the copy too
+    /** Who goes, as the rows are now: asked before the work and once more when it is done. */
+    const goers = () => {
+      const now = store.getMachineCopy(id), only = store.getChat(now.chatId);
+      const all = folder ? goersOf(now) : only && only.projectId === now.projectId && (only.instance || null) === now.fromInstance ? [only] : [];
+      if (!all.length || all[0].archivedAt) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
+      return all;
+    };
+    const works = () => {
+      const now = store.getMachineCopy(id);
+      if (now?.state !== "building") return false;
+      return (folder ? store.chatsInWorktree(folder) : [now.chatId]).some((c) => running.has(c)) || (folder !== null && goersOf(now).some((c) => mover.openWork(c.id).some((w) => w.kind !== "monitor")));
+    };
+    goers();
+    await waitForRunEnd("", Infinity, () => !signal.aborted && works());
+    copy = store.getMachineCopy(id);
+    if (copy?.state !== "building" || signal.aborted) return;
+    const first = goers(), [chat] = first;
+    if (chat.id !== copy.chatId) copy = ledBy(copy, first); // whoever led is in the archive, or gone
     const marks = () => (folder ? store.chatsInWorktree(folder) : [chat.id]).map((c) => `${c} ${turnsOver.get(c) || 0}`).join();
     const mark = marks();
     const no = refusalOf(copy.machineId);
     if (no) throw no;
-    if (copy.about.endWork) await mover.endWork(chat);
+    if (copy.about.endWork) for (const c of first) await mover.endWork(c);
     // One that begins there gets the code of the chat that started it, as it is now: that one's turn goes on meanwhile. If it has gone elsewhere, that of
     // the place both had.
     const parent = copy.about.from ? store.getChat(copy.about.from) : null;
@@ -332,17 +371,12 @@ async function makeIt(id, signal) {
     // Nothing waits from here on: what is true now is true when the chat moves.
     copy = store.getMachineCopy(id);
     if (copy?.state !== "building" || signal.aborted) return;
-    if (!stays()) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
-    // Those that worked in one copy before and go into this one together (away.js).
-    const others = (copy.about.with || []).map((x) => store.getChat(x)).filter((c) => c && !c.archivedAt && (c.instance || null) === copy.fromInstance && c.projectId === copy.projectId && !store.chatWorktree(c.id)?.stays);
-    const at = (folder ? store.chatsInWorktree(folder) : [chat.id]).find((c) => running.has(c));
-    if (at) { await waitForRunEnd(at, Infinity, () => running.has(at) && !signal.aborted); continue; }
-    if (marks() !== mark) continue;
-    const open = mover.openWork(chat.id);
+    const now = goers();
+    if (works() || marks() !== mark) continue;
+    const open = now.flatMap((c) => mover.openWork(c.id));
     if (open.length) { if (!copy.about.endWork || ended) throw openWork(open); ended = true; continue; }
     store.changeMachineCopy(id, { state: "ready", error: "", root: done.root, caseSensitive: done.caseSensitive, repos: done.repos, about: { ...copy.about, ownTree: source.own, files: done.files, notes: shortened(done.notes) } });
-    mover.arrive(chat.id, store.getMachineCopy(id));
-    for (const c of others) mover.arrive(c.id, store.getMachineCopy(id));
+    for (const c of now) mover.arrive(c.id, store.getMachineCopy(id));
     return;
   }
 }
@@ -441,12 +475,16 @@ export function endAway(id, chatId = null, by = "human") {
 }
 /** The machine chosen for a chat that is here because it was away → the copy it goes back into with the others, or null. An earlier word that it stays is taken back. */
 export function goesBackInto(chatId, machineId) {
-  const copy = awayCopyOf(chatId, { anyway: true });
+  const copy = awayCopyOf(chatId, { anyway: true }) || madeFor(chatId);
   if (copy?.machineId !== machineId) return null;
   const tree = store.chatWorktree(chatId);
-  if (tree?.stays) { const { stays: _, ...row } = tree; store.setChatWorktree(chatId, row); }
+  if (tree?.stays) {
+    const { stays: _, ...row } = tree;
+    store.setChatWorktree(chatId, row);
+    if (copy.state === "building") inUiLanguage(() => store.addMessage(chatId, "hint", T`The chat goes into the new copy on ${nameOf(machineId)} when that is made.`));
+  }
   const { away, ...about } = copy.about;
-  if (!away.chats.includes(chatId)) store.changeMachineCopy(copy.id, { about: { ...about, away: { ...away, chats: [...away.chats, chatId] } } });
+  if (away) store.changeMachineCopy(copy.id, { about: { ...about, away: { ...away, chats: [...new Set([...away.chats, chatId])], stays: away.stays.filter((s) => s.chat !== chatId) } } }); // the newer word counts
   return store.getMachineCopy(copy.id);
 }
 /** `fn(copy, signal)` in the line of this copy: no fetch comes in between. */
@@ -474,6 +512,7 @@ export function codeInto(id, chat, { still, signal: wanted }) {
 export async function cancelCopy(id) {
   const copy = id ? store.getMachineCopy(id) : null;
   if (copy?.state !== "building") return;
+  if (copy.about.folder) inUiLanguage(() => { for (const c of goersOf(copy)) store.addMessage(c.id, "hint", T`The new copy on ${nameOf(copy.machineId)} is not made any more. The chat stays on the server.`); });
   store.changeMachineCopy(id, { state: "removed" });
   const m = making.get(id);
   m?.cancel.abort();

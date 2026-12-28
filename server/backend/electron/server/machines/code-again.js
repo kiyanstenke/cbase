@@ -19,7 +19,7 @@
 // NOTHING LEAVES THE COPY THAT IS NOT PROVED TO BE IN WHAT COMES. Proved is a commit the new state descends from, and open changes the folder here began with (`began`, by the very
 // commit it made of them) or got from here before (`given`). Everything else is put on a branch there first, and named (`kept`). What is only guessed counts as not
 // proved: a branch too many costs a line, one too few costs work.
-// NOTHING IS MIXED. A repository in which nothing was done here is left alone, whatever happened there.
+// NOTHING IS MIXED. A repository in which nothing was done here is left alone, whatever happened there, unless the copy has something from here that is not true here any more (`given`).
 // WHAT DOES NOT TRAVEL is what never does (code-out.js): ignored files, secrets, large files, stashes. away.js names them (`besideOf`).
 import { T } from "../i18n.js";
 import { CodeError, ask, carry } from "./code-way.js";
@@ -42,7 +42,8 @@ export async function codeAgain({ copy, machine, copies, source, branches = {}, 
     const { oids } = await ask(here, { do: "reached", repo: repoAt(here, source.root, r.rel).repo });
     const shared = [e?.base, began[r.rel]?.head]; // a branch that only names one of these holds no work of here
     const refs = movedHere(r, e, branches, new Set(oids.filter((x) => !shared.includes(x))));
-    if (same(now, began[r.rel]) && !refs.length) continue;
+    // Nothing was done here, unless a way back that broke has put something newer into the copy: that is taken back there as it was here.
+    if (same(now, began[r.rel]) && !refs.length && (!given[r.rel]?.length || same(now, e))) continue;
     if (r.unfinished) throw new CodeError("CODE_UNFINISHED", T`A merge or rebase is not finished in the folder here (${r.rel || source.root}), so the chat stays. End it first.`);
     if (!e || e.head === undefined || (e.bundle && !e.base) || !r.head) return { state: "unfit", reason: "missing", repo: r.rel };
     ways.push({ r, e, now, refs });
