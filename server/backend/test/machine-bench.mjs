@@ -150,6 +150,8 @@ export const claudeThere = (home) => setLocation(fakeClaude({ main: `${NOTE}
     return say({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Claude usage limit reached|" + (Math.floor(Date.now() / 1000) + 3600)], session_id });
   }
   if (text.includes("READS-ON")) { // at the next tool boundary the CLI takes up what has come meanwhile
+    // The server has written it, but it is still on its way through the machine: the boundary is behind its arrival.
+    await new Promise((come) => { const t = setInterval(() => { if (inlet.length) { clearInterval(t); come(); } }, 20); });
     anTheLimit();
     await gate(n + ".read");
   }
