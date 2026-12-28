@@ -456,12 +456,12 @@ fs.accessSync = function (p, m) { if (path.basename(String(p)) === "only-there.t
 test("(G) the starter: cap of the deadline and of the output with a message; without an instance only the named fallback; the fake docker survives the cap", async () => {
   await unit(async ({ fd, o, inst }) => {
     // The fake docker itself: a lock whose holder is dead is released — otherwise the next call would spin forever (the cap hit the
-    // fake docker in the middle of the lock). Counter-test: fake-docker.mjs without cleanOrphanedLock hangs here (a hang, no
+    // fake docker in the middle of the lock). Counter-test: fake-docker.mjs without takeOver hangs here (a hang, no
     // red — the suite deadline of the gate reports it).
     const tot = execFileSync("/bin/sh", ["-c", "sh -c 'echo $$' ; true"], { encoding: "utf8" }).trim();
     const lock = path.join(fd.dir, "daemon", "host", "lock");
     fs.mkdirSync(lock);
-    fs.writeFileSync(path.join(lock, "holders"), tot);
+    fs.writeFileSync(path.join(lock, `${tot}-dead`), "");
     execFileSync(fd.bin, ["run", "-d", "--name", "probe-lock", "cbase-projectbox:test"], { env: { ...process.env, ...fd.env } });
     assert.equal(fs.existsSync(lock), false, "the orphaned lock still stands");
     assert.ok(fd.state("host").container, "the call after the orphaned lock ran");

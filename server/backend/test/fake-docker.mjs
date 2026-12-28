@@ -293,32 +293,31 @@ const error = (code, notice) => { throw new Abort(code, notice); };
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 // ── An ORPHANED lock is dropped ────────────────────────────────────────────
 // A signal to the docker caller (every `.kill` of the in-project runner, e.g. at a deadline or the output cap) can hit the fake docker
-// in the middle of this lock, and then every further call would spin here forever. The holder is stored as a pid in the lock; if it
-// is no longer alive, the lock is renamed (only if it is still ITS) and removed.
-// The lock NEVER stands without its holder: it is built aside with the pid file and renamed into place (rename(2) is atomic and
-// fails while another lock stands — that one always contains its holder), and it is renamed away before it is deleted. With
-// `mkdir` + write + `rm -r` there were two windows in which the folder stood without `holders` — after the mkdir and inside the
+// in the middle of this lock, and then every further call would spin here forever. So the lock names its holder: it holds one file, whose name is
+// unique to that call and begins with its pid. If that process is no longer alive, the next call TAKES IT OVER by renaming exactly this file to its
+// own: that succeeds for one of all who try, and never at a lock somebody else has taken meanwhile. (Formerly the whole lock was moved aside
+// first and looked at then. A caller that stood still between its look and the move took the lock of a LIVING call away: that one crashed at the
+// end with ENOENT, and changes of the state were lost. fake-docker-lock.test.js brings the moment about.)
+// The lock NEVER stands without its holder: it is built aside with that file and renamed into place (rename(2) is atomic and
+// fails while another lock stands), and it is renamed away before it is deleted. With
+// `mkdir` + write + `rm -r` there were two windows in which the folder stood without a holder — after the mkdir and inside the
 // recursive delete —, undetectable as an orphan; and the second one DOES contain a call: the output cap kills the `exec` right after
 // its child ended, when it passes on the last output and then deregisters the process under this lock. git-view-detail.test.js
 // hit it (the next exec spun for the whole 20 s deadline: 504 READ_TIME). Guard: projectbox-git.test.js "(G2)".
 // Test seam: FAKE_DOCKER_DIE_AT=<point> ends the fake with SIGKILL at that point of the lock (LOCK_DIE_POINTS, in order).
 export const LOCK_DIE_POINTS = Object.freeze(["built", "taken", "worked", "handed-back"]);
 const dieAt = (point) => { if (process.env.FAKE_DOCKER_DIE_AT === point) process.kill(process.pid, "SIGKILL"); };
-function lockOrphaned(lock) {
-  let pid;
-  try { pid = Number(fs.readFileSync(path.join(lock, "holders"), "utf8")); } catch { return null; }
-  if (!Number.isInteger(pid) || pid <= 1) return null;
-  try { process.kill(pid, 0); return null; } catch (e) { return e.code === "ESRCH" ? pid : null; }
+/** The holder a lock names → { name, pid }, or null: there is none (any more). */
+export function lockHolder(lock) {
+  try { const [name] = fs.readdirSync(lock); return name ? { name, pid: Number.parseInt(name, 10) } : null; } catch { return null; }
 }
-function cleanOrphanedLock(lock) {
-  const tot = lockOrphaned(lock);
-  if (!tot) return;
-  const way = `${lock}.verwaist-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
-  try { fs.renameSync(lock, way); } catch { return; }
-  let holders = null;
-  try { holders = Number(fs.readFileSync(path.join(way, "holders"), "utf8")); } catch { /* empty */ }
-  if (holders !== tot) { try { fs.renameSync(way, lock); } catch { /* another one already holds it */ } return; }
-  fs.rmSync(way, { recursive: true, force: true });
+// Second test seam: FAKE_DOCKER_SLOW_LOOK=<ms>, a caller that stands still right after it has read who holds the lock.
+function takeOver(lock, tag) {
+  const holder = lockHolder(lock);
+  if (!holder || !(holder.pid > 1)) return false;
+  if (process.env.FAKE_DOCKER_SLOW_LOOK) Atomics.wait(sleepBuffer, 0, 0, Number(process.env.FAKE_DOCKER_SLOW_LOOK));
+  try { process.kill(holder.pid, 0); return false; } catch (e) { if (e.code !== "ESRCH") return false; }
+  try { fs.renameSync(path.join(lock, holder.name), path.join(lock, tag)); return true; } catch { return false; } // released, or taken over by another one
 }
 function withState(folder, fn) {
   fs.mkdirSync(folder, { recursive: true });
@@ -326,11 +325,11 @@ function withState(folder, fn) {
   const tag = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
   const own = `${lock}.built-${tag}`;
   fs.mkdirSync(own);
-  fs.writeFileSync(path.join(own, "holders"), String(process.pid)); // the holder, for cleanOrphanedLock
+  fs.writeFileSync(path.join(own, tag), "");
   dieAt("built");
   for (;;) {
     try { fs.renameSync(own, lock); break; } catch (e) { if (e.code !== "ENOTEMPTY" && e.code !== "EEXIST") throw e; }
-    cleanOrphanedLock(lock);
+    if (takeOver(lock, tag)) { fs.rmSync(own, { recursive: true, force: true }); break; }
     Atomics.wait(sleepBuffer, 0, 0, 5); // lock poll interval
   }
   dieAt("taken");

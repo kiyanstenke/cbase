@@ -165,7 +165,7 @@ function inState(fd, daemon, fn) {
     try { fs.mkdirSync(lock); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
     Atomics.wait(tick, 0, 0, 5); // tick of the lock, no deadline
   }
-  fs.writeFileSync(path.join(lock, "holders"), String(process.pid));
+  fs.writeFileSync(path.join(lock, `${process.pid}-test`), ""); // its holder, as fake-docker.mjs names it
   try {
     const file = path.join(folder, "state.json");
     const z = JSON.parse(fs.readFileSync(file, "utf8"));
