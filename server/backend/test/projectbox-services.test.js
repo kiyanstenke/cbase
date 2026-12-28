@@ -941,6 +941,8 @@ async function withSignals(fn) {
   process.kill = function (pid, sig) { if (sig !== 0) signals.push([pid, sig]); return real.call(process, pid, sig); };
   try { return await fn(signals); } finally { process.kill = real; }
 }
+// The signals to the group of `pid` in their order; KILL goes out again until nobody is left (runtime/process-group.js killGroup), how often is up to the system.
+const kinds = (signals, pid) => signals.filter(([p]) => p === -pid).map(([, sig]) => sig).filter((sig, i, all) => sig !== "SIGKILL" || all[i - 1] !== sig);
 async function trapService(dir, projectId, id) {
   const marker = path.join(dir, `mitglied-${projectId}-${id}`);
   const run = startSimple({ projectId, service: { id, name: `t${id}`, startCommand: trapCommand(marker) }, cwd: dir });
@@ -964,7 +966,7 @@ test("(18) a member that ignores TERM is gone after the stop: stopService sends 
         members.push(member);
         const s = await withSignals(async (signals) => {
           const r = await stopService({ projectId: "P3", serviceId: id });
-          assert.deepEqual(signals.filter(([p]) => p === -run.pid).map(([, sig]) => sig), ["SIGTERM", "SIGKILL"],
+          assert.deepEqual(kinds(signals, run.pid), ["SIGTERM", "SIGKILL"],
             `service ${id}: the signals to the group ${JSON.stringify(signals)}`);
           return r;
         });
@@ -980,7 +982,7 @@ test("(18) a member that ignores TERM is gone after the stop: stopService sends 
       assert.deepEqual(nativeRuns("P4"), [{ serviceId: 3, pid: run.pid }]);
       const r = await withSignals(async (signals) => {
         const e = await endNativeRuns("P4", [3], { graceMs: 1_000 });
-        assert.deepEqual(signals.filter(([p]) => p === -run.pid).map(([, sig]) => sig), ["SIGTERM", "SIGKILL"],
+        assert.deepEqual(kinds(signals, run.pid), ["SIGTERM", "SIGKILL"],
           `relocation: the signals to the group ${JSON.stringify(signals)}`);
         return e;
       });

@@ -13,6 +13,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   On a Mac the refusal of a first Claude account that is connected already says that its login stays in the keychain.
 - Models only a further Claude account has are offered as soon as its own sign-in has fetched their list, not only after something ran with it.
 - If the browser that `CBASE_CHROMIUM` names is not there, none is started and the message names it; before, the installed Chrome was taken without a word.
+- On a Mac nothing is left behind any more when a service, a language server, a command or a monitor of an agent is ended in the very moment it starts another process.
 
 ## [0.19.0] - 2026-12-28
 

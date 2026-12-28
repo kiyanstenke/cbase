@@ -19,6 +19,7 @@ import path from "node:path";
 import { checkPort } from "./ports.js";
 import { T } from "./i18n.js";
 import { inProject } from "./runtime/inProject.js";
+import { killGroup } from "./runtime/process-group.js";
 import { realRoots, removeInArea, createFolderInArea, openFileWithoutReference } from "./runtime/real-path.js";
 import { projectboxOps } from "./projectbox/ops.js";
 import { DockerError, docker, dockerIn } from "./projectbox/docker.js";
@@ -218,6 +219,12 @@ function groupOfTheEntry(run) {
 function startGroupAlive(run) {
   if (!run?.pid || run.instance || run.pidStart == null) return false;
   return groupOfTheEntry(run) === "own";
+}
+/** KILL to the group, and a moment for it to be empty: what was forked while it was hit is hit again. → was anybody there? */
+async function groupKilled(pgid) {
+  const gone = killGroup(pgid);
+  if (gone) await Promise.race([gone, delay(1_000)]);
+  return Boolean(gone);
 }
 /** Does any member of process group `pgid` live (not just its leader)? */
 function groupAlive(pgid) {
@@ -911,18 +918,14 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   // after a restart (start time does not match) gets none; a group whose leader has already ended only if the entry carries the
   // boot marker of now (otherwise it is the foreign group of a daemon that carries the same number after the restart).
   const group = run?.pid && !run.instance && groupOfTheEntry(run) === "own" ? run.pid : null;
-  const killGroup = (sig) => {
-    if (group) {
-      try {
-        process.kill(-group, sig);
-        killed.add(group);
-      } catch {
-        /* group already gone */
-      }
+  if (group) {
+    try {
+      process.kill(-group, "SIGTERM");
+      killed.add(group);
+    } catch {
+      /* group already gone */
     }
-  };
-
-  killGroup("SIGTERM");
+  }
   // Never our own process and none of its ancestors (foreignListener).
   if (p != null) {
     for (const pid of (await foreignListener(p)) ?? []) {
@@ -938,7 +941,7 @@ export async function stopService({ projectId, serviceId, port, container = "", 
   await delay(1500);
 
   // Hard-kill the survivors.
-  killGroup("SIGKILL");
+  if (await groupKilled(group)) killed.add(group);
   if (p != null) {
     for (const pid of (await foreignListener(p)) ?? []) {
       try {
@@ -1865,15 +1868,14 @@ export function nativeRuns(projectId) {
 
 // `targets`: [{ serviceId, pid }], confirmed as our own by the caller. The TERM goes out before the first await. → whom only the cap hit
 async function endGroups(projectId, targets, graceMs) {
-  const group = (pid, sig) => { try { process.kill(-pid, sig); return true; } catch { return false; } };
-  for (const l of targets) group(l.pid, "SIGTERM");
+  for (const l of targets) try { process.kill(-l.pid, "SIGTERM"); } catch { /* already gone */ }
   const until = Date.now() + Math.max(0, graceMs);
   while (targets.some((l) => groupAlive(l.pid)) && Date.now() < until) await delay(50);
-  return targets.filter((l) => groupAlive(l.pid)).map((l) => {
+  return Promise.all(targets.filter((l) => groupAlive(l.pid)).map(async (l) => {
     console.warn(`[services] native service ${l.serviceId} of project ${projectId} still lives after ${graceMs} ms (cap) — SIGKILL to the group`);
-    group(l.pid, "SIGKILL");
+    await groupKilled(l.pid);
     return l.serviceId;
-  });
+  }));
 }
 
 /** The project is being removed: end what cbase started for it in B and forget all its runs — the rows with the stop button go, and a

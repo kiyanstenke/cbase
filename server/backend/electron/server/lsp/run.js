@@ -11,6 +11,7 @@
 // hits, the process is killed (with an instance the group in the container, runtime/inProject.js; without, its own group in B)
 // and the result says so (`cap: "deadline" | "output"`), never a silent truncation.
 import { inProject } from "../runtime/inProject.js";
+import { killGroup } from "../runtime/process-group.js";
 import { closeStdin, writeStdin } from "../providers/kind-stdin.js";
 import { environmentInB } from "./sessions.js";
 import { aboutThere, isThere } from "./there.js";
@@ -37,7 +38,7 @@ export function runInProject(inst, program, args, { cwd, stdin = null, deadlineM
     let finished = false;
     const end = () => {
       if (inst) { try { kind.kill("SIGKILL"); } catch { /* gone */ } return; }
-      try { process.kill(-kind.pid, "SIGKILL"); } catch { try { kind.kill("SIGKILL"); } catch { /* gone */ } }
+      if (!killGroup(kind.pid)) { try { kind.kill("SIGKILL"); } catch { /* gone */ } }
     };
     const tick = setTimeout(() => { cap = "deadline"; end(); }, deadlineMs);
     tick.unref?.();

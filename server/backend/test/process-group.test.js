@@ -4,6 +4,7 @@
 // On macOS a KILL to a group can miss a child that is forked in that very moment (152 of 467 tries with a shell that forks all the time).
 // Sent once, that child stayed for good and `endGroup` never came back. Here the first KILL reaches nobody.
 // Counter-test: a `groupGone` that sends it once ⇒ red ("asked only once"), told by counted looks, not by time.
+// The same for `killGroup`, which every other place uses that ends a group at once: nobody else sends a KILL to one (read from the sources).
 //
 // Run:  node --test --test-reporter=tap server/backend/test/process-group.test.js
 import assert from "node:assert/strict";
@@ -13,7 +14,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { endChildrenAndWait } from "./agent-harness.mjs";
-import { endGroup, trackGroup } from "../electron/server/runtime/process-group.js";
+import { endGroup, killGroup, trackGroup } from "../electron/server/runtime/process-group.js";
+import { endGroup as endShell } from "../electron/server/providers/tool-runtime.js";
 import { processAlive } from "./process-group.mjs";
 
 test("a KILL that missed somebody is sent again until the group is empty", async (t) => {
@@ -35,6 +37,28 @@ test("a KILL that missed somebody is sent again until the group is empty", async
   await Promise.race([endGroup(proc, { graceMs: 0 }), once]);
   assert.ok(kills > 1, String(kills));
   assert.throws(() => real.call(process, -pgid, 0), { code: "ESRCH" });
+});
+
+for (const [name, end] of [["killGroup", (child) => killGroup(child.pid)], ["a shell of an agent (tool-runtime.js)", (child) => endShell(child)]]) test(`${name}: who was forked while the group was hit is hit again`, async (t) => {
+  // The leader forks and is gone; its child is the one the first KILL did not see.
+  const child = spawn("/bin/sh", ["-c", "sleep 3600 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] }), pgid = child.pid, real = process.kill;
+  t.after(() => { process.kill = real; try { real.call(process, -pgid, "SIGKILL"); } catch { /* gone */ } });
+  const missed = Number(String(await new Promise((r) => child.stdout.once("data", r))));
+  let kills = 0;
+  process.kill = (pid, sig) => real.call(process, pid === -pgid && sig === "SIGKILL" && ++kills === 1 ? pgid : pid, sig);
+  const over = new Promise((r) => child.once("close", r)); // its child holds the pipe: whoever asks only once waits here for ever
+  end(child);
+  await over;
+  assert.equal(processAlive(missed), false);
+});
+test("a group of nobody is told, and one is never taken for this very process", () => {
+  assert.deepEqual([killGroup(0), killGroup(1), killGroup(-5), killGroup(undefined)], [null, null, null, null]);
+});
+test("nobody sends a single KILL to a group", () => {
+  const server = path.join(import.meta.dirname, "..", "electron"), files = fs.readdirSync(server, { recursive: true }).filter((f) => f.endsWith(".js"));
+  const single = files.filter((f) => f !== path.join("server", "runtime", "process-group.js") && fs.readFileSync(path.join(server, f), "utf8").split("\n").some((l) => !/^\s*(\/\/|\*)/.test(l) && /process\.kill\([^)]*-[^)]*["']SIGKILL["']/.test(l)));
+  assert.ok(files.length > 500);
+  assert.deepEqual(single, []);
 });
 
 test("the clean-up of a test ends who it wrote down, not who has the number now", async (t) => {

@@ -34,6 +34,7 @@ import { T, atUiLangSwitch, getUiLang } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { inProject } from "../runtime/inProject.js";
 import { refusedThere } from "../runtime/onMachine.js";
+import { killGroup } from "../runtime/process-group.js";
 import { storageSituation } from "../workflows/storage-gate.js";
 import { Connection } from "./connection.js";
 import { entryFor } from "./table.js";
@@ -377,7 +378,7 @@ function kill(s) {
   // With an instance `kill` hits the group in the container and escalates itself (runtime/inProject.js); in B the server is the
   // leader of its own group (detached) — SIGKILL to it also takes tsserver along, immediately and synchronously.
   if (s.instance) { try { k.kill("SIGTERM"); } catch { /* gone */ } return; }
-  try { process.kill(-k.pid, "SIGKILL"); } catch { try { k.kill("SIGKILL"); } catch { /* gone */ } }
+  if (!killGroup(k.pid)) { try { k.kill("SIGKILL"); } catch { /* gone */ } }
 }
 
 /** What a server on a machine is told at its start, and only the machine knows or has to be given. */

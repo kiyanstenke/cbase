@@ -32,6 +32,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import process from "node:process";
+import { killGroup } from "./runtime/process-group.js";
 
 export const OWNER_SWITCH = "--cbase-browser-owner";
 export const ownerMarker = (pid = process.pid) => `${OWNER_SWITCH}=${pid}`;
@@ -110,7 +111,8 @@ export async function sweepOrphanedBrowsers({ list = markedProcesses } = {}) {
   try { rows = await list(); } catch (e) { console.warn(`[browser] sweep: process list failed: ${e?.message || e}`); return { ended }; }
   for (const r of rows) {
     if (r.owner === process.pid || pidAlive(r.owner)) continue;
-    try { process.kill(r.pgid === r.pid ? -r.pid : r.pid, "SIGKILL"); ended.push({ pid: r.pid, pgid: r.pgid, owner: r.owner }); } catch { /* gone */ }
+    if (r.pgid === r.pid) { if (!killGroup(r.pid)) continue; } else try { process.kill(r.pid, "SIGKILL"); } catch { continue; /* gone */ }
+    ended.push({ pid: r.pid, pgid: r.pgid, owner: r.owner });
   }
   if (ended.length) console.warn(`[browser] sweep: ${ended.length} orphaned browser process(es) of an ended backend killed: ${ended.map((e) => e.pid).join(", ")}`);
   return { ended };

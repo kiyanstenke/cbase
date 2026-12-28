@@ -5,6 +5,9 @@
 // with `trackGroup` and ends it with `endGroup`. Users: the own browsers (../browser-process.js), the document converter
 // (../chats/office-preview.js), the MCP servers of the loop engine (../providers/mcp-client.js).
 //
+// WHO WANTS IT GONE AT ONCE calls `killGroup`, tracked or not: services, language servers, shells and monitors of agents, helpers with a
+// deadline. Never a single `process.kill(-pid, "SIGKILL")`: on macOS that misses a child forked in the very moment (README.md, guard below).
+//
 // THE NETS: every registered group stays in `liveGroups` until it is provably empty. `process.on("exit")` sends KILL to every one
 // still there (synchronous — a gentle end belongs to the caller's "serverEnd"). At SIGTERM/SIGINT the same, but ONLY if no one
 // else listens for the signal (headless.js does: its endServer runs "serverEnd" and then exits): then the signal is raised again
@@ -16,7 +19,7 @@
 // Guards: server/backend/test/process-group.test.js, browser-orphans.test.js, office-preview.test.js, mcp-client.test.js.
 import process from "node:process";
 
-const liveGroups = new Map(); // pgid -> proc (own group in B, not yet provably empty)
+const liveGroups = new Map(); // pgid -> proc, null for one that was only killed (own group in B, not yet provably empty)
 
 function groupAlive(pgid) {
   try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; }
@@ -56,6 +59,17 @@ function childGone(proc, graceMs) {
     hard.unref?.();
     proc.once("exit", () => { clearTimeout(hard); resolve(); });
   });
+}
+/**
+ * KILL to the whole group `pgid` of B, now and again until it is empty. → a promise that it is, or null when nobody was reached (the caller may
+ * then try the child alone). Nobody has to wait for it; what is left when B ends gets its KILL there.
+ */
+export function killGroup(pgid) {
+  if (!Number.isInteger(pgid) || pgid <= 1) return null;
+  try { process.kill(-pgid, "SIGKILL"); } catch { return null; }
+  if (!liveGroups.has(pgid)) liveGroups.set(pgid, null);
+  installNets();
+  return groupGone({ cbaseGroup: pgid }, 0);
 }
 // The group outlives its leader by a moment (helpers end after it) — asked until empty, KILL after the grace.
 function groupGone(proc, graceMs) {

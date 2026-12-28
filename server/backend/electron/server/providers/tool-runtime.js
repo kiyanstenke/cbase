@@ -22,6 +22,7 @@ import { withLfsEnvironment } from "../runs/lfs-environment.js";
 import * as access from "../runtime/fileAccess.js";
 import { globToRegExp } from "../runtime/fileAccess.js";
 import { boundedWork } from "../runtime/bounded-work.js";
+import { killGroup } from "../runtime/process-group.js";
 import crypto from "node:crypto";
 // The ONE rule against detached shells — the same as the PreToolUse hook of the Claude CLI.
 import { DETACH_RULE, detachReason, detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
@@ -651,6 +652,7 @@ export function endGroup(child, signal = "SIGKILL") {
   if (!child) return;
   if (child.inProject) { try { child.kill(signal); } catch { /* already gone */ } return; }
   if (OWN_GROUP && child.pid) {
+    if (signal === "SIGKILL" && killGroup(child.pid)) return;
     try { process.kill(-child.pid, signal); return; } catch { /* group already gone — then the child alone */ }
   }
   try { child.kill(signal); } catch { /* already gone */ }

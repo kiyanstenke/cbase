@@ -10,6 +10,7 @@
 // goes to `onOutput` in BOTH kinds (the owner writes it to the log file and keeps the last lines for the end notice).
 // The ONE start function: a watch starts in the project container of the instance, without one locally.
 import { inProject } from "../runtime/inProject.js";
+import { killGroup } from "../runtime/process-group.js";
 import { withLfsEnvironment } from "../runs/lfs-environment.js";
 import { withNice } from "../../mcp/cpu-saver.js"; // "save computing power"
 import crypto from "node:crypto";
@@ -63,7 +64,7 @@ function killProcessTree(child, signal = "SIGTERM") {
   if (child.inProject) { try { child.kill(signal); } catch {} return; }
   try {
     // Unix: monitor commands run in a process group of their own, so that their children end too.
-    if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
+    if (process.platform !== "win32" && child.pid) { if (signal !== "SIGKILL") process.kill(-child.pid, signal); else if (!killGroup(child.pid)) child.kill(signal); }
     else child.kill(signal);
   } catch {
     try { child.kill(signal); } catch {}

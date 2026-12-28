@@ -175,6 +175,7 @@ import zlib from "node:zlib";
 import { DIRS } from "../app-state.js";
 import { areaInRuntimeFolder } from "../runs/runtime-write.js";
 import { serverEnds } from "../runs/server-end.js";
+import { killGroup } from "../runtime/process-group.js";
 import { inFolderInArea } from "../runtime/real-path.js";
 import * as store from "../store.js";
 import { MAIN, containerName, isCopy } from "./creation.js";
@@ -745,7 +746,7 @@ function performAction(program, args, { capMs, purpose }) {
     const subprocess = spawn(program, args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
     const end2 = (fn) => { if (finished) return; finished = true; end(); fn(); };
     const end = withCap(capMs, purpose, (e) => end2(() => {
-      try { process.kill(-subprocess.pid, "SIGKILL"); } catch { try { subprocess.kill("SIGKILL"); } catch { /* gone */ } }
+      if (!killGroup(subprocess.pid)) { try { subprocess.kill("SIGKILL"); } catch { /* gone */ } }
       reject(e);
     }));
     subprocess.stderr.on("data", (b) => { if (errN < 8192) { err.push(b); errN += b.length; } });

@@ -45,6 +45,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import * as store from "../store.js";
 import { DIRS } from "../app-state.js";
+import { killGroup } from "../runtime/process-group.js";
 import { readSnapshot } from "../stacks/code-snapshot.js";
 import { copyLocation } from "../stacks/location.js";
 import { OUTPUT_CAP, READ_CAP_MS, copyComparison, readInstance } from "./read.js";
@@ -217,7 +218,7 @@ export function runInB(_inst, cwd, cmd, args, { env, timeout, maxBuffer } = {}) 
     const end = (reason) => {
       if (cap) return;
       cap = reason;
-      try { process.kill(-subprocess.pid, "SIGKILL"); } catch { try { subprocess.kill("SIGKILL"); } catch { /* already gone */ } }
+      if (!killGroup(subprocess.pid)) { try { subprocess.kill("SIGKILL"); } catch { /* already gone */ } }
     };
     const take = (target) => (d) => {
       set += d.length;
