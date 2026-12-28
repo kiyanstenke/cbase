@@ -92,7 +92,8 @@ version back. A version that ends only after that is mended by the next one, not
 The folder is left out of the backups of the system: the sign-ins lie in it.
 
 The first package comes with `install.sh` or with the desktop app; both check it like an update (`update.js` `lay`), against the team of a signer the
-person was shown or against the team that signed the app (`verifyPackage(file, like)`).
+person was shown or against the team that signed the app (`verifyPackage(file, like)`). An update and the desktop app also want Apple's check of the
+package (`notarized`); its ticket is stapled to the package, so the machine needs no way to Apple for it. The script only says whether it is there.
 
 On Linux there is no package yet: nobody could check who signed it. The service runs from the repository there, a yes is typed, and the key is a file.
 

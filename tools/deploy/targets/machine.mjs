@@ -118,7 +118,7 @@ async function sign(app, identity) {
   await code(app);
   await act("codesign", ["--verify", "--deep", "--strict", "-R=anchor apple generic and identifier \"dev.cbase.machine\"", app]);
   const { id, issuer, path: key } = config.mobile.apiKey;
-  if (!id || !issuer || !key) { log.warn("Not checked by Apple: without mobile.apiKey in deploy.local.json nothing is sent there. The installer says so."); return; }
+  if (!id || !issuer || !key) { log.warn("Not checked by Apple: without mobile.apiKey in deploy.local.json nothing is sent there. Connected machines and the desktop app refuse such a package; the installer says so and asks."); return; }
   const zip = `${app}.zip`;
   await act("ditto", ["-c", "-k", "--keepParent", app, zip]);
   await act("xcrun", ["notarytool", "submit", zip, "--key", key, "--key-id", id, "--issuer", issuer, "--wait"], { timeout: 3_600_000 });

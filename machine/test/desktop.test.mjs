@@ -5,7 +5,7 @@
 // the key kept after a refusal of the server → "leaves nothing"; `begun` never set, or `settle` without looking at it → "half a connection"; the autostart
 // left where nobody is connected → "removed from cbase"; `gone` out of `agreed` or out of `phone` → "nobody waits"; the code of a refusal
 // left out → "a refusal"; the stop noted without a connection → "a stop while"; the grant as a word of its own → "begins with a dash"; `done.user` not compared, `Taken` not understood by `settle` →
-// "answers for somebody else at the end"; the team not compared, `like` not asked for, the rule without the name of the app → "a package before the first starter".
+// "answers for somebody else at the end"; the team not compared, `like` not asked for, the rule without the name of the app or without `notarized` → "a package before the first starter".
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -192,7 +192,7 @@ test("a package before the first starter lies here: whole, of this name, and of 
     const asked = () => fs.readFileSync(path.join(dir, "asked"), "utf8").trim().split("\n");
     says('case "$1" in -dvv) echo "TeamIdentifier=ABCDE12345" >&2;; esac');
     assert.equal(await signedLike("/x/new.app", "/x/own.app", dummy), true);
-    assert.deepEqual(asked(), ["-dvv /x/own.app", '--verify --deep --strict=all --all-architectures -R =identifier "dev.cbase.machine" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" /x/new.app']);
+    assert.deepEqual(asked(), ["-dvv /x/own.app", '--verify --deep --strict=all --all-architectures -R =identifier "dev.cbase.machine" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and notarized /x/new.app']);
     says('case "$1" in -dvv) echo "TeamIdentifier=ABCDE12345" >&2;; *) exit 3;; esac');
     assert.equal(await signedLike("/x/new.app", "/x/own.app", dummy), false);
     for (const none of ["TeamIdentifier=not set", 'TeamIdentifier=X\\"or 1', ""]) { says(`echo '${none}' >&2`); assert.equal(await signedLike("/x/new.app", "/x/own.app", dummy), false, none); }

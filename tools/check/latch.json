@@ -1622,6 +1622,11 @@
         "reason": "starts the real Electron: the app is one for macOS; what the main process and the preload do with the language is tested everywhere in the same file"
       },
       {
+        "file": "machine/test/native.test.mjs",
+        "title": "a package is asked the same by the starter and by the desktop app: name, team and Apple's check",
+        "reason": "csreq is macOS's own reader of this rule"
+      },
+      {
         "file": "client/test/machine-electron.test.mjs",
         "title": "the bench went through to its end, and nothing was installed",
         "reason": "starts the real Electron: the app is one for macOS; the decisions are tested everywhere in machine-window.test.mjs"

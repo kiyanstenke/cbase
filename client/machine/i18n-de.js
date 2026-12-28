@@ -25,7 +25,7 @@ export const DE = {
   "This server has no package for this system yet.": "Dieser Server hat noch kein Paket für dieses System.",
   "This copy of the app is not signed, so it cannot check who made the service. Connect with a signed one.": "Diese Kopie der App ist nicht signiert und kann deshalb nicht prüfen, von wem der Dienst stammt. Verbinde die Maschine mit einer signierten.",
   "The service that was on this machine came from somebody else than this app. Remove it first.": "Der Dienst, der auf dieser Maschine war, stammt von jemand anderem als diese App. Entferne ihn zuerst.",
-  "The package was not signed by the people who made this app. Nothing was installed.": "Das Paket ist nicht von denen signiert, von denen diese App stammt. Es wurde nichts installiert.",
+  "The package was not signed by the people who made this app, or Apple has not checked it. Nothing was installed.": "Das Paket ist nicht von denen signiert, von denen diese App stammt, oder Apple hat es nicht geprüft. Es wurde nichts installiert.",
   "There is too little room on the disk of this machine.": "Auf der Platte dieser Maschine ist zu wenig Platz.",
   "It was not confirmed, so nothing has changed.": "Es wurde nicht bestätigt, also hat sich nichts geändert.",
   "This system cannot ask you here yet. Use the command cbase-machine in a terminal.": "Dieses System kann dich hier noch nicht fragen. Nimm den Befehl cbase-machine in einem Terminal.",

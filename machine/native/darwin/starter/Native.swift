@@ -102,12 +102,13 @@ enum Native {
 
     // MARK: The package
 
-    /// Signed by the team that signed this very program, with the same name, whole down to the last nested part. Without a team of its own —
-    /// built by hand, not signed — nothing counts as the same.
+    /// Signed by the team that signed this very program, with the same name, whole down to the last nested part, and checked by Apple; its ticket is
+    /// stapled to it, so nobody has to be reached (platform/darwin/signature.js has the same rule). Without a team of its own — built by hand, not
+    /// signed — nothing counts as the same.
     static func signedByUs(_ app: URL) throws -> Bool {
         guard let team = ownTeam(), team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil else { return false }
         var requirement: SecRequirement?
-        let text = "identifier \"\(bundleId)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        let text = "identifier \"\(bundleId)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and notarized"
         guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return false }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return false }

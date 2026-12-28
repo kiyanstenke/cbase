@@ -45,7 +45,7 @@
 //   unbacked(folder)       → left out of the backups of this system or not
 //   packaged()             → { folder, program }: the one folder a package of this system holds, and where in it the program lies that the autostart
 //                            starts; null: there is no package for it
-//   verifyPackage(file, like?) → signed by the same identity as this service or not; `like`: as that app, for the desktop app, which asks before a
+//   verifyPackage(file, like?) → signed by the same identity as this service, and checked by the maker of the system where it does that; `like`: as that app, for the desktop app, which asks before a
 //                            service lies here
 //   signer(app)            → who signed that program, as an opaque name, or null: nobody whom this system knows
 import os from "node:os";

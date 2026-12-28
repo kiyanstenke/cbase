@@ -111,7 +111,7 @@ export async function lay({ service, offer, packaged, download, verify, came = (
     const inside = fs.readdirSync(folder);
     if (inside.length !== 1 || inside[0] !== packaged.folder) throw new Error(`it holds something else than ${packaged.folder}`);
     const app = path.join(folder, inside[0]);
-    if (!(await verify(app))) throw Object.assign(new Error("not signed by the same people as this service"), { code: "SIGNATURE" });
+    if (!(await verify(app))) throw Object.assign(new Error("not signed by the same people as this service, or not checked by Apple"), { code: "SIGNATURE" });
     if (!runs(app, packaged)) throw new Error("the program the autostart starts is not in it");
     const list = fs.readdirSync(folder, { recursive: true }).filter((n) => n.split(path.sep).slice(-2).join("/") === "service/package.json" && !n.includes("node_modules"));
     const real = list.length === 1 ? JSON.parse(fs.readFileSync(path.join(folder, list[0]), "utf8")).version : null;

@@ -502,8 +502,9 @@ Code, Codex and the language servers, in the versions of the backend Dockerfile.
 version by themselves as soon as no agent works there, and go back alone when it does not run.
 
 It needs a certificate "Developer ID Application" of a paid Apple developer account, named in `machine.identity` in `deploy.local.json`. Keep to one team: a
-machine takes no package of another, whatever the server says. With `mobile.apiKey` the package also goes to Apple for notarisation. Without a
-certificate nothing is uploaded. `machine` is not part of `all`, and it does not run through the wrapper `./deploy`.
+machine takes no package of another, whatever the server says. With `mobile.apiKey` the package also goes to Apple for notarisation; without it, updates and
+the desktop app refuse the package. Without a certificate nothing is uploaded. `machine` is not part of `all`, and it does not run through the wrapper
+`./deploy`.
 
 ## `mobile`
 

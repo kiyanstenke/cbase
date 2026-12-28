@@ -31,6 +31,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   or a waiting workflow, and a note not filed yet, are still there when you come back.
 - The menu of the desktop app is German when the app is.
 
+### Security
+
+- A new version of the service for connected machines, and the first one the desktop app installs, is taken only if Apple has checked the package. A package that
+  is only signed is refused. The proof lies in the package, so the machine does not have to reach Apple.
+
 ## [0.19.0] - 2026-12-28
 
 ### Added

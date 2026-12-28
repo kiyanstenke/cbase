@@ -3,7 +3,7 @@
 //
 // SABOTAGE (each seen red): a variable without a value in Native.swift → "the starter compiles"; four ends instead of three, the minute not asked, the
 // bad version not named → "the way back"; the pid as the scope → "the helper"; a verb missing in the dummy → "the calls"; `&` not escaped → "what
-// the system reads"; `collected` or the question after `ending` left out → "asked to end"; `wasUp` always false → "a service that came as far".
+// the system reads"; `collected` or the question after `ending` left out → "asked to end"; `wasUp` always false → "a service that came as far"; `and notarized` out of one of the two rules, or `or` in its place → "a package is asked the same".
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -98,6 +98,15 @@ test("the helper names the scope of a process that detached twice, and it is the
     assert.equal(scopes.get(pid), scopes.get(process.pid));
     assert.ok(new Set(scopes.values()).size > 1, "not one for everything");
   } finally { child.stdio[3].destroy(); }
+});
+
+test("a package is asked the same by the starter and by the desktop app: name, team and Apple's check", MAC, () => {
+  const read = (f) => fs.readFileSync(fileURLToPath(new URL(f, import.meta.url)), "utf8");
+  const swiftRule = /let text = "((?:[^"\\]|\\.)*)"\n/.exec(read("../native/darwin/starter/Native.swift"))[1].replaceAll('\\(bundleId)', /let bundleId = "([^"]+)"/.exec(["main", "Native"].map((n) => read(`../native/darwin/starter/${n}.swift`)).join("\n"))[1]).replaceAll("\\(team)", "ABCDE12345").replaceAll('\\"', '"');
+  const js = read("../platform/darwin/signature.js"), own = /const rule = `=(.*)`;/.exec(js)[1].replace("${PACKAGE_ID}", /const PACKAGE_ID = "([^"]+)"/.exec(js)[1]).replace("${team}", "ABCDE12345");
+  assert.equal(swiftRule, own);
+  // The system reads it, and reads it as meant.
+  assert.equal(run("/usr/bin/csreq", "-r", `=${own}`, "-t").trim(), 'identifier "dev.cbase.machine" and anchor apple generic and certificate leaf[subject.OU] = ABCDE12345 and notarized');
 });
 
 test("the calls of the starter, of the bridge and of the dummy are the same", () => {
