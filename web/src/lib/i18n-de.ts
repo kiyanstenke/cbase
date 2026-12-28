@@ -1259,6 +1259,8 @@ export const DE: Record<string, string> = {
   "SSH remote detected. Add an SSH key (Terminal tab, ~/.ssh) or switch the remote to HTTPS — then token access works.": "SSH-Remote erkannt. Hinterlege einen SSH-Key (Terminal-Reiter, ~/.ssh) oder stelle das Remote auf HTTPS um — dann funktioniert der Zugang per Token.",
   "Stored for this workspace and used for all Git actions. A personal access token works best as the password.": "Wird für diesen Workspace gespeichert und für alle Git-Aktionen verwendet. Als Passwort eignet sich ein Personal Access Token.",
   "Token / password": "Token / Passwort",
+  "Applies to the whole workspace and all Git actions on {host}. In its settings at GitHub the token needs this repository chosen and Contents allowed: read is enough to clone, read and write if agents are to push.": "Gilt für den ganzen Workspace und alle Git-Aktionen auf {host}. In seinen Einstellungen bei GitHub braucht das Token dieses Repository ausgewählt und „Contents“ erlaubt: zum Klonen reicht Lesen, Lesen und Schreiben, wenn Agenten pushen sollen.",
+  "{source}: {reason}": "{source}: {reason}",
   "Trying…": "Versuche…",
   "Save & retry": "Speichern & erneut versuchen",
   "Runs on the server/locally in the same network as the hosted apps (localhost reachable)": "Läuft auf dem Server/lokal im selben Netz wie die gehosteten Apps (localhost erreichbar)",

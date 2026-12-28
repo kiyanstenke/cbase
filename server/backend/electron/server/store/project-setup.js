@@ -46,6 +46,9 @@ const UPLOAD_ADDENDUM = Object.freeze([
   ["state_since", "INTEGER NOT NULL DEFAULT 0"],
 ]);
 
+/** `refused`: why the host of a clone took the access and said no, `{ reason, why }` (git-refusal.js); the view shows it with the two codes it belongs to. */
+const SOURCE_ADDENDUM = Object.freeze([["refused", "TEXT NOT NULL DEFAULT ''"]]);
+
 function initProjectSetupSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_setup (
@@ -120,6 +123,10 @@ function initProjectSetupSchema() {
   for (const [column, kind] of UPLOAD_ADDENDUM) {
     if (!columns.has(column)) db.exec(`ALTER TABLE project_upload ADD COLUMN ${column} ${kind}`);
   }
+  const sourceColumns = new Set(db.prepare("PRAGMA table_info(project_setup_source)").all().map((c) => c.name));
+  for (const [column, kind] of SOURCE_ADDENDUM) {
+    if (!sourceColumns.has(column)) db.exec(`ALTER TABLE project_setup_source ADD COLUMN ${column} ${kind}`);
+  }
 }
 
 const jsonFrom = (text, fallback = null) => {
@@ -133,7 +140,7 @@ function mapSource(r) {
     projectId: r.project_id, seq: r.seq, kind: r.kind, target: r.target, name: r.name, state: r.state, error: r.error, code: r.code,
     host: r.host, cloneUrl: r.clone_url, cloneBranch: r.clone_branch, cloneFetched: Boolean(r.clone_fetched),
     submoduleFetched: Boolean(r.submodule_fetched), lfsFetched: Boolean(r.lfs_fetched), operation: r.operation, archiveId: r.archive_id,
-    mapping: jsonFrom(r.mapping), bytes: r.bytes, process: r.process, stateSince: r.state_since,
+    refused: jsonFrom(r.refused), mapping: jsonFrom(r.mapping), bytes: r.bytes, process: r.process, stateSince: r.state_since,
   };
 }
 
@@ -179,10 +186,11 @@ const SETUP_COLUMNS = { step: "step", state: "state", error: "error", code: "cod
 // `name`: starting a ZIP source anew sets the name of the newly chosen archive.
 const SOURCE_COLUMNS = {
   state: "state", error: "error", code: "code", host: "host", cloneFetched: "clone_fetched", submoduleFetched: "submodule_fetched",
-  lfsFetched: "lfs_fetched", operation: "operation", archiveId: "archive_id", bytes: "bytes", process: "process", name: "name",
+  lfsFetched: "lfs_fetched", operation: "operation", archiveId: "archive_id", bytes: "bytes", process: "process", name: "name", refused: "refused",
 };
 const columnsValue = (field, v) => {
   if (field === "conflict" || field === "codeRepos") return v === null || v === undefined ? (field === "codeRepos" ? "[]" : "") : JSON.stringify(v);
+  if (field === "refused") return v ? JSON.stringify(v) : "";
   if (typeof v === "boolean") return v ? 1 : 0;
   return v === null || v === undefined ? "" : v;
 };
@@ -459,6 +467,8 @@ function setupView(e, { bootId = "", instance = null } = {}) {
       ...(interrupted ? { code: "INTERRUPTED" } : q.code ? { code: q.code } : {}),
       ...(q.error && !interrupted ? { error: q.error } : {}),
       ...(q.host ? { host: q.host } : {}),
+      // Beside the code, which older clients go by: which of the two it was, "token" | "password" | "right", and the sentence for it.
+      ...(!interrupted && q.refused && ["ACCESS_REJECTED", "SUBMODULE_ACCESS"].includes(q.code) ? { reason: q.refused.reason, why: q.refused.why } : {}),
       // Archive identity: name and last announced size of the archive of a ZIP source — the clients compare both before
       // resuming (otherwise 409 ARCHIVE_DIFFERENT).
       ...(q.kind === "zip" ? { name: q.name, bytes: q.bytes } : {}),

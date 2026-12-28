@@ -498,7 +498,7 @@ test("(9) gitPull/gitFetch with an instance and accessesFor: helpers for remote 
   } });
 
   // gitErrPayload (workspaces/git-auth.js): the host git NAMES — lowercase, without port; else that of the remote.
-  const auth = (text, host = "remote.invalid") => gitErrPayload(new Error(text), host);
+  const auth = (text, host = "remote.invalid") => gitErrPayload(new Error(text), { host });
   assert.deepEqual(auth("fatal: could not read Username for 'https://Sub.Example.invalid:8443': terminal prompts disabled"),
     { error: "fatal: could not read Username for 'https://Sub.Example.invalid:8443': terminal prompts disabled", authRequired: true, host: "sub.example.invalid", ssh: false });
   assert.equal(auth("remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://gitlab.com/g/r.git/'").host, "gitlab.com");

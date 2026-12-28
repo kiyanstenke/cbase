@@ -84,6 +84,7 @@ import { leaveOutRunning } from "../electron/server/projectbox/setup/status.js";
 import { runInstance } from "../electron/server/projectbox/run-instance.js";
 import { commandRun } from "../electron/server/runtime/git-run.js";
 import { createGraphWorktree } from "../electron/server/workflows/worktree.js";
+import { gitErrPayload } from "../electron/server/workspaces/git-auth.js";
 import { wakeStorageQueue } from "../electron/server/workflows/storage-queue.js";
 import {
   REAL_GIT, active, request, create, staging, setupRoute, finished, gitHold, gitWaiting, gitContinue, read, withCreation,
@@ -501,13 +502,25 @@ test("(K2) NO_ACCESS with host, ACCESS_REJECTED, \"not found\" with/without acce
     await sourceError(pid, "ACCESS_REJECTED");
     q = source(pid);
     assert.deepEqual({ code: q.code, host: q.host }, { code: "ACCESS_REJECTED", host: "git.example.invalid" });
+    const said = async () => { const [x] = (await viewIn(ctx, pid)).setup.sources; return [x.code, x.reason, x.why, x.error === x.why]; };
+    assert.deepEqual(await said(), ["ACCESS_REJECTED", "token", "git.example.invalid nimmt dieses Token oder Passwort nicht an.", true]);
     assert.deepEqual(helperKey(g.including("clone")[1]), ["credential.https://git.example.invalid:8443.helper"]);
 
     // "Repository not found" WITH access: rejected (a token without rights); WITHOUT access: CLONE with the last row.
     g.response("clone", "remote: Repository not found.\nfatal: repository 'https://git.example.invalid:8443/o/r.git/' not found\n");
     await again(ctx, pid);
     await sourceError(pid, "not found with access");
-    assert.equal(source(pid).code, "ACCESS_REJECTED");
+    const [code, reason, why, same] = await said();
+    assert.deepEqual([code, reason, same], ["ACCESS_REJECTED", "right", true]);
+    assert.match(why, /kein Recht auf o\/r, oder/);
+    // The git bar asks the same: only where an access of that host is stored, and under the name of the host that refused.
+    const bar = (text, host = "git.example.invalid") => gitErrPayload(new Error(text), { host, ws: ctx.ws });
+    const no = "remote: Write access to repository not granted.\nfatal: unable to access 'https://git.example.invalid/o/r.git/': The requested URL returned error: 403";
+    assert.deepEqual(bar(no), { error: "Dieser Zugang hat kein Recht auf o/r.", reason: "right", authRequired: true, host: "git.example.invalid", ssh: false });
+    assert.deepEqual(bar("remote: Repository not found.\nfatal: repository 'https://git.example.invalid/o/r.git/' not found").reason, "right");
+    const other = "remote: Repository not found.\nfatal: repository 'https://other.example.invalid/o/r.git/' not found";
+    assert.deepEqual(bar(other), { error: other }, "nothing is stored for that host");
+    assert.deepEqual(gitErrPayload(Object.assign(new Error(no), { fromOutput: true }), { host: "git.example.invalid", ws: ctx.ws }), { error: no }, "a text of the repository says nothing about the access");
     store.deleteGitCred(ctx.ws.id, "git.example.invalid");
     g.response("clone", "remote: Repository not found.\nfatal: repository 'https://git.example.invalid:8443/o/r.git/' not found\n");
     await again(ctx, pid);
@@ -550,6 +563,12 @@ test("(K3) SUBMODULE_ACCESS with the submodule's host — \"again\" resumes at s
 
     // Create the access, "again": no second clone; then LFS fails.
     store.setGitCred(ctx.ws.id, "sub.example.invalid", "sub-user", SECRET_S);
+    // An access is stored now, and its host does not take it: `error` stays the name alone, what is wrong stands beside it.
+    g.response("update", `remote: HTTP Basic: Access denied\nfatal: Authentication failed for '${URL_S}/'\n`);
+    await again(ctx, pid);
+    await sourceError(pid, "SUBMODULE_ACCESS");
+    const refused = (await viewIn(ctx, pid)).setup.sources[0];
+    assert.deepEqual([refused.code, refused.error, refused.reason, refused.why], ["SUBMODULE_ACCESS", "Submodul „lib“", "token", "sub.example.invalid nimmt dieses Token oder Passwort nicht an."]);
     lfsFails(lfsLog, "batch response: Authentication required: Authorization error\n");
     await again(ctx, pid);
     assert.equal(source(pid).host, "git.example.invalid", "\"again\" resets the host to that of the address");
@@ -559,7 +578,7 @@ test("(K3) SUBMODULE_ACCESS with the submodule's host — \"again\" resumes at s
     // ONLY the reason (the main repo, without submodule addition): the clients put it into "{source}: LFS files failed: {reason}".
     assert.equal(q.error, "batch response: Authentication required: Authorization error");
     assert.equal(g.including("clone").length, 1, "\"again\" after SUBMODULE_ACCESS cloned anew");
-    assert.equal(g.including("submodule", "update").length, 2);
+    assert.equal(g.including("submodule", "update").length, 3);
 
     lfsFails(lfsLog, null);
     const from = await streamShows(m.reader, pid, "error");
@@ -568,7 +587,7 @@ test("(K3) SUBMODULE_ACCESS with the submodule's host — \"again\" resumes at s
     const states = await sourceStatesUntilFinished(m.reader, pid, from);
     assert.equal(states[0], "lfs", `"again" after LFS stood first in ${states[0]} (${states.join(" → ")})`);
     assert.equal(g.including("clone").length, 1);
-    assert.equal(g.including("submodule", "update").length, 2, "\"again\" after LFS fetched the submodules anew");
+    assert.equal(g.including("submodule", "update").length, 3, "\"again\" after LFS fetched the submodules anew");
     assert.equal(read(path.join(proj.path, "r", "large.bin")), `LFS-CONTENT ${OID_H}\n`);
     assert.equal(read(path.join(proj.path, "r", "lib", "data.bin")), `LFS-CONTENT ${OID_S}\n`);
     withoutValues(m, await viewIn(ctx, pid));

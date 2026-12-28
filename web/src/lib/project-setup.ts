@@ -180,15 +180,17 @@ function sourceRow(
         // "Take as is" only if the repository itself has already been fetched (`fetched`, server `cloneFetched`): then the server takes it
         // without the missing submodules or LFS files (routes.js takeOver); otherwise 409.
         const takeOver = inSources && Boolean(q.fetched) && q.code !== "INTERRUPTED";
-        const text = q.state === "aborted" ? "{source}: cancelled"
+        // The host took the access and said what is wrong with it (server git-refusal.js): that sentence, for a submodule behind its name.
+        const why = access && q.why ? (q.code === "SUBMODULE_ACCESS" && q.error ? `${q.error}: ${q.why}` : q.why) : "";
+        const text = q.state === "aborted" ? "{source}: cancelled" : why ? "{source}: {reason}"
           : (q.code && q.code !== "INTERRUPTED" && CLONE_ERROR[q.code]) || "{source}: setup failed: {reason}";
         return {
           row: {
             text,
-            values: { source: name, reason: q.error || q.code || "", host: q.host || "" },
+            values: { source: name, reason: why || q.error || q.code || "", host: q.host || "" },
             tone: "error",
             actions: [
-              ...(access ? [{ kind: "access" as const, seq, ...(q.code === "ACCESS_REJECTED" ? { change: true as const } : {}) }] : []),
+              ...(access ? [{ kind: "access" as const, seq, ...(q.code === "ACCESS_REJECTED" || why ? { change: true as const } : {}) }] : []),
               { kind: "again" },
               ...(takeOver ? [{ kind: "takeOver" as const, seq }] : []),
               { kind: "leaveOut", seq },

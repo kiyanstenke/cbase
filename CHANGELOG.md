@@ -45,6 +45,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   settings. Its button used to close the sheet and open the settings of the machine at the top. While a folder in Documents, Desktop or Downloads is read, a
   quiet line says that the system there may be asking its person; and a chat without a project says that a copy needs one. On the web and in the iOS app,
   where a program that is being loaded can now be cancelled too.
+- When a Git host refuses the access that is stored for it, the row of a new project, the Git bar and the apps say what is wrong with it: the host does not
+  accept the token, GitHub takes no password but only a personal access token, or the token has no right to this repository. It said only that the access was
+  rejected. The form for an access to GitHub asks for a "Token" and says what the token needs.
+- HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`) and `why`, the sentence
+  for it; the answers of the Git routes with `authRequired` carry the same `reason`.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28

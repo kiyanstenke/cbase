@@ -4,7 +4,7 @@
 //     → 200 { skipped: false, remoteState }                fetch ran
 //     → 200 { skipped: true, remoteState, nextNotBefore }  `auto: true` within the throttle — no git, no docker
 //     → 409 with `code` (INSTANCE_NOT_READY, SETUP_RUNNING, LAYOUT_RUNNING, …) or the situation; 400 with git's error
-//       (`authRequired`/`host` like the existing fetch, workspaces/git-auth.js gitErrPayload)
+//       (`authRequired`/`host`/`reason` like the existing fetch, workspaces/git-auth.js gitErrPayload)
 //
 // THROTTLE: per (project, repo, instance) at most one fetch in FETCH_GAP_MS, but only for `auto: true` (on opening the
 // clients send that for main and every ready copy); the button sends `auto: false` and bypasses it. Counted from the end
@@ -132,7 +132,7 @@ async function fetchInWork(proj, repo, { inst, internalName }, key) {
     // fetch may already have moved individual remote refs).
     last.set(key, { at: clock(), remoteState: last.get(key)?.remoteState ?? null });
     dismissReading(proj.id, repo, internalName);
-    return response(400, gitErrPayload(e, ctx.host));
+    return response(400, gitErrPayload(e, ctx));
   }
   // The fetch ran: the remote refs are different — the reading of this (project, repo, instance) is dropped.
   dismissReading(proj.id, repo, internalName);

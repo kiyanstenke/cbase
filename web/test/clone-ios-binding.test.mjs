@@ -18,7 +18,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { bundle } from "./fixtures/component-bench.mjs";
+import { SHIMS, caught, cut, read, runSwift } from "./lib/swift-run.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -89,4 +92,58 @@ test("counter-test: two swapped expectations are noticed", () => {
   const j = cases.findIndex((f) => f.client.code === "HOST_UNCLEAR");
   const sabotaged = cases.map((f, k) => (k === i ? { ...f, client: cases[j].client } : k === j ? { ...f, client: cases[i].client } : f));
   assert.equal(deviations(sabotaged, holds).length, 2);
+});
+
+// ── The row of a clone whose host refused the access ──
+// It says what is wrong with it, the same on the web (lib/project-setup.ts) and here (Code/ProjectUpload.swift, compiled and run), and the button changes the
+// access instead of adding one. A server from before says only the code; then the sentence of before stands. What the server makes of the words of a
+// host: server/backend/test/git-refusal.test.js.
+const WHY = "This token has no right to ada/shop.", clone = (more) => ({ seq: 1, kind: "clone", target: "shop", state: "error", host: "github.com", url: "https://github.com/ada/shop.git", ...more });
+const SOURCES = [
+  clone({ code: "ACCESS_REJECTED", error: WHY, reason: "right", why: WHY }), clone({ code: "ACCESS_REJECTED", error: "the server's old sentence" }), clone({ code: "NO_ACCESS", error: "none" }),
+  clone({ code: "SUBMODULE_ACCESS", error: "Submodule “lib”", reason: "token", why: "github.com does not accept this token.", fetched: true }), clone({ code: "SUBMODULE_ACCESS", error: "Submodule “lib”", fetched: true }),
+  clone({ code: "CLONE", error: "fatal: no", why: "of another time" }), clone({ code: "INTERRUPTED" }), clone({ state: "aborted", code: "ACCESS_REJECTED", why: WHY }),
+];
+const EXPECTED = [
+  [`shop: ${WHY}`, "change"], ["shop: the access for github.com was rejected", "change"], ["shop: no access for github.com", "add"],
+  ["shop: Submodule “lib”: github.com does not accept this token.", "change"], ["shop: Submodule “lib” needs access for github.com", "add"],
+  ["shop: cloning failed: fatal: no", ""], ["shop: setup failed: INTERRUPTED", ""], ["shop: cancelled", ""],
+];
+const setups = SOURCES.map((s) => ({ state: "setUp", step: "sources", sources: [s] }));
+
+
+async function webRows(replace) {
+  const { outfile, dir } = await bundle('export { setupDisplay } from "@/lib/project-setup";', { replace });
+  try {
+    const { setupDisplay } = createRequire(import.meta.url)(outfile);
+    return setups.map((e) => {
+      const [row] = setupDisplay(e, null, 0).rows, way = row.actions.find((a) => a.kind === "access");
+      return [row.text.replace(/\{(\w+)\}/g, (_, k) => row.values[k]), way ? (way.change ? "change" : "add") : ""];
+    });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+const UPLOAD = read("Code", "ProjectUpload.swift"), ROWS = UPLOAD.slice(UPLOAD.indexOf("enum SetupAction: Hashable {"));
+const rowsOf = (rows) => runSwift({
+  "Shims.swift": `${SHIMS.replace(/func L\(.*\n/, "")}func L(_ s: String, _ p: [String: CustomStringConvertible] = [:]) -> String { p.reduce(s) { $0.replacingOccurrences(of: "{\\($1.key)}", with: $1.value.description) } }\n`,
+  "Models.swift": `import Foundation\n${cut(read("Models", "Models.swift"), "struct ProjectSetup: Codable", "struct Workspace: Codable")}`,
+  "Rows.swift": `import Foundation\nimport SwiftUI\n${rows}`,
+}, `import Foundation
+let setups = try! JSONDecoder().decode([ProjectSetup].self, from: Data(base64Encoded: "${Buffer.from(JSON.stringify(setups)).toString("base64")}")!)
+let out = setups.map { e -> [String] in
+  let row = SetupDisplay.compute(e, nil).rows[0]
+  var way = ""
+  for a in row.actions { if case .access(_, let change) = a { way = change ? "change" : "add" } }
+  return [row.text, way]
+}
+print(String(data: try! JSONEncoder().encode(out), encoding: .utf8)!)
+`);
+
+test("a refused access: the row says why, on the web and on the iPhone alike", async () => {
+  assert.deepEqual(await webRows(), EXPECTED);
+  assert.deepEqual(rowsOf(ROWS), EXPECTED);
+});
+test("… and each piece of it is needed", async () => {
+  const LIB = "lib/project-setup.ts";
+  for (const edit of [["access && q.why ?", "q.why ?"], [' || why ? { change', " ? { change"], ['q.code === "SUBMODULE_ACCESS" && q.error ? `${q.error}: ${q.why}` : q.why', "q.why"]]) assert.notDeepEqual(await webRows({ [LIB]: [edit] }), EXPECTED, `stayed green: ${edit[1]}`);
+  caught(ROWS, EXPECTED, rowsOf, [["if let why = refused(q) {", "if let why = refused(q), q.code == nil {"], [" || refused(q) != nil", ""], ['["ACCESS_REJECTED", "SUBMODULE_ACCESS"].contains(q.code ?? ""), ', ""]]);
 });

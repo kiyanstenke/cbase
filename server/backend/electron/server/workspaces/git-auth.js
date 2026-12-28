@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitRemoteTarget, hostFromGitError, isGitAuthError, isSshAuthError } from "../git.js";
+import { refusal } from "../git-refusal.js";
 import * as store from "../store.js";
 
 
@@ -60,11 +61,17 @@ async function gitAuthCtx(root, rel, opts = {}, { workspaceId = null } = {}) {
 // A text git wrote to stdout (`fromOutput`, git.js) can name files of the repo and is never taken for a rejected access.
 // `host` is the host git names in the message (git.js hostFromGitError — pull and fetch also carry the access of the
 // submodule hosts, so the rejected one may differ from the remote's); only when it names none, the remote's
-// (`host` of the caller).
-const gitErrPayload = (e, host) => {
+// (`host` of the caller's gitAuthCtx, `ws` its workspace). Where an access of that host went along and was refused, `error` is the
+// sentence that says why, and `reason` its word (git-refusal.js).
+const gitErrPayload = (e, { host = "", ws = null } = {}) => {
   const msg = String(e?.message || e);
-  if (e?.fromOutput || !isGitAuthError(msg)) return { error: msg };
-  return { error: msg, authRequired: true, host: hostFromGitError(msg) || host || "", ssh: isSshAuthError(msg) };
+  if (e?.fromOutput) return { error: msg };
+  const at = hostFromGitError(msg) || host || "", ssh = isSshAuthError(msg);
+  const given = (name) => (ws && name ? store.getGitCred(ws.id, name) : null);
+  const about = ssh ? null : refusal(msg, { host: at, secret: given(at)?.secret });
+  const refused = about && given(about.host) ? about : null;
+  if (!refused && !isGitAuthError(msg)) return { error: msg };
+  return refused ? { error: refused.why, reason: refused.reason, authRequired: true, host: refused.host, ssh } : { error: msg, authRequired: true, host: at, ssh };
 };
 
 // Delete a project folder for good — ONLY in container operation (there the server created the

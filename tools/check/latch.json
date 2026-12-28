@@ -683,6 +683,7 @@
     "ultracode-rule.test.js",
     "ui-lang-default.test.js",
     "ui-language-in-use.test.js",
+    "git-refusal.test.js",
     "relocation-procedure.test.js",
     "relocation-data.test.js",
     "relocation-end.test.js",

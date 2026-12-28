@@ -52,6 +52,8 @@ struct GitAccessSection: View {
     let save: (_ username: String, _ secret: String) async throws -> Void
     @State private var busy = false
     @State private var error = ""
+    /// It takes no password, and its tokens are given their repositories one by one.
+    private var github: Bool { host == "github.com" }
 
     var body: some View {
         Section {
@@ -60,7 +62,7 @@ struct GitAccessSection: View {
                 .autocorrectionDisabled()
                 .textContentType(.username)
                 .accessibilityIdentifier("git-access-user")
-            SecureField(L("Token / password"), text: $typed.secret)
+            SecureField(github ? "Token" : L("Token / password"), text: $typed.secret)
                 .textContentType(.password)
                 .accessibilityIdentifier("git-access-token")
             Button {
@@ -79,7 +81,7 @@ struct GitAccessSection: View {
         } header: {
             Text(L("Access for {host}", ["host": host]))
         } footer: {
-            Text(L("Applies to the whole workspace and all Git actions on {host}. A personal access token with read permission works as the password.", ["host": host]))
+            Text(github ? L("Applies to the whole workspace and all Git actions on {host}. In its settings at GitHub the token needs this repository chosen and Contents allowed: read is enough to clone, read and write if agents are to push.", ["host": host]) : L("Applies to the whole workspace and all Git actions on {host}. A personal access token with read permission works as the password.", ["host": host]))
         }
     }
 }

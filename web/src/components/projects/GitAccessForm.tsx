@@ -21,6 +21,7 @@ export function GitAccessForm({
   abort?: () => void;
   button: string;
   buttonBusy: string;
+  /** GitHub has its own: it takes no password, and its tokens are given their repositories one by one. */
   hint?: string;
   autoFocus?: boolean;
 }) {
@@ -31,6 +32,7 @@ export function GitAccessForm({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const fieldName = `${field} mt-1 w-full`;
+  const github = host.trim().toLowerCase() === "github.com";
   const ready = !busy && Boolean(host.trim()) && Boolean(username.trim()) && Boolean(secret);
 
   async function run() {
@@ -49,7 +51,7 @@ export function GitAccessForm({
   return (
     <div data-git-access-form>
       <p className="mt-1.5 text-[12px] leading-relaxed text-dim">
-        {hint ?? t("Stored for this workspace and used for all Git actions. A personal access token works best as the password.")}
+        {github ? t("Applies to the whole workspace and all Git actions on {host}. In its settings at GitHub the token needs this repository chosen and Contents allowed: read is enough to clone, read and write if agents are to push.", { host: "github.com" }) : hint ?? t("Stored for this workspace and used for all Git actions. A personal access token works best as the password.")}
       </p>
       {hostFixed ? (
         <div className="mt-3 text-[12px] text-dim">Host <span className="font-medium text-fg">{host}</span></div>
@@ -61,8 +63,8 @@ export function GitAccessForm({
       <label className="mt-3 block text-[12px] font-medium text-dim">{t("Username")}
         <input className={fieldName} value={username} onChange={(e) => setUsername(e.target.value)} autoFocus={autoFocus} spellCheck={false} autoComplete="off" />
       </label>
-      <label className="mt-3 block text-[12px] font-medium text-dim">{t("Token / password")}
-        <input className={fieldName} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password"
+      <label className="mt-3 block text-[12px] font-medium text-dim">{github ? "Token" : t("Token / password")}
+        <input className={fieldName} type="password" data-git-access-secret value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password"
                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } }} />
       </label>
       {err && <div className="mt-3 max-h-[70px] overflow-y-auto text-[11.5px] text-danger">{err}</div>}

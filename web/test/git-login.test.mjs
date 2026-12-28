@@ -6,6 +6,8 @@
 //   (3) any other action is repeated as it was
 //   (1b) the push is refused for another reason: the reason stands there and the message is used up, pressed again nothing is committed with
 //       it a second time (web; the app by source)
+//   (5) an access that is stored and was refused: the modal says what is wrong with it, before and after another try; for GitHub the form asks for a
+//       token and says what it needs, elsewhere for a token or password
 //   (4) what is typed while a commit runs is the next message, and stays (web; the app by source)
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
@@ -16,7 +18,7 @@ import fs from "node:fs";
 import { cases } from "./fixtures/chat-bench.mjs";
 import { bench, held } from "./fixtures/component-bench.mjs";
 
-const BAR = "components/GitSidebar.tsx";
+const BAR = "components/GitSidebar.tsx", FORM = "components/projects/GitAccessForm.tsx";
 const ENTRY = `export { PromptProvider } from "@/components/Prompts";
 export { GitSidebar } from "@/components/GitSidebar";`;
 const tree = (more = {}) => ({ repos: [{ name: "app", relPath: "app", branch: "main", detached: false, upstream: "origin/main", ahead: 0, behind: 0, changes: [], counts: { total: 0 }, clean: true,
@@ -117,6 +119,26 @@ const unchangedStep = run({ ahead: 0 }, async (s, b) => {
   assert.equal(s.sent.length, 2);
   assert.deepEqual(s.sent[1], s.sent[0]);
 });
+const refusedAccess = run({ ahead: 0 }, async (s, b) => {
+  const why = (host, text) => login({ error: text, reason: "right", host });
+  s.answer = () => why("github.com", s.access ? "GitHub takes no password here, only a personal access token." : "This token has no right to ada/shop.");
+  b.click(s.primary().dataset.gitPrimary === "off" ? await b.until(() => b.doc.querySelector('button[title^="Fetch"], button[aria-label^="Fetch"], button[title^="Sync"]'), "fetch") : s.primary());
+  await b.until(s.modal, "the modal");
+  assert.equal(b.doc.querySelector("[data-git-access-why]")?.textContent, "This token has no right to ada/shop.");
+  const label = b.doc.querySelector("[data-git-access-secret]").closest("label").textContent;
+  assert.equal(label, "Token");
+  assert.match(s.modal().textContent, /this repository chosen and Contents allowed: read is enough to clone, read and write if agents are to push/);
+  await s.save();
+  await b.until(() => /takes no password here/.test(s.modal().textContent), "what is wrong with the new one");
+});
+const elsewhere = run({ ahead: 0 }, async (s, b) => {
+  s.answer = () => login();
+  b.click(s.primary().dataset.gitPrimary === "off" ? await b.until(() => b.doc.querySelector('button[title^="Fetch"], button[aria-label^="Fetch"], button[title^="Sync"]'), "fetch") : s.primary());
+  await b.until(s.modal, "the modal");
+  assert.equal(b.doc.querySelector("[data-git-access-why]"), null, "none is stored: nothing is wrong with it");
+  assert.equal(b.doc.querySelector("[data-git-access-secret]").closest("label").textContent, "Token / password");
+  assert.match(s.modal().textContent, /A personal access token works best as the password\./);
+});
 const nextMessage = run(changed, async (s, b) => {
   const slow = held();
   s.answer = () => slow.promise;
@@ -142,6 +164,9 @@ cases(test, assert, {
   "(2) a step that went through is not repeated": [sync, { [BAR]: [["for (; done.current <", "for (done.current = 0; done.current <"]] }],
   "(2b) a conflict stops the push": [conflict, { [BAR]: [[" && !result?.conflicts; done", "; done"]] }],
   "(3) another action is repeated as it was": [unchangedStep, { [BAR]: [["{ endpoint, body }] });", "{ endpoint, body: {} }] });"]] }],
+  "(5) a refused access says why": [refusedAccess, { [BAR]: [["why: err.reason ? err.message : \"\"", 'why: ""']] }],
+  "(5) GitHub is asked for a token": [refusedAccess, { [FORM]: [['host.trim().toLowerCase() === "github.com"', "false"]] }],
+  "(5) other hosts as before": [elsewhere, { [FORM]: [['host.trim().toLowerCase() === "github.com"', "true"]] }],
   "(4) the next message stays": [nextMessage, { [BAR]: [['if ((DRAFTS.get(ek) ?? "").trim() === text) {', "{"]] }],
 });
 

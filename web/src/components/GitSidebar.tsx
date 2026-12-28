@@ -241,11 +241,11 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       if (result?.conflicts) halted.current = true;
       takeOver(result);
     } catch (e) {
-      const err = e as Error & { authRequired?: boolean; host?: string; ssh?: boolean; committed?: boolean };
+      const err = e as Error & { authRequired?: boolean; host?: string; ssh?: boolean; committed?: boolean; reason?: string };
       if (err.authRequired) {
         halted.current = true;
         // "Commit & push": if the commit is made already, only the push is still missing; the same request again would commit once more.
-        setAuthAsk({ host: err.host || "", ssh: !!err.ssh, steps: [err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }] });
+        setAuthAsk({ host: err.host || "", ssh: !!err.ssh, why: err.reason ? err.message : "", steps: [err.committed ? { endpoint: "push", body: { repo: body.repo } } : { endpoint, body }] });
         if (err.committed) refresh().catch(() => {});
         return;
       }
@@ -1562,7 +1562,7 @@ function HistoryModal({ repo, path, act, onClose, onShow }: { repo: GitRepo; pat
 // ── Action buttons ────────────────────────────────────────────────────────────
 // Access modal: appears when a git network operation fails for missing auth. Saves username + token for the WORKSPACE
 // (backend: workspace_git_creds) and does directly what is left to do; errors stay visible in the modal.
-interface AuthAsk { host: string; ssh: boolean; steps: { endpoint: string; body: Record<string, unknown> }[] }
+interface AuthAsk { host: string; ssh: boolean; /** What is wrong with the access that is stored; "": there is none, or git does not say. */ why: string; steps: { endpoint: string; body: Record<string, unknown> }[] }
 function GitAuthModal({ path, ask, onClose, onSuccess }: {
   path: Path;
   ask: AuthAsk;
@@ -1596,8 +1596,11 @@ function GitAuthModal({ path, ask, onClose, onSuccess }: {
           </>
         ) : (
           // With the host from the error message it is fixed (no field); without it the form asks for it.
+          <>
+          {ask.why && <p className="mt-2 text-[12.5px] leading-relaxed" data-git-access-why>{ask.why}</p>}
           <GitAccessForm host={ask.host} hostFixed={Boolean(ask.host)} save={saveAccess} abort={onClose}
                              button={t("Save & retry")} buttonBusy={t("Trying…")} />
+          </>
         )}
     </Modal>
   );

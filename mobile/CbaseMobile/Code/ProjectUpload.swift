@@ -763,10 +763,17 @@ struct SetupDisplay {
     /// For these clone errors a (new) access for the host helps (like `ACCESS_HELPS` on the web).
     static let accessHelps: Set<String> = ["NO_ACCESS", "ACCESS_REJECTED", "SUBMODULE_ACCESS"]
 
+    private static func refused(_ q: ProjectSetup.Source) -> String? {
+        guard ["ACCESS_REJECTED", "SUBMODULE_ACCESS"].contains(q.code ?? ""), let why = q.why, !why.isEmpty else { return nil }
+        return why
+    }
+
     /// The sentence of a failed clone, like `CLONE_ERROR` in `web/src/lib/project-setup.ts`.
     private static func cloneError(_ q: ProjectSetup.Source, _ name: String) -> String {
         let host = q.host ?? ""
         let reason = q.error ?? q.code ?? ""
+        // The host took the access and said what is wrong with it: that sentence, for a submodule behind its name.
+        if let why = refused(q) { return L("{source}: {reason}", ["source": name, "reason": q.code == "SUBMODULE_ACCESS" && q.error?.isEmpty == false ? "\(reason): \(why)" : why]) }
         switch q.code ?? "" {
         case "NO_ACCESS": return L("{source}: no access for {host}", ["source": name, "host": host])
         case "ACCESS_REJECTED": return L("{source}: the access for {host} was rejected", ["source": name, "host": host])
@@ -832,7 +839,7 @@ struct SetupDisplay {
                         let over = inSources && q.fetched == true && q.code != "INTERRUPTED"
                         let text = q.state == "aborted" ? L("{source}: cancelled", ["source": name]) : cloneError(q, name)
                         a.rows.append(.init(text: text, tone: .error,
-                                              actions: (access ? [.access(q.seq, change: q.code == "ACCESS_REJECTED")] : []) + [.again]
+                                              actions: (access ? [.access(q.seq, change: q.code == "ACCESS_REJECTED" || refused(q) != nil)] : []) + [.again]
                                                   + (over ? [.takeOver(q.seq)] : []) + [.leaveOut(q.seq), .erase], seq: q.seq))
                     case "clone" where q.kind == "clone" && beforeContainer:
                         a.rows.append(.init(text: L("{source}: waiting for the container…", ["source": name]), tone: .waiting, actions: [.abort(q.seq)], seq: q.seq))

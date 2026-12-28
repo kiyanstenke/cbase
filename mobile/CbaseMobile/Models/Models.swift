@@ -208,6 +208,8 @@ struct ProjectSetup: Codable, Hashable, Sendable {
         let code: String?
         let error: String?
         let host: String?
+        /// Beside ACCESS_REJECTED and SUBMODULE_ACCESS, when an access went along and git says what was wrong with it: the sentence for it.
+        let why: String?
         /// Clone only: the address without user info and the branch (missing = the repository's default).
         let url: String?
         let branch: String?
