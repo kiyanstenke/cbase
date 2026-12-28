@@ -15,11 +15,20 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
   copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible. In the middle of a merge, a rebase or the like
   no child is started, and the parent hears how to end it. Repositories the child does not have, submodules among them, are named to both.
+- A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
+  device shows the new name without a reload, an open agenda and the sheet that moves a chat too. A name of blanks and invisible characters alone is none.
+- HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
+  `PUT /api/ui-lang` takes `chosen: true` when a person chose the language.
+- HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`, `host`) and `why`, the sentence
+  for it; the answers of the Git routes with `authRequired` carry the same `reason`. `said` is what the host itself wrote.
+- HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ### Changed
 
 - A folder below cbase's own copies, or below the folder of its service, can no longer be chosen as the place of a chat on a machine: a copy goes to the trash with all
   that is in it. A chat that works in such a folder already goes on there, and that copy is not removed as long as it does.
+- HTTP API: `PATCH /api/projects/:id` refuses an empty name (`NAME_MISSING`) and one of more than 120 characters (`NAME_LONG`), which it used to cut, and the
+  event `project_renamed` (`workspaceId`, `projectId`, `name`) tells a change.
 
 ### Fixed
 
@@ -27,8 +36,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A child chat with a worktree of its own is created only when that worktree stands. If the turn that asked for it is stopped, its chat archived or the server ends meanwhile,
   there is no child without a task any more, and the half-made worktree is cleared away.
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
-### Fixed
-
 - Signing in to Claude Code or Codex on a connected machine, on the web and in the desktop app, shows its console again. It said "node-pty not available"
   although the sign-in had started there. A console that gives up now ends what the server started for it.
 - A chat that is not begun yet and belongs to no project can go to a connected machine: its folders are shown when the workspace is allowed there, on the web
@@ -42,8 +49,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   or click, if another device has said something else meanwhile. Language servers keep running then; only a language chosen in the settings restarts them.
 - A language chosen in one window holds in every window of the browser or the desktop app at once. One that still had the old language put it back as soon as
   it came to the front.
-- HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
-  `PUT /api/ui-lang` takes `chosen: true` when a person chose the language.
 - Moving a chat to a connected machine: a program that is missing there is loaded in the sheet itself, and signed in to there, with the same controls as in the
   settings. Its button used to close the sheet and open the settings of the machine at the top. While a folder in Documents, Desktop or Downloads is read, a
   quiet line says that the system there may be asking its person; and a chat without a project says that a copy needs one. On the web and in the iOS app,
@@ -55,14 +60,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   stands quietly below. Where no access helps, as with an archived repository, nobody is asked for one. The form for an access to GitHub asks for a "Token"
   and says what the token needs.
 - What a Git hook prints is shown as it is, also when it reads like a refused login: the Git bar asked for an access then, and the hook's text was gone.
-- HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`, `host`) and `why`, the sentence
-  for it; the answers of the Git routes with `authRequired` carry the same `reason`. `said` is what the host itself wrote.
-- A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
-  device shows the new name without a reload, an open agenda and the sheet that moves a chat too. A name of blanks and invisible characters alone is none.
 - An agent that creates a skill in a project whose name two projects of the workspace have is told so, with their ids; the skill went into the first of them.
-- HTTP API: `PATCH /api/projects/:id` refuses an empty name (`NAME_MISSING`) and one of more than 120 characters (`NAME_LONG`), which it used to cut, and the
-  event `project_renamed` (`workspaceId`, `projectId`, `name`) tells a change.
-- HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28
 
