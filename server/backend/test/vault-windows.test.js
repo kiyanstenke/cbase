@@ -282,6 +282,8 @@ test("(6) a page that is led away from outside", { skip }, async (t) => {
   });
   await t.test("by anybody else", async () => {
     const s = await browser();
+    // The answer shows the form again and does not end: nothing is said about a page while the website is still answering, so it is led away before.
+    site.swap.set("login.example.com/session", (_q, r) => r.writeHead(200, { "content-type": "text/html; charset=utf-8" }).write(site.pages["/form"].replace("<body>", "<body><p class=error>Wrong password</p>")));
     const r = await signIn(s, `${LOGIN}/form`, { password: "not-the-password", during: async () => {
       await waitFor(() => site.posts("/session").length > 0, "it was sent");
       await waitFor(async () => (await s.cdp.request(s.cdp.holder, "Target.getTargets")).targetInfos.some((x) => x.url === `${LOGIN}/session`), "the answer is there");
