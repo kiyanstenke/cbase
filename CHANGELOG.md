@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   is, and the chat hears where its work stands.
 - A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
   this end is missing, and what arrives later no longer replaces the newer memory of the chat.
+- The deploy tool no longer takes an iPad within reach for the iPhone to install on. It says that no iPhone is connected instead of failing in the build.
 
 ## [0.21.0] - 2026-12-28
 

@@ -156,6 +156,19 @@ test("a PAIRED device wakes, an unpaired one does not", withTmp(async (tmpDir) =
   assert.deepEqual(calls, ["devicectl list devices"]);
 }));
 
+test("an iPad within reach is no iPhone: not counted, not woken, with and without UDID", withTmp(async (tmpDir) => {
+  const reachable = (tunnelState) => ({ ...IPAD_ENTRY, connectionProperties: { ...IPAD_ENTRY.connectionProperties, transportType: "localNetwork", tunnelState } });
+  const away = iphone({ tunnelState: "unavailable" });
+  for (const state of ["connected", "disconnected"]) {
+    for (const udid of [IPHONE, ""]) {
+      const { xcrun, calls } = fakeXcrun({ list: list(reachable(state), away), details: { [IPHONE]: details(away), [IPAD]: details(reachable("connected")) } });
+      const r = await findIphones({ xcrun, udid, tmpDir });
+      assert.deepEqual(r.devices, [], `${state}, ${udid ? "with" : "without"} UDID`);
+      assert.equal(calls.some((c) => c.includes(IPAD)), false, "the iPad is not asked");
+    }
+  }
+}));
+
 test("all: the UDID decides AND the list is added, without duplicates and without a second wake", withTmp(async (tmpDir) => {
   const second = {
     ...CABLE_AWAKE,

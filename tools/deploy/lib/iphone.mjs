@@ -15,7 +15,9 @@
 //  · An iPhone paired over Wi-Fi appears in the list as `transportType: "localNetwork"`, `tunnelState: "disconnected"`,
 //    `pairingState: "paired"` (table: `available (paired)`); `device info details` wakes it just the same and reports
 //    `connected`. An iPad out of reach appears as `tunnelState: "unavailable"` (without `transportType`) — it does not
-//    count and is not woken.
+//    count and is not woken. Within reach it answers like an iPhone; `hardwareProperties.deviceType` tells them apart. The
+//    app is built for iPhones only, so another device is never counted: chosen, it ended the build with "Destinations
+//    incompatible" while the iPhone was merely out of reach.
 //
 // The rule: (1) if a UDID is configured, it is woken, and its answer judges; (2) otherwise — or with `all` in addition —
 // the JSON list: `connected` counts, a PAIRED device with `disconnected` is woken via `device info details` and counts if
@@ -71,6 +73,8 @@ function fromEntry(x, fallbackUdid, woken) {
   };
 }
 
+/** An entry that names another kind of device is none; one that names no kind may be one. */
+const otherKind = (x) => { const kind = x?.hardwareProperties?.deviceType; return Boolean(kind) && kind !== "iPhone"; };
 const tunnel = (x) => x?.connectionProperties?.tunnelState;
 
 /**
@@ -108,6 +112,7 @@ export async function findIphones({ xcrun, udid = "", all = false, tmpDir = os.t
     return { devices, source: "text" };
   }
   for (const x of list) {
+    if (otherKind(x)) continue;
     const id = x?.hardwareProperties?.udid || x?.identifier;
     if (tunnel(x) === "connected") {
       alongside(fromEntry(x, id, false));
