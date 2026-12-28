@@ -57,6 +57,7 @@ export class FakeGateway {
       if (b.secret !== this.secret) return send(403, { error: "secret" });
       if (!b.publicKey) return send(202, { state: "open", ...(this.approved || b.pairing === "pairing-1" ? { user: this.user } : {}) });
       this.publicKey = b.publicKey;
+      this.called = b.name; // what the machine calls itself
       await this.beforeYes?.();
       if (this.yesLost > 0) { this.yesLost--; res.destroy(); return this.events.tell(); }
       return send(200, { id: this.id, user: this.user });

@@ -2,6 +2,7 @@
 // `disconnect` work without it too, `connect` and `uninstall` only here. `--json` is for the desktop app (client/machine/), which starts this same program:
 // one JSON per line, a refusal as { error, code } (REFUSALS). It asks nobody in a terminal; what extends anything the service asks the person itself.
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -91,7 +92,7 @@ export async function command(what, rest, o) {
       try {
         const state = new State(paths.service);
         if (state.get().id) refuse(`this machine is connected to ${state.get().server} already; disconnect it first`, "CONNECTED_ALREADY");
-        const done = await pair({ origin, state, platform, name: plain(o.name || os.hostname().replace(/\.(local|lan)$/i, ""), 40) || "Machine", pairing: o.pairing, expected: o.user, json, end, async before(user) {
+        const done = await pair({ origin, state, platform, name: await nameOf(platform, o.name), pairing: o.pairing, expected: o.user, json, end, async before(user) {
           hear(true);
           if (ofOthers(paths.service, state.get(), { server: origin, user }) && !(await signOut(paths.service))) refuse("the sign-ins of Claude Code and Codex of whoever was connected before could not be removed", "SIGN_INS");
         } });
@@ -296,6 +297,18 @@ const list = (some, none = "  none") => (some.length ? some.map((s) => `  ${s}`)
  * person; otherwise a code is shown and confirmed in cbase. The key is made and told to the server only after the person here has seen whose machine
  * this becomes and said yes; where the system cannot ask, the window of the app has. Whatever goes wrong before the end leaves no key.
  */
+const NAME_MAX = 40; // LIMITS.name of the gateway, which counts characters like this
+/** What this machine is called in cbase: as was said, else as the person named the computer. In a network it may be called anything
+ *  ("66163c0c-….example"), so that is the last way, and without the network behind it. */
+async function nameOf(platform, wish) {
+  const host = os.hostname();
+  for (const name of [wish, await platform.name(), net.isIP(host) ? host : host.split(".")[0]]) {
+    const clean = [...plain(name, 1_000)].slice(0, NAME_MAX).join("").trim();
+    if (clean) return clean;
+  }
+  return "Machine";
+}
+
 async function pair({ origin, state, platform, name, pairing, expected = null, json, end, before }) {
   const gateway = new Gateway({ server: origin, key: platform.key });
   const about = { name, platform: system(), version: PACKAGE.version };

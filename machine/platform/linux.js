@@ -11,6 +11,13 @@ export const paths = (home = os.homedir()) => {
   return { service: path.join(base("XDG_DATA_HOME", ".local/share"), "cbase-machine"), copies: path.join(home, "cbase"), logs: path.join(base("XDG_STATE_HOME", ".local/state"), "cbase-machine"), tmp: os.tmpdir() };
 };
 
+/** The "pretty" name of hostnamed, read where it keeps it (machine-info(5)): asking hostnamectl would need its service. `file`: that one, for a test. */
+export async function name(file = "/etc/machine-info") {
+  const said = /^[ \t]*PRETTY_HOSTNAME=(.*)$/m.exec(read(file))?.[1].trim() ?? "";
+  const [, quote, inside] = /^(["'])(.*)\1$/.exec(said) ?? [null, "", said];
+  return (quote === "'" ? inside : inside.replace(/\\(.)/g, "$1")).trim() || FUNCTIONS.name;
+}
+
 export async function can({ terminal = false, env = process.env } = {}) {
   const chrome = (env.PATH || "").split(":").some((d) => ["google-chrome", "google-chrome-stable"].some((n) => d && fs.existsSync(path.join(d, n))));
   return [terminal && "terminal", (await docker(env)) && "docker", chrome && "browser"].filter(Boolean);

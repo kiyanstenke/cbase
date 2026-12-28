@@ -6,6 +6,7 @@
 // never a guess. A new system is a new file and its name in SYSTEMS; no other file changes.
 //
 //   paths(home?)           → { service, copies, logs, tmp }; `home`: another than that of this process
+//   name()                 → what the person called this computer, or null: nobody did, or the system knows no such name. Not its name in the network
 //   can(measured)          → the capabilities this machine has (names from protocol.js), measured now; `measured.terminal`: whether a
 //                            pseudo terminal could be opened (the service tries that itself, it is the same everywhere); `measured.env`: the
 //                            environment of the login shell, whose PATH finds the person's programs (an autostart has a short one)
@@ -60,7 +61,7 @@ export const SYSTEMS = Object.freeze(["darwin", "linux"]);
 /** The contract: every function with the answer of a system that cannot do it (`undefined`: every system must). */
 export const FUNCTIONS = Object.freeze({
   paths: undefined, can: undefined, key: undefined, family: undefined, families: undefined, stop: undefined, shell: undefined, posixShell: undefined, listeners: undefined,
-  endpoint: undefined, scope: null, standIns: Object.freeze([]), noDialog: Object.freeze({}),
+  endpoint: undefined, name: null, scope: null, standIns: Object.freeze([]), noDialog: Object.freeze({}),
   confirm: "none", notify: false, autostart: false, awake: false, permissions: Object.freeze([]), ask: "unasked", trash: false, verifyPackage: false, signer: null, unbacked: false, packaged: null,
 });
 

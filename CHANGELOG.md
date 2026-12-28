@@ -27,6 +27,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A child chat with a worktree of its own is created only when that worktree stands. If the turn that asked for it is stopped, its chat archived or the server ends meanwhile,
   there is no child without a task any more, and the half-made worktree is cleared away.
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
+### Fixed
+
+- A newly connected machine is called as its computer is named ("MacBook Pro"), no longer as the network calls it. `--name` still goes first, and one that
+  is connected already is renamed in the settings of your machines.
 
 ## [0.20.0] - 2026-12-28
 

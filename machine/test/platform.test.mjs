@@ -7,7 +7,7 @@
 // linux → "an unknown system"; the folder of the socket taken as it is → "a folder others can write to"; a question that broke off read as "none" → "a
 // question that breaks off"; a door of macOS taken for the program behind it, or another folder of tools for the one that was chosen and is gone
 // → "what only stands in"; `noDialogBelow` always {} → the same; `meanwhile` not given to
-// the profile, or left in the answer, or darwin.js without it → "the profile".
+// the profile, or left in the answer, or darwin.js without it → "the profile"; `name` with the hostname in place of null, or the quotes left on → "the name a person gave".
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -111,6 +111,25 @@ test("a folder others can write to is no place for the socket of the commands", 
     if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("the name a person gave the computer is what the system holds, and nothing when nobody gave one", async () => {
+  const [mac, linux] = await Promise.all(["darwin", "linux"].map(platformFor));
+  const bin = path.join(process.env.HOME, "names"), before = process.env.PATH;
+  fs.mkdirSync(bin);
+  process.env.PATH = `${bin}:${before}`;
+  try {
+    for (const [script, expected] of [['[ "$*" = "--get ComputerName" ] && echo "Ada’s MacBook Pro"', "Ada’s MacBook Pro"], ["echo", null], ["echo ComputerName: not set; exit 1", null]]) {
+      fs.writeFileSync(path.join(bin, "scutil"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      assert.equal(await mac.name(), expected, script);
+    }
+  } finally { process.env.PATH = before; }
+  const file = path.join(process.env.HOME, "machine-info");
+  for (const [text, expected] of [['CHASSIS=laptop\nPRETTY_HOSTNAME="Ada\'s \\"big\\" box"\n', 'Ada\'s "big" box'], ["PRETTY_HOSTNAME=Workbench\nICON_NAME=x\n", "Workbench"], ["PRETTY_HOSTNAME='Work bench'", "Work bench"], ['PRETTY_HOSTNAME=""\nCHASSIS=vm\n', null], ["#PRETTY_HOSTNAME=x\n", null]]) {
+    fs.writeFileSync(file, text);
+    assert.equal(await linux.name(file), expected, text);
+  }
+  assert.equal(await linux.name(path.join(process.env.HOME, "none")), null);
 });
 
 test("a question that breaks off is no yes and no missing one: only the starter itself says that nobody can be asked", async () => {

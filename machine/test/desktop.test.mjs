@@ -5,7 +5,8 @@
 // the key kept after a refusal of the server → "leaves nothing"; `begun` never set, or `settle` without looking at it → "half a connection"; the autostart
 // left where nobody is connected → "removed from cbase"; `gone` out of `agreed` or out of `phone` → "nobody waits"; the code of a refusal
 // left out → "a refusal"; the stop noted without a connection → "a stop while"; the grant as a word of its own → "begins with a dash"; `done.user` not compared, `Taken` not understood by `settle` →
-// "answers for somebody else at the end"; the team not compared, `like` not asked for, the rule without the name of the app or without `notarized` → "a package before the first starter".
+// "answers for somebody else at the end"; the team not compared, `like` not asked for, the rule without the name of the app or without `notarized` → "a package before the first starter"; the hostname as it is, or before the name of the computer, or `--name` behind it →
+// "what it is called".
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -57,6 +58,26 @@ test("connecting by click asks at this machine, names whose it becomes, and a no
   assert.equal((await m.connect()).code, 0);
   assert.deepEqual(verbs(m).slice(1), ["confirm", "key-create", "autostart"]);
 }, { paired: false }));
+
+// A router may name machines in its network: that is the hostname then, with the network behind it.
+test("what it is called: as was said, else as the computer is named, and only then as the network calls it, without the network", async () => {
+  const HOST = `data:text/javascript,${encodeURIComponent('import os from "node:os"; const { HOST } = process.env; os.hostname = () => HOST;')}`;
+  const long = "x".repeat(39);
+  const cases = [
+    ["66163c0c-44a6-4d04-89fc-22d20cfa768f.example", null, [], "66163c0c-44a6-4d04-89fc-22d20cfa768f"], ["box.local", null, [], "box"], ["192.0.2.17", null, [], "192.0.2.17"], [".", null, [], "Machine"],
+    ...(ASKS ? [["66163c0c.example", "MacBook Pro", [], "MacBook Pro"], ["box", `${long}💻 and more`, [], `${long}💻`], ["box", "MacBook Pro", ["--name", " "], "MacBook Pro"]] : []),
+    ["box", "MacBook Pro", ["--name", "Desk"], "Desk"],
+  ];
+  // Where somebody has named the computer this runs on and no stand-in can say otherwise, that name counts.
+  const here = ASKS ? null : await (await platformFor()).name();
+  for (const [host, named, said, expected] of cases) {
+    await withMachine(async (m) => {
+      Object.assign(m.env, { HOST: host, PATH: `${m.home}/bin:${process.env.PATH}` });
+      const r = await m.command(["connect", m.gateway.url, ...said, "--pairing", "pairing-1", "--json"], m.gateway.secret);
+      assert.deepEqual([r.code, m.gateway.called], [0, said[1]?.trim() || here || expected], `${host} ${named}`);
+    }, { paired: false, imports: [HOST], bin: { scutil: named === null ? "exit 1" : `echo '${named}'` } });
+  }
+});
 
 test("connecting for somebody else than the app has shown is refused before anybody is asked", () => withMachine(async (m) => {
   const r = await m.command(["connect", m.gateway.url, "--pairing", "pairing-1", "--user", "Somebody", "--json"], m.gateway.secret);

@@ -17,6 +17,9 @@ export const paths = (home = os.homedir()) => {
   return { service: path.join(library, "Application Support", "cbase Machine"), copies: path.join(home, "cbase"), logs: path.join(library, "Logs", "cbase Machine"), tmp: os.tmpdir() };
 };
 
+/** The one of System Settings, General, About. What a router calls this Mac in its network is `os.hostname()`. */
+export const name = async () => (await run("scutil", ["--get", "ComputerName"]))?.trim() || FUNCTIONS.name;
+
 const CAFFEINATE = "/usr/bin/caffeinate";
 export async function can({ terminal = false, env = process.env } = {}) {
   const [hasDocker, xcode, more] = await Promise.all([docker(env), standIns(env).includes("/usr/bin/xcodebuild") ? null : run("xcodebuild", ["-version"], { env }), native("can").catch(() => null)]);
