@@ -57,6 +57,8 @@ for (const next of ["takes another", "takes another and answers it", "begins wha
       await b.send("SECOND-ONE");
     }
     await b.reached(2);
+    // Its process may be further than what the server has read of it: before the limit is noted, the turn is one that was interrupted, and goes on in its session.
+    if (itself) await waitForTruthy(() => JSON.parse(b.query("SELECT machine_given FROM active_runs")[0]?.machine_given || "{}").left?.limited, "the server knows of the limit");
     if (answered) {
       b.open(2);
       await b.said("part 2.2");
