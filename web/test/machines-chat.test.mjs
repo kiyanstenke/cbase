@@ -64,7 +64,7 @@ cases(test, assert, {
     await h.press("[data-machine-move]");
     assert.match((await h.see("[data-machine-move-error]")).textContent, /The project is only a part of a repository\./);
     assert.match(h.label(), /Server/);
-  }), { [MOVE]: [["else setError(errorFields(e).text);", ""]] }],
+  }), { [MOVE]: [["else setError(serverText(e, t));", ""]] }],
 
   "machines at a chat: a running turn may end first or is stopped, and work that cannot move is named": [at(async (s, w, h) => {
     await s.go("A", { running: true });
@@ -95,6 +95,40 @@ cases(test, assert, {
     assert.equal(w.places.map((p) => `${p.chat} ${p.place} ${p.folder}`).join(), "B m1 /Users/ada/code");
   }, { chats: {}, more: (b) => b.on("POST", /^\/api\/chats$/, () => ({ id: "B", workspaceId: "w1", projectId: null, folderId: null, title: "", model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 })) }),
   { [PLACE]: [["const to = (machineId: string) => setSheet(", "const to = (machineId: string) => (void ensureChat().catch(() => 0), setSheet)("]] }],
+
+  // A draft in no project, in a workspace that is allowed as a whole: its folders are asked for with the workspace, for each provider.
+  ...Object.fromEntries([["claude", "claude-opus-5-6"], ["codex", "gpt-5.6-sol"], ["openrouter", "x/y"]].map(([provider, model]) => [`machines at a chat: a draft of ${provider} without a project finds a folder there and begins in it`, [at(async (s, w, h) => {
+    await h.menu();
+    await h.press('[data-chat-machine="m1"]');
+    await h.press('[data-machine-folder="shop"]');
+    await h.b.until(() => h.sent("GET", /folders$/).length === 2, "the folder is opened");
+    assert.equal(Boolean(h.q("[data-machine-thinks-here]")), provider === "openrouter", "it is a draft of this provider");
+    assert.equal(h.b.calls.filter((c) => /\/folders\?/.test(c.path)).every((c) => /[?&]workspaceId=w1(&|$)/.test(c.path) && !/chatId|projectId/.test(c.path)), true);
+    await h.press('[data-machine-move="afterTurn"]');
+    await h.gone("[data-machine-move]");
+    assert.equal(s.posts(/^\/api\/chats$/).length, 1);
+    assert.equal(w.places.map((p) => `${p.chat} ${p.place} ${p.folder}`).join(), "B m1 /Users/ada/code");
+  }, { chats: {}, more: (b) => {
+    b.on("GET", /^\/api\/providers/, () => ({ active: provider, providers: [{ id: provider, name: provider, connected: true, models: [{ id: model, label: model }], defaultModel: model }] }));
+    b.on("POST", /^\/api\/chats$/, () => ({ id: "B", workspaceId: "w1", projectId: null, folderId: null, title: "", model, permissionMode: "default", effort: "medium", provider, contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 }));
+  } }), { [MOVE]: [["scope={{ chatId, projectId, workspaceId }}", "scope={{ chatId, projectId }}"]] }]])),
+
+  "machines at a chat: a server that does not know the question is said in words for a person, and the path can be typed": [at(async (s, w, h) => {
+    w.before = true;
+    await h.menu();
+    await h.press('[data-chat-machine="m1"]');
+    await h.b.until(() => /The folders cannot be listed here\. Type the path\./.test(h.b.doc.body.textContent), "what can be done");
+    h.b.type(h.q("[data-machine-folder-path]"), "/Users/ada/code");
+    w.refuse = (method, p) => (/\/place$/.test(p) ? { status: 400, json: { code: "PLACE_INVALID", error: "unknown fields: folder (allowed: place)" } } : null);
+    await h.press('[data-machine-move="afterTurn"]');
+    assert.match((await h.see("[data-machine-move-error]")).textContent, /do not understand each other here/);
+    w.refuse = null;
+    await h.press('[data-machine-move="afterTurn"]');
+    await h.gone("[data-machine-move]");
+    assert.equal(w.places.map((p) => p.folder).join(), "/Users/ada/code");
+    assert.ok(!/`|Id\b|unknown fields/.test(h.b.doc.body.textContent));
+  }, { chats: {}, more: (b) => b.on("POST", /^\/api\/chats$/, () => ({ id: "B", workspaceId: "w1", projectId: null, folderId: null, title: "", model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 })) }),
+  { "lib/machines.ts": [["const OF_FORM = [\"BODY\", \"PLACE_INVALID\"]", "const OF_FORM = [\"PLACE_INVALID\"]"], ["OF_FORM.includes(String(f.code)) ? t(instead) : ", ""]] }],
 
   "machines at a chat: the files outside of Git are chosen and saved before the copy is made": [at(async (s, w, h) => {
     w.files = [{ path: ".env", size: 200, secret: true, chosen: true }, { path: "local.json", size: 90, secret: false, chosen: false }];
@@ -184,7 +218,7 @@ cases(test, assert, {
     await h.press('[data-chat-machine="m1"]');
     const said = (await h.see('[data-machine-extra-unread="failed"]')).textContent;
     assert.match(said, /The project is stopped\..*\.env files go along, with the secrets in them.*the others stay behind/);
-  }), { [MOVE]: [['if (alive) setUnread(errorFields(e).text || "?");', "void e;"]] }],
+  }), { [MOVE]: [['if (alive) setUnread(serverText(e, t) || "?");', "void e;"]] }],
 
 
   "machines at a chat: nobody signed in there is said before the chat moves": [at(async (s, w, h) => {

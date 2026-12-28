@@ -89,14 +89,16 @@ export type CopyNote = { kind: string; repo: string; path?: string; reason?: str
 export type CopyStep = { step?: string; repo?: string; done?: number; total?: number; waits?: boolean };
 /** What stands on the server of the work of a copy. `open`: the open changes, as a branch of their own; `state`: since the fetch before. */
 export type CameBranch = { repo: string; branch: string; commits: number; open: boolean; aside?: boolean; state: "new" | "moved" | "same" };
-export type MachineScope = { projectId?: string | null; chatId?: string | null };
+/** For whom is asked: the chat, else the project, else the workspace of a chat that is not made yet and has no project. */
+export type MachineScope = { projectId?: string | null; chatId?: string | null; workspaceId?: string | null };
 
 const query = (o: Record<string, string | null | undefined>) => {
   const q = Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v as string)}`).join("&");
   return q ? `?${q}` : "";
 };
+const scopeQuery = ({ chatId, projectId, workspaceId }: MachineScope) => (chatId ? { chatId } : projectId ? { projectId } : { workspaceId });
 export const placeMachines = (scope: MachineScope = {}) =>
-  api<{ machines: PlaceMachine[] }>(`/api/machines${query({ chatId: scope.chatId, projectId: scope.chatId ? null : scope.projectId })}`, { cache: "no-store" }).then((r) => r.machines);
+  api<{ machines: PlaceMachine[] }>(`/api/machines${query(scopeQuery(scope))}`, { cache: "no-store" }).then((r) => r.machines);
 export const machineCopies = (machineId?: string) => api<{ copies: MachineCopy[] }>(`/api/machines/copies${query({ machineId })}`, { cache: "no-store" }).then((r) => r.copies);
 /** `force`: what the server has not fetched is given up. Refused with COPY_IN_USE, NOT_FETCHED or COPY_LEFT. */
 export type RemoveCopyBody = { force: boolean };
@@ -120,7 +122,7 @@ export const setupOnMachine = (id: string, body: SetupBody) => send<unknown>("PO
 export const cancelSetup = (id: string) => send<unknown>("DELETE", `/api/machines/${enc(id)}/setup`);
 export type MachineFolders = { path: string; parent: string | null; folders: { name: string; path: string }[]; more: boolean };
 export const machineFolders = (id: string, path: string, scope: MachineScope) =>
-  api<MachineFolders>(`/api/machines/${enc(id)}/folders${query({ path, chatId: scope.chatId, projectId: scope.chatId ? null : scope.projectId })}`, { cache: "no-store" });
+  api<MachineFolders>(`/api/machines/${enc(id)}/folders${query({ path, ...scopeQuery(scope) })}`, { cache: "no-store" });
 
 /** What of a project goes along although Git does not know it. `extraFiles` null: nobody has chosen yet. */
 export type ProjectMachineBody = { defaultMachine?: string | null; extraFiles?: string[] | null };

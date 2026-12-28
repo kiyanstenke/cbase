@@ -170,7 +170,7 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
       ? { name: thisMachine ? nameOf(thisMachine) || null : null, go: () => void goHere(), busy: going } : null,
     sheet: !open ? null
       : open.kind === "to" ? (
-        <MoveToMachine machine={{ id: open.machineId, name: nameOf(open.machineId) }} isThis={thisMachine === open.machineId} project={open.project} chatId={open.chatId} turn={turn} hint={signIn(open.machineId)}
+        <MoveToMachine machine={{ id: open.machineId, name: nameOf(open.machineId) }} isThis={thisMachine === open.machineId} workspaceId={workspace.id} project={open.project} chatId={open.chatId} turn={turn} hint={signIn(open.machineId)}
           mode={mode} provider={provider} thinksHere={worksOnServer(provider)} ensureChat={madeForSheet} onMoved={(a) => { setSheet((s) => (s?.chatId === a.chat.id ? null : s)); moved(a); }} onClose={close} />
       ) : open.kind === "allow" && ownOf(open.machineId) ? (
         <AllowMachine machine={ownOf(open.machineId)!} wishes={wishesFor(open.project)} onClose={close}

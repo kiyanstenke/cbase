@@ -28,6 +28,7 @@ const refusal = (status, body) => ({ error: { status, body } });
  */
 export function chatCreation(b, { modeRequired = false } = {}) {
   const ws = b.workspaceId ? store.getWorkspace(b.workspaceId) : null;
+  if (!ws && b.workspaceId) return refusal(400, { error: T("This workspace no longer exists.") });
   if (!ws) return refusal(400, { error: T("workspaceId required — a chat always belongs to a workspace") });
   let projectId = null;
   if (b.projectId) {

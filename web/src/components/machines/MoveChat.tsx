@@ -9,16 +9,16 @@ import { Hint, Modal, ModalTitle, ghost, primary, select } from "@/components/Cb
 import { PERM_MODES } from "@/components/chat/ChatCatalog";
 import { FolderChoice } from "@/components/machines/FolderChoice";
 import { Stayed, Way } from "@/components/machines/parts";
-import { errorFields } from "@/lib/api";
 import { bringIn, changeChatPlace, projectMachineFiles, setProjectMachine, type Brought, type CameBranch, type CopyNote, type ExtraFiles, type MachineCopy, type OpenWork, type PlaceAnswer, type PlaceWish } from "@/lib/api/machines";
 import { dateLocale, useT } from "@/lib/i18n";
-import { momentText, secretsText } from "@/lib/machines";
+import { momentText, secretsText, serverText } from "@/lib/machines";
 import { useMachines, type ChatMachine } from "@/lib/machines-store";
 import { fmtBytes } from "@/lib/services-status";
 import { told } from "@/lib/told";
 
 /** The yes of both dialogs: one button for a chat at rest, two where a turn runs. Work that cannot move is named by the server, and ends with the next yes. */
 function useMove(onMoved: (answer: PlaceAnswer) => void) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<OpenWork[] | null>(null);
@@ -30,7 +30,7 @@ function useMove(onMoved: (answer: PlaceAnswer) => void) {
       onMoved(await changeChatPlace(chatId, open ? { ...wish, endWork: true } : wish));
     } catch (e) {
       const list = (e as { open?: OpenWork[] }).open;
-      if (errorFields(e).code === "OPEN_WORK" && Array.isArray(list)) setOpen(list); else setError(errorFields(e).text);
+      if ((e as { code?: string }).code === "OPEN_WORK" && Array.isArray(list)) setOpen(list); else setError(serverText(e, t));
     } finally { setBusy(false); }
   };
   return { busy, error, open, move };
@@ -78,9 +78,10 @@ function ModeThere({ provider, mode }: { provider: string; mode: { now: string; 
   );
 }
 
-export function MoveToMachine({ machine, isThis, project, chatId, turn, hint, mode, provider, thinksHere, ensureChat, onMoved, onClose }: {
+export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, turn, hint, mode, provider, thinksHere, ensureChat, onMoved, onClose }: {
   machine: { id: string; name: string };
   isThis: boolean;
+  workspaceId: string;
   /** null: a chat without a project has nothing to copy, it works in a folder. */
   project: { id: string; name: string } | null;
   chatId: string | null;
@@ -108,9 +109,9 @@ export function MoveToMachine({ machine, isThis, project, chatId, turn, hint, mo
     let alive = true;
     // Without the list the server takes what it would take anyway: that is said as long as the list is missing.
     setUnread("");
-    projectMachineFiles(projectId).then((f) => { if (alive && Array.isArray(f?.files)) { setExtra(f); setChosen(f.files.filter((x) => x.chosen).map((x) => x.path)); } }, (e) => { if (alive) setUnread(errorFields(e).text || "?"); });
+    projectMachineFiles(projectId).then((f) => { if (alive && Array.isArray(f?.files)) { setExtra(f); setChosen(f.files.filter((x) => x.chosen).map((x) => x.path)); } }, (e) => { if (alive) setUnread(serverText(e, t) || "?"); });
     return () => { alive = false; };
-  }, [projectId]);
+  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (when: "afterTurn" | "now") => void state.move(async () => {
     if (way === "copy" && projectId && offered.length) await setProjectMachine(projectId, { extraFiles: chosen });
     const id = chatId ?? await ensureChat();
@@ -132,7 +133,7 @@ export function MoveToMachine({ machine, isThis, project, chatId, turn, hint, mo
             title={t("In a folder that is there")} hint={t("Nothing is copied, and nothing comes back.")} />
         </div>
       )}
-      {way === "folder" && <FolderChoice machineId={machine.id} isThis={isThis} scope={{ chatId, projectId }} path={folder} onPath={setFolder} />}
+      {way === "folder" && <FolderChoice machineId={machine.id} isThis={isThis} scope={{ chatId, projectId, workspaceId }} path={folder} onPath={setFolder} />}
       {/* Above the list, so it is read without unfolding anything, also where the choice was made long ago. */}
       {way === "copy" && secrets && <div className="mb-3" data-machine-secrets><Hint tone="warn">{secrets}</Hint></div>}
       {way === "copy" && extra && offered.length > 0 && (
@@ -216,7 +217,7 @@ export function BringIn({ copy, tellAgent, onClose }: { copy: MachineCopy; tellA
   const bring = async (as: "commit" | "open") => {
     setBusy(true);
     setError("");
-    try { setDone(await bringIn(copy.id, { as })); } catch (e) { setError(errorFields(e).text); } finally { setBusy(false); }
+    try { setDone(await bringIn(copy.id, { as })); } catch (e) { setError(serverText(e, t)); } finally { setBusy(false); }
   };
   const { here, copies } = useMachines();
   const home = copies?.find((c) => c.id === copy.id)?.home ?? null;

@@ -10,6 +10,7 @@
 //   machines/folders.js   `fromInstance` only of a copy → "a chat goes back …"; LIST without `disk` → "two spellings …"
 //   machines/place.js     `state` "now" for every `when: "now"` → "a turn that does not end …"
 //   runs/instance-switch.js   `placePinned` empty → "an older client …"; the guard in chatInstanceSet out → the same
+//   machines/routes.js    `scopeAsked` without the workspace, without the look whether there is one, or a project's permission taken for it → "a chat that is not made yet …"
 //   server.js             `announceMachines` not called → "everybody hears …"
 //   stacks/inset.js       the line for machines in deadBindingsBack out → "a restart …"
 //   projectbox/fence-table.js   a row out → "no project container …"
@@ -373,12 +374,43 @@ test("the folders to choose from come from the machine, and only for whom it is 
   const at = (q) => b.ask("GET", `/api/machines/${MACHINE}/folders?${new URLSearchParams(q)}`);
   assert.equal((await at({ chatId: b.here.id })).body.code, "MACHINE_NOT_ALLOWED");
   await b.allow();
-  assert.equal((await at({})).status, 400);
+  const nobody = await at({});
+  assert.deepEqual([nobody.status, nobody.body.code], [400, "BODY"]);
+  assert.doesNotMatch(nobody.body.error, /`|[a-z]Id\b/, "a person reads this in an app from before");
   fs.mkdirSync(path.join(b.folder, "inner")); fs.writeFileSync(path.join(b.folder, "file"), "");
   const { status, body } = await at({ chatId: b.here.id, path: b.folder });
   assert.deepEqual([status, body.path, body.parent, body.folders, body.more], [200, b.folder, path.dirname(b.folder), [{ name: "inner", path: path.join(b.folder, "inner") }], false]);
   assert.equal((await at({ chatId: b.here.id })).body.path, path.join(b.machine.home, "person"), "without a path: the home there");
   assert.equal((await at({ chatId: b.here.id, path: path.join(b.folder, "none") })).body.code, "FOLDER_INVALID");
+}));
+
+test("a chat that is not made yet and has no project: its workspace opens the folders, then it is made and works there, whoever its provider is", () => onServer(async (b) => {
+  const at = (q) => b.ask("GET", `/api/machines/${MACHINE}/folders?${new URLSearchParams({ path: b.folder, ...q })}`);
+  const shown = async (q) => (await b.ask("GET", `/api/machines?${new URLSearchParams(q)}`)).body.machines.find((m) => m.id === MACHINE).allowed;
+  const cases = [[[], "MACHINE_NOT_ALLOWED", "no"], [[grant("project", PROJECT)], "MACHINE_NOT_ALLOWED", "no"], [[grant("workspace", "other")], "MACHINE_NOT_ALLOWED", "no"], [[grant("workspace", b.ws.id, false)], "MACHINE_NOT_CONFIRMED", "unconfirmed"]];
+  for (const [grants, code, allowed] of cases) {
+    await b.known(named({ grants }));
+    const r = await at({ workspaceId: b.ws.id });
+    assert.deepEqual([r.status, r.body.code, await shown({ workspaceId: b.ws.id })], [409, code, allowed], JSON.stringify(grants));
+  }
+  // Allowed for a workspace nobody here has: no more than for none.
+  await b.known(named({ grants: [grant("workspace", "other"), grant("workspace", b.ws.id)] }));
+  for (const workspaceId of ["other", "../x"]) assert.deepEqual([(await at({ workspaceId })).status, (await at({ workspaceId })).body.code], [404, "NOT_FOUND"], workspaceId);
+  // What is named more closely counts: the workspace beside it opens nothing.
+  await b.known(named({ grants: [grant("workspace", b.ws.id)] }));
+  assert.equal((await at({ workspaceId: b.ws.id, projectId: "gone" })).status, 404);
+  assert.equal((await at({ workspaceId: b.ws.id, chatId: "gone" })).status, 404);
+  fs.mkdirSync(path.join(b.folder, "inner"));
+  assert.equal(await shown({ workspaceId: b.ws.id }), "yes");
+  for (const [provider, model] of [["claude", "claude-haiku-4-5-20251001"], ["codex", "gpt-5.6-sol"], ["openrouter", "openrouter::m1"]]) {
+    const list = await at({ workspaceId: b.ws.id });
+    assert.deepEqual([list.status, list.body.folders.map((f) => f.name)], [200, ["inner"]], provider);
+    const made = await b.ask("POST", "/api/chats", { workspaceId: b.ws.id, projectId: null, provider, model, permissionMode: "bypassPermissions" });
+    assert.equal(made.status, 201, provider);
+    const moved = await b.place({ place: MACHINE, folder: list.body.folders[0].path, when: "afterTurn" }, made.body.id);
+    const { instance } = store.getChat(made.body.id);
+    assert.deepEqual([moved.status, moved.body.state, store.getMachineCopy(instance.replace("machine-", ""))?.root], [200, "now", path.join(b.folder, "inner")], provider);
+  }
 }));
 
 test("copies are listed with their chats; one in use, unfetched or not wholly gone stays", () => onServer(async (b) => {

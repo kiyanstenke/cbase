@@ -40,7 +40,7 @@ test("POST /api/chats: every refusal with status and wording, every silent defau
 
     const refuse = [
       [{}, 400, T("workspaceId required — a chat always belongs to a workspace")],
-      [{ workspaceId: "exists-not" }, 400, T("workspaceId required — a chat always belongs to a workspace")],
+      [{ workspaceId: "exists-not" }, 400, T("This workspace no longer exists.")],
       [{ workspaceId: ws.id, projectId: "foreign" }, 400, T("Project does not belong to this workspace")],
       [{ workspaceId: ws.id, folderId: foreignFolder.id }, 400, T("Folder does not belong to this workspace")],
       [{ workspaceId: ws.id, folderId: "exists-not" }, 400, T("Folder does not belong to this workspace")],

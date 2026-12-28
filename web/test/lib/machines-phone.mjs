@@ -74,7 +74,7 @@ func strings(_ list: [MachineCopy]?) -> Any { list.map { $0.map { "\\($0.id) \\(
   case "remove": try await store.remove(o.id!)
   case "move": let a = try await store.move(o.chat!, PlaceWish(place: o.place!, folder: o.folder, when: o.way)); return ["state": a.state, "instance": a.chat.instance ?? "", "came": (a.fetched?.branches ?? []).filter(\\.hasWork).map(\\.title)] as [String: Any]
   case "bring": return try await store.bring(o.id!, as: o.way!).map { "\\($0.repo) \\($0.state)" }
-  case "folders": return try await store.folders(o.id!, path: o.folder!, chatId: o.chat, projectId: nil).folders.map(\\.name)
+  case "folders": return try await store.folders(o.id!, path: o.folder!, chatId: o.chat, projectId: o.ref, workspaceId: o.text ?? "w1").folders.map(\\.name)
   case "data": return try await store.data(o.chat!).map { "\\($0.waits) \\($0.services.map(\\.name).joined(separator: ","))" } ?? "nothing"
   case "services": return try await store.services(o.chat!).map { s in ["instance": s.instance ?? "", "shown": s.shown.map { "\\($0.id) \\($0.title): \\($0.state(on: "Workbench")) \\($0.exposed.map(\\.port))" }] } ?? "nothing"
   case "startService": try await store.startService(o.n!, in: o.place!)

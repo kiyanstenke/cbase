@@ -25,7 +25,7 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
   const w = { own, copies, workspaces, pairings: new Map(), packages: ["darwin-arm64"], can: {}, used: {}, checks: { m1: CHECKS }, defaults: {}, extra: {}, files: null, large: [], setup: null, writes: false, folders: null, refuse: null, seen: [], places: [], data: null, services: null, asked: [], moved: "now", turn: false };
   const no = (status, code, error, more = {}) => ({ status, json: { error, code, ...more } });
   const ok = (json) => ({ status: 200, json });
-  const scopeOf = (q) => { const p = q.get("projectId"); return p ? { projectId: p, workspaceId: workspaces.find((x) => x.projects.some((y) => y.id === p))?.id } : null; };
+  const scopeOf = (q) => { const p = q.get("projectId"); if (p) return { projectId: p, workspaceId: workspaces.find((x) => x.projects.some((y) => y.id === p))?.id }; const ws = !w.before && q.get("workspaceId"); return ws ? { projectId: null, workspaceId: ws } : null; };
   const allowed = (m, s) => { const g = m.grants.filter((x) => (x.kind === "workspace" ? x.ref === s.workspaceId : x.ref === s.projectId)); return g.some((x) => x.confirmed) ? "yes" : g.length ? "unconfirmed" : "no"; };
   w.chats = {}; // chat id → { workspaceId, projectId }
   w.answer = (method, address, body) => {
@@ -73,6 +73,7 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
       return ok({ ok: true });
     }
     if ((m = /^\/api\/machines\/([^/]+)\/(checks|folders|signin|setup)$/.exec(p))) {
+      if (m[2] === "folders" && !q.get("chatId") && !scopeOf(q)) return no(400, "BODY", "For which chat or project? `chatId` or `projectId` is missing."); // `w.before`: a server from before 0.20.1
       if (m[2] === "folders") return ok(w.folders ?? { path: "/Users/ada/code", parent: "/Users/ada", folders: [{ name: "shop", path: "/Users/ada/code/shop" }, { name: "tools", path: "/Users/ada/code/tools" }], more: false });
       if (m[2] === "setup") w.setup = { what: body.what, state: "running", error: "" };
       return m[2] === "checks" ? ok({ checks: w.checks[m[1]] ?? CHECKS }) : { status: 202, json: {} };

@@ -1,10 +1,11 @@
 // The routes of the connected machines, for the interface; but for that of the tool none is open to a project container (projectbox/fence-table.js).
 //
 //   PUT    /api/machines/known            only the gateway: { machines:[…] } as it knows them, always the whole list (server/gateway)
-//   GET    /api/machines?projectId=&chatId=   { machines:[{ id, name, platform, can, connected, lastSeenAt, stopped, allowed, slots, checks, isDefault }] };
-//                                         `allowed` "yes" | "no" | "unconfirmed" for this project or chat, null without one
+//   GET    /api/machines?chatId=|projectId=|workspaceId=   { machines:[{ id, name, platform, can, connected, lastSeenAt, stopped, allowed, slots, checks, isDefault }] };
+//                                         `allowed` "yes" | "no" | "unconfirmed" for this chat, project or workspace, null without one
 //   DELETE /api/machines/:id              forgets one that is gone; its chats work on the server again
-//   GET    /api/machines/:id/folders?path=&chatId=|projectId=   { path, parent, folders:[{ name, path }], more }
+//   GET    /api/machines/:id/folders?path=&chatId=|projectId=|workspaceId=   { path, parent, folders:[{ name, path }], more }; `workspaceId`: for a chat that is not
+//                                         made yet and has no project; only a permission for the whole workspace opens it
 //   POST   /api/machines/:id/checks       { checks }: measured now
 //   POST   /api/machines/:id/signin       { provider: "claude" | "codex", remote? } → 201 { terminal: { id, shell } }: the CLI there signs in, in a
 //                                         terminal like any other (/api/terminal/:id). `remote`: nobody sits at the machine; Codex then shows a code to
@@ -150,15 +151,20 @@ function forget(id) {
 function scopeAsked(url) {
   const chatId = url.searchParams.get("chatId");
   const projectId = url.searchParams.get("projectId");
+  const workspaceId = url.searchParams.get("workspaceId");
   if (chatId) {
     const chat = store.getChat(chatId);
     if (!chat) throw fail(404, "NOT_FOUND", "chat not found");
     return scopeOf({ chat });
   }
-  if (!projectId) return null;
-  const project = store.getProject(projectId);
-  if (!project) throw fail(404, "NOT_FOUND", "project not found");
-  return scopeOf({ project });
+  if (projectId) {
+    const project = store.getProject(projectId);
+    if (!project) throw fail(404, "NOT_FOUND", "project not found");
+    return scopeOf({ project });
+  }
+  if (!workspaceId) return null;
+  if (!store.getWorkspace(workspaceId)) throw fail(404, "NOT_FOUND", T("This workspace no longer exists."));
+  return { projectId: null, workspaceId };
 }
 const machineOf = (id) => store.getMachine(id) || (() => { throw fail(404, "MACHINE_GONE", T("cbase does not know this machine any more.")); })();
 
@@ -225,7 +231,7 @@ async function answer(ctx) {
   if ((hit = /^\/api\/machines\/([A-Za-z0-9_-]{1,64})\/folders$/.exec(p)) && m === "GET") {
     const machine = machineOf(hit[1]);
     const scope = scopeAsked(url);
-    if (!scope) throw fail(400, "BODY", T("For which chat or project? `chatId` or `projectId` is missing."));
+    if (!scope) throw fail(400, "BODY", T("The folders cannot be shown here: the app did not say for which chat, project or workspace. Type the path, or update the app."));
     const refusal = refusalAt(machine.id, scope);
     if (refusal) throw refusal;
     return foldersOf(machine, url.searchParams.get("path") || "", scope);

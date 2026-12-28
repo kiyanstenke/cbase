@@ -373,18 +373,29 @@ final class MachinesStore: ObservableObject {
     /// Fetches what this copy holds, whoever works in it or nobody. It may be much.
     func fetch(_ copyId: String) async throws { try await signedIn().send("/api/machines/copies/\(copyId)/fetch", timeout: 600) }
     func bring(_ copyId: String, as way: String) async throws -> [Brought] {
-        try await (signedIn().post("/api/machines/copies/\(copyId)/bring", body: ["as": way], timeout: 300) as BroughtIn).repos
+        try await understood { try await ($0.post("/api/machines/copies/\(copyId)/bring", body: ["as": way], timeout: 300) as BroughtIn).repos }
     }
-    func folders(_ id: String, path: String, chatId: String?, projectId: String?) async throws -> MachineFolders {
-        try await signedIn().get("/api/machines/\(id)/folders", query: Self.scope(chatId, projectId) + (path.isEmpty ? [] : [URLQueryItem(name: "path", value: path)]))
+    func folders(_ id: String, path: String, chatId: String?, projectId: String?, workspaceId: String) async throws -> MachineFolders {
+        try await understood(or: L("The folders cannot be listed here. Type the path.")) {
+            try await $0.get("/api/machines/\(id)/folders", query: Self.scope(chatId, projectId, workspaceId) + (path.isEmpty ? [] : [URLQueryItem(name: "path", value: path)]))
+        }
     }
-    private static func scope(_ chatId: String?, _ projectId: String?) -> [URLQueryItem] {
+    /// For whom is asked: the chat, else the project, else the workspace of a chat that is not made yet and has no project.
+    private static func scope(_ chatId: String?, _ projectId: String?, _ workspaceId: String? = nil) -> [URLQueryItem] {
         if let chatId { return [URLQueryItem(name: "chatId", value: chatId)] }
-        return projectId.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
+        if let projectId, !projectId.isEmpty { return [URLQueryItem(name: "projectId", value: projectId)] }
+        return workspaceId.map { [URLQueryItem(name: "workspaceId", value: $0)] } ?? []
     }
-    func extraFiles(_ projectId: String) async throws -> ExtraFiles { try await signedIn().get("/api/projects/\(projectId)/machine-files") }
+    /// The person's own server refuses in their language, but for what it does not know or misses, being older or newer than this app: that is a
+    /// sentence about fields, and `or` stands in its place.
+    private func understood<T>(or instead: String? = nil, _ ask: (APIClient) async throws -> T) async throws -> T {
+        do { return try await ask(try signedIn()) } catch let no as APIError where ["BODY", "PLACE_INVALID"].contains(no.code) {
+            throw MachineRefused(code: no.code, text: instead ?? L("The app and the server do not understand each other here: one of them is older. Bring both to the same version."))
+        }
+    }
+    func extraFiles(_ projectId: String) async throws -> ExtraFiles { try await understood { try await $0.get("/api/projects/\(projectId)/machine-files") } }
     func chooseExtraFiles(_ projectId: String, _ files: [String]) async throws {
-        try await signedIn().send("/api/projects/\(projectId)/machine", method: .put, body: ProjectExtraFiles(extraFiles: files))
+        try await understood { try await $0.send("/api/projects/\(projectId)/machine", method: .put, body: ProjectExtraFiles(extraFiles: files)) }
     }
     /// Which of them an agent takes for this project when it names none, and the machines that may work for it.
     func places(projectId: String) async throws -> [PlaceMachine] {
@@ -396,7 +407,7 @@ final class MachinesStore: ObservableObject {
     }
     /// A turn is waited for, a copy is made behind the answer; fetching before the way back takes as long as the work is large.
     func move(_ chatId: String, _ wish: PlaceWish) async throws -> PlaceAnswer {
-        let answer: PlaceAnswer = try await signedIn().post("/api/chats/\(chatId)/place", body: wish, timeout: 600)
+        let answer: PlaceAnswer = try await understood { try await $0.post("/api/chats/\(chatId)/place", body: wish, timeout: 600) }
         Task { await readCopies() }
         return answer
     }

@@ -98,7 +98,7 @@ struct ChatMoveSheet: View {
                     MachineWay(title: L("In a folder that is there"), hint: L("Nothing is copied, and nothing comes back."), on: inFolder, identifier: "machine-way-folder") { inFolder = true }
                 }
             }
-            if byFolder { MachineFolderChoice(store: store, machineId: machineId, chatId: model.isDraft ? nil : model.chat.id, projectId: model.chat.projectId, path: $folder) } else { files }
+            if byFolder { MachineFolderChoice(store: store, machineId: machineId, chatId: model.isDraft ? nil : model.chat.id, projectId: model.chat.projectId, workspaceId: model.workspace.id, path: $folder) } else { files }
             mode
             if MachineRules.worksOnServer(model.providerNow) {
                 Section {
@@ -201,6 +201,7 @@ private struct MachineFolderChoice: View {
     let machineId: String
     let chatId: String?
     let projectId: String?
+    let workspaceId: String
     @Binding var path: String
     @State private var at: MachineFolders?
     @State private var reading = false
@@ -245,7 +246,7 @@ private struct MachineFolderChoice: View {
         reading = true
         error = ""
         do {
-            let list = try await store.folders(machineId, path: to, chatId: chatId, projectId: projectId)
+            let list = try await store.folders(machineId, path: to, chatId: chatId, projectId: projectId, workspaceId: workspaceId)
             guard mine == asked else { return }
             at = list
             if !to.isEmpty { path = list.path }

@@ -212,6 +212,8 @@ let LocDEMachines: [String: String] = [
     "This code is unknown or has run out. The machine shows a new one when you start there again.": "Dieser Code ist unbekannt oder abgelaufen. Die Maschine zeigt einen neuen, wenn du dort neu anfängst.",
     "This iPhone is not known for this machine any more.": "Dieses iPhone ist für diese Maschine nicht mehr bekannt.",
     "The machine was changed somewhere else meanwhile. Try again.": "Die Maschine wurde inzwischen woanders geändert. Versuch es noch einmal.",
+    "The folders cannot be listed here. Type the path.": "Die Ordner lassen sich hier nicht auflisten. Tippe den Pfad ein.",
+    "The app and the server do not understand each other here: one of them is older. Bring both to the same version.": "App und Server verstehen sich hier nicht: Eines von beiden ist älter. Bring beide auf denselben Stand.",
     "Another machine has this name already.": "Eine andere Maschine heißt schon so.",
     "You can connect at most 10 machines. Remove one first.": "Du kannst höchstens 10 Maschinen verbinden. Entferne zuerst eine.",
     "Too many attempts. Try again later.": "Zu viele Versuche. Versuch es später noch einmal.",

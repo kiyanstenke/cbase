@@ -329,3 +329,11 @@ export function refusalText(e: unknown, t: T): string {
   const known = typeof f.code === "string" && Object.hasOwn(REFUSALS, f.code) ? REFUSALS[f.code] : null;
   return known ? t(known) : String(f.message || e);
 }
+/** What the person's own server refuses because it does not know what this page sends, or misses something: it is older or newer, and its sentence is
+ *  one about fields. */
+const OF_FORM = ["BODY", "PLACE_INVALID"];
+/** The sentence of the person's own server, but for those: then `instead`, or that the two do not go together. */
+export function serverText(e: unknown, t: T, instead = "The app and the server do not understand each other here: one of them is older. Bring both to the same version."): string {
+  const f = (e ?? {}) as { code?: unknown; message?: unknown };
+  return OF_FORM.includes(String(f.code)) ? t(instead) : String(f.message || e);
+}

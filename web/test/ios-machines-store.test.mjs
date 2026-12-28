@@ -12,6 +12,7 @@
 //   (back)    a machine that comes back while its removal is asked about has its work fetched first, also after a try that failed because it was away
 //   (remove)  the turns end first, then the work comes, then it goes; what cannot be fetched or is unknown is asked about once more; thinking better of it holds
 //   (services) what runs in the folder there, in the words of the web; every order goes to the copy of the chat, a port another copy holds names it
+//   (folders) asked for the chat, else the project, else the workspace; what a server of another age says about fields is not shown, every other sentence is
 //   (new)     what connected since the last look
 //
 // SABOTAGES stand in `EDITS`: each is built into a copy and noticed by the case it names, on every run.
@@ -307,6 +308,19 @@ const CASES = {
       assert.deepEqual((await say("tell", { event: { type: "machine_services", chatId: "k1" } })).state.ticks, { k1: 1 });
     }, o);
   },
+  async folders(o) {
+    await served({}, async (say, w) => {
+      await say("attach");
+      for (const more of [{ chat: "k1", ref: "p1" }, { ref: "p1" }, {}]) assert.deepEqual((await say("folders", { id: "m1", folder: "", text: "w1", ...more })).is, ["shop", "tools"]);
+      assert.deepEqual(w.asked.filter((x) => x.includes("/folders")), ["chatId=k1", "projectId=p1", "workspaceId=w1"].map((q) => `GET /api/machines/m1/folders?${q}`));
+      w.before = true;
+      assert.equal((await say("folders", { id: "m1", folder: "", text: "w1" })).no.text, "The folders cannot be listed here. Type the path.");
+      w.fail = { "/k1/place": [400, { code: "PLACE_INVALID", error: "unknown fields: folder (allowed: place)" }] };
+      assert.match((await say("move", { chat: "k1", place: "m1", folder: "/x" })).no.text, /do not understand each other here/);
+      w.fail = { "/k1/place": [409, { code: "MACHINE_PLACE", error: "The project is only a part of a repository." }] };
+      assert.equal((await say("move", { chat: "k1", place: "m1", folder: "/x" })).no.text, "The project is only a part of a repository.");
+    }, o);
+  },
   async new(o) {
     await served({ own: [ownMachine({ createdAt: 1000 }), ownMachine({ id: "m2", name: "Garage", createdAt: 2000 })] }, async (say, w) => {
       await say("attach");
@@ -354,6 +368,9 @@ const EDITS = [
   ["services", "MachineModels.swift", "services.filter { $0.startCommand || $0.running }", "services"],
   ["services", "MachineModels.swift", "        if away {", "        if false {"],
   ["services", "MachinesStore.swift", 'body?["by"]', 'body?["holder"]'],
+  ["folders", "MachinesStore.swift", "Self.scope(chatId, projectId, workspaceId)", "Self.scope(chatId, projectId)"],
+  ["folders", "MachinesStore.swift", '["BODY", "PLACE_INVALID"].contains(no.code)', 'no.code == "NEVER"'],
+  ["folders", "MachinesStore.swift", '["BODY", "PLACE_INVALID"].contains(no.code)', "no.code != nil"],
   ["new", "MachinesStore.swift", "        looked = newest\n", ""],
 ];
 for (const name of Object.keys(CASES)) test(`iPhone, what it holds of the machines: the sabotages of "${name}" are noticed`, async () => {

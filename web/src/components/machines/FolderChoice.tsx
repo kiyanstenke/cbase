@@ -8,6 +8,7 @@ import { FolderIcon } from "@/components/machines/parts";
 import { errorFields } from "@/lib/api";
 import { machineFolders, type MachineFolders, type MachineScope } from "@/lib/api/machines";
 import { useT } from "@/lib/i18n";
+import { serverText } from "@/lib/machines";
 import { shellMachineCan, shellPickFolder } from "@/lib/shell-bridge";
 
 export function FolderChoice({ machineId, isThis, scope, path, onPath }: { machineId: string; isThis: boolean; scope: MachineScope; path: string; onPath: (path: string) => void }) {
@@ -16,20 +17,20 @@ export function FolderChoice({ machineId, isThis, scope, path, onPath }: { machi
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const asked = useRef(0);
-  const { chatId, projectId } = scope;
+  const { chatId, projectId, workspaceId } = scope;
   // The newest question counts: two quick clicks into folders answer in any order.
   const read = async (to: string) => {
     const mine = ++asked.current;
     setReading(true);
     setError("");
     try {
-      const list = await machineFolders(machineId, to, { chatId, projectId });
+      const list = await machineFolders(machineId, to, { chatId, projectId, workspaceId });
       if (mine !== asked.current) return;
       setAt(list);
       if (to) onPath(list.path);
-    } catch (e) { if (mine === asked.current) setError(errorFields(e).text); } finally { if (mine === asked.current) setReading(false); }
+    } catch (e) { if (mine === asked.current) setError(serverText(e, t, "The folders cannot be listed here. Type the path.")); } finally { if (mine === asked.current) setReading(false); }
   };
-  useEffect(() => { void read(path); return () => { asked.current++; }; }, [machineId, chatId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void read(path); return () => { asked.current++; }; }, [machineId, chatId, projectId, workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const row = "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-hover";
   return (
     <div className="space-y-2" data-machine-folders>
