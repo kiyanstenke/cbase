@@ -44,6 +44,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A chat its agent moves to a folder on a machine works in exactly the folder on the card. If a link has taken its place before you answered, the chat stays where it is.
 - A child chat with a worktree of its own is created only when that worktree stands. If the turn that asked for it is stopped, its chat archived or the server ends meanwhile,
   there is no child without a task any more, and the half-made worktree is cleared away.
+- A chat that comes back from a machine into its folder on the server no longer replaces a file there that Git ignores by one of the same name it brings. The folder stays as it
+  is, and the chat hears where its work stands.
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
 - Signing in to Claude Code or Codex on a connected machine, on the web and in the desktop app, shows its console again. It said "node-pty not available"
   although the sign-in had started there. A console that gives up now ends what the server started for it.
