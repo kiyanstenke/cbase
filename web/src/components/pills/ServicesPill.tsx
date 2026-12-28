@@ -6,6 +6,7 @@ import { api, type PortFinding, type RunningPorts, type Workspace } from "@/lib/
 import { CopyDelete } from "@/components/projects/InstanceDialogs";
 import { useGateway } from "@/lib/gateway";
 import { useT } from "@/lib/i18n";
+import { renamedInWorkspaces, useProjectRenamed } from "@/lib/project-renamed";
 import { useRead } from "@/lib/useRead";
 import { Unread } from "@/components/CbKit";
 import { useEdgeClamp } from "@/lib/viewport";
@@ -322,6 +323,7 @@ export function ServicesPill() {
   // Names for header and tooltip: fetched as soon as the workspace is unknown, and fresh when either menu opens (renames, new
   // projects) — not on every close.
   const known = workspaces.some((w) => w.id === ws);
+  useProjectRenamed((r) => { setWorkspaces((l) => renamedInWorkspaces(l, r)); setReload((n) => n + 1); });
   useEffect(() => {
     if (!ws || (!open && known)) return;
     let alive = true;

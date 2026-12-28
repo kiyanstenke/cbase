@@ -1176,6 +1176,7 @@ export const DE = {
   "The name \"{}\" is ambiguous — it matches {} workflow agents. Give the run address: {}": "Der Name „{0}“ ist mehrdeutig — er trifft {1} Workflow-Agenten. Nenne die Laufadresse: {2}",
   "The name \"{}\" is reserved — /{} is a built-in command ({}). Give the workflow a different name in its meta.": "Der Name „{0}“ ist reserviert — /{1} ist ein eingebauter Befehl ({2}). Gib dem Workflow im meta einen anderen Namen.",
   "The name contains a control character.": "Der Name enthält ein Steuerzeichen.",
+  "The name of a project has at most {} characters.": "Der Name eines Projekts hat höchstens {0} Zeichen.",
   "The ngrok access cannot be removed — {}. Revoke first.": "Der ngrok-Zugang lässt sich nicht entfernen — {0}. Erst widerrufen.",
   "The old container “{}” could not be renamed to “{}” — the name is taken; the new stack “{}” then cannot take its fixed name.": "Der alte Container „{0}“ ließ sich nicht in „{1}“ umbenennen — der Name ist vergeben; der neue Stack „{2}“ kann seinen festen Namen dann nicht nehmen.",
   "The old containers are already being removed.": "Die alten Container werden schon entfernt.",

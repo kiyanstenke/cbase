@@ -27,6 +27,7 @@ export function usePreviewLinks(active = true): {
   useEffect(() => {
     if (!active) return;
     const off = subscribeGlobalEvents((evt) => {
+      if (evt.type === "project_renamed") return loadAgain(); // each link names its project
       if (evt.type !== PREVIEW_EVENT) return;
       const l = normPreviewLink(evt.link);
       if (l) takeOver(l);

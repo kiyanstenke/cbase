@@ -5,6 +5,8 @@
 //   (2) nobody told: the list tells it, but a workspace that a failed or an overtaken reading did not name is not taken for deleted
 //   (3) what this device remembered for it, its projects, chats and folders is forgotten, for all others kept; a late keystroke writes nothing back
 //   (4) a notification or a link into it opens nothing and says so; without an answer of the server nothing is claimed
+//   (6) a project gets another name, here, elsewhere or while nobody listened: the list, the overview, the entered project and what the next start remembers follow;
+//       the sheet sends the trimmed name and nothing that is empty, too long or the same (Code/ProjectRename.swift)
 //   (5) by source: the event of the stream and the list after every new connection
 // The settings and the question: ios-workspace-settings.test.mjs. In the app: `WorkspaceUITests`. Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -21,6 +23,8 @@ struct Project { let id: String; var name = "P" }
 struct Workspace: Sendable { let id: String; var name: String; var projects: [Project] = [] }
 extension Project: Sendable {}
 struct EnteredProject { let id, name: String }
+struct Overview { var projects: [Project] }
+@MainActor final class GitModel { var scopeName = "" }
 struct Row { let id: String }
 enum HomeTab: String { case workspaces, profile }
 enum WorkspaceCategory: String { case chats, code, workflows; static let legacyDynworkflows = "dynworkflows" }
@@ -53,7 +57,7 @@ struct Attachment { let file: String }
 const stateOf = (s) => `import Foundation
 import Combine
 @MainActor final class AppState {
-    var workspaces: [Workspace] = [], activeWorkspaceId: String?, enteredProject: EnteredProject?, overview: String?, loadingWorkspaces = false, workspaceError = ""
+    var workspaces: [Workspace] = [], activeWorkspaceId: String?, enteredProject: EnteredProject?, overview: Overview?, gitModel: GitModel?, loadingWorkspaces = false, workspaceError = ""
     var workspaceSettings: Workspace?, deletedWorkspaces: Set<String> = [], notices: [String] = []
     var workspaceNotice: WorkspaceNotice? { didSet { if let n = workspaceNotice { notices.append("\\(n.title)|\\(n.text)|\\(n.passing)\\(n.left ? "|left" : "")") } } }
     var runningChats: Set<String> = [], unreadChats: Set<String> = [], workflowChats: [String: Int] = [:], collapsedChats: Set<String> = [], openChatFolders: Set<String> = [], appsSelectedProject: String?
@@ -169,6 +173,16 @@ let gone = json(#"{"type":"workspace_deleted","workspaceId":"a","name":"Shop","p
     s.event("workspace_renamed", json(#"{"workspaceId":"b","name":"Bakery"}"#)); s.event("workspace_renamed", json(#"{"workspaceId":"x","name":"X"}"#))
     out["renamed"] = s.workspaces.map(\.name)
 
+    // (6)
+    s = await fresh(); s.enterProject(Project(id: "proj-a", name: "P")); s.overview = Overview(projects: [Project(id: "proj-a"), Project(id: "other")]); s.gitModel = GitModel()
+    func named() -> [String] { [s.workspaces.flatMap(\.projects).map(\.name).joined(separator: ","), s.overview?.projects.map(\.name).joined(separator: ",") ?? "-", s.enteredProject?.name ?? "-", s.gitModel?.scopeName ?? "-", (s.defaults.stringArray(forKey: "cbase.mobile.proj:a") ?? []).joined(separator: ",")] }
+    s.event("project_renamed", json(#"{"workspaceId":"b","projectId":"proj-b","name":"Beans"}"#))
+    out["otherProject"] = named()
+    s.event("project_renamed", json(#"{"workspaceId":"a","projectId":"proj-a","name":"source code"}"#))
+    out["projectRenamed"] = named()
+    await read(s, .success([Workspace(id: "a", name: "Shop", projects: [Project(id: "proj-a", name: "later")])]))
+    out["projectRenamedUnheard"] = named()
+
     // (2)
     s = await fresh(); s.openChat("chat-a")
     await read(s, .success([ws("b"), ws("c")]))
@@ -257,6 +271,9 @@ const EXPECTED = {
   last: ["-||-|-|-|-", `${NOTICE}false`, "true", "1"],
   afterLast: ["n|n|-|-|chat-n|n"],
   renamed: ["Shop", "Bakery", "C"],
+  otherProject: ["P,Beans,P", "P,P", "P", "", ""],
+  projectRenamed: ["source code,Beans,P", "source code,P", "source code", "source code", "proj-a,source code"],
+  projectRenamedUnheard: ["later", "source code,P", "later", "later", "proj-a,later"],
   slept: ["b|bc|-|-|chat-b|b", `${NOTICE}false`],
   failedList: ["a|abc|-|-|chat-a|a", "", "down"],
   overtaken: ["a|abcn|-|-|chat-a|a", "truetrue", ""],
@@ -300,6 +317,8 @@ const SABOTAGES = {
     ["            if read, !listed() {", "            if false {"],
     ["            workspaceDeleted(gone)\n        } else if type == \"workspace_renamed\"", "            _ = gone\n        } else if type == \"workspace_renamed\""],
     ["        workspaces[i].name = name\n", ""],
+    ["{ workspaces[w].projects[p].name = name }", "{ }"], ["{ overview?.projects[p].name = name }", "{ }"], ["        nameEnteredProject()\n    }\n", "    }\n"], ["            nameEnteredProject()\n            // Not after", "            // Not after"],
+    ["        gitModel?.scopeName = now\n        persistScope()\n", "        gitModel?.scopeName = now\n"], ["            projectRenamed(id, to: name)\n", "            _ = id + name\n"],
   ],
   draft: [
     ["deletedDrafts.contains(where: key.hasPrefix)", "false"],
@@ -333,4 +352,37 @@ test("(5) the stream reports it, and after a gap the list is read", () => {
   assert.ok(!inStream(replaced(RAW.state, ["            // Whatever happened to a workspace while nobody listened stands in the list.\n            Task { await loadWorkspaces() }\n", ""])));
   const signedOut = cut(RAW.state, "    func detach()", "    private func restorePersisted()");
   for (const v of ["workspaceSettings = nil", "workspaceNotice = nil", "deletedWorkspaces = []", "deletingHere = []"]) assert.ok(signedOut.includes(v), `${v} on signing out`);
+});
+
+const RENAME = read("Code", "ProjectRename.swift");
+const sheet = (source) => runSwift({
+  "Host.swift": `${SHIMS}enum HTTPMethod { case patch }
+@MainActor final class APIClient {
+    var sent: [String] = [], refuse = false
+    func send(_ path: String, method: HTTPMethod, body: some Encodable) async throws { sent.append("\\(method) \\(path) \\(String(data: try JSONEncoder().encode(body), encoding: .utf8)!)"); if refuse { throw Refused(text: "no") } }
+}
+@MainActor final class Told { var said = ""; func send(_ change: () async throws -> Void) async -> Bool { do { try await change(); return true } catch { said = error.localizedDescription; return false } } }
+@MainActor final class AppState { var named: [String] = []; func projectRenamed(_ id: String, to name: String) { named.append("\\(id)=\\(name)") } }
+struct Project { let id, name: String }\n`,
+  "Sheet.swift": `import Foundation\n@MainActor final class Sheet {\n    static let most = ${/static let most = (\d+)/.exec(source)[1]}\n    let client = APIClient(), state = AppState(), told = Told(), project = Project(id: "p1", name: "shop"); var name = "shop", saving = false, dismissed = false\n    func dismiss() { dismissed = true }
+${cut(source, "    private var next: String", "    var body: some View {")}${source.slice(source.indexOf("    private struct Body: Encodable")).replace("private func save", "func save")}`,
+}, `import Foundation
+var out: [[String]] = []
+@MainActor func main() async {
+  for (name, refuse) in [("  source code \\n", false), ("   ", false), ("shop ", false), (String(repeating: "x", count: 121), false), ("again", true)] {
+    let s = Sheet(); s.name = name; s.client.refuse = refuse
+    await s.save()
+    out.append([s.client.sent.joined(), s.state.named.joined(), "\\(s.dismissed)", s.told.said, "\\(s.saving)"])
+  }
+}
+await main()
+print(String(data: try! JSONEncoder().encode(out), encoding: .utf8)!)
+`);
+const SENT = [['patch /api/projects/p1 {"name":"source code"}', "p1=source code", "true", "", "false"], ["", "", "false", "", "false"], ["", "", "false", "", "false"], ["", "", "false", "", "false"], ['patch /api/projects/p1 {"name":"again"}', "", "false", "no", "false"]];
+test("(6) the sheet sends the trimmed name, and nothing else", () => {
+  const paths = (rows) => rows.map(([sent, ...rest]) => [sent.replaceAll("\\/", "/"), ...rest]);
+  assert.deepEqual(paths(sheet(RENAME)), SENT);
+  for (const [old, fresh] of [["body: Body(name: wanted)", "body: Body(name: name)"], ["guard !wanted.isEmpty, !long, wanted != project.name, !saving", "guard !saving"], ["        state.projectRenamed(project.id, to: wanted)\n", ""]]) {
+    assert.notDeepEqual(paths(sheet(replaced(RENAME, [old, fresh]))), SENT, `stayed green: ${old}`);
+  }
 });

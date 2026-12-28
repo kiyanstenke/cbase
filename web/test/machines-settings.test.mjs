@@ -54,6 +54,19 @@ const unread = (method, p) => (p === "/api/machines/copies" ? { status: 502, jso
 const working = () => ({ own: [ownMachine({ grants: [grant("project", "p1", "front"), grant("project", "p2", "orders")] })], copies: [copyOf("c1", "m1", { chats: [CHAT] })] });
 
 const CASES = {
+  renamed: {
+    broken: [[DETAIL, "useProjectRenamed((r) => read.change((l) => renamedInWorkspaces(l, r)));", ""]],
+    run: async (o) => {
+      const x = await page({ ...o, world: { own: [ownMachine({ grants: [grant("project", "p1", "front")] })] }, at: "m1" });
+      try {
+        await x.see('[data-machine-grant="project:p1"]');
+        assert.match(x.q('[data-machine-grant="project:p1"]').textContent, /front/);
+        x.event({ type: "project_renamed", workspaceId: "w1", projectId: "p1", name: "source code" });
+        await x.b.until(() => /source code/.test(x.q('[data-machine-grant="project:p1"]').textContent), "the new name");
+        assert.equal(x.sent("PUT", /./).length, 0, "the permission is the same one");
+      } finally { await x.b.close(); }
+    },
+  },
   code: {
     run: async (o) => {
       const x = await page({ ...o, world: { own: [] } });

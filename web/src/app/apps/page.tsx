@@ -11,6 +11,7 @@ import {
   SplitBackButton, SplitPane, Unread, field, ghost, primary, quietDangerSm,
 } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import { useProjectRenamed } from "@/lib/project-renamed";
 import { useRead } from "@/lib/useRead";
 import { WORK, fallbackOutdated, stateWord } from "@/lib/instance-state";
 import { APPS_PROJECT_EVENT } from "@/lib/active-scope";
@@ -548,6 +549,8 @@ export default function AppsPage() {
     void load();
     refreshResources().catch(console.error);
   }, [load, refreshResources]);
+
+  useProjectRenamed(() => { void load(); });
 
   // Keep the service state live; during a start/stop transition nearly live, so the display only disappears at the actually reached
   // target state.

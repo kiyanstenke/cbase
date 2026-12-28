@@ -3,12 +3,17 @@
 import { Loading, Segments, Toggle, Unread } from "@/components/CbKit";
 import { api, type Workspace } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { renamedInWorkspaces, useProjectRenamed } from "@/lib/project-renamed";
 import { useRead, type Read } from "@/lib/useRead";
 import { LIMITS } from "@/lib/vault/contract";
 import type { Scope } from "@/lib/vault/requests";
 
 export type Places = Read<Workspace[]>;
-export const usePlaces = (): Places => useRead<Workspace[]>("vault-places", () => api<Workspace[]>("/api/workspaces"));
+export function usePlaces(): Places {
+  const read = useRead<Workspace[]>("vault-places", () => api<Workspace[]>("/api/workspaces"));
+  useProjectRenamed((r) => read.change((l) => renamedInWorkspaces(l, r)));
+  return read;
+}
 export const EVERYWHERE: Scope[] = [{ kind: "all", id: "" }];
 const isAll = (s: Scope[]) => s.some((x) => x.kind === "all");
 const has = (s: Scope[], kind: Scope["kind"], id: string) => s.some((x) => x.kind === kind && x.id === id);

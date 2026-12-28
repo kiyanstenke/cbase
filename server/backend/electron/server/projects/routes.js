@@ -26,6 +26,7 @@ import { DIRS } from "../app-state.js";
 import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, WITHOUT_ANCHOR, adoptedContextEntry, dumpIntoProject, firstHeading, lackingThere, markContextWrite, resolveContextLinks, validateOkf, writesThere } from "./context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "./context-form.js";
 import { NEXT, readBody, readBodyOrEmpty, send } from "../runtime/http.js";
+import { broadcast } from "../runtime/sse.js";
 import { foreignProviderIn } from "../providers/index.js";
 import { agentRunFor } from "../settings/agent-models.js";
 import { areaContradicts, areaToCreate, agentSkillsField, skillFields, skillMeta } from "../toolchain/skill-catalog.js";
@@ -345,6 +346,8 @@ export async function projectRoutes(ctx) {
       }
   return NEXT;
 }
+/** web components/projects/ProjectRename.tsx and iOS Code/ProjectRename.swift say the same number. */
+const PROJECT_NAME_MAX = 120;
 export async function itemProjectRoutes(ctx) {
   const { req, res, url, p, m, pid, sub, proj } = ctx;
 
@@ -352,8 +355,15 @@ export async function itemProjectRoutes(ctx) {
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
           const name = typeof b.name === "string" ? b.name.trim() : "";
-          if (!name) return send(res, 400, { error: T("name required") });
-          return send(res, 200, store.renameProject(pid, name.slice(0, 120)));
+          // The same as at the creation (projectbox/setup/sources.js): two projects may have one name, a control character is refused. Only the name
+          // changes: the folder, the name in the network and the containers were made with the first one and keep it.
+          const no = (code, error) => send(res, 400, { code, error });
+          if (!name) return no("NAME_MISSING", T("Name required"));
+          if (/[\u0000-\u001f\u007f]/.test(name)) return no("NAME_MISSING", T("The name contains a control character."));
+          if ([...name].length > PROJECT_NAME_MAX) return no("NAME_LONG", T`The name of a project has at most ${PROJECT_NAME_MAX} characters.`);
+          const renamed = store.renameProject(pid, name);
+          if (name !== proj.name) broadcast({ type: "project_renamed", workspaceId: proj.workspaceId, projectId: pid, name });
+          return send(res, 200, renamed);
         }
         if (sub === "" && m === "DELETE") {
           // FIRST the project container (stop, remove by id, network, name, row; volume and runtime folder only with

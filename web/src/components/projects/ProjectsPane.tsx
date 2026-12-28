@@ -28,6 +28,8 @@ import { FACTS, Fact, SELECTED, Tile, LIST_ROW, S, instanceColor, textOf } from 
 import { InstancesPage } from "@/components/projects/InstancesPage";
 import { stateWord } from "@/lib/instance-state";
 import { GitAccessForm } from "@/components/projects/GitAccessForm";
+import { ProjectRename } from "@/components/projects/ProjectRename";
+import type { ProjectRenamed } from "@/lib/project-renamed";
 import { type Rules, treeFromSelection } from "@/lib/project-layout";
 import {
   type Action, type ActionKind, type LayoutActionKind, type UploadActionKind, type Row,
@@ -142,7 +144,7 @@ function cloneTitle(p: Project, seq: number | undefined): string | undefined {
 }
 
 export function ProjectsPane({
-  workspaceId, projects, portConflicts, gw, openProject, setOpenProject, onEnter, onCode, onChanged, inProject = false,
+  workspaceId, projects, portConflicts, gw, openProject, setOpenProject, onEnter, onCode, onChanged, onRenamed, inProject = false,
 }: {
   workspaceId: string;
   projects: Project[];
@@ -154,6 +156,7 @@ export function ProjectsPane({
   /** Enter and show the code tab ("Open in code tab" in the layout). */
   onCode?: (p: { id: string; name: string }) => void;
   onChanged: () => Promise<void>;
+  onRenamed: (r: ProjectRenamed) => void;
   /** The entry inside an ENTERED project (coding tab "project") — the same view for `openProject`, without back link and without
    *  "Enter" (there is no list to go back to). The page then holds `openProject` itself. */
   inProject?: boolean;
@@ -166,6 +169,7 @@ export function ProjectsPane({
   // "Create access" on a clone row: the host is fixed; "Try again" after saving.
   const [accessFor, setAccessFor] = useState<{ project: string; host: string } | null>(null);
   const [folderDialog, setFolderDialog] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [now, setNow] = useState(() => Date.now());
   const changed = useRef(onChanged);
@@ -664,6 +668,7 @@ export function ProjectsPane({
                         </>
                       )}
                       <MenuEntry label={t("Services")} onClick={() => setOpenProject({ id: p.id, name: p.name, view: "services" })} />
+                      <MenuEntry label={t("Rename")} onClick={() => setRenaming({ id: p.id, name: p.name })} data={{ "data-project-rename": "1" }} />
                       <MenuEntry label={t("Remove")} danger disabled={deleteLocked} onClick={() => void deleteProject(p.id)} />
                     </Menu>
                   </span>
@@ -704,6 +709,7 @@ export function ProjectsPane({
           />
         </Modal>
       )}
+      {renaming && <ProjectRename project={renaming} onClose={() => setRenaming(null)} onRenamed={onRenamed} />}
       {folderDialog && (
         <FolderDialog
           title={t("New project")}

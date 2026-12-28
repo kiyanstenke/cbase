@@ -50,6 +50,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   rejected. The form for an access to GitHub asks for a "Token" and says what the token needs.
 - HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`) and `why`, the sentence
   for it; the answers of the Git routes with `authRequired` carry the same `reason`.
+- A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
+  device shows the new name without a reload.
+- HTTP API: `PATCH /api/projects/:id` refuses an empty name (`NAME_MISSING`) and one of more than 120 characters (`NAME_LONG`), which it used to cut, and the
+  event `project_renamed` (`workspaceId`, `projectId`, `name`) tells a change.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28

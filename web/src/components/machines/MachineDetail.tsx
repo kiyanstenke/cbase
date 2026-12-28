@@ -17,6 +17,7 @@ import { dateLocale, useT } from "@/lib/i18n";
 import { chatsWithout, confirmText, grantTree, grantsWith, momentText, permissionText, platformText, refusalText, signInEnds, startAgainText, type GrantNode, type GrantState } from "@/lib/machines";
 import { copiesNow, machineChanged, readCopies, readMachinesAgain } from "@/lib/machines-store";
 import { fmtBytes } from "@/lib/services-status";
+import { renamedInWorkspaces, useProjectRenamed } from "@/lib/project-renamed";
 import { shellMachine, shellMachineCan } from "@/lib/shell-bridge";
 import { told } from "@/lib/told";
 import { useRead } from "@/lib/useRead";
@@ -142,6 +143,7 @@ function NameRow({ name, onName }: { name: string; onName: (name: string) => Pro
 function Grants({ machine, onSheet }: { machine: OwnMachine; onSheet: (s: Sheet) => void }) {
   const t = useT();
   const read = useRead<Workspace[]>("machine-workspaces", () => api<Workspace[]>("/api/workspaces"));
+  useProjectRenamed((r) => read.change((l) => renamedInWorkspaces(l, r)));
   const [error, setError] = useState("");
   const { tree, rest } = grantTree(read.value ?? [], machine.grants);
   const known = { name: machine.name, phone: machine.approvers.some((a) => a.known) };

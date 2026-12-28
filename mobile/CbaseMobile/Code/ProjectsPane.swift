@@ -33,6 +33,7 @@ struct ProjectsPane: View {
     /// back (pattern `AgentsPane.byDetail`).
     @State private var byDetail: ByDetail?
     @State private var infoOpen = false
+    @State private var renaming: Project?
     /// The services per project (`GET /api/project-services`, same route as the apps page). `nil` = no response yet: then the
     /// services part of the short line is missing instead of claiming "no services recorded" (empty is not unknown). A read
     /// error keeps the last state, like `loadConflicts`.
@@ -207,6 +208,7 @@ struct ProjectsPane: View {
                 .cbSheet(.whole)
         }
         .sheet(isPresented: $infoOpen) { infoSheet.cbSheet(.half) }
+        .sheet(item: $renaming) { ProjectRenameSheet(client: client, project: $0).cbSheet(.half) }
         .confirmationDialog(
             L("Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs."),
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -525,6 +527,8 @@ struct ProjectsPane: View {
                 }
                 .disabled(a == .resume(a.seq ?? 0) && creation.rules == nil)
             }
+            Button { renaming = project } label: { Label(L("Rename"), systemImage: "pencil") }
+                .accessibilityIdentifier("project-rename-\(project.id)")
             Button(role: .destructive) {
                 askToRemove(project)
             } label: {

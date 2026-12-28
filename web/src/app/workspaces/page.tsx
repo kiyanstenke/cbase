@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribeGlobalEvents, type Category, type ContextItem, type Overview, type Workspace } from "@/lib/api";
 import { AgentsTab } from "@/components/outerloop/AgentsTab";
 import { OriginNames } from "@/components/Origin";
@@ -24,6 +24,7 @@ import { useEdgeClamp } from "@/lib/viewport";
 import { textPx } from "@/lib/appearance";
 import { useGateway } from "@/lib/gateway";
 import { rememberWorkspace, setScopeProject } from "@/lib/active-scope";
+import { projectRenamedOf, renamedIn, renamedInWorkspaces, type ProjectRenamed } from "@/lib/project-renamed";
 import { PROJECT_JUMP_EVENT, JUMP_PARAMETER, isProjectSubitem, rememberProjectTarget, takeProjectTarget, projectFromAddress, type ProjectJump } from "@/lib/project-jump";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { TabFade } from "@/components/TabFade";
@@ -222,13 +223,18 @@ export default function WorkspacesPage() {
   }, [settingsWish, listRead.value]);
 
   // Renamed or deleted somewhere: the list follows at once. After a break of the stream (`init`) it is read again, what was missed is in it.
-  const changeList = listRead.change;
+  const changeList = listRead.change, changeOverview = overviewRead.change, loadOverview = overviewRead.load;
+  const onProjectRenamed = useCallback((r: ProjectRenamed) => {
+    changeList((l) => renamedInWorkspaces(l, r));
+    changeOverview((o) => ({ ...o, projects: renamedIn(o.projects, r) }));
+  }, [changeList, changeOverview]);
   useEffect(() => subscribeGlobalEvents((evt) => {
     const gone = workspaceGoneOf(evt);
     if (gone) changeList((l) => l.filter((w) => w.id !== gone.workspaceId));
     else if (evt.type === "workspace_renamed") changeList((l) => l.map((w) => (w.id === evt.workspaceId && typeof evt.name === "string" ? { ...w, name: evt.name } : w)));
-    else if (evt.type === "init") void load();
-  }), [changeList, load]);
+    else if (evt.type === "init") { void load(); void loadOverview(); }
+    else { const r = projectRenamedOf(evt); if (r) onProjectRenamed(r); }
+  }), [changeList, load, loadOverview, onProjectRenamed]);
   // The open workspace is no longer in the list: it was deleted. The page leaves it by itself for another one (or for the invitation to
   // create one) and says so. An id this page never saw in the list came from an old address or a remembered place: only forgotten.
   const seen = useRef(new Map<string, string>());
@@ -306,6 +312,16 @@ export default function WorkspacesPage() {
       setEnteredProject(null);
     }
   }, [overview, enteredProject, activeId]);
+  // Both carry the name along (the breadcrumb, the tabs, what this browser remembers): it follows the list, also after a name from before a restart.
+  useEffect(() => {
+    if (overview?.id !== activeId) return;
+    const follow = <P extends { id: string; name: string }>(p: P | null) => {
+      const name = p && overview?.projects.find((x) => x.id === p.id)?.name;
+      return p && name && name !== p.name ? { ...p, name } : p;
+    };
+    setOpenProject(follow);
+    setEnteredProject(follow);
+  }, [overview, activeId]);
   // An externally requested chat open (runs overview in the header, bell, run history) must also switch the TAB: ChatPane would
   // otherwise open the chat invisibly behind the currently open tab. Likewise the draft from "Start chat" on an instance
   // (lib/chat-draft.ts).
@@ -855,6 +871,7 @@ export default function WorkspacesPage() {
                 onEnter={enterProject}
                 onCode={(p) => { enterProject(p); setTab("code"); }}
                 onChanged={async () => { await refreshDetail(); await load(); }}
+                onRenamed={onProjectRenamed}
               />
             )}
 
@@ -872,6 +889,7 @@ export default function WorkspacesPage() {
                 onEnter={enterProject}
                 onCode={() => setTab("code")}
                 onChanged={async () => { await refreshDetail(); await load(); }}
+                onRenamed={onProjectRenamed}
               />
             )}
 

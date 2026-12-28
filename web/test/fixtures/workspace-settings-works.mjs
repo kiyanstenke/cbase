@@ -465,7 +465,7 @@ export const CASES = {
     [TOASTS]: [["if (deletedHere.has(gone.workspaceId) && !left) timersRef", "if (!left) timersRef"], ["      importsChanged(window);", ""]],
   }],
   "with another workspace open only the entry goes": [bystander, { [TOASTS]: [["readActiveScope().workspaceId === gone.workspaceId || deletedHere.has(gone.workspaceId)", "true"]] }],
-  "an event that was missed": [missed, { [PAGE]: [['else if (evt.type === "init") void load();', ""]] }],
+  "an event that was missed": [missed, { [PAGE]: [['else if (evt.type === "init") { void load(); void loadOverview(); }', ""]] }],
   "an address that names a workspace that is gone": [oldAddress, { [PAGE]: [['activeId ? t("This workspace no longer exists") : ', ""], ['forgetPlaces({ workspaceId: activeId, name: "" }); return;', "return;"]] }],
   "a login without a place": [nowhere, { [PLACES]: [['if (!scopes.length) return t("Nowhere");', ""]] }],
   "renamed elsewhere": [renamed, { [PAGE]: [['else if (evt.type === "workspace_renamed")', 'else if (evt.type === "x")']] }],

@@ -90,7 +90,7 @@ export function OuterLoopPane({ workspaceId, projectId, projects }: {
     } catch (e) { setErr((e as Error).message); }
   }, [workspaceId, projectId]);
   useEffect(() => { setInventory(null); setProjectWs(null); void load(); }, [load]);
-  useEffect(() => subscribeGlobalEvents((evt) => { if (evt.type === "outer_loop") void load(); }), [load]);
+  useEffect(() => subscribeGlobalEvents((evt) => { if (evt.type === "outer_loop" || evt.type === "project_renamed") void load(); }), [load]);
 
   const groups = useMemo(() => {
     const items = inventory?.items ?? [];

@@ -86,6 +86,7 @@ export const SHORT_FIELDS = {
   CreateWorkspaceSheet: "one name",
   GitlabRenameSheet: "one name, prefilled",
   WorkspaceSettingsSheet: "one name, prefilled",
+  ProjectRenameSheet: "one name, prefilled",
   CopyCreateSheet: "one optional name",
   GitBranchesSheet: "one name, beside a list",
   GitStashSheet: "one optional line, beside a list",

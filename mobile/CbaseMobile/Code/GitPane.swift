@@ -116,7 +116,7 @@ final class GitModel: ObservableObject {
     }
     /// Name of the examined folder (project or workspace) — shown in the empty state so that
     /// "no repository" is understandable and does not look like an error.
-    let scopeName: String
+    var scopeName: String
     /// Every error of a fetch or an action goes here first (the instance choice of a chat's git view, Chat/ChatGitBar.swift): a 404
     /// `UNKNOWN_INSTANCE` of the chosen copy drops the choice there. The message stays what it was (`error`).
     var onError: ((Error) -> Void)?

@@ -812,6 +812,7 @@ final class AppState: ObservableObject {
             } else if known == nil, activeWorkspaceId != nil {
                 leaveWorkspace()
             }
+            nameEnteredProject()
             // Not after the overview: what waits needs the place, not its numbers.
             if !placeRestored { placeIsRestored(true) }
         } catch let apiError as APIError where apiError.isUnauthorized {
@@ -827,6 +828,23 @@ final class AppState: ObservableObject {
     func workspaceRenamed(_ id: String, to name: String) {
         guard let i = workspaces.firstIndex(where: { $0.id == id }), workspaces[i].name != name else { return }
         workspaces[i].name = name
+    }
+
+    /// The name is a label everywhere and the id the key: whoever holds the project puts the new one in.
+    func projectRenamed(_ id: String, to name: String) {
+        for w in workspaces.indices {
+            for p in workspaces[w].projects.indices where workspaces[w].projects[p].id == id && workspaces[w].projects[p].name != name { workspaces[w].projects[p].name = name }
+        }
+        if let p = overview?.projects.firstIndex(where: { $0.id == id }), overview?.projects[p].name != name { overview?.projects[p].name = name }
+        nameEnteredProject()
+    }
+
+    /// The entered project carries its name along, also into the next start: it follows the list.
+    private func nameEnteredProject() {
+        guard let entered = enteredProject, let now = activeWorkspace?.projects.first(where: { $0.id == entered.id })?.name, now != entered.name else { return }
+        enteredProject = EnteredProject(id: entered.id, name: now)
+        gitModel?.scopeName = now
+        persistScope()
     }
 
     /// The deletion of this workspace goes out from here, or was refused.
@@ -1366,6 +1384,8 @@ final class AppState: ObservableObject {
             workspaceDeleted(gone)
         } else if type == "workspace_renamed", let id = event["workspaceId"]?.stringValue, let name = event["name"]?.stringValue {
             workspaceRenamed(id, to: name)
+        } else if type == "project_renamed", let id = event["projectId"]?.stringValue, let name = event["name"]?.stringValue {
+            projectRenamed(id, to: name)
         } else if type == "skills", let wid = event["workspaceId"]?.stringValue {
             // A mutation, an undo, a request or a decision: open skill pages and request cards in this workspace's chat reload
             // (`Models/SkillHistoryModels.swift`).
