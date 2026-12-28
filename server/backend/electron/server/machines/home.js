@@ -18,7 +18,7 @@
 //
 // ITS FOLDER is that of a child chat with a worktree (workflows/worktree.js, kind "machine"; `store.chatWorktree`), marked `fromMachine`. A chat that has one
 // already, from an earlier way or since its start, goes on in it: but only if nobody changed it since its state went to the machine (`stood`, or what was
-// sent). Otherwise nothing is written over, and the work stands on its branch. A folder it only shares with the chat that started it is not its own: it gets one.
+// sent). Otherwise nothing is written over, and the work stands on its branch. A folder in which another chat works too, its own or not, is left to that one: it gets a new one.
 // ASKED TWICE it puts the newer state into the same folder: the chat may have begun one more turn there before it could leave.
 import path from "node:path";
 import { branchNow, earlierOf, ownTree } from "../runs/own-worktree.js";
@@ -43,10 +43,11 @@ export async function comeHome({ chat, copy, project, inst, given = null, always
   if (!given && !always && !work.some((e) => e.head !== e.base || (e.open || null) !== e.sentOpen)) return null;
   const left = [], former = [];
   let info = ownTree(chat, inst?.instance || "main"); // the chat itself still works there
+  // Never the folder of anybody who does not come along: it would change under them. One that is shared belongs to another chat of the same copy.
+  const together = always ? always.together : [chat.id], had = Boolean(info);
+  if (info && !store.chatsInWorktree(info.dir).every((c) => together.includes(c))) info = null;
   if (always) {
-    // One that is shared belongs to another chat of the same copy: whoever goes along may use it.
-    const mine = info && store.chatsInWorktree(info.dir).every((c) => always.together.includes(c));
-    if (mine) {
+    if (info) {
       const home = await follow({ chat, copy, inst, work, info, fresh: false, left, former, given });
       if (home.dir && !home.left.some((x) => info.repos.some((r) => relOf(info, r) === x.repo))) return home;
       left.length = former.length = 0;
@@ -63,10 +64,10 @@ export async function comeHome({ chat, copy, project, inst, given = null, always
       if (e.head && has && !has.lacks.length) bases.set(e.rel, e.head);
     }
     if (!bases.size) return null;
-    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases, plan: given && halfTree(chat.id), numbered: Boolean(always) }).catch(async (e) => { if (given) await dropTree(chat.id); throw e; });
+    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases, plan: given && halfTree(chat.id), numbered: Boolean(always) || had }).catch(async (e) => { if (given) await dropTree(chat.id); throw e; });
     info.fromMachine = store.getMachine(copy.machineId)?.name || copy.machineId;
     if (given) Object.assign(info, { half: true, given: {} });
-    if (always) Object.assign(info, earlierOf(chat.id, always.together));
+    if (always || had) Object.assign(info, earlierOf(chat.id, together));
   }
   if (given) {
     try {

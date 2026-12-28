@@ -4,6 +4,7 @@
 // SABOTAGE (each seen red; the names are those of the tests):
 //   machines/code-program.js  `advance` moves the branch without asking for the ancestor → "a commit made here …"; without `made(now)` → "… no branch checked out …"
 //   machines/home.js          `info.branch` told instead of branchNow, runs/own-worktree.js: branchNow answers with `info.branch` → "the branch that is told …"
+//   machines/home.js          comeHome without the look at who else works in the folder → "a chat that comes back once more …"
 //   chats/child-chats.js      without shareTree, without `bases` → "a child works …"; childWorktreeClosed without a look at the others → "the folder goes …"
 //   workflows/graph-start.js  without shareTree, without `bases` → "a workflow in the background …"
 //   runs/system-prompt.js     `info.branch` instead of branchNow → "the branch that is told …"; `info.shared` not read → "a child works …"
@@ -128,6 +129,24 @@ for (const provider of ["claude", "codex"]) test(`${provider}: a child works in 
   b.server.open(3);
   await b.over();
 }, { provider, both: true }));
+
+test("a chat that comes back once more does not go into its folder while a child works there: it gets one of its own, and the other goes with the child", () => withProject(async (b) => {
+  newRepo(b.project, { "a.txt": "1\n" });
+  const { own } = await trip(b, (dir) => write(dir, "open.txt", "there\n"));
+  fs.rmSync(path.join(own.dir, "open.txt")); // nothing of it is left: it may go with whoever works there last
+  const { chat: child } = await start(b, {});
+  await b.server.reached(1);
+  const before = [git(own.dir, "rev-parse", "HEAD"), git(own.dir, "status", "--porcelain")];
+  const { own: second } = await trip(b, (dir) => { commit(dir, "a.txt", "3\n"); write(dir, "open.txt", "of the parent\n"); });
+  assert.ok(store.getActiveRun(child.id), "the child still works");
+  assert.deepEqual([git(own.dir, "rev-parse", "HEAD"), git(own.dir, "status", "--porcelain")], before, "its folder changed under it");
+  assert.deepEqual([second.dir === own.dir, read(second.dir, "a.txt"), read(second.dir, "open.txt")], [false, "3\n", "of the parent\n"]);
+  b.server.open(1);
+  await waitForTruthy(() => !store.getActiveRun(child.id), "it is over");
+  await b.call("DELETE", `/api/chats/${child.id}`);
+  await waitForTruthy(() => !fs.existsSync(own.dir), "nobody works there any more");
+  assert.equal(resolveCwd(b.now()), second.dir);
+}, { both: true }));
 
 test("the folder goes with the last chat that works in it", () => withProject(async (b) => {
   newRepo(b.project, { "a.txt": "1\n" });

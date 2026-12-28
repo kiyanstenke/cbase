@@ -22,6 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 - A chat that comes back from a machine into its folder on the server no longer replaces a file there that Git ignores by one of the same name it brings. The folder stays as it
   is, and the chat hears where its work stands.
+- A chat that comes back from a machine more than once no longer goes into its earlier folder on the server while a child chat or another chat works there. Its commits and open
+  changes were checked out under the running turn of the other one. It gets a new folder now, and the earlier one stays with whoever works in it.
 - A chat that is deleted for good while the end of its last turn is on its way home from a machine leaves nothing behind on the server. A note about its files there stayed.
 - A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
   this end is missing, and what arrives later no longer replaces the newer memory of the chat.
