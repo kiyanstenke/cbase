@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { awayKnown, isClosed } from "../electron/server/machines/away.js";
-import { machineOnline } from "../electron/server/machines/channel.js";
+import { elsewhere } from "../electron/server/machines/belongings.js";
+import { endsThere, machineOnline } from "../electron/server/machines/channel.js";
+import { withCopy } from "../electron/server/machines/copies.js";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { AWAY_MS, BACK_MS, said, withAway } from "./machine-away-bench.mjs";
@@ -39,6 +41,10 @@ test("a computer that falls asleep in the middle of the way back holds nobody: w
   await b.cutOff();
   await b.finish();
   await b.comes();
+  // What begins with its return is over: the next start is the first of the way back.
+  await elsewhere(b.here.id);
+  await withCopy(b.copyId, async () => {});
+  await waitForTruthy(() => !endsThere(MACHINE, [b.here.id]), "nothing of the old turn is being ended there");
   const stands = b.machine.standsAt(1);
   b.clock.pass(BACK_MS);
   await waitForTruthy(() => stands.reached() && isClosed(b.copyId), "it is on its way");
