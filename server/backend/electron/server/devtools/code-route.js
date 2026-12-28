@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, gitDiscard, gitFetch, gitIgnored, gitLog, gitMerge, gitMergeAbort, gitOperation, gitPull, gitPush, gitRebase, gitShow, gitStage, gitStageBlock, gitStashList, gitStashOp, gitStashPush, gitStashShow, gitSubmoduleStatus, gitSubmoduleUpdate, gitUnstage, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, gitTimeAxis, listBranches, readGitTree } from "../git.js";
-import { copyEntry, createEntry, deleteEntry, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
+import { copyEntry, createEntry, deleteEntry, filesPresent, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
 import { abortOf, lspEditorResponse } from "../lsp/routes.js";
 import { folderTouched } from "../lsp/actions.js";
 import { rememberRefused } from "../lsp/sessions.js";
@@ -61,10 +61,11 @@ export const searchFields = (b) => ({
 // server/backend/test/files-in-copy.test.js runs every branch of this file under the three prefixes against a copy that
 // is being cleared away.
 export const COPY_READING = Object.freeze([
-  "GET /files/tree", "GET /files/read", "GET /files/download", "POST /files/search", "POST /files/find",
+  "GET /files/tree", "GET /files/read", "GET /files/download", "POST /files/search", "POST /files/find", "POST /files/present",
   "GET /git", "GET /git/branches", "POST /git/diff", "GET /git/stashes", "POST /git/stash/show", "POST /git/blame", "POST /git/log",
   "POST /git/show", "GET /git/worktrees", "GET /git/submodules", "GET /git/ignored", "GET /git/action",
 ]);
+const presentFields = (b) => ({ dir: String(b.dir || ""), paths: Array.isArray(b.paths) ? b.paths.map(String) : [] });
 const underPrefix = (sub, p) => sub === p || sub.startsWith(`${p}/`);
 /** Is `<m> <sub>` a path that a copy that is not ready rejects? (See the header of this section.) */
 export const copyWritePath = (m, sub) => typeof sub === "string"
@@ -636,6 +637,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
       if (sub === "/files" && m === "DELETE") return done(200, await filesCopy.deleteEntry(inst, root, url.searchParams.get("path") || ""));
       if (sub === "/files/search" && m === "POST") { const b = await readBody(req); return done(200, await filesCopy.searchFiles(inst, root, searchFields(b), { signal: abortOf(res) })); }
       if (sub === "/files/find" && m === "POST") { const b = await readBody(req); return done(200, { ...(await filesCopy.quickOpenFiles(inst, root, String(b.query ?? ""), FIND_CAP)), cap: FIND_CAP }); }
+      if (sub === "/files/present" && m === "POST") return done(200, await filesCopy.filesPresent(inst, root, presentFields(await readBody(req))));
       if (sub === "/upload" && m === "POST") {
         const raw = await readRawBody(req);
         let b; try { b = JSON.parse(raw.toString("utf8")); } catch { return done(400, { error: "invalid json" }); }
@@ -682,6 +684,8 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // Code defaults and ignore files), filtered and sorted like quick open (files.js quickOpenFiles), the same limit; at
   // most FIND_CAP hits, `truncated` says when there were more or the walk stopped at the file cap.
   if (sub === "/files/find" && m === "POST") { const b = await readBody(req); try { return done(200, { ...quickOpenFiles(root, String(b.query ?? ""), FIND_CAP, dg), cap: FIND_CAP }); } catch (e) { return done(400, { error: String(e.message || e) }); } }
+  // Which files of an upload are there already, asked before it: `{ dir, paths }` → `{ present }` (files.js filesPresent).
+  if (sub === "/files/present" && m === "POST") { const b = await readBody(req); try { return done(200, filesPresent(root, presentFields(b), dg)); } catch (e) { return done(400, { error: String(e.message || e) }); } }
   // Upload (file batch as base64) into a folder — `dir` chooses the target, empty = root.
   // Its own raw body reader instead of readBody: the chunks are large (~3 MB per request).
   if (sub === "/upload" && m === "POST") {

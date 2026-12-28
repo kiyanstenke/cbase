@@ -17,7 +17,8 @@
 //   nobody has read before): then nothing is lost, and the next message begins in the old session.
 //   What costs more than the refused inputs (the history, a notice, words of the board) goes only for a refusal the provider has STATED: words nobody knows may be a
 //   disturbance that passes (../providers/input-refused.js).
-//   Refused in the last attempt as well, the person reads what is left to do, /clear, once per row of refusals (`told` in its markers).
+//   Refused in the last attempt as well, and STATED again (a certificate or a line that broke is none), the person reads what is left to do, /clear, once
+//   per row of refusals (`told` in its markers).
 //   The count is the markers in the history, so it outlives a restart and goes along into a fork. The one of the input that is sent once more stays while the attempts
 //   run, behind its newest row: whatever ends them, the next message meets a refused input that is marked.
 //   `input` row `{ refused, answers, begun?, open?, session?, apart?, doubt?, told?, hints? }`   behind the rows of a refused input: how many rows of the person it had, and how many
@@ -213,7 +214,7 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
     again({ words, hints: carried, extras }) {
       const next = stuck && nextAttempt(trying, { again: stuck.again, doubtful: stuck.doubtful, stated: stuck.stated, had: { text, holdable: words || (carried && hintIds.length > 0), extras } });
       if (!next) {
-        if (stuck && !stuck.marker.fields.told) {
+        if (stuck?.stated && !stuck.marker.fields.told) {
           stuck.marker = mark({ ...stuck.marker.fields, told: true }, [stuck.marker.id]);
           unsaid = true;
         }

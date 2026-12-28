@@ -22,6 +22,11 @@ export function standInsBelow(root, env) {
 /**
  * What a program needs in its environment so that nothing it starts opens that dialog, by whatever way it finds the door: with a folder of tools NAMED, a door that has
  * nothing behind it says "missing DEVELOPER_DIR path: …" and ends with 1. Nothing where the tools are there, or where a folder is named already.
+ *
+ * `xcode-select -p` prints whatever folder is named here and ends with 0, there or not: a script that only asks it takes the tools for installed. No value changes
+ * that and still keeps the doors shut (measured on macOS 27: a missing folder, an empty one, a file, a dead link, /dev/null, blanks, a path longer than any). It is
+ * the smaller harm: such a script fails at the next step with the line above, and `xcrun`, which the manual of xcode-select tells scripts to use, fails at once; the dialog would
+ * stand on the screen of somebody who started nothing.
  */
 export function noDialogBelow(root, env) {
   if (env.DEVELOPER_DIR || !standInsBelow(root, env).includes(path.join(root, "usr/bin/git"))) return {};

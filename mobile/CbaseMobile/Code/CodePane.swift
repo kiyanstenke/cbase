@@ -40,6 +40,12 @@ final class CodeBrowserModel: ObservableObject {
     /// Files of an upload that are there already: the upload waits for the answer (`CodeSidebar` asks).
     @Published private(set) var present: [String] = []
     private var answered: CheckedContinuation<UploadPresent.Answer, Never>?
+    /// Chosen photos are still being fetched: they go up behind it, and there is one question at a time.
+    @Published var fetchingPhotos = false
+    /// One upload at a time, from the choice to its end: the entries are locked meanwhile.
+    var uploadLocked: Bool { uploading || fetchingPhotos }
+    /// The app has left this place (AppState `codeModel`): nobody can be asked here any more.
+    private var left = false
     /// Image preview of the open file (instead of "Binary file").
     @Published var image: UIImage?
     @Published var imageBytes = 0
@@ -267,6 +273,7 @@ final class CodeBrowserModel: ObservableObject {
         struct Body: Encodable { let dir: String; let files: [Item] }
         let chunk = 3 * 1024 * 1024
 
+        guard !uploading else { return }
         uploading = true
         uploadDone = 0
         uploadTotal = 0
@@ -295,8 +302,7 @@ final class CodeBrowserModel: ObservableObject {
                 for case let child as URL in walker {
                     guard let kind = try? child.resourceValues(forKeys: [.isRegularFileKey]) else { unread.append(child.lastPathComponent); continue }
                     guard kind.isRegularFile == true else { continue }
-                    let relative = child.path.replacingOccurrences(of: url.path, with: "")
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    guard let relative = UploadPresent.relative(child, below: url) else { unread.append(child.lastPathComponent); continue }
                     jobs.append((child, folder + "/" + relative))
                 }
             } else {
@@ -356,7 +362,7 @@ final class CodeBrowserModel: ObservableObject {
     func uploadPhotos(_ photos: [(name: String, data: Data)], into dir: String) async {
         struct Item: Encodable { let path: String; let dataB64: String; let append: Bool? }
         struct Body: Encodable { let dir: String; let files: [Item] }
-        guard !photos.isEmpty else { return }
+        guard !photos.isEmpty, !uploading else { return }
         let chunk = 3 * 1024 * 1024
         uploading = true
         uploadDone = 0
@@ -388,22 +394,38 @@ final class CodeBrowserModel: ObservableObject {
         }
     }
 
-    /// What of an upload may be sent (Code/UploadPresent.swift). nil: nothing, because the person cancelled or a folder could not be read.
+    /// What of an upload may be sent (Code/UploadPresent.swift). nil: nothing, because the person cancelled, has left the place, or a folder could
+    /// not be read.
     private func allowed(_ rels: [String], into dir: String) async -> Set<String>? {
+        struct Asked: Encodable { let dir: String; let paths: [String] }
+        struct There: Decodable { let present: [String] }
         do {
-            return try await UploadPresent.allowed(in: dir, rels, entries: { folder in
+            let allowed = try await UploadPresent.allowed(in: dir, rels, present: { paths in
+                do {
+                    let there: There = try await self.client.post("\(self.apiBase)/files/present", query: self.instanceQuery, body: Asked(dir: dir, paths: paths))
+                    return there.present
+                } catch let e as APIError where e.status == 404 && e.code == nil { return nil }
+            }, entries: { folder in
                 let listing: DirListing = try await self.client.get(
                     "\(self.apiBase)/files/tree",
                     query: [URLQueryItem(name: "path", value: folder)] + self.instanceQuery
                 )
                 return listing.entries.map { .init(name: $0.name, isFolder: $0.isDirectory) }
             }, ask: { names in
-                await withCheckedContinuation { self.answered = $0; self.present = names }
+                guard !self.left else { return .cancel }
+                return await withCheckedContinuation { self.answered = $0; self.present = names }
             })
+            return left ? nil : allowed
         } catch {
             self.error(error)
             return nil
         }
+    }
+
+    /// Nobody is here any more: an open question counts as cancelled, and a check under way sends nothing.
+    func leave() {
+        left = true
+        answerPresent(.cancel)
     }
 
     func answerPresent(_ answer: UploadPresent.Answer) {
@@ -1028,7 +1050,7 @@ struct CodeSidebar: View {
                         uploadDir = ""
                         importing = true
                     }
-                    .disabled(model.uploading)
+                    .disabled(model.uploadLocked)
                     .accessibilityIdentifier("code-upload")
                 }
                 .padding(.horizontal, 12)
@@ -1105,6 +1127,7 @@ struct CodeSidebar: View {
             photoItems = []
             let target = uploadDir
             guard !selected.isEmpty else { return }
+            model.fetchingPhotos = true
             Task {
                 var items: [(name: String, data: Data)] = []
                 let missing = L("Could not load photo (is it only in iCloud?).")
@@ -1116,6 +1139,7 @@ struct CodeSidebar: View {
                     let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                     items.append(("Photo-\(Int(Date().timeIntervalSince1970))-\(index + 1).\(ext)", data))
                 }
+                model.fetchingPhotos = false
                 await model.uploadPhotos(items, into: target)
                 // The folder read anew after the upload takes the line away.
                 if items.count < selected.count, model.error.isEmpty { model.error = missing }
@@ -1188,10 +1212,12 @@ struct CodeSidebar: View {
                         uploadDir = entry.path
                         importing = true
                     }
+                    .disabled(model.uploadLocked)
                     Button(L("Upload photos"), systemImage: "photo") {
                         uploadDir = entry.path
                         pickingPhotos = true
                     }
+                    .disabled(model.uploadLocked)
                 }
                 // Folders come as ZIP; then the share sheet opens for saving to Files.
                 Button(

@@ -21,7 +21,7 @@
 // fixture is the reading aid - every line is a behavior difference or a gap of the normalization. A red test is NEVER
 // made green by re-recording (snapshots are an alarm, not a lock).
 //
-// 45 (method, branch) pairs are shared. The language service of the editor (`/lsp/*`, devtools/code-route.js) is NOT a
+// 48 (method, branch) pairs are shared. The language service of the editor (`/lsp/*`, devtools/code-route.js) is NOT a
 // shared branch in the sense of this test: the workspace level goes to the server of the project under the file, else
 // `no_project` - the two levels answer differently there on purpose; it is measured in lsp-core.test.js and
 // language-service-fifo.test.js. Beside them stands `/upload POST` with its own test (test 4): on project level it was
@@ -209,6 +209,8 @@ const branches = () => [
   ["GET", "/git/action?id=none"],
   // Continue/skip/abort a stopped rebase (git-operation.test.js) - here with none open: 409 with its code.
   ["POST", "/git/operation", { action: "continue", kind: "rebase", state: "none" }],
+  // Which files of an upload are there already, hidden ones too (files-present.test.js).
+  ["POST", "/files/present", { dir: "code", paths: ["app.ts", "none.ts"] }],
 ];
 
 // The four body shapes of the /upload test (test 4) - up here because, like the branch list, they point into the
@@ -587,7 +589,7 @@ test("every shared branch answers as recorded - and equally on both levels", asy
     // turns red only in the coverage guard below - this comparison only says that the loop really drove everything
     // that stands in the list.
     assert.equal(checked, list.length, "not every entry of the list was driven");
-    assert.equal(checked, 52, `branch list is ${checked} entries long, expected 52`);
+    assert.equal(checked, 53, `branch list is ${checked} entries long, expected 53`);
     // And the anchor covers exactly this list: one entry too many means a branch fell out of the list without anyone
     // following up the fixture.
     if (!RECORD) {
@@ -688,10 +690,10 @@ test("the branch list covers exactly the shared branches of the ONE version", ()
   }
 
   assert.ok(fromRoute.has("POST /upload"), "/upload is missing in codeRoute");
-  // 47 shared pairs. /upload stands beside them (test 4), because it takes different ways up to here on the two
+  // 48 shared pairs. /upload stands beside them (test 4), because it takes different ways up to here on the two
   // levels; `/lsp/*` is no `sub ===` branch (head).
   const shared = [...fromRoute].filter((k) => k !== "POST /upload").sort();
-  assert.equal(shared.length, 47, `shared branches: ${shared.length}, expected 47`);
+  assert.equal(shared.length, 48, `shared branches: ${shared.length}, expected 48`);
 
   const covered = [...new Set(branches().map(([m, pathValue]) => `${m} ${pathValue.split("?")[0]}`))].sort();
   assert.deepEqual(covered, shared, "branch list and source drift apart");

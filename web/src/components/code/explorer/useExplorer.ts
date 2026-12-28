@@ -23,7 +23,7 @@ import { api, type DirListing, type FileEntry, type GitIgnored, type GitIgnoredR
 import { useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
 import { missingOpen, chainsSeed, openSegments, visibleRows, toggle as toggleIn, ancestors, showExcluded, type TreeRow, type EntryRow } from "@/lib/explorer-tree";
-import { depositPlan, existingFiles, importPlan, checkName, topmost, targetPath, type Deposit, type Import, type NameError } from "@/lib/explorer-names";
+import { depositPlan, importPlan, checkName, topmost, targetPath, type Deposit, type Import, type NameError } from "@/lib/explorer-names";
 import { insertTargets, deleteWarning, select as selectIn, targetFolder as targetFolderOf } from "@/lib/explorer-actions";
 
 export type Editing = { kind: "rename"; path: string } | { kind: "fresh"; type: "file" | "dir"; parent: string };
@@ -38,6 +38,7 @@ const relocate = (p: string, old: string, fresh: string) => (p === old ? fresh :
 // Large files go out in ~3 MB pieces (the same size as in the mobile app): a 500 MB video as one base64 request would blow up renderer
 // and server.
 const UPLOAD_CHUNK = 3 * 1024 * 1024;
+const UPLOAD_ASKED = 5000; // so many paths at once in the question which of them are there: the body of a request has a limit
 const toBase64 = (bytes: Uint8Array) => {
   // btoa needs a string; in small chunks, because String.fromCharCode(...) would otherwise blow the stack.
   let bin = "";
@@ -536,7 +537,12 @@ export function useExplorer(o: ExplorerOptions) {
     let list = files.map(({ rel, file }) => ({ rel: rel.replace(/\\/g, "/").replace(/^\/+/, ""), file }));
     if (!list.length) return;
     try {
-      const present = await existingFiles(dir, list.map((f) => f.rel), async (d) => (await calls<DirListing>(`/files/tree?path=${encodeURIComponent(d)}`)).entries);
+      // The server says which of them are there, hidden ones too (files.js `filesPresent`); the iPhone asks the same.
+      const present = new Set<string>();
+      for (let i = 0; i < list.length; i += UPLOAD_ASKED) {
+        const paths = list.slice(i, i + UPLOAD_ASKED).map((f) => f.rel);
+        for (const rel of (await calls<{ present: string[] }>("/files/present", { method: "POST", body: JSON.stringify({ dir, paths }) })).present) present.add(rel);
+      }
       const perName = new Map<string, number>();
       for (const rel of present) { const name = rel.split("/")[0]; perName.set(name, (perName.get(name) ?? 0) + 1); }
       for (const [name, n] of perName) {

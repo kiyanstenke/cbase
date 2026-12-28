@@ -17,7 +17,7 @@
 import { pathOf } from "./runtime/machine-paths.js";
 import * as access from "./runtime/fileAccess.js";
 import { T } from "./i18n.js";
-import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, NO_FILE, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, textReading, toRel, writeError } from "./files.js";
+import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, NO_FILE, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, textReading, toRel, writeError, uploadTarget } from "./files.js";
 
 const error = (text) => new Error(text);
 const there = (inst) => inst.kind === "machine";
@@ -68,6 +68,14 @@ export async function readFile(inst, projectPath, rel) {
   return textReading(p, r.data);
 }
 
+/** Which of these files an upload would replace (files.js filesPresent) — one call for all of them. */
+export async function filesPresent(inst, projectPath, { dir = "", paths = [] } = {}) {
+  const path = pathOf(inst);
+  const base = resolveInside(projectPath, dir, path);
+  const stamps = await access.stamp(inst, paths.map((rel) => uploadTarget(base, rel, path)));
+  return { present: paths.filter((_rel, i) => stamps[i]?.startsWith("f:")) };
+}
+
 /** File batch (base64) into a folder; `append` continues a follow-up chunk (files.js uploadFiles). */
 export async function uploadFiles(inst, projectPath, { dir = "", files = [] } = {}) {
   const path = pathOf(inst);
@@ -77,11 +85,7 @@ export async function uploadFiles(inst, projectPath, { dir = "", files = [] } = 
   const base = path.resolve(target);
   let written = 0;
   for (const f of files) {
-    const rel = String(f?.path || "").replace(/\\/g, "/");
-    if (!rel || rel.startsWith("/") || rel.split("/").some((s) => s === ".." || s === "." || s === "")) throw error(T`Invalid path: ${rel}`);
-    let abs;
-    try { abs = resolveInside(base, rel, path); } catch { throw error(T("Path leaves the folder")); }
-    await access.write(inst, abs, Buffer.from(String(f.dataB64 || ""), "base64"), { append: Boolean(f?.append) });
+    await access.write(inst, uploadTarget(base, f?.path, path), Buffer.from(String(f.dataB64 || ""), "base64"), { append: Boolean(f?.append) });
     written++;
   }
   return { written, dir: toRel(projectPath, base, path) };

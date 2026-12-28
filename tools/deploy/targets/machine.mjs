@@ -118,7 +118,6 @@ async function sign(app, identity) {
   await code(app);
   await act("codesign", ["--verify", "--deep", "--strict", "-R=anchor apple generic and identifier \"dev.cbase.machine\"", app]);
   const { id, issuer, path: key } = config.mobile.apiKey;
-  if (!id || !issuer || !key) { log.warn("Not checked by Apple: without mobile.apiKey in deploy.local.json nothing is sent there. Connected machines and the desktop app refuse such a package; the installer says so and asks."); return; }
   const zip = `${app}.zip`;
   await act("ditto", ["-c", "-k", "--keepParent", app, zip]);
   await act("xcrun", ["notarytool", "submit", zip, "--key", key, "--key-id", id, "--issuer", issuer, "--wait"], { timeout: 3_600_000 });
@@ -130,6 +129,9 @@ async function sign(app, identity) {
 export async function deployMachine({ unsigned = false } = {}) {
   const { identity } = config.machine;
   if (!unsigned && !identity) throw new Error("No certificate named: machine.identity in deploy.local.json (\"Developer ID Application: …\"). `machine --unsigned` only builds, for looking at it here.");
+  // Before an hour of building: a package Apple has not checked is taken by nobody, so none is laid down for them.
+  const { id, issuer, path: key } = config.mobile.apiKey;
+  if (!unsigned && !(id && issuer && key)) throw new Error("Nothing was built or uploaded: Apple cannot be asked to check the package without a key, mobile.apiKey (id, issuer, path) in deploy.local.json. Connected machines take only a package Apple has checked; they keep running the version they have.");
   const { file, target, version } = await buildMachine({ identity: unsigned ? "" : identity });
   if (unsigned) { log.warn(`Not signed, so it stays here: ${file}`); return; }
   log.step("The package to the server");

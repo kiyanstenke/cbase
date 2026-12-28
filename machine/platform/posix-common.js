@@ -69,15 +69,19 @@ export function endpoint(folder) {
   return path.join(dir, "local");
 }
 
-/** The login shell with everything it exports. A broken profile costs at most the deadline; then the service's own environment counts. */
-export async function loginShell() {
+/** The login shell with everything it exports. A broken profile costs at most the deadline; then the service's own environment counts. `meanwhile`: what the
+ *  profile is given on top while it is read here, where nobody sits in front of it; it is no part of the answer. */
+export async function loginShell(meanwhile = {}) {
   const program = [process.env.SHELL, "/bin/bash", "/bin/sh"].find((p) => p && fs.existsSync(p));
   const mark = `cbase-${process.pid}-environment`;
   const js = `process.stdout.write(${JSON.stringify(mark)} + JSON.stringify(process.env) + ${JSON.stringify(mark)})`;
   const quoted = (s) => `'${s.replaceAll("'", "'\\''")}'`;
-  const out = await ask(program, ["-lic", `${quoted(process.execPath)} -e ${quoted(js)}`], { timeout: 10_000 });
+  const out = await ask(program, ["-lic", `${quoted(process.execPath)} -e ${quoted(js)}`], { timeout: 10_000, env: { ...process.env, ...meanwhile } });
   let env = { ...process.env };
-  try { env = JSON.parse(String(out).split(mark)[1]); } catch { /* the profile is broken: the service's own */ }
+  try {
+    env = JSON.parse(String(out).split(mark)[1]);
+    for (const [name, value] of Object.entries(meanwhile)) if (env[name] === value) delete env[name];
+  } catch { /* the profile is broken: the service's own */ }
   return { program, args: (command) => (command === null ? ["-l"] : ["-lc", command]), env };
 }
 

@@ -426,7 +426,7 @@ final class AppState: ObservableObject {
     private var archiveBundle: Task<Void, Never>?
     static let archiveBundleNs: UInt64 = 300_000_000
     @Published private(set) var terminals: TerminalSessionsModel?
-    @Published private(set) var codeModel: CodeBrowserModel?
+    @Published private(set) var codeModel: CodeBrowserModel? { didSet { if oldValue !== codeModel { oldValue?.leave() } } }
     /// The Code tab's unsaved texts, for every project and instance — they outlive the models and the app (CodeEditing.swift).
     let codeDrafts = CodeDrafts(file: .applicationSupportDirectory.appending(path: "code-drafts.json"))
     let contextDrops = ContextDrops()

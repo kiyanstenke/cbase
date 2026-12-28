@@ -298,6 +298,10 @@ test("(2) routes: the token of a copy and ?chat=<copy chat> write, read, create,
       r = await R("POST", "/files/find", { query: "copy-only" });
       assert.deepEqual([r.status, r.json.results, r.json.truncated, r.json.cap], [200, ["ed/copy-only.txt"], false, FIND_CAP], `${name}: ${JSON.stringify(r.json)}`);
 
+      // Which files of an upload are there: those of the copy.
+      r = await R("POST", "/files/present", { dir: "ed", paths: ["copy-only.txt", "none.txt", "none/x.txt"] });
+      assert.deepEqual([r.status, r.json], [200, { present: ["copy-only.txt"] }], `${name}: ${JSON.stringify(r.json)}`);
+
       // Create, rename, delete, upload.
       r = await R("POST", "/files/create", { path: "ed/fresh/file.txt", type: "file" });
       assert.equal(r.status, 201, JSON.stringify(r.json));
@@ -548,7 +552,7 @@ test("(6) when a copy's instance row is not ready (clear-away), every write way 
       assert.ok(writing.includes(w), `${w} does not count as a write way`);
     }
     // The ignored paths are read by the tree also in a copy being cleared away — reading, named.
-    for (const w of ["GET /git/ignored", "GET /files/tree", "POST /files/find"]) assert.ok(reading.includes(w), `${w} does not count as reading`);
+    for (const w of ["GET /git/ignored", "GET /files/tree", "POST /files/find", "POST /files/present"]) assert.ok(reading.includes(w), `${w} does not count as reading`);
 
     // `earmarked`: only stack_kopien, the instance row stays `ready` — writing works as always.
     setCopyState(b.k.id, "clearAway", { phase: "earmarked" });

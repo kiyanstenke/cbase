@@ -6,7 +6,8 @@
 // platform/"; `familyIn` without comparing the start time → "a number that belongs to somebody else"; an unknown system falls back to
 // linux → "an unknown system"; the folder of the socket taken as it is → "a folder others can write to"; a question that broke off read as "none" → "a
 // question that breaks off"; a door of macOS taken for the program behind it, or another folder of tools for the one that was chosen and is gone
-// → "what only stands in"; `noDialogBelow` always {} → the same.
+// → "what only stands in"; `noDialogBelow` always {} → the same; `meanwhile` not given to
+// the profile, or left in the answer, or darwin.js without it → "the profile".
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -20,7 +21,7 @@ import { signatureFits } from "../approval.js";
 import { FUNCTIONS, SYSTEMS, platformFor } from "../platform/index.js";
 import { noDialogBelow, standInsBelow } from "../platform/darwin/developer-tools.js";
 import { addressOf } from "../platform/linux.js";
-import { familyIn } from "../platform/posix-common.js";
+import { familyIn, loginShell } from "../platform/posix-common.js";
 import { inPath, measure } from "../checks.js";
 import { CAPABILITIES } from "../protocol.js";
 
@@ -168,6 +169,30 @@ test("a named folder that is missing: the door of the system says so and ends, i
     const { status, stderr } = spawnSync(path.join("/usr/bin", door), ["--version"], { env: { PATH: "/usr/bin:/bin", DEVELOPER_DIR }, encoding: "utf8" });
     assert.deepEqual([status, stderr.trim()], [1, `xcrun: error: missing DEVELOPER_DIR path: ${DEVELOPER_DIR}`], door);
   }
+});
+
+test("xcode-select says that folder is there: only what asks for a tool hears that it is not", { skip: !fs.existsSync("/usr/bin/xcode-select") && "no Mac" }, () => {
+  const DEVELOPER_DIR = path.join(process.env.HOME, "none"), env = { PATH: "/usr/bin:/bin", DEVELOPER_DIR };
+  const said = spawnSync("/usr/bin/xcode-select", ["-p"], { env, encoding: "utf8" });
+  assert.deepEqual([said.status, said.stdout.trim()], [0, DEVELOPER_DIR], "if this fails one day, developer-tools.js and the CHANGELOG promise too little");
+  assert.equal(spawnSync("/usr/bin/xcrun", ["--find", "git"], { env, encoding: "utf8" }).status, 1);
+});
+
+test("the profile is read with what keeps the dialog away, and it is no part of the person's environment", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-profile-")), { SHELL } = process.env;
+  const shell = (profile) => { fs.writeFileSync(path.join(dir, "sh"), `#!/bin/sh\necho "$DEVELOPER_DIR" >> "${dir}/seen"\n${profile}\neval "$2"\n`, { mode: 0o755 }); };
+  try {
+    process.env.SHELL = path.join(dir, "sh");
+    shell("export MINE=1");
+    const plain = await loginShell({ DEVELOPER_DIR: "/none" });
+    shell("export DEVELOPER_DIR=/own");
+    const own = await loginShell({ DEVELOPER_DIR: "/none" });
+    shell("exit 1");
+    const broken = await loginShell({ DEVELOPER_DIR: "/none" });
+    assert.equal(fs.readFileSync(path.join(dir, "seen"), "utf8"), "/none\n/none\n/none\n");
+    assert.deepEqual([plain.env.MINE, plain.env.DEVELOPER_DIR, own.env.DEVELOPER_DIR, broken.env.DEVELOPER_DIR], ["1", process.env.DEVELOPER_DIR, "/own", process.env.DEVELOPER_DIR]);
+  } finally { if (SHELL === undefined) delete process.env.SHELL; else process.env.SHELL = SHELL; fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.match(fs.readFileSync(path.join(ROOT, "platform", "darwin.js"), "utf8"), /^export const shell = \(\) => loginShell\(noDialog\(\)\);/m);
 });
 
 test("listeners names address and port", async () => {

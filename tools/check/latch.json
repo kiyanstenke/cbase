@@ -350,6 +350,7 @@
     "git-file-actions.test.js",
     "git-long-action.test.js",
     "files-find.test.js",
+    "files-present.test.js",
     "files-chains.test.js",
     "files-in-copy.test.js",
     "files-copy.test.js",
@@ -1620,6 +1621,11 @@
         "file": "client/test/menu.test.mjs",
         "title": "(1) the menus of the roles are Electron's own, and German where they are asked to be",
         "reason": "starts the real Electron: the app is one for macOS; what the main process and the preload do with the language is tested everywhere in the same file"
+      },
+      {
+        "file": "machine/test/platform.test.mjs",
+        "title": "xcode-select says that folder is there: only what asks for a tool hears that it is not",
+        "reason": "xcode-select and xcrun are programs of macOS"
       },
       {
         "file": "machine/test/native.test.mjs",

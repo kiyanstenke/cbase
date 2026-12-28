@@ -126,7 +126,7 @@ enum PastedText { static func matches(name: String) -> Bool { false } }
 func L(_ s: String, _ p: [String: String]) -> String { p.reduce(s) { $0.replacingOccurrences(of: "{\\($1.key)}", with: $1.value) } }
 @MainActor final class CodeBrowserModel {
     let client = Client(), apiBase = "/p", instanceQuery: [String] = []
-    var uploading = false, uploadDone = 0, uploadTotal = 0, error = ""
+    var uploading = false, uploadDone = 0, uploadTotal = 0, error = "", fetchingPhotos = false
     func error(_ e: Error) { error = e.localizedDescription }
     func reloadUploadTarget(_ dir: String) async { error = "" }
     /// Nothing is in the way (upload-present-ios.test.mjs).
@@ -179,7 +179,7 @@ function files(rules) {
     fs.chmodSync(path.join(dir, "closed.txt"), 0);
     fs.mkdirSync(locked);
     fs.chmodSync(locked, 0);
-    return runSwift({ "Host.swift": FILE_HOST, "Rules.swift": rules }, FILE_DRIVER(dir));
+    return runSwift({ "Host.swift": FILE_HOST, "UploadPresent.swift": read("Code", "UploadPresent.swift"), "Rules.swift": rules }, FILE_DRIVER(dir));
   } finally {
     fs.chmodSync(locked, 0o700);
     fs.rmSync(dir, { recursive: true, force: true });

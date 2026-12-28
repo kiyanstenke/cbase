@@ -8,6 +8,7 @@
 //     text text                words in the middle of the turn (Claude's tool calls send no event; OpenRouter says them with the next call)
 //     tool name args           any other cbase tool
 //     fail text once           the turn's result is an error, the process ends with exit 1 (`once`, Claude only: not when it runs again)
+//     broken text              like fail; OpenRouter answers with 200 and the error comes in the stream, without a status
 //     reject text              the same for an input the provider did not take, as the CLIs were measured: Claude writes the error as an answer of
 //                              "<synthetic>" and as the result, its process goes on; Codex reports `error` and `turn.failed` and ends with exit 1
 //     refuse word error        from here on the provider takes no REQUEST with this word in it, whatever the plan of the turn says: `reject` with the
@@ -102,7 +103,7 @@ const CLAUDE = fakeClaude({ main: `
       say({ type: "assistant", message: { model: "<synthetic>", stop_reason: safety ? "refusal" : "stop_sequence", content: [{ type: "text", text: word }] } });
       finished(1);
       say({ type: "result", subtype: "success", is_error: true, stop_reason: safety ? "refusal" : "stop_sequence", terminal_reason: tooLong ? "prompt_too_long" : "api_error", api_error_status: safety ? null : 400, result: word, session_id: sid });
-    } else if (what === "fail") {
+    } else if (what === "fail" || what === "broken") {
       if (b === "once") { const f = path.join(LOCATION, "failed-once"); if (fs.existsSync(f)) continue; fs.writeFileSync(f, ""); }
       console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors: [a] }));
       process.exit(1);
@@ -272,7 +273,7 @@ const gate = (name) => { const f = path.join(LOCATION, "gates", name); fs.writeF
     } else if (what === "gate") await gate(a);
     else if (what === "compact") { line({ type: "compacted", payload: { message: "", replacement_history: [] } }); line({ type: "event_msg", payload: { type: "context_compacted" } }); }
     else if (what === "die") process.exit(1);
-    else if (what === "fail" || what === "reject") { say({ type: "turn.failed", error: { message: a } }); process.exit(1); }
+    else if (what === "fail" || what === "reject" || what === "broken") { say({ type: "turn.failed", error: { message: a } }); process.exit(1); }
     else if (what === "text") answer(a);
     else if (what === "say") { said = true; answer(a); }
   }
@@ -352,6 +353,7 @@ function openRouter(spot) {
         if (!refusals().some((r) => r[1] === a)) fs.appendFileSync(wordsFile(), `${JSON.stringify([what, a, b])}\n`);
         if (holds(a)) return refused(b);
       } else if (what === "fail" || what === "reject") return failed(a);
+      else if (what === "broken") return { broken: a };
       else if (what === "say") return { text: a };
     }
     return { text: "noted" };

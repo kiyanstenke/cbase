@@ -454,6 +454,14 @@
       "cache": "",
       "nosniff": "",
       "body": "{\"code\":\"OPERATION_NONE\",\"error\":\"In diesem Repository ist kein Merge, Rebase, Cherry-Pick oder Revert mehr offen â es ist nichts passiert.\"}"
+    },
+    "52 POST /files/present": {
+      "status": 200,
+      "type": "application/json; charset=utf-8",
+      "attachment": "",
+      "cache": "",
+      "nosniff": "",
+      "body": "{\"present\":[\"app.ts\"]}"
     }
   },
   "upload": {

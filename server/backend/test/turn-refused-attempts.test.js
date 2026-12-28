@@ -14,7 +14,7 @@
 //   (9) the history and a rule are both refused
 //   (10) OpenRouter: a refusal that passes; the second message is bad as well
 //   (14) refused in the last attempt as well: the person reads once per row of refusals that /clear begins anew, behind the reason of the failure; not for a
-//       first refusal, nor for a sign-in that is over
+//       first refusal, nor for what is none: a sign-in that is over, a certificate, a name that is not found, a line that breaks, words nobody knows
 //   (11) (12) (13) without a server: the order of the attempts, what a marker takes out of the history, where a history begins whose older part is lost
 //
 // Counter-tests (sabotage ⇒ red):
@@ -33,7 +33,7 @@
 //   turn-session.js aborted: an attempt like any turn                                        => (4)
 //   turn-session.js withoutAnswer: the hint also where a text says it                        => (4)
 //   turn-session.js refusedInput: the hints left in the stored input                         => (6) openrouter
-//   turn-session.js again: `told` not written, or not taken along by the next input / do-run.js: before the failure's row => (14)
+//   turn-session.js again: `stated` not asked / `told` not written, or not taken along by the next input / do-run.js: before the failure's row => (14)
 //   do-run.js: `withoutRefused` not passed / transcript.js: it never matters                 => (1), (10) / (10) openrouter
 //   do-run.js: the input of an unanswered attempt deleted, or left as it was sent            => (5) openrouter
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
@@ -58,6 +58,8 @@ import { PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
 const BAD = "NOT-THIS-WORD", LIMIT = "You've hit your session limit. Try again in 2 hours.";
 const SIGN_IN = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.";
 const REFUSE = ["refuse", BAD];
+const NO_REFUSAL = ["API Error: SSL certificate verification failed. Check your proxy or corporate SSL certificates", "unable to get local issuer certificate",
+  "dns error: failed to lookup address information", "Premature close", "something nobody has ever read"];
 const CLIS = PROVIDERS.filter((p) => p !== "openrouter");
 const say = (word) => [["say", word]];
 const count = (text, part) => text.split(part).length - 1;
@@ -284,6 +286,12 @@ for (const p of PROVIDERS) test(`(14) ${p}: the provider refuses whatever is lef
   await send(chat.id, "HARMLESS", say("ANSWER"));
   assert.ok(answered(chat.id, "ANSWER"));
   assert.deepEqual([await refused(`${BAD} FIVE`), await refused(`${BAD} SIX`)], [1, 2], "an answer ends the row");
+  for (const words of NO_REFUSAL) {
+    const { id } = await chatAt(p);
+    await send(id, "OPENING", say("FIRST-ANSWER"));
+    for (const w of ["ONE", "TWO", "THREE"]) await send(id, w, [["broken", words]]);
+    assert.deepEqual(rows(id, "hint").filter((t) => t === keepsRefusingText()), [], words);
+  }
   const over = await chatAt(p);
   await send(over.id, "OPENING", say("FIRST-ANSWER"));
   for (const w of ["ONE", "TWO", "THREE"]) await send(over.id, w, [["fail", p === "openrouter" ? `API Error: 401 ${SIGN_IN}` : SIGN_IN]]);

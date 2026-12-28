@@ -501,10 +501,10 @@ Code, Codex and the language servers, in the versions of the backend Dockerfile.
 `<remote.root>/machine-packages/` as `<os>-<arch>.tar.gz` with `<os>-<arch>.json`, beside `install.sh`; nothing is restarted. Connected machines take a newer
 version by themselves as soon as no agent works there, and go back alone when it does not run.
 
-It needs a certificate "Developer ID Application" of a paid Apple developer account, named in `machine.identity` in `deploy.local.json`. Keep to one team: a
-machine takes no package of another, whatever the server says. With `mobile.apiKey` the package also goes to Apple for notarisation; without it, updates and
-the desktop app refuse the package. Without a certificate nothing is uploaded. `machine` is not part of `all`, and it does not run through the wrapper
-`./deploy`.
+It needs a certificate "Developer ID Application" of a paid Apple developer account, named in `machine.identity` in `deploy.local.json`, and `mobile.apiKey`
+there, with which Apple checks the package (notarisation). Without one of the two nothing is built or uploaded, and connected machines keep running the
+version they have: they and the desktop app take only a package that is signed and checked. Keep to one team: a machine takes no package of another, whatever
+the server says. `machine` is not part of `all`, and it does not run through the wrapper `./deploy`.
 
 ## `mobile`
 

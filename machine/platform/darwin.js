@@ -66,7 +66,7 @@ export async function scope() {
   return mine?.scope ?? FUNCTIONS.scope;
 }
 export { endpoint };
-export const shell = loginShell;
+export const shell = () => loginShell(noDialog()); // a profile that calls git must not put a dialog on the screen either
 export const posixShell = () => "/bin/sh";
 export const standIns = (env = process.env) => standInsBelow("/", env);
 export const noDialog = (env = process.env) => noDialogBelow("/", env);

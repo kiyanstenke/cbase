@@ -90,6 +90,15 @@ test("only a Node goes in that starts on every Mac", () => {
 test("without a certificate nothing is built for the server; `machine` is in no collective target", async () => {
   assert.equal(config.machine.identity, "", "the tree names nobody");
   await assert.rejects(deployMachine(), /machine\.identity/);
+  // Nor with a certificate alone: Apple has to check it, or no machine takes it. It ends before anything is built, so nothing reports a rollout.
+  const { identity } = config.machine, key = { ...config.mobile.apiKey };
+  try {
+    config.machine.identity = "Developer ID Application: Nobody (ABCDE12345)";
+    for (const missing of ["id", "issuer", "path"]) {
+      Object.assign(config.mobile.apiKey, { id: "x", issuer: "x", path: "/x", [missing]: "" });
+      await assert.rejects(deployMachine(), /Nothing was built or uploaded.*mobile\.apiKey.*keep running the version they have/, missing);
+    }
+  } finally { config.machine.identity = identity; Object.assign(config.mobile.apiKey, key); }
   assert.ok(!parseArgs(["all"]).targets.includes("machine"));
   assert.throws(() => parseArgs(["web", "--unsigned"]), /belongs to `machine`/);
   const src = fs.readFileSync(path.join(REPO, "tools/deploy/targets/machine.mjs"), "utf8");

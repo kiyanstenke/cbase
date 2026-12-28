@@ -605,6 +605,8 @@ async function startPresetEndpoint({ text = "Engine-Befund 42", round = null, on
       return void res.write(`data: ${JSON.stringify({ id: genId, choices: [{ index: 0, delta: { role: "assistant", content: choice.text ?? text } }] })}\n\n`,
         () => res.socket?.destroy());
     }
+    // `{ broken }`: an error in the stream, without a status — the words of whatever stands between.
+    if (choice?.broken) { row({ error: { message: choice.broken } }); return res.end(); }
     // `{ thinking }`: the word is in the thinking channel, the answer text stays empty (reasoning parser of a server whose model
     // did not close the thinking block — see connectors/openai-chat.js).
     if (typeof choice?.thinking === "string") row({ choices: [{ index: 0, delta: { role: "assistant", content: "", reasoning_content: choice.thinking } }] });

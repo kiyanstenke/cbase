@@ -225,6 +225,25 @@ export function readTextBelow(projectPath, rel, { limit, maxBytes } = {}) {
   try { return readDescriptor(fd, "utf8", { maxBytes, display: abs }); } finally { fs.closeSync(fd); }
 }
 
+/** Where a file of an upload goes: `rel` below `base`, never out of it. */
+export function uploadTarget(base, rel, p = path) {
+  const name = String(rel || "").replace(/\\/g, "/");
+  if (!name || name.startsWith("/") || name.split("/").some((s) => s === ".." || s === "." || s === "")) throw new Error(T`Invalid path: ${name}`);
+  try { return resolveInside(base, name, p); } catch { throw new Error(T("Path leaves the folder")); }
+}
+
+/** Which of these files an upload into `dir` would replace: `{ present }`, the paths as they were sent. The question before an upload (web and iOS) rests on
+ *  this and not on the tree, which hides `.git`. A link counts as what it leads to, as for the write; a folder with the name is none of them (the write
+ *  refuses it). What cannot be asked throws: whether something would be replaced is then unknown. */
+export function filesPresent(projectPath, { dir = "", paths = [] } = {}, { limit } = {}) {
+  const base = resolveInside(projectPath, dir);
+  return { present: paths.filter((rel) => {
+    const abs = uploadTarget(base, rel), area = areaFor(limit, abs);
+    try { return !(area ? statInArea(abs, area) : fs.statSync(abs)).isDirectory(); }
+    catch (e) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return false; throw e; }
+  }) };
+}
+
 // Write a batch of files (base64) into a folder. `dir` is the target directory relative to
 // `projectPath` (empty = root), the paths of the individual files are relative to IT — so the
 // client can upload a whole folder with subfolders without knowing the root.
@@ -240,12 +259,7 @@ export function uploadFiles(projectPath, { dir = "", files = [] } = {}, { limit 
   const base = path.resolve(target);
   let written = 0;
   for (const f of files) {
-    const rel = String(f?.path || "").replace(/\\/g, "/");
-    if (!rel || rel.startsWith("/") || rel.split("/").some((s) => s === ".." || s === "." || s === "")) {
-      throw new Error(T`Invalid path: ${rel}`);
-    }
-    const abs = path.resolve(base, rel);
-    if (!abs.startsWith(base + path.sep)) throw new Error(T("Path leaves the folder"));
+    const abs = uploadTarget(base, f?.path);
     const area = areaFor(limit, abs);
     if (area) {
       writeInArea(abs, Buffer.from(String(f.dataB64 || ""), "base64"), area, { append: Boolean(f?.append) });

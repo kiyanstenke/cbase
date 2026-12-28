@@ -9,10 +9,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Added
 
 - When a provider refuses a turn even after cbase has left out everything that may be the reason, the chat says once what is left: other words, or /clear, which
-  keeps the work in the folder but begins without the conversation.
+  keeps the work in the folder but begins without the conversation. Only when the provider says that it refuses, not for a line that broke or a certificate.
+- HTTP API: `POST …/files/present` (projects and workspaces) says which of the named files are there, hidden ones too.
 
 ### Fixed
 
+- iOS: uploading files, folders or photos into a project folder asks before it overwrites files that are there already, as the web does: overwrite, skip, or
+  cancel. If the folder cannot be read, nothing is uploaded. There is one upload at a time, and leaving the project ends an open question.
+- Uploading a folder over itself, on the web and in the app, asks about the files in its `.git` as well; the tree hides them, and they were replaced unasked.
+- iOS: what you wrote is no longer lost unasked. Discarding the unsaved text of a file asks first, and so does leaving the hooks page, a chat's role, a new
+  project, a repository to clone and its access, a start command, a new user, and the access of a provider, GitLab or ngrok; an answer typed into a question
+  or a waiting workflow, and a note not filed yet, are still there when you come back.
+- The menu of the desktop app is German when the app is.
 - A sign-in from the vault is sent also when the page rebuilds itself just as the password has gone in; before, it was taken for sent and ended as unclear.
 - A further Codex account whose new sign-in is broken off is shown signed out: Codex has taken the old login back by then, and every chat with it failed.
   On a Mac the refusal of a first Claude account that is connected already says that its login stays in the keychain.
@@ -22,14 +30,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - With more than 300 files in conflict the git bar and the app say how many there are and that the list is cut off; the ones left out were counted as staged.
 - After /clear a message the provider refused before no longer counts: with OpenRouter the first refusal in the new conversation was taken for the second in a row.
 - A rename or a fix of the language service that reaches one file under two names (a linked folder) writes it once, instead of stopping in the middle of the change.
-- On a connected Mac without Apple's developer tools an agent that tries `git` or `python3` gets an error it can read; nothing opens the system's dialog to install them any more. In your own terminal there it still asks.
+- On a connected Mac without Apple's developer tools an agent that tries `git` or `python3` gets an error it can read, and nothing the service starts for it, nor
+  your shell profile when the service reads it, opens the system's dialog to install them. In your own terminal there it still asks. `xcode-select -p` answers
+  such an agent with a folder that does not exist.
 - `deploy machine --unsigned` says that the package was only built, not "rolled out", and refuses `--commit`.
-- iOS: uploading files, folders or photos into a project folder asks before it overwrites files that are there already, as the web does: overwrite, skip, or
-  cancel. If the folder cannot be read, nothing is uploaded.
-- iOS: what you wrote is no longer lost unasked. Discarding the unsaved text of a file asks first, and so does leaving the hooks page, a chat's role, a new
-  project, a repository to clone and its access, a start command, a new user, and the access of a provider, GitLab or ngrok; an answer typed into a question
-  or a waiting workflow, and a note not filed yet, are still there when you come back.
-- The menu of the desktop app is German when the app is.
+- `deploy machine` without a key for Apple's check (`mobile.apiKey`) builds and uploads nothing and says so: no connected machine would take the package.
 
 ### Security
 

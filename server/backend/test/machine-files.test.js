@@ -91,6 +91,7 @@ test("files: the answers of the code view as for a folder of the server, and the
     await code("DELETE", "/files?path=app/own.txt");
     got.renamed = await code("POST", "/files/rename", { from: "app/new.js", to: "app/NEW.js" });
     got.copied = await code("POST", "/files/copy", { from: "app/src", to: "app/again" });
+    got.present = await code("POST", "/files/present", { dir: "app", paths: [".git/HEAD", "src/main.js", "src", "none/x", "NEW.js"] });
     got.uploaded = await code("POST", "/upload", { dir: "app", files: [{ path: "up/b.txt", dataB64: Buffer.from("b").toString("base64") }] });
     got.deleted = await code("DELETE", "/files?path=app/again");
     got.download = await code("GET", "/files/download?path=app/src/main.js");
@@ -108,6 +109,7 @@ test("files: the answers of the code view as for a folder of the server, and the
   assert.deepEqual([got.missing.status, got.outside.status, got.created.status, got.written.status, got.stale.status], [400, 400, 201, 200, 409]);
   assert.deepEqual([got.stale.code, got.renamed.status, got.copied.status, got.uploaded.status, got.deleted.status], ["CHANGED", 200, 201, 200, 200]);
   assert.deepEqual([got.already.status, got.already.code, got.arises.status, got.arises.sha?.length], [409, "CHANGED", 200, 64], "only a file that is not there arises");
+  assert.deepEqual(got.present.present, [".git/HEAD", "src/main.js", "NEW.js"], "what an upload would replace, hidden files with it");
   assert.equal(got.download.text, "one\ntwo\n");
   assert.equal(got.zip.status, 400);
   assert.ok(fs.readdirSync(path.join(b.folder, "app")).includes("NEW.js"));
@@ -188,7 +190,7 @@ test("a machine that is away answers with its name and a code, never with an emp
   b.wire.cut();
   await waitForTruthy(() => !machineOnline("mac00001"), "the loss is noticed");
   const { liesUnderCodeRoute } = await import("../electron/server/devtools/code-route.js");
-  const ways = [["GET", "/files/tree"], ["GET", "/files/read?path=app/src/main.js"], ["POST", "/files/search", { query: "x" }], ["POST", "/files/find", { query: "x" }], ["GET", "/files/download?path=app/src/main.js"],
+  const ways = [["GET", "/files/tree"], ["GET", "/files/read?path=app/src/main.js"], ["POST", "/files/search", { query: "x" }], ["POST", "/files/find", { query: "x" }], ["POST", "/files/present", { paths: ["a"] }], ["GET", "/files/download?path=app/src/main.js"],
     ["PUT", "/files/write", { path: "a", content: "" }], ["POST", "/files/create", { path: "a" }], ["POST", "/files/rename", { from: "a", to: "b" }], ["POST", "/files/copy", { from: "a", to: "b" }], ["DELETE", "/files?path=a"],
     ["POST", "/upload", { files: [] }], ["GET", "/git"], ["GET", "/git/branches"], ["GET", "/git/ignored"], ["GET", "/git/stashes"], ["GET", "/git/worktrees"], ["GET", "/git/submodules"], ["POST", "/git/log", {}],
     ["POST", "/git/show", {}], ["POST", "/git/diff", {}], ["POST", "/git/blame", {}], ["POST", "/git/commit", {}], ["POST", "/git/pull", {}], ["POST", "/terminal", {}]];
