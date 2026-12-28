@@ -244,6 +244,7 @@ export function parseArgs(argv) {
   if (o.baselineDiff && (o.command !== "baseline" || o.baselineDiff.some((v) => !/^\d+\.\d+\.\d+$/.test(v || "")))) throw new Error("--diff belongs to `baseline` and needs two versions (`deploy baseline --diff 2.1.280 2.1.282`).");
   mobileOnlyNeedsTests(o);
   if (o.unsigned && o.targets.join() !== "machine") throw new Error("--unsigned belongs to `machine` alone.");
+  if (o.unsigned && o.commit) throw new Error("--unsigned only builds: there is no rollout to --commit.");
   // The switch belongs to `rollback server` alone — on another command it would silently do nothing.
   for (const [an, name] of [[o.rollbackWithoutRelocation, "--rollback-without-relocation"], [o.rollbackWithoutCopy, "--rollback-without-copy"], [o.rollbackWithoutEpisodes, "--rollback-without-episodes"], [o.rollbackWithoutLfs, "--rollback-without-lfs"], [o.rollbackWithoutLayout, "--rollback-without-layout"], [o.rollbackWithoutInstanceStopped, "--rollback-without-instance-stopped"], [o.rollbackWithoutBridge, "--rollback-without-bridge-cbp"], [o.rollbackWithoutLoginWaiting, "--rollback-without-login-waiting"], [o.rollbackLocksOutVaults, WITH_LOCKED_OUT_TOGGLE]]) {
     if (an && !(o.command === "rollback" && o.rollbackWhat === "server")) throw new Error(`${name} belongs to \`rollback server\` only.`);
@@ -252,6 +253,9 @@ export function parseArgs(argv) {
   if (o.ignoreCronWindow && !cronWindowTargets(o)) throw new Error(`${CRON_WINDOW_TOGGLE} belongs to "server", "all" and "rollback server" only.`);
   return o;
 }
+
+/** The line of the final table that says what is out now. What was only built went nowhere. */
+export const doneRow = (o, done) => (o.unsigned ? ["only built", `${done.join(", ")} (not signed, not uploaded)`, "warn"] : ["rolled out", done.join(", "), "ok"]);
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
@@ -404,7 +408,7 @@ async function main() {
   log.table([
     ["Release", release, null],
     ...(stamp ? [["Build", stamp.build, null]] : []),
-    ["rolled out", done.join(", "), "ok"],
+    doneRow(o, done),
     ...[offMainRow(branch)].filter(Boolean),
     ["Log", logPath, null],
   ]);

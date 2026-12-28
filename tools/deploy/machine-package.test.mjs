@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { REPO, config } from "./config.mjs";
-import { parseArgs } from "./deploy.mjs";
+import { doneRow, parseArgs } from "./deploy.mjs";
 import { APP, listFault, manifest, nodeFault, pinnedPrograms, programVersion, serviceFiles, sizeFault, sizeOf } from "./lib/machine-package.mjs";
 import { packaged } from "../../machine/platform/darwin.js";
 import { deployMachine } from "./targets/machine.mjs";
@@ -94,4 +94,9 @@ test("without a certificate nothing is built for the server; `machine` is in no 
   assert.throws(() => parseArgs(["web", "--unsigned"]), /belongs to `machine`/);
   const src = fs.readFileSync(path.join(REPO, "tools/deploy/targets/machine.mjs"), "utf8");
   assert.ok(src.indexOf("if (unsigned) { log.warn") > 0 && src.indexOf("if (unsigned) { log.warn") < src.indexOf("rsyncUp(f,"), "an unsigned one never reaches the upload");
+  // … and the end of the run does not say it did.
+  assert.deepEqual(doneRow(parseArgs(["machine"]), ["machine"]), ["rolled out", "machine", "ok"]);
+  assert.deepEqual(doneRow(parseArgs(["machine", "--unsigned"]), ["machine"]), ["only built", "machine (not signed, not uploaded)", "warn"]);
+  assert.match(fs.readFileSync(path.join(REPO, "tools/deploy/deploy.mjs"), "utf8"), /^    doneRow\(o, done\),$/m, "the row stands in the final table");
+  assert.throws(() => parseArgs(["machine", "--unsigned", "--commit"]), /only builds/);
 });
