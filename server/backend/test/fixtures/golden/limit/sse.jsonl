@@ -1,4 +1,4 @@
-{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[]}
+{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[],"uiLang":{"lang":"de","zone":""}}
 {"stream":"global","type":"chat_title","chatId":"<chat-1>","title":"Golden limit"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}
 {"stream":"global","type":"limit_wait","chatId":"<chat-1>","waiting":false}

@@ -1,4 +1,4 @@
-{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[]}
+{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[],"uiLang":{"lang":"de","zone":""}}
 {"stream":"global","type":"chat_title","chatId":"<chat-1>","title":"Graph-Chat"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":false,"answered":true,"title":"Graph-Chat","workspaceId":"<ws-1>","projectId":"","category":"finished","pushTitle":"Graph-Chat","pushSubtitle":"Antwort fertig","pushBody":"Gestartet.","push":false}

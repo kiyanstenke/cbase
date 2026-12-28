@@ -1,4 +1,4 @@
-{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[]}
+{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[],"uiLang":{"lang":"de","zone":""}}
 {"stream":"global","type":"chat_title","chatId":"<chat-1>","title":"Prüfen wir zuerst das Testsystem der Kas…"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":false,"answered":true,"title":"New chat","workspaceId":"<ws-1>","projectId":"<project-1>","category":"finished","pushTitle":"New chat","pushSubtitle":"Antwort fertig","pushBody":"Entschieden: erst Testsystem, dann Umbau.","push":false}

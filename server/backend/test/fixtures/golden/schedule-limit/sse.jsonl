@@ -1,4 +1,4 @@
-{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[]}
+{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[],"uiLang":{"lang":"de","zone":""}}
 {"stream":"global","type":"scheduled","workspaceId":"<ws-1>","jobId":"<job-1>","runId":null,"chatId":"<chat-1>","status":"created"}
 {"stream":"global","type":"scheduled","workspaceId":"<ws-1>","jobId":"<job-1>","runId":1,"chatId":"<chat-1>","status":"running"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}

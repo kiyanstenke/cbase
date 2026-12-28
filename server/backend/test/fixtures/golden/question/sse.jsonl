@@ -1,4 +1,4 @@
-{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[]}
+{"stream":"global","type":"init","running":[],"dynWorkflows":[],"browsers":[],"uiLang":{"lang":"de","zone":""}}
 {"stream":"global","type":"chat_title","chatId":"<chat-1>","title":"Golden rueckfrage"}
 {"stream":"global","type":"run","chatId":"<chat-1>","running":true}
 {"stream":"global","type":"notice","notice":{"id":1,"at":"<t>","native":false,"kind":"question","title":"Rückfrage: Golden rueckfrage","body":"Monorepo oder getrennte Repos?","chatTitle":"Golden rueckfrage","chatId":"<chat-1>","projectId":null,"projectName":null,"workspaceId":"<ws-1>","port":null,"requestId":"<id-1>","category":"question","push":true,"pushTitle":"Golden rueckfrage","pushSubtitle":"Rückfrage"}}

@@ -32,7 +32,7 @@ function app(t, base, projects = () => []) {
     : json(`${base}${at}`, { method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => ({ status: r.status, json: r.body })));
   const kept = importsKept({ memory, host: "cbase.example.org", request, jar }), refuse = (code, more) => { throw new Refusal(code, more); };
   const { actions } = createSignIns({
-    refuse, Refusal, load: async () => {}, sound: () => {}, view: () => ({ userId: ADA, exists: false, entries: [] }), places: async () => projects(), emit: () => {}, reader: browser.reader, kept, device: "Studio",
+    refuse, Refusal, load: async () => {}, sound: () => {}, view: () => ({ userId: ADA, exists: false, entries: [] }), places: async () => projects(), emit: () => {}, reader: browser.reader, kept, device: async () => "Studio",
     now: Date.now, later: () => null, stop: () => {}, keepMs: 1e9, stands: () => true,
     ask: async (method, at, body) => { const r = await request(method, at, body); return r.status === 200 ? r.json : refuse(r.json?.code ?? "OLD_SERVER"); },
   });
