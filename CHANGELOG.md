@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- When a provider refuses a turn even after cbase has left out everything that may be the reason, the chat says once what is left: other words, or /clear, which
+  keeps the work in the folder but begins without the conversation.
+
 ### Fixed
 
 - A sign-in from the vault is sent also when the page rebuilds itself just as the password has gone in; before, it was taken for sent and ended as unclear.

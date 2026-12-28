@@ -1606,6 +1606,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       if (!parkedAfterOk) clearAwayRunRow(chat.id);
       if (!modelAnswered && resultFailed && res.inputRefused && !limitHit()) {
         hintsUnread = session.withoutAnswer({ res, limited: false, resultFailed, inputStored: inputIds.length > 0 });
+        session.adviseAnew();
         store.updateChat(chat.id, { updatedAt: Date.now() });
       } else {
         session.ended(res, ctxTokens);
@@ -1676,6 +1677,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         scheduleError = `Exit ${res.code}: ${reason}`.slice(0, 300);
         const row = rowOfFailure(chat.id, T`The turn failed (exit ${String(res.code)}): ${reason.slice(0, 300)}`);
         sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || said).slice(-2000) || "(no stderr)", ...row });
+        session.adviseAnew();
         fireHooks("afterRunFailed", { chat, code: res.code, aborted: false });
       }
     }

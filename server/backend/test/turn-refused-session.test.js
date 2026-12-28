@@ -152,7 +152,7 @@ for (const p of ["claude", "codex"]) {
     const { id, session } = await poisoned(p);
     const made = await send(id, `${BAD} ALSO-LOST`, [REFUSE]);
     assert.deepEqual(made.map((t) => [t.resume, count(request(t), "ALSO-LOST"), count(request(t), "OPENING")]), [[session, 1, 1], [null, 1, 1], [null, 1, 0]], "with the conversation as text, then without");
-    assert.deepEqual([sessionOf(id), givenUp(id), rows(id, "hint").length], [session, 0, 2], "nothing is given up for a message that is the reason itself; a row for each failure");
+    assert.deepEqual([sessionOf(id), givenUp(id), rows(id, "hint").length], [session, 0, 3], "nothing is given up for a message that is the reason itself; a row for each failure, and the advice");
     const [first, t, ...more] = await send(id, "HARMLESS", say("ANSWER"));
     assert.deepEqual([first.resume, t.resume, more.length, ...["OPENING", "LOST-MESSAGE", "ALSO-LOST", REFUSED_NOTE].map((w) => count(request(t), w))], [session, null, 0, 1, 0, 0, 2], t.text.slice(-1500));
     assert.deepEqual([rows(id, "assistant").at(-1), sessionOf(id) !== session, givenUp(id)], ["ANSWER", true, 1]);

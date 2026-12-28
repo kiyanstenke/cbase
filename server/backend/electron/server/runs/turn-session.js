@@ -17,9 +17,10 @@
 //   nobody has read before): then nothing is lost, and the next message begins in the old session.
 //   What costs more than the refused inputs (the history, a notice, words of the board) goes only for a refusal the provider has STATED: words nobody knows may be a
 //   disturbance that passes (../providers/input-refused.js).
+//   Refused in the last attempt as well, the person reads what is left to do, /clear, once per row of refusals (`told` in its markers).
 //   The count is the markers in the history, so it outlives a restart and goes along into a fork. The one of the input that is sent once more stays while the attempts
 //   run, behind its newest row: whatever ends them, the next message meets a refused input that is marked.
-//   `input` row `{ refused, answers, begun?, open?, session?, apart?, doubt?, hints? }`   behind the rows of a refused input: how many rows of the person it had, and how many
+//   `input` row `{ refused, answers, begun?, open?, session?, apart?, doubt?, told?, hints? }`   behind the rows of a refused input: how many rows of the person it had, and how many
 //                    answers behind them go with it (the error the Claude CLI wrote as one). `begun`: refused in the MIDDLE of the turn, for what a tool brought in, say;
 //                    then the whole turn goes. No history that goes out as text has them again, a line says so in their place (../providers/transcript.js).
 //                    `open`: it counts. `session`: where it stands and is sent again (`LOOK_BACK` at the loop engine), "" = nowhere; `apart`: in the session that
@@ -64,6 +65,7 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
   const noted = new Map(); // the turns whose refusal stands in the history → does it say something about what cbase put in front of the input?
   let stuck = null; // the refused input after which the turn begins once more, or was given up: `{ marker, begins, again, doubtful, stated, hints }`
   let repeated = []; // hints that stood in an earlier refused input as well, where nothing else can be the reason
+  let unsaid = false; // refused in the last attempt too, and the person has not read it yet
   let answers = false; // has the model answered since the last refusal?
   let everAnswered = false;
   const errors = []; // the rows of answers no model gave
@@ -175,7 +177,7 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
         const now = store.getChat(chat.id);
         if (!now || providerForChat(now) !== providerId) return false;
         const begins = inputBegins();
-        const [open, earlier] = [store.openRefusals(chat.id), []];
+        const [open, earlier] = [store.openRefusals(chat.id), []], told = open.some((r) => r.told);
         while (open.at(-1)?.id >= begins) earlier.push(open.pop().id); // of this very input: before an attempt, a restart, a wait at the limit
         const session = trying ? trying.session : dropped ? "" : standsIn();
         const before = session ? open.filter((r) => r.session === session) : [];
@@ -183,7 +185,7 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
         const doubt = trying ? trying.step === "doubtful" : before.length > 0;
         const marker = mark({
           refused: messagesFrom(begins), answers: begun ? store.countMessages(chat.id, ["assistant", "tool"], begins - 1) : errors.filter((id) => id >= begins).length, ...(begun ? { begun } : {}),
-          open: true, session, ...((trying ? trying.apart : isApart(session)) ? { apart: true } : {}), ...(doubt && !begun ? { doubt } : {}), hints: trying || !stated ? [] : hintIds,
+          open: true, session, ...((trying ? trying.apart : isApart(session)) ? { apart: true } : {}), ...(doubt && !begun ? { doubt } : {}), ...(told ? { told } : {}), hints: trying || !stated ? [] : hintIds,
         }, trying ? [trying.marker.id, ...earlier] : earlier);
         if (begun) return false;
         const stoodIn = (some) => hintIds.filter((id) => some.some((r) => r.hints.includes(id)));
@@ -210,7 +212,13 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
      */
     again({ words, hints: carried, extras }) {
       const next = stuck && nextAttempt(trying, { again: stuck.again, doubtful: stuck.doubtful, stated: stuck.stated, had: { text, holdable: words || (carried && hintIds.length > 0), extras } });
-      if (!next) return null;
+      if (!next) {
+        if (stuck && !stuck.marker.fields.told) {
+          stuck.marker = mark({ ...stuck.marker.fields, told: true }, [stuck.marker.id]);
+          unsaid = true;
+        }
+        return null;
+      }
       const { begins, hints } = stuck;
       const session = trying || stuck.again ? stuck.session : "";
       const givesUp = trying ? trying.givesUp : stuck.again, apart = trying ? trying.apart : isApart(session);
@@ -220,6 +228,12 @@ export function turnSession({ chat, providerId, ownsLoop, injectSummary, inputFr
       if (anew || !next.text) treeForgotten(chat.id); // digests are no rows: the text does not have them
       const held = next.step === "held";
       return { attempt: { ...next, marker, session, apart, givesUp, anew, heldHints: !held ? [] : hints.length ? hints : hintIds, heldWords: held && words }, chat: rowOfAttempt(chat, { text: next.text, anew }), inputFrom: begins };
+    },
+    /** Behind the row of the failure: cbase has left out what it could, and the turn was refused all the same. */
+    adviseAnew() {
+      if (!unsaid) return;
+      unsaid = false;
+      store.addMessage(chat.id, "hint", keepsRefusingText());
     },
     /**
      * The turn failed and the model never answered. Three cases (at the loop engine only the second: its look-back has every message):
@@ -291,6 +305,7 @@ const HINTS_NAMED = 3, HINT_CHARS = 80;
 export const sessionGivenUpText = () => T("The provider refused messages in a row. What it refused before this one would be sent again with every further message, so the agent goes on without it: it has the rest of this chat as text, and the oldest part may be missing. If what was refused still matters, write it in other words.");
 export const turnGivenUpText = () => T("The provider refused a turn of this chat in the middle, and the message after it as well. The agent goes on without that whole turn: it has the rest of this chat as text, but does not know what you asked for there, nor what it said and did for it. What it did stays: file changes, commands, messages it sent. Say what is still to be done.");
 export const historyRefusedText = () => T("The provider refused messages of this chat, and the history of the chat along with them. The agent goes on without that history: it does not know what was said before your last message, but can look it up in this chat. Say again what still matters. /clear begins without it for good.");
+export const keepsRefusingText = () => T("The provider keeps refusing this chat, although cbase has left out what may be the reason. Try other words first; if this goes on, begin anew with /clear: the work in the folder stays, but the agent then no longer knows this conversation.");
 
 /**
  * The provider refused the input of the running turn. `inputs`: the rows of the loop engine nobody has answered. Its look-back sends them again with the next

@@ -13,6 +13,8 @@
 //   (8) two messages in one input; a silent input in the process of an answered turn; Claude: a fork whose own first message is refused
 //   (9) the history and a rule are both refused
 //   (10) OpenRouter: a refusal that passes; the second message is bad as well
+//   (14) refused in the last attempt as well: the person reads once per row of refusals that /clear begins anew, behind the reason of the failure; not for a
+//       first refusal, nor for a sign-in that is over
 //   (11) (12) (13) without a server: the order of the attempts, what a marker takes out of the history, where a history begins whose older part is lost
 //
 // Counter-tests (sabotage ⇒ red):
@@ -31,6 +33,7 @@
 //   turn-session.js aborted: an attempt like any turn                                        => (4)
 //   turn-session.js withoutAnswer: the hint also where a text says it                        => (4)
 //   turn-session.js refusedInput: the hints left in the stored input                         => (6) openrouter
+//   turn-session.js again: `told` not written, or not taken along by the next input / do-run.js: before the failure's row => (14)
 //   do-run.js: `withoutRefused` not passed / transcript.js: it never matters                 => (1), (10) / (10) openrouter
 //   do-run.js: the input of an unanswered attempt deleted, or left as it was sent            => (5) openrouter
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
@@ -49,7 +52,7 @@ import { REFUSED_INPUT, depositHint } from "../electron/server/runs/hints.js";
 import { historyBoundary } from "../electron/server/runs/history-boundary.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { nextAttempt } from "../electron/server/runs/refused-attempts.js";
-import { historyRefusedText, sessionGivenUpText, turnGivenUpText } from "../electron/server/runs/turn-session.js";
+import { historyRefusedText, keepsRefusingText, sessionGivenUpText, turnGivenUpText } from "../electron/server/runs/turn-session.js";
 import { PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
 
 const BAD = "NOT-THIS-WORD", LIMIT = "You've hit your session limit. Try again in 2 hours.";
@@ -269,6 +272,22 @@ test("(10) openrouter: a refusal that passes, and a second message that is bad a
   const last = await send(chat.id, "HARMLESS-AGAIN", say("ANSWER-AGAIN"));
   assert.deepEqual([last.length, ...["OPENING", "PASSING", "LOST-ONE", "LOST-TWO", REFUSED_NOTE].map((w) => count(last[1].sees, w))], [2, 1, 1, 0, 0, 2]);
   assert.equal((await send(chat.id, "ON", say("x"))).length, 1);
+}));
+
+for (const p of PROVIDERS) test(`(14) ${p}: the provider refuses whatever is left out`, () => scene(async ({ chatAt, send }) => {
+  const chat = await chatAt(p), told = () => rows(chat.id, "hint").filter((t) => t === keepsRefusingText()).length;
+  const refused = async (words, steps = [REFUSE]) => { await send(chat.id, words, steps); return told(); };
+  await send(chat.id, "OPENING", say("FIRST-ANSWER"));
+  assert.deepEqual([await refused(`${BAD} ONE`), await refused(`${BAD} TWO`)], [0, 1], "not for the first");
+  assert.equal(rows(chat.id, "hint").at(-1), keepsRefusingText(), "behind the reason of the failure");
+  assert.deepEqual([await refused(`${BAD} THREE`), await refused(`${BAD} FOUR`)], [1, 1], "once per row");
+  await send(chat.id, "HARMLESS", say("ANSWER"));
+  assert.ok(answered(chat.id, "ANSWER"));
+  assert.deepEqual([await refused(`${BAD} FIVE`), await refused(`${BAD} SIX`)], [1, 2], "an answer ends the row");
+  const over = await chatAt(p);
+  await send(over.id, "OPENING", say("FIRST-ANSWER"));
+  for (const w of ["ONE", "TWO", "THREE"]) await send(over.id, w, [["fail", p === "openrouter" ? `API Error: 401 ${SIGN_IN}` : SIGN_IN]]);
+  assert.ok(!rows(over.id, "hint").includes(keepsRefusingText()), "a sign-in that is over is no reason to give the conversation up");
 }));
 
 test("(11) the order of the attempts", () => {
