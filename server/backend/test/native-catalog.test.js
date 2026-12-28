@@ -15,7 +15,8 @@
 //   - check.mjs no longer sets CBASE_NATIVE_CATALOG_OFF                      => "gate" falls;
 //   - claudeCliVersion stops at the binary (no package.json walk)          => "CLI version" falls.
 //   - several accounts: the newest file alone / the files of a foreign organisation too / an entry of an older file over the newer
-//     one's => "several accounts" falls.
+//     one's => "several accounts" falls;
+//   - `claudeDirs` left out here or in index.js                               => "a second account's own folder" falls.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +27,10 @@ import { fileURLToPath } from "node:url";
 import { claudeCliVersion, compareVersions, fromClaudeCatalog, fromCodexCatalog, setCatalogAccounts, setNativeCatalogsForTests, startNativeCatalogs, claudeCatalogModels, codexCatalogModels } from "../electron/server/providers/native-catalog.js";
 import { CLAUDE_MODELS, claudeEfforts } from "../electron/server/providers/connectors/claude.js";
 import { CODEX_MODELS, codexContextWindow, codexEfforts, resolveCodexModel } from "../electron/server/providers/connectors/codex.js";
+import { DIRS, setDirs } from "../electron/server/app-state.js";
+import { configFolder, createAccountFolders } from "../electron/server/providers/account-folders.js";
 import { PROVIDERS } from "../electron/server/providers/index.js";
+import * as store from "../electron/server/store.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ALL = ["low", "medium", "high", "xhigh", "max"];
@@ -147,6 +151,30 @@ test("CLI version: read from the install layout without starting the CLI (native
   assert.equal(claudeCliVersion("claude"), "2.1.332", "resolved via PATH, version from the package");
   assert.equal(claudeCliVersion(path.join(tmp, "missing")), "");
   assert.equal(claudeCliVersion(""), "");
+});
+
+test("a second account's own folder: what its sign-in has fetched is offered before anything ran with it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-catalog-own-")), shared = path.join(dir, "shared"), data = path.join(dir, "data");
+  fs.mkdirSync(data);
+  const put = (home, org, id, fetchedAt) => {
+    fs.mkdirSync(path.join(home, "cache", "model-catalog"), { recursive: true });
+    fs.writeFileSync(path.join(home, "cache", "model-catalog", `${org}-0123-cc.json`), JSON.stringify({ fetchedAt, catalog: { config: { models: [{ id, name: id }] } } }));
+  };
+  const offered = () => { setNativeCatalogsForTests({ claudeDir: shared }); return PROVIDERS.claude.models.map((m) => m.id); };
+  try {
+    setDirs({ ...DIRS, data });
+    store.initStore(data);
+    createAccountFolders("claude-0123abcd");
+    store.addProviderAccount({ id: "claude-0123abcd", name: "", apiKey: "", seen: { connected: true, org: "org-b" }, firstSeen: { org: "org-a" } });
+    put(configFolder("claude-0123abcd"), "org-b", "m-b", 1);
+    assert.deepEqual(offered(), ["m-b"], "the folder the runs share has none yet");
+    put(shared, "org-a", "m-a", 2);
+    assert.deepEqual(offered(), ["m-a", "m-b"]);
+  } finally {
+    setNativeCatalogsForTests({});
+    setDirs(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("several accounts: every model of every one is in the list, the newest entry per id; with one account the newest file", () => {

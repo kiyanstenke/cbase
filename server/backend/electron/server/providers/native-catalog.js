@@ -28,7 +28,8 @@
 //
 // SEVERAL ACCOUNTS of a provider (accounts.js): levels and context windows are asked by model id all over the server, without an account,
 // so the list has to hold every model of every account: the UNION, the newest entry per id. Claude: the files of the organisations the
-// connected accounts belong to (the name of a file begins with it), and if none is known the newest alone. Codex: the file of every
+// connected accounts belong to (the name of a file begins with it), and if none is known the newest alone; looked for in the settings folder the runs share and
+// in the one a further account signs in with, or a model only that account has would be missing until something ran with it here. Codex: the file of every
 // account's home in the backend. With one account it is the newest file, as always — two accounts in turn would otherwise swap the
 // list from run to run. What a workspace may choose is not decided here (index.js modelsFor).
 //
@@ -118,8 +119,8 @@ function resetCache() {
   for (const c of Object.values(cache)) { c.key = ""; c.at = 0; c.list = null; }
 }
 
-// Whose catalogs count when a provider has several accounts (index.js puts it in): `claude` → their organisations, `codex` → their
-// homes in the backend. null = one account.
+// Whose catalogs count when a provider has several accounts (index.js puts it in): `claude` → their organisations, `claudeDirs` → the settings folders of the
+// further ones, `codex` → their homes in the backend. null = one account.
 let accounts = { claude: () => null, codex: () => null };
 export function setCatalogAccounts(of) { accounts = of; resetCache(); }
 
@@ -134,7 +135,10 @@ function read(files) {
   }
   return out.sort((a, b) => b.at - a.at).map((x) => x.json);
 }
-const claudeFiles = () => { const dir = path.join(claudeDir, "cache", "model-catalog"); return fs.readdirSync(dir).filter((n) => n.endsWith("-cc.json")).map((n) => path.join(dir, n)); };
+const claudeFiles = () => [claudeDir, ...(accounts.claudeDirs?.() || [])].flatMap((home) => {
+  const dir = path.join(home, "cache", "model-catalog");
+  try { return fs.readdirSync(dir).filter((n) => n.endsWith("-cc.json")).map((n) => path.join(dir, n)); } catch { return []; } // none there yet
+});
 const codexFiles = () => [codexDir, ...(accounts.codex() || [])].map((dir) => path.join(dir, "models_cache.json"));
 /** One list out of several: the first one as it is, then what only the others have. null when none has a model. */
 function union(lists) {

@@ -705,6 +705,7 @@ export { runningWith } from "./running.js";
 // With several accounts the model lists are the union of theirs (native-catalog.js).
 setCatalogAccounts({
   claude: () => (severalOf("claude") ? accountsOf("claude").map((a) => seenOf(a).org).filter(Boolean) : null),
+  claudeDirs: () => accountsOf("claude").filter((a) => !isFirstAccount(a)).map(configFolder),
   codex: () => (severalOf("codex") ? accountsOf("codex").filter((a) => !isFirstAccount(a)).map(configFolder) : null),
 });
 const CODEX_MARK = (account) => (isFirstAccount(account) ? "codex_account_v1" : `codex_account_v1:${account}`);
