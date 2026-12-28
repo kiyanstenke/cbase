@@ -680,7 +680,7 @@ test("execution side: the git sheet calls the bound computations instead of keep
   const missing = [];
   for (const [location, text, calls] of [
     ["GitModel", model, ["GitBar.normGitGraphLog(", "GitBar.normGitCommitFiles(", "GitBar.normGitCommitFileDiff(", "GitBar.readCollapsed(", "GitBar.writeCollapsed(", "GitBar.readGraphChoice(", "GitGraph.readExtent(", "GitBar.graphRepo(", "GitBar.shownRepos(", "GitBar.selectRepo(", "GitBar.tidySelection(", "GitBar.syncSteps("]],
-    ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo(", "GitBar.groupCounts(", "let smartAll = r.groupCounts.staged == 0", "let smartAll = repo.groupCounts.staged == 0"]],
+    ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo(", "GitBar.groupCounts(", "notStaged.count, conflictCount))", "GitRowsMissing(n: repo.conflictCount - conflicts.count)", "let smartAll = r.groupCounts.staged == 0", "let smartAll = repo.groupCounts.staged == 0"]],
     ["GitModel (open operation)", model, ["GitOperation.loss(", ".openOperation"]],
     // A pull that stopped at a conflict ends the sync before the push; a commit that was made is not made again when only the push failed.
     ["GitModel (sync, commit & push)", model, ["if repos.first(where: { $0.id == r.id })?.openOperation != nil { return nil }", "if error == nil || committed, (messages[r.id] ?? \"\").trimmingCharacters(in: .whitespacesAndNewlines) == text { messages[r.id] = nil }", "$0.body?[\"committed\"] == .bool(true)"]],

@@ -51,10 +51,13 @@ export function primaryButton(r: RepoSituation): Primary {
 /** Whether there is anything to do at this repo — the default for whether it starts expanded under "Changes". */
 export const hasSomethingToDo = (r: RepoSituation): boolean => primaryButton(r).kind !== "off";
 
+/** How many files have a conflict: the list of files may be cut off among them. */
+export const conflictCount = (counts: { conflicts?: number } | null | undefined, rows: number): number => Math.max(rows, count(counts?.conflicts));
+
 /**
  * The numbers of the groups "Staged Changes" and "Changes". They come from `counts`, not from the rows: the server cuts the list of files off
  * at its cap, and "is anything staged" taken from a cut list committed everything instead of the one staged file. `rows` = what the list
- * shows per group. `counts` counts a conflict on both sides, the groups do not; untracked files belong to "Changes". Without `counts` the rows.
+ * shows per group, `conflicts` how many there really are (conflictCount). `counts` counts a conflict on both sides, the groups do not; untracked files belong to "Changes". Without `counts` the rows.
  */
 export function groupCounts(
   counts: { staged: number; unstaged: number; untracked: number } | null | undefined,

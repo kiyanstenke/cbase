@@ -577,8 +577,10 @@ extension GitRepo {
     /// How many files the two groups really have (`changes` is cut off at the server's cap).
     var groupCounts: (staged: Int, unstaged: Int) {
         GitBar.groupCounts(staged: counts.map { Double($0.staged) }, unstaged: counts.map { Double($0.unstaged) }, untracked: counts.map { Double($0.untracked) },
-                           rows: (staged.count, notStaged.count, conflicts.count))
+                           rows: (staged.count, notStaged.count, conflictCount))
     }
+    /// How many files really are in conflict — like `conflictCount` of the web: the list may be cut off among them.
+    var conflictCount: Int { max(conflicts.count, counts?.conflicts ?? 0) }
 
     /// Push has something to do: commits ahead, or a remote without upstream (push sets it).
     var canPush: Bool { ahead > 0 || (remote != nil && (upstream ?? "").isEmpty) }
@@ -1090,7 +1092,7 @@ struct GitRepoBody: View {
                 .padding(.bottom, 6)
 
             if !conflicts.isEmpty {
-                GitGroupsHeader(title: "Merge Changes", count: conflicts.count) {
+                GitGroupsHeader(title: "Merge Changes", count: repo.conflictCount) {
                     GitSymbolButton(systemImage: "checkmark", label: L("Mark all as resolved (stage)"), size: 28) {
                         Task { await m.stage(repo, conflicts.map(\.path)) }
                     }
@@ -1102,6 +1104,7 @@ struct GitRepoBody: View {
                         }
                     }
                 }
+                GitRowsMissing(n: repo.conflictCount - conflicts.count)
                 // Otherwise the way out is the card above — a conflict of `stash pop` has none.
                 if repo.knowsNoOperation {
                     Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {

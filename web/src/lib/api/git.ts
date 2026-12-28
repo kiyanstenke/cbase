@@ -25,7 +25,7 @@ export interface GitRepo {
   ahead?: number;
   behind?: number;
   changes?: GitChange[];
-  counts?: { staged: number; unstaged: number; untracked: number; total: number };
+  counts?: { staged: number; unstaged: number; untracked: number; total: number; conflicts?: number }; // `conflicts`: only where there are any
   clean?: boolean;
   // `git status` failed (unreadable index, output cap): the reason, translated by the server. Then `clean` is false and `counts`
   // null: unknown, never "clean".

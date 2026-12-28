@@ -26,7 +26,7 @@ import { hunkPatch, parseDiff } from "@/lib/diff-tab";
 import {
   SECTIONS_KEY, GIT_SECTIONS, GRAPH_REPO_KEY, readGraphChoice, HEIGHTS_KEY, HEADER_HEIGHT, MIN_BODY, ORDER_KEY, SPLIT_STEP, asShares, tidySelection,
   insertPlace, shownRepos, graphRepo, isFolderEntry, hasChanges, hasSomethingToDo, readShares, readOrder, readCollapsed,
-  groupCounts, primaryButton, toggleCollapsed as toggleCollapsedIn, column, syncSteps, availableHeight, move as moveInOrder, distribute, selectRepo, pull, targetFromPlace,
+  conflictCount, groupCounts, primaryButton, toggleCollapsed as toggleCollapsedIn, column, syncSteps, availableHeight, move as moveInOrder, distribute, selectRepo, pull, targetFromPlace,
   targetStep, type Shares, type GitSection, type Heights,
 } from "@/lib/git-bar";
 
@@ -990,7 +990,8 @@ function RepoBody({ repo, indented, onDiff }: {
   const staged = stagedOf(repo);
   const unstaged = unstagedOf(repo);
   const conflicts = conflictsOf(repo);
-  const n = groupCounts(repo.counts, { staged: staged.length, unstaged: unstaged.length, conflicts: conflicts.length });
+  const n = groupCounts(repo.counts, { staged: staged.length, unstaged: unstaged.length, conflicts: conflictCount(repo.counts, conflicts.length) });
+  const allConflicts = conflictCount(repo.counts, conflicts.length); // the list may be cut off among them
   const rel = repo.relPath;
   const [stashOpen, setStashOpen] = useState(false);
   const [wtOpen, setWtOpen] = useState(false);
@@ -1026,8 +1027,9 @@ function RepoBody({ repo, indented, onDiff }: {
       {/* Conflicts are a group like the others (VS Code: "Merge Changes"), not a red field: the files carry their "!". The way out of the
       merge or rebase they belong to is the card above — a conflict of `stash pop` has none. */}
       {conflicts.length > 0 && (
-        <Group title="Merge Changes" count={conflicts.length} actions={<IconAct title={t("Mark all as resolved (stage)")} onRun={() => act("stage", { repo: rel, files: conflicts.map((c) => c.path) })}><CheckIcon /></IconAct>}>
+        <Group title="Merge Changes" count={allConflicts} actions={<IconAct title={t("Mark all as resolved (stage)")} onRun={() => act("stage", { repo: rel, files: conflicts.map((c) => c.path) })}><CheckIcon /></IconAct>}>
           {conflicts.map((c) => <FileRow key={"c:" + c.path} change={c} onOpen={(fixed) => onDiff({ kind: "change", repo: rel, file: c.path, staged: false }, { fixed })} actions={<IconAct title={t("Mark as resolved (stage)")} onRun={() => act("stage", { repo: rel, files: [c.path] })}><CheckIcon /></IconAct>} />)}
+          {allConflicts > conflicts.length && <BlankLine>{t("{n} more files", { n: allConflicts - conflicts.length })}</BlankLine>}
         </Group>
       )}
 

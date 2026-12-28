@@ -516,20 +516,22 @@ async function readRepoInfo(root, run = (args) => (args === READ_OPERATION ? ope
     const lines = parseStatusZ(out); // a rename is ONE entry (its target path)
     const shown = withinCap(lines);
     let staged = 0, unstaged = 0, untracked = 0;
+    conflicts = 0;
     for (const line of lines) {
       const { x, y, path: p } = line;
+      if (UNMERGED.has(`${x}${y}`)) conflicts++;
       if (x === "?" && y === "?") untracked++;
       else { if (x !== " ") staged++; if (y !== " ") unstaged++; }
       if (shown.has(line)) info.changes.push({ x, y, path: p, ...classify(x, y) });
     }
-    info.counts = { staged, unstaged, untracked, total: lines.length };
+    // `conflicts` only where there are any; each is counted in `staged` and `unstaged` as well. The list may be cut off among them, too.
+    info.counts = { staged, unstaged, untracked, total: lines.length, ...(conflicts ? { conflicts } : {}) };
     info.clean = lines.length === 0;
     info.truncated = lines.length > info.changes.length;
-    conflicts = lines.filter(({ x, y }) => UNMERGED.has(`${x}${y}`)).length;
   } catch (e) {
     // Status not readable: unknown, not "clean". A stopped container is no status error of a repo — it does not get this far
     // in the bundle (readBundle throws earlier, readGitTree names the instance under `projects`).
-    info.changes = [];
+    info.changes = []; conflicts = null;
     info.statusError = e?.cap === "output"
       ? T`Status not read: the output of git status exceeds the cap of ${STATUS_OUTPUT / 1048576} MiB (estimated, not measured).`
       : T`Status not readable: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`;

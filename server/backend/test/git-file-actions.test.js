@@ -1,7 +1,7 @@
 // The actions of the git bar where it lost work or went nowhere — through the real server, on real repositories.
 //   (1) Discard on a row of "Changes" takes back only what is not staged; a file only announced (`git add -N`) goes entirely.
 //   (2) A file name is a name, never a pattern: "app/[id]/page.tsx" does not touch "app/i/page.tsx".
-//   (3) Beyond the cap of the list the conflicts and the staged files are the ones that stay in it.
+//   (3) Beyond the cap of the list the conflicts and the staged files are the ones that stay in it; if it is cut off among the conflicts, their number is told.
 //   (4) Pull when both sides have commits: it merges, unless the person has decided otherwise; a conflict is a state, no error.
 //   (5) "Commit & push": the answer says that the commit was made when only the push failed; a reason git writes to stdout arrives.
 //   (6) A remote branch is switched to as a branch, never as a detached HEAD, and the list names branches only.
@@ -133,6 +133,18 @@ test("(3) a list cut off at its cap still carries the conflicts and the staged f
   assert.ok(repo.changes.length < repo.counts.total);
   assert.deepEqual(repo.changes.slice(-2).map((c) => [c.path, c.kind, c.x]), [["y.txt", "modified", "M"], ["z.txt", "conflict", "U"]]);
   assert.equal(repo.changes[0].path, many[0], "the order stays git's");
+}));
+
+test("(3) more conflicts than the list holds: how many there are is said", () => world(async ({ mine, ok }) => {
+  const many = Array.from({ length: 310 }, (_, i) => `f${String(i).padStart(4, "0")}`), all = (text, what) => { for (const f of many) put(mine, f, text); commit(mine, what); };
+  all("x\n", "many");
+  git(mine, "checkout", "-qb", "side");
+  all("side\n", "side");
+  git(mine, "checkout", "-q", "main");
+  all("main\n", "main");
+  assert.equal(spawnSync("git", ["merge", "-q", "side"], { cwd: mine }).status, 1);
+  const [repo] = (await ok("stage", { files: [many[0]] })).repos;
+  assert.deepEqual([repo.counts, repo.truncated, repo.changes.length < 309, repo.operation.conflicts], [{ staged: 310, unstaged: 309, untracked: 0, total: 310, conflicts: 309 }, true, true, 309]);
 }));
 
 test("(4) pull with commits on both sides merges; an own decision stays; a conflict stops", async (t) => {

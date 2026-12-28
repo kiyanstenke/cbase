@@ -28,6 +28,8 @@ struct GitCounts: Codable, Hashable, Sendable {
     var unstaged: Int
     var untracked: Int
     var total: Int
+    /// Files in conflict; the server names it only where there are any.
+    var conflicts: Int
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -35,6 +37,7 @@ struct GitCounts: Codable, Hashable, Sendable {
         unstaged = c.int(.unstaged)
         untracked = c.int(.untracked)
         total = c.int(.total)
+        conflicts = c.int(.conflicts)
     }
 }
 

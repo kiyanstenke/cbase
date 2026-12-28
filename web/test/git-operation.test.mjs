@@ -9,6 +9,7 @@
 //       `confirm`; a second question is asked too
 //   (5) the text of a failed hook stays below the buttons, with its line breaks, also when the tree is read again; "nothing is open any
 //       more" stands at the top, because the card goes
+//   (8) more conflicts than the list holds: the group says how many there are and that some are missing, and nothing counts as staged
 //   (6) why "Commit" was refused stays while the operation stands where it stood, and goes with it
 // Counter-tests (in memory, each red): SABOTAGES.
 //
@@ -134,6 +135,15 @@ const oneList = run(async (_s, b) => {
   }
 });
 
+const manyConflicts = run(async (s, b) => {
+  const t = tree(rebase({ conflicts: 5 }), [change("a.txt", "conflict"), change("b.txt", "conflict")]);
+  t.repos[0].counts = { staged: 5, unstaged: 5, untracked: 0, total: 5, conflicts: 5 };
+  await s.show(t);
+  await b.until(() => /Merge Changes\s*5/.test(s.text()), "how many there are");
+  assert.match(s.text(), /3 more files/);
+  assert.doesNotMatch(s.text(), /Staged Changes/);
+});
+
 const hangsOnOperation = run(async (s, b) => {
   await s.show(tree(rebase({ conflicts: 1 }), [change("a.txt", "conflict")]));
   assert.match(s.card().textContent, /Rebase of feature onto main.*Step 2 of 5.*abc1234 Second change/s);
@@ -229,7 +239,11 @@ test("(6) a refused commit is forgotten when the operation has moved on, not bef
 
 test("(7) conflict markers: commit and continue ask, with their own words on the button", () => markersAreAsked());
 
+test("(8) more conflicts than the list holds are said, and none of them is staged", () => manyConflicts());
+
 const SABOTAGES = [
+  ["the rows are taken for all conflicts", /never happened: how many there are/, manyConflicts, { "lib/git-bar.ts": [["Math.max(rows, count(counts?.conflicts))", "rows"]] }],
+  ["the rest is cut without a word", /3 more files/, manyConflicts, { [BAR]: [["{allConflicts > conflicts.length && ", "{false && "]] }],
   ["commit does not know the question", /the question/, markersAreAsked, { [LEAF]: [['const markers = o.code === "OPERATION_MARKERS";', "const markers = false;"]] }],
   ["the yes of commit is not sent", /deep-equal|never happened/, markersAreAsked, { [BAR]: [["await act(endpoint, { ...body, confirm });", 'await act(endpoint, endpoint === "commit" ? body : { ...body, confirm });']] }],
   ["a no counts as committed", /the message stays/, markersAreAsked, { [BAR]: [["danger: true }))) return false;", "danger: true }))) return true;"]] }],
