@@ -498,12 +498,13 @@ test("(9) gitPull/gitFetch with an instance and accessesFor: helpers for remote 
   } });
 
   // gitErrPayload (workspaces/git-auth.js): the host git NAMES — lowercase, without port; else that of the remote.
-  const auth = (text, host = "remote.invalid") => gitErrPayload(new Error(text), { host });
+  const REMOTES = ["https://sub.example.invalid:8443/x", "https://gitlab.com/g/r", "https://user@git.x.invalid/x", "git@h:x.git", "http://h.invalid/x", "https://h_under.invalid/x", "https://sub.example.invalid/x"];
+  const auth = (text, host = "remote.invalid") => gitErrPayload(Object.assign(new Error(text), { remotes: REMOTES }), { host });
   assert.deepEqual(auth("fatal: could not read Username for 'https://Sub.Example.invalid:8443': terminal prompts disabled"),
     { error: "fatal: could not read Username for 'https://Sub.Example.invalid:8443': terminal prompts disabled", authRequired: true, host: "sub.example.invalid", ssh: false });
   assert.equal(auth("remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://gitlab.com/g/r.git/'").host, "gitlab.com");
   assert.equal(auth("fatal: could not read Password for 'https://user@git.x.invalid': terminal prompts disabled").host, "git.x.invalid");
-  assert.equal(auth("git@h: Permission denied (publickey).").host, "remote.invalid", "without an address in the message: the host of the remote");
+  assert.equal(auth("git@h: Permission denied (publickey).\nfatal: Could not read from remote repository.").host, "remote.invalid", "without an address in the message: the host of the remote");
   assert.equal(auth("fatal: could not read Username for 'http://h.invalid': terminal prompts disabled").host, "remote.invalid", "http is no host of an access");
   assert.equal(auth("fatal: Authentication failed for 'https://h_under.invalid/x'").host, "remote.invalid", "a host outside HOST_WITH_PORT");
   assert.equal(auth("fatal: Authentication failed for 'https://h_under.invalid/x'", "").host, "");

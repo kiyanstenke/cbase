@@ -82,7 +82,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { isGitAuthError } from "../../server/backend/electron/server/git.js";
+import { refusedAt } from "../../server/backend/electron/server/git-refusal.js";
 import { accessAsEnvironment } from "../../server/backend/electron/server/runtime/git-run.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -652,17 +652,17 @@ test("(10) neutral: with the admin git's access (accessAsEnvironment) the helper
   } finally { await ep.close(); }
 });
 
-test("(10) neutral: without access git asks the helper, it stays silent, git ends byte-equal as without it (against today only the message URL, isGitAuthError recognises both); counter-test: a helper that says something without environment changes the end", async () => {
+test("(10) neutral: without access git asks the helper, it stays silent, git ends byte-equal as without it (against today only the message URL, refusedAt recognises both); counter-test: a helper that says something without environment changes the end", async () => {
   const { without, k } = await checkWithoutAccessNeutral(HELPER);
   // Against today (without useHttpPath): the same exit, the same (empty) output; the message names the URL WITH path, which
-  // `credential.useHttpPath` changes, not the helper, and the login-error detection (git.js isGitAuthError) reads both alike.
+  // `credential.useHttpPath` changes, not the helper, and the login-error detection (git-refusal.js refusedAt) reads both alike.
   const today = await git(["credential", "fill"], NORMAL, k.environmentGit("today"));
   assert.equal(today.code, without.code);
   assert.equal(today.stdout, without.stdout);
   assert.match(today.error, /could not read Username for 'https:\/\/git\.example\.test': terminal prompts disabled/);
   assert.match(without.error, /could not read Username for 'https:\/\/git\.example\.test\/group\/repo\.git': terminal prompts disabled/);
-  assert.equal(isGitAuthError(today.error), true);
-  assert.equal(isGitAuthError(without.error), true);
+  assert.equal(refusedAt(today.error, [], { hooks: false })?.access, true);
+  assert.equal(refusedAt(without.error, [], { hooks: false })?.access, true);
   const talks = broken("talks", "if (!url || !pass) return end(); // (b)", 'if (!url || !pass) return end({ output: "username=cbase\\n" }); // (b)');
   await assert.rejects(checkWithoutAccessNeutral(talks), assert.AssertionError);
 });

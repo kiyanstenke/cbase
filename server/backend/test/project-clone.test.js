@@ -502,25 +502,30 @@ test("(K2) NO_ACCESS with host, ACCESS_REJECTED, \"not found\" with/without acce
     await sourceError(pid, "ACCESS_REJECTED");
     q = source(pid);
     assert.deepEqual({ code: q.code, host: q.host }, { code: "ACCESS_REJECTED", host: "git.example.invalid" });
-    const said = async () => { const [x] = (await viewIn(ctx, pid)).setup.sources; return [x.code, x.reason, x.why, x.error === x.why]; };
-    assert.deepEqual(await said(), ["ACCESS_REJECTED", "token", "git.example.invalid nimmt dieses Token oder Passwort nicht an.", true]);
+    const said = async () => { const [x] = (await viewIn(ctx, pid)).setup.sources; return [x.code, x.reason, x.why, x.error === x.why, x.said]; };
+    assert.deepEqual(await said(), ["ACCESS_REJECTED", "token", "git.example.invalid nimmt dieses Token oder Passwort nicht an.", true, "HTTP Basic: Access denied"]);
     assert.deepEqual(helperKey(g.including("clone")[1]), ["credential.https://git.example.invalid:8443.helper"]);
 
     // "Repository not found" WITH access: rejected (a token without rights); WITHOUT access: CLONE with the last row.
     g.response("clone", "remote: Repository not found.\nfatal: repository 'https://git.example.invalid:8443/o/r.git/' not found\n");
     await again(ctx, pid);
     await sourceError(pid, "not found with access");
-    const [code, reason, why, same] = await said();
-    assert.deepEqual([code, reason, same], ["ACCESS_REJECTED", "right", true]);
+    const [code, reason, why, same, words] = await said();
+    assert.deepEqual([code, reason, same, words], ["ACCESS_REJECTED", "right", true, "Repository not found."]);
     assert.match(why, /kein Recht auf o\/r, oder/);
     // The git bar asks the same: only where an access of that host is stored, and under the name of the host that refused.
-    const bar = (text, host = "git.example.invalid") => gitErrPayload(new Error(text), { host, ws: ctx.ws });
+    const bar = (text, host = "git.example.invalid") => gitErrPayload(Object.assign(new Error(text), { remotes: ["https://git.example.invalid/o/r.git", "https://other.example.invalid/o/r.git"] }), { host, ws: ctx.ws });
     const no = "remote: Write access to repository not granted.\nfatal: unable to access 'https://git.example.invalid/o/r.git/': The requested URL returned error: 403";
-    assert.deepEqual(bar(no), { error: "Dieser Zugang hat kein Recht auf o/r.", reason: "right", authRequired: true, host: "git.example.invalid", ssh: false });
+    assert.deepEqual(bar(no), { error: "Dieser Zugang hat kein Recht auf o/r.", said: "Write access to repository not granted.", reason: "right", authRequired: true, host: "git.example.invalid", ssh: false });
     assert.deepEqual(bar("remote: Repository not found.\nfatal: repository 'https://git.example.invalid/o/r.git/' not found").reason, "right");
     const other = "remote: Repository not found.\nfatal: repository 'https://other.example.invalid/o/r.git/' not found";
     assert.deepEqual(bar(other), { error: other }, "nothing is stored for that host");
-    assert.deepEqual(gitErrPayload(Object.assign(new Error(no), { fromOutput: true }), { host: "git.example.invalid", ws: ctx.ws }), { error: no }, "a text of the repository says nothing about the access");
+    assert.deepEqual(gitErrPayload(Object.assign(new Error(no), { fromOutput: true, remotes: ["https://git.example.invalid/o/r.git"] }), { host: "git.example.invalid", ws: ctx.ws }), { error: no }, "a text of the repository says nothing about the access");
+    assert.deepEqual(gitErrPayload(new Error(no), { host: "git.example.invalid", ws: ctx.ws }), { error: no }, "nor does a step that did not go over the network");
+    const archived = no.replace(/^.*$/m, "remote: This repository was archived so it is read-only.");
+    assert.deepEqual(bar(archived), { error: archived }, "no access changes that: git's own text, and nobody is asked for a token");
+    const own = bar(no.replace(/^.*$/m, "remote: Your account is suspended."));
+    assert.deepEqual([own.error, own.reason, own.said, own.authRequired], ["Your account is suspended.", "host", undefined, true], "the words of the host, where they are not known here");
     store.deleteGitCred(ctx.ws.id, "git.example.invalid");
     g.response("clone", "remote: Repository not found.\nfatal: repository 'https://git.example.invalid:8443/o/r.git/' not found\n");
     await again(ctx, pid);

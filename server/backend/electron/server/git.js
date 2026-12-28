@@ -994,7 +994,8 @@ export async function gitPull(projectPath, relPath, auth, opts = {}) {
   const quiet = await silent(git, root, instance);
   const args = await pullArgs(git, root);
   try {
-    await git(root, args, { env: { ...quiet, ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) } });
+    const env = { ...quiet, ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) };
+    await overNetwork(git, root, () => git(root, args, { env }), { submodules: true });
   } catch (e) {
     if (e?.code === 1) return stoppedOr(e, repo); // 128 = git refused before it did anything, for example because of conflicts from before
     throw e;
@@ -1011,9 +1012,8 @@ export async function gitPull(projectPath, relPath, auth, opts = {}) {
 // `opts.timeout`: a caller whose request waits for the end (gitView/fetch.js).
 export async function gitFetch(projectPath, relPath, auth, opts = {}) {
   const { root, git, access, instance } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["fetch", "--all", "--prune"], {
-    timeout: opts.timeout, env: { ...await silent(git, root, instance), ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) },
-  });
+  const env = { ...await silent(git, root, instance), ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) };
+  await overNetwork(git, root, () => git(root, ["fetch", "--all", "--prune"], { timeout: opts.timeout, env }), { submodules: true });
   return { ok: true };
 }
 
@@ -1024,22 +1024,18 @@ function authEnv(auth) {
   if (!auth || !auth.askpass || !auth.username) return {};
   return { GIT_ASKPASS: auth.askpass, CBASE_GIT_USERNAME: auth.username, CBASE_GIT_PASSWORD: auth.secret || "" };
 }
-export const isGitAuthError = (msg) =>
-  /authentication failed|could not read username|could not read password|terminal prompts disabled|permission denied \(publickey\)|access denied|invalid credentials|http basic|fatal:.*\b40[13]\b/i.test(String(msg || ""));
-export const isSshAuthError = (msg) => /permission denied \(publickey\)|host key verification failed/i.test(String(msg || ""));
-// The host git NAMES in its message — "could not read Username for 'https://h'", "could not read Password for
-// 'https://n@h'", "Authentication failed for 'https://h/…/'". Since pull and fetch take along the hosts of the submodules,
-// the rejected host is no longer always the remote's; the access modal (workspaces/git-auth.js gitErrPayload) would otherwise
-// save under the wrong name. Only https, lowercase, without port (that is how accesses are stored), checked against
-// HOST_WITH_PORT; what cannot be read: null (then the remote's host as before).
-export function hostFromGitError(msg) {
-  const m = String(msg || "").match(/(?:could not read (?:username|password) for|authentication failed for) '([^'\s]{1,2000})'/i);
-  if (!m) return null;
-  let u;
-  try { u = new URL(m[1]); } catch { return null; }
-  if (u.protocol !== "https:") return null;
-  const h = u.hostname.toLowerCase();
-  return h && !h.includes(":") && HOST_WITH_PORT.test(h) ? h : null;
+// A step over the network failed: the error learns which addresses this repo talks to. Only what git itself says about one of THEM is read as "the
+// access was refused" (git-refusal.js refusedAt); an error of any other step carries no `remotes` and stays the text it is.
+async function overNetwork(git, root, step, { submodules = false } = {}) {
+  try { return await step(); } catch (e) {
+    if (e && !e.situation && !e.containerStands && !e.containerPaused) {
+      const out = async (args) => String(await git(root, args).catch(() => "")).split("\n");
+      const rows = (await out(["remote", "-v"])).map((z) => z.split("\t")[1]?.replace(/ \((?:fetch|push)\).*$/, ""));
+      if (submodules) rows.push(...(await out(["config", "--local", "--get-regexp", "^submodule\\..*\\.url$"])).map((z) => z.slice(z.indexOf(" ") + 1)));
+      e.remotes = [...new Set(rows.filter(Boolean))];
+    }
+    throw e;
+  }
 }
 // Host of the origin remote (for credential assignment and meaningful auth modals).
 export async function gitRemoteHost(projectPath, relPath, opts = {}) {
@@ -1813,11 +1809,11 @@ async function pushRepo(root, env = {}, git = gitModule, instance = null) {
   try { await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]); }
   catch { hasUpstream = false; }
   if (hasUpstream) {
-    await git(root, ["push"], { env });
+    await overNetwork(git, root, () => git(root, ["push"], { env }));
   } else {
     const branch = (await git(root, ["symbolic-ref", "--short", "HEAD"])).trim();
     if (!branch) throw new Error(T("Detached HEAD — no branch to push"));
-    await git(root, ["push", "-u", "origin", branch], { env });
+    await overNetwork(git, root, () => git(root, ["push", "-u", "origin", branch], { env }));
   }
 }
 export async function gitPush(projectPath, relPath, auth, opts = {}) {

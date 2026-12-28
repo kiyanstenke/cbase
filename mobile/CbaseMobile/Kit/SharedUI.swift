@@ -297,6 +297,18 @@ struct InlineError: View {
     }
 }
 
+/// What a host itself wrote when it refused an access, quietly beside our own sentence.
+struct HostSaid: View {
+    let text: String
+
+    var body: some View {
+        if !text.isEmpty {
+            Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 // ── Loading animations ──────────────────────────────────────────────────────
 
 /// Soft shimmer gradient that runs over placeholders.

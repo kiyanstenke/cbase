@@ -42,10 +42,10 @@
 //      A leftover of the staging (`clone_fetched = 0`: a cancelled or dead run) goes INSIDE the container (file access erase), never
 //      by fs in B; `checkSlot(0)` (at least the reserve free). Then `git clone [--branch b] -- <url> <staging>` with
 //      `GIT_LFS_SKIP_SMUDGE=1` (always passed — B does not carry it) and the access of the host in list form (accessAsEnvironment:
-//      helper for `host[:port]`, access searched under the host name). Errors: an auth error (git.js isGitAuthError) without an
+//      helper for `host[:port]`, access searched under the host name). Errors: turned away at the door (../../git-refusal.js) without an
 //      access ⇒ NO_ACCESS + `host`; with an access ⇒ ACCESS_REJECTED, likewise "Repository not found" with an access (GitHub answers
-//      so to a token without rights, GitLab with "could not be found or you don't have permission"); which of the two it is goes along
-//      as `refused` (../../git-refusal.js), here and for a submodule; "No space left on device" ⇒
+//      so to a token without rights, GitLab with "could not be found or you don't have permission"); which of them it is, and what the
+//      host wrote, goes along as `refused`, here and for a submodule; "No space left on device" ⇒
 //      SLOT; otherwise CLONE with the last stderr row, shortened.
 //   2. `submodule`, level by level from the clone: the paths from `.gitmodules`; `git submodule init` (resolves relative addresses
 //      against the https remote and writes `submodule.<n>.url` into the LOCAL configuration); every SSH address there
@@ -65,8 +65,8 @@
 // the flags name (./procedure.js).
 import path from "node:path";
 import { T } from "../../i18n.js";
-import { isGitAuthError, parseRemote } from "../../git.js";
-import { NOT_FOUND, refusal } from "../../git-refusal.js";
+import { parseRemote } from "../../git.js";
+import { hostWords, refusal, refusedAt } from "../../git-refusal.js";
 import * as access from "../../runtime/fileAccess.js";
 import { HOST_WITH_PORT, gitRun, hostFromAddress, lfsFetch, networkHosts, accessAsEnvironment } from "../../runtime/git-run.js";
 import { GIT_HARDENING, searchProject } from "../projectRepo.js";
@@ -207,6 +207,12 @@ const lastRow = (stderr) => {
   const rows = String(stderr || "").split("\n").map((z) => z.trim()).filter(Boolean);
   return short(rows[rows.length - 1] || "", 200);
 };
+/** What git says about the address it was turned away at (a clone runs no hook), and `{ reason, why, said }` for the clients: `said` also where no access went along. */
+function turnedAway(text, address, given) {
+  const at = refusedAt(text, [address], { hooks: false }), secret = given?.access?.secret || "";
+  const said = hostWords(at?.said, secret);
+  return { at, refused: (given && refusal(at, { secret })) || (said ? { said } : null) };
+}
 const NO_SLOT = /no space left on device/i;
 const withoutPort = (h) => String(h || "").replace(/:\d+$/, "");
 const aborted = () => new CloneError("ABORTED", T("Cancelled."));
@@ -273,17 +279,15 @@ async function stepClone(inst, root, source, { accessesFor, signal }) {
   if (r.code === 0) return;
   const text = String(r.stderr || "");
   const host = withoutPort(hostWithPort) || source.host || "";
-  if (isGitAuthError(text) || (accesses.length && NOT_FOUND.test(text))) {
-    if (accesses.length) {
-      const refused = refusal(text, { host, secret: accesses[0].access?.secret, url: source.cloneUrl });
-      if (refused) throw new CloneError("ACCESS_REJECTED", refused.why, { host, refused });
-      throw new CloneError("ACCESS_REJECTED", T`${host} rejected the stored access (or it has no right to this repository) — check the access, then “Try again”.`, { host });
-    }
-    throw new CloneError("NO_ACCESS", T`No Git access is stored for ${host} — add one, then “Try again”.`, { host });
+  const { at, refused } = turnedAway(text, source.cloneUrl, accesses[0]);
+  if (refused?.why) throw new CloneError("ACCESS_REJECTED", refused.why, { host, refused });
+  if (at?.access && !at.closed) {
+    if (accesses.length) throw new CloneError("ACCESS_REJECTED", T`${host} rejected the stored access (or it has no right to this repository) — check the access, then “Try again”.`, { host, refused });
+    throw new CloneError("NO_ACCESS", T`No Git access is stored for ${host} — add one, then “Try again”.`, { host, refused });
   }
   if (NO_SLOT.test(text)) throw noSlot(T("the clone"));
   // Only the reason (the last stderr row): the clients put it into their sentence "{source}: cloning failed: {reason}".
-  throw new CloneError("CLONE", lastRow(text) || T`exit ${r.code ?? r.signal}`);
+  throw new CloneError("CLONE", lastRow(text) || T`exit ${r.code ?? r.signal}`, { refused });
 }
 
 // One level of the submodules under `repo` (absolute) and below. `state.count` counts all submodules (cap).
@@ -327,14 +331,13 @@ async function submoduleLevel(inst, repo, depth, state, { accessesFor, signal })
       const text = String(r.stderr || "");
       const hostWithPort = hostFromAddress(address);
       const host = withoutPort(hostWithPort);
-      const withAccess = Boolean(hostWithPort) && accesses.some((z) => z.host === hostWithPort);
-      if (isGitAuthError(text) || (withAccess && NOT_FOUND.test(text))) {
+      const { at, refused } = turnedAway(text, address, hostWithPort ? accesses.find((z) => z.host === hostWithPort) : null);
+      if (refused?.why || (at?.access && !at.closed)) {
         // Only the name: the clients build the sentence including the host from `code` and `host` (header, step 2).
-        const refused = withAccess ? refusal(text, { host, secret: accesses.find((z) => z.host === hostWithPort).access?.secret, url: address }) : null;
         throw new CloneError("SUBMODULE_ACCESS", T`Submodule “${short(name, 120)}”`, { host, submodule: name, refused });
       }
       if (NO_SLOT.test(text)) throw noSlot(T`the submodule “${short(name, 120)}”`);
-      throw new CloneError("SUBMODULE", T`Submodule “${short(name, 120)}”: ${lastRow(text) || T`exit ${r.code ?? r.signal}`}`, { submodule: name });
+      throw new CloneError("SUBMODULE", T`Submodule “${short(name, 120)}”: ${lastRow(text) || T`exit ${r.code ?? r.signal}`}`, { submodule: name, refused });
     }
     fetched.push(filePath);
   }

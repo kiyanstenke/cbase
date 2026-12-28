@@ -26,6 +26,8 @@ export interface Row {
   tone: "running" | "waiting" | "error";
   actions: Action[];
   seq?: number;
+  /** What the host itself wrote, below the row. */
+  said?: string;
 }
 
 export interface Locked { erase: boolean; upload: boolean; layout: boolean }
@@ -197,6 +199,7 @@ function sourceRow(
               { kind: "erase" },
             ],
             seq,
+            ...(q.state === "error" && q.said ? { said: q.said } : {}),
           },
           lock: {},
         };

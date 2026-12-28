@@ -10,6 +10,11 @@ import { field, ghostSm, pillSm } from "@/components/CbKit";
 
 export interface GitAccess { host: string; username: string; secret: string }
 
+/** What the host itself wrote when it refused, quietly beside our own sentence. */
+export function HostSaid({ text, className = "" }: { text: string; className?: string }) {
+  return <p className={`whitespace-pre-line text-[12px] leading-relaxed text-dim [overflow-wrap:anywhere] ${className}`} data-host-said>{text}</p>;
+}
+
 export function GitAccessForm({
   host: hostDefault, hostFixed, save, abort, button: buttonEl, buttonBusy, hint, autoFocus = true,
 }: {

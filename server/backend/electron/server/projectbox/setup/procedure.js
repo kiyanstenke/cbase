@@ -572,7 +572,7 @@ async function cloneSource(pid, q, run) {
     const code = typeof e?.code === "string" && CLONE_ERROR_CODES.includes(e.code) ? e.code : "CLONE";
     console.error(`[setup] ${pid}: clone of source ${q.seq}: ${code}: ${short(e?.message || e, 600)}`);
     if (store.getProject(pid)) {
-      store.changeSource(pid, q.seq, { state: "error", code, error: errorText(e?.message || e), process: "", refused: e?.refused ? { reason: e.refused.reason, why: e.refused.why } : null, ...(e?.host ? { host: String(e.host) } : {}) },
+      store.changeSource(pid, q.seq, { state: "error", code, error: errorText(e?.message || e), process: "", refused: e?.refused ? { reason: e.refused.reason, why: e.refused.why, said: e.refused.said } : null, ...(e?.host ? { host: String(e.host) } : {}) },
         { when: { state: CLONE_STATES } });
     }
     report(pid, q.seq);

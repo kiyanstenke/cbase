@@ -47,9 +47,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   where a program that is being loaded can now be cancelled too.
 - When a Git host refuses the access that is stored for it, the row of a new project, the Git bar and the apps say what is wrong with it: the host does not
   accept the token, GitHub takes no password but only a personal access token, or the token has no right to this repository. It said only that the access was
-  rejected. The form for an access to GitHub asks for a "Token" and says what the token needs.
-- HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`) and `why`, the sentence
-  for it; the answers of the Git routes with `authRequired` carry the same `reason`.
+  rejected. Any other reason (an address that is not allowed, a suspended account, terms to accept) is told in the words of the host, and what the host wrote
+  stands quietly below. Where no access helps, as with an archived repository, nobody is asked for one. The form for an access to GitHub asks for a "Token"
+  and says what the token needs.
+- What a Git hook prints is shown as it is, also when it reads like a refused login: the Git bar asked for an access then, and the hook's text was gone.
+- HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`, `host`) and `why`, the sentence
+  for it; the answers of the Git routes with `authRequired` carry the same `reason`. `said` is what the host itself wrote.
 - A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
   device shows the new name without a reload.
 - HTTP API: `PATCH /api/projects/:id` refuses an empty name (`NAME_MISSING`) and one of more than 120 characters (`NAME_LONG`), which it used to cut, and the

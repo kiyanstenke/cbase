@@ -724,6 +724,8 @@ struct SetupRow: Hashable {
     let tone: Tone
     var actions: [SetupAction]
     let seq: Int?
+    /// What the host itself wrote, below the row.
+    var said: String?
 
     var color: Color {
         switch tone {
@@ -840,7 +842,8 @@ struct SetupDisplay {
                         let text = q.state == "aborted" ? L("{source}: cancelled", ["source": name]) : cloneError(q, name)
                         a.rows.append(.init(text: text, tone: .error,
                                               actions: (access ? [.access(q.seq, change: q.code == "ACCESS_REJECTED" || refused(q) != nil)] : []) + [.again]
-                                                  + (over ? [.takeOver(q.seq)] : []) + [.leaveOut(q.seq), .erase], seq: q.seq))
+                                                  + (over ? [.takeOver(q.seq)] : []) + [.leaveOut(q.seq), .erase], seq: q.seq,
+                                              said: q.state == "error" ? q.said : nil))
                     case "clone" where q.kind == "clone" && beforeContainer:
                         a.rows.append(.init(text: L("{source}: waiting for the container…", ["source": name]), tone: .waiting, actions: [.abort(q.seq)], seq: q.seq))
                     case "error":

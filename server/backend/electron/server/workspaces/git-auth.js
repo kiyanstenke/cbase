@@ -4,8 +4,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitRemoteTarget, hostFromGitError, isGitAuthError, isSshAuthError } from "../git.js";
-import { refusal } from "../git-refusal.js";
+import { gitRemoteTarget } from "../git.js";
+import { HOST_WITH_PORT } from "../runtime/git-run.js";
+import { hostWords, refusal, refusedAt, withoutAccess } from "../git-refusal.js";
 import * as store from "../store.js";
 
 
@@ -57,21 +58,22 @@ async function gitAuthCtx(root, rel, opts = {}, { workspaceId = null } = {}) {
   const cred = ws && host ? store.getGitCred(ws.id, host) : null;
   return { host, ws, auth: cred ? { askpass: GIT_ASKPASS_FILE, username: cred.username, secret: cred.secret, host: hostWithPort || host } : null };
 }
-// Error payload: auth errors are flagged so the UI can show an access modal.
-// A text git wrote to stdout (`fromOutput`, git.js) can name files of the repo and is never taken for a rejected access.
-// `host` is the host git names in the message (git.js hostFromGitError — pull and fetch also carry the access of the
-// submodule hosts, so the rejected one may differ from the remote's); only when it names none, the remote's
-// (`host` of the caller's gitAuthCtx, `ws` its workspace). Where an access of that host went along and was refused, `error` is the
-// sentence that says why, and `reason` its word (git-refusal.js).
+// Error payload: a refused access is flagged so the UI can show an access modal. Only what git itself says about an address the repo talks to counts
+// (`e.remotes`, git.js overNetwork; ../git-refusal.js refusedAt): the text of a hook and of a file of the repo stays what it is.
+// `host` is the host git names (pull and fetch also carry the access of the submodule hosts, so the rejected one may differ from the remote's); where it
+// names none an access can be stored under, the remote's (`host` of the caller's gitAuthCtx, `ws` its workspace). Where an access of that host went along,
+// `error` is the sentence that says why it was refused and `reason` its word. `said`: what the host itself wrote, if that says more.
 const gitErrPayload = (e, { host = "", ws = null } = {}) => {
-  const msg = String(e?.message || e);
-  if (e?.fromOutput) return { error: msg };
-  const at = hostFromGitError(msg) || host || "", ssh = isSshAuthError(msg);
-  const given = (name) => (ws && name ? store.getGitCred(ws.id, name) : null);
-  const about = ssh ? null : refusal(msg, { host: at, secret: given(at)?.secret });
-  const refused = about && given(about.host) ? about : null;
-  if (!refused && !isGitAuthError(msg)) return { error: msg };
-  return refused ? { error: refused.why, reason: refused.reason, authRequired: true, host: refused.host, ssh } : { error: msg, authRequired: true, host: at, ssh };
+  const msg = String(e?.message || e), at = e?.fromOutput || !e?.remotes ? null : refusedAt(msg, e.remotes);
+  if (!at) return { error: msg };
+  const name = /^https:/.test(at.url) && HOST_WITH_PORT.test(at.host) ? at.host : host || "";
+  const given = ws && name && !at.ssh ? store.getGitCred(ws.id, name) : null, secret = given?.secret || "";
+  const refused = given ? refusal(at, { secret }) : null;
+  const flagged = (error, said) => ({ error, ...(said ? { said } : {}), authRequired: true, host: name, ssh: at.ssh });
+  if (refused) return { ...flagged(refused.why, refused.said), reason: refused.reason };
+  // Nothing an access could change: the repository takes nothing from anybody, or it is not there.
+  if (!at.access || at.closed) return { error: withoutAccess(msg, secret) };
+  return flagged(withoutAccess(msg, secret), hostWords(at.said, secret));
 };
 
 // Delete a project folder for good — ONLY in container operation (there the server created the

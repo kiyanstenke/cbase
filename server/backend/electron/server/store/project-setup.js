@@ -46,7 +46,7 @@ const UPLOAD_ADDENDUM = Object.freeze([
   ["state_since", "INTEGER NOT NULL DEFAULT 0"],
 ]);
 
-/** `refused`: why the host of a clone took the access and said no, `{ reason, why }` (git-refusal.js); the view shows it with the two codes it belongs to. */
+/** `refused`: why the host of a clone took the access and said no, `{ reason, why, said }` (git-refusal.js); the view shows `why` with the two codes it belongs to, `said` (the words of the host) with every error. */
 const SOURCE_ADDENDUM = Object.freeze([["refused", "TEXT NOT NULL DEFAULT ''"]]);
 
 function initProjectSetupSchema() {
@@ -468,7 +468,8 @@ function setupView(e, { bootId = "", instance = null } = {}) {
       ...(q.error && !interrupted ? { error: q.error } : {}),
       ...(q.host ? { host: q.host } : {}),
       // Beside the code, which older clients go by: which of the two it was, "token" | "password" | "right", and the sentence for it.
-      ...(!interrupted && q.refused && ["ACCESS_REJECTED", "SUBMODULE_ACCESS"].includes(q.code) ? { reason: q.refused.reason, why: q.refused.why } : {}),
+      ...(!interrupted && q.refused?.why && ["ACCESS_REJECTED", "SUBMODULE_ACCESS"].includes(q.code) ? { reason: q.refused.reason, why: q.refused.why } : {}),
+      ...(!interrupted && q.state === "error" && q.refused?.said ? { said: q.refused.said } : {}),
       // Archive identity: name and last announced size of the archive of a ZIP source — the clients compare both before
       // resuming (otherwise 409 ARCHIVE_DIFFERENT).
       ...(q.kind === "zip" ? { name: q.name, bytes: q.bytes } : {}),

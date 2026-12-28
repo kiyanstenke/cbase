@@ -27,7 +27,7 @@ import { ProjectView, type ProjectTab } from "@/components/projects/ProjectView"
 import { FACTS, Fact, SELECTED, Tile, LIST_ROW, S, instanceColor, textOf } from "@/components/projects/ProjectForm";
 import { InstancesPage } from "@/components/projects/InstancesPage";
 import { stateWord } from "@/lib/instance-state";
-import { GitAccessForm } from "@/components/projects/GitAccessForm";
+import { GitAccessForm, HostSaid } from "@/components/projects/GitAccessForm";
 import { ProjectRename } from "@/components/projects/ProjectRename";
 import type { ProjectRenamed } from "@/lib/project-renamed";
 import { type Rules, treeFromSelection } from "@/lib/project-layout";
@@ -586,6 +586,7 @@ export function ProjectsPane({
                           {a.change ? t("Change access") : t(ACTION_TEXT[a.kind])}
                         </button>
                       ))}
+                      {z.said && <HostSaid text={z.said} className="basis-full pl-3" />}
                     </div>
                   ))}
                   {(p.remoteHints ?? []).map((h, i) => (

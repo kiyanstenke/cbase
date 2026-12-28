@@ -619,6 +619,7 @@ struct ProjectView: View {
                         Circle().fill(z.color).frame(width: 7, height: 7)
                         Text(z.text).cbFont(14).foregroundStyle(CbColor.text).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let said = z.said, !said.isEmpty { HostSaid(text: said).padding(.leading, 15) }
                     // A clone: address and branch below the row (the row itself names only the target).
                     if let seq = z.seq, let q = project.setup?.sources.first(where: { $0.seq == seq }), q.kind == "clone", let url = q.url {
                         Text(q.branch.map { "\(url) (\($0))" } ?? url)

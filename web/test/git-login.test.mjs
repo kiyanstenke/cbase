@@ -7,7 +7,7 @@
 //   (1b) the push is refused for another reason: the reason stands there and the message is used up, pressed again nothing is committed with
 //       it a second time (web; the app by source)
 //   (5) an access that is stored and was refused: the modal says what is wrong with it, before and after another try; for GitHub the form asks for a
-//       token and says what it needs, elsewhere for a token or password
+//       token and says what it needs, elsewhere for a token or password; what the host itself wrote stands below, quietly
 //   (4) what is typed while a commit runs is the next message, and stays (web; the app by source)
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
@@ -120,16 +120,19 @@ const unchangedStep = run({ ahead: 0 }, async (s, b) => {
   assert.deepEqual(s.sent[1], s.sent[0]);
 });
 const refusedAccess = run({ ahead: 0 }, async (s, b) => {
-  const why = (host, text) => login({ error: text, reason: "right", host });
-  s.answer = () => why("github.com", s.access ? "GitHub takes no password here, only a personal access token." : "This token has no right to ada/shop.");
+  const why = (host, text, said) => login({ error: text, reason: "right", host, said }), words = () => [...b.doc.querySelectorAll("[data-host-said]")].map((x) => x.textContent);
+  s.answer = () => (s.access ? why("github.com", "GitHub takes no password here, only a personal access token.", "Second words.") : why("github.com", "This token has no right to ada/shop.", "First words.\nOf the host."));
   b.click(s.primary().dataset.gitPrimary === "off" ? await b.until(() => b.doc.querySelector('button[title^="Fetch"], button[aria-label^="Fetch"], button[title^="Sync"]'), "fetch") : s.primary());
   await b.until(s.modal, "the modal");
   assert.equal(b.doc.querySelector("[data-git-access-why]")?.textContent, "This token has no right to ada/shop.");
+  assert.deepEqual(words(), ["First words.\nOf the host."], "what the host wrote stands below it");
   const label = b.doc.querySelector("[data-git-access-secret]").closest("label").textContent;
   assert.equal(label, "Token");
   assert.match(s.modal().textContent, /this repository chosen and Contents allowed: read is enough to clone, read and write if agents are to push/);
   await s.save();
   await b.until(() => /takes no password here/.test(s.modal().textContent), "what is wrong with the new one");
+  await b.settle();
+  assert.deepEqual(words(), ["First words.\nOf the host.", "Second words."]);
 });
 const elsewhere = run({ ahead: 0 }, async (s, b) => {
   s.answer = () => login();
@@ -165,9 +168,18 @@ cases(test, assert, {
   "(2b) a conflict stops the push": [conflict, { [BAR]: [[" && !result?.conflicts; done", "; done"]] }],
   "(3) another action is repeated as it was": [unchangedStep, { [BAR]: [["{ endpoint, body }] });", "{ endpoint, body: {} }] });"]] }],
   "(5) a refused access says why": [refusedAccess, { [BAR]: [["why: err.reason ? err.message : \"\"", 'why: ""']] }],
+  "(5) and what the host wrote": [refusedAccess, { [BAR]: [['said: err.said ?? ""', 'said: ""']] }],
+  "(5) … to the new access as well": [refusedAccess, { [BAR]: [['setSaid((e as { said?: string }).said ?? "");', ""]] }],
   "(5) GitHub is asked for a token": [refusedAccess, { [FORM]: [['host.trim().toLowerCase() === "github.com"', "false"]] }],
   "(5) other hosts as before": [elsewhere, { [FORM]: [['host.trim().toLowerCase() === "github.com"', "true"]] }],
   "(4) the next message stays": [nextMessage, { [BAR]: [['if ((DRAFTS.get(ek) ?? "").trim() === text) {', "{"]] }],
+});
+
+test("(5) the app: the words of the host stand below its message, at the top and at the commit field", () => {
+  const swift = fs.readFileSync(new URL("../../mobile/CbaseMobile/Code/GitPane.swift", import.meta.url), "utf8");
+  assert.match(swift, /words = \(refusal\.localizedDescription, refusal\.body\?\["said"\]\?\.stringValue \?\? ""\)/);
+  assert.match(swift, /InlineError\(message: model\.error\)\s+HostSaid\(text: model\.said\(of: model\.error\)\)/);
+  assert.match(swift, /git-commit-error[^\n]*\n\s+HostSaid\(text: model\.said\(of: error\)\)/);
 });
 
 test("(1b) (4) the app: a commit that stands has used its message, the next one stays", () => {

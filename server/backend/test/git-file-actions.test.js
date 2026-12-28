@@ -207,6 +207,35 @@ test("(5) commit & push: the commit counts even if the push fails, and git's rea
   } finally { server.closeAllConnections(); server.close(); }
 }));
 
+test("(5b) what a hook prints stays its text, whatever it looks like, and what the host writes arrives", () => world(async ({ mine, post }) => {
+  const server = http.createServer((q, a) => {
+    if (/receive-pack/.test(q.url)) { a.writeHead(403, { "Content-Type": "text/plain" }); return a.end("Nobody pushes on Sundays.\nCome back tomorrow.\n"); }
+    a.writeHead(401, { "WWW-Authenticate": "Basic realm=x" }); a.end();
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/a/b.git`, hook = (name, text) => fs.writeFileSync(path.join(mine, ".git", "hooks", name), `#!/bin/sh\ncat >&2 <<'X'\n${text}\nX\nexit 1\n`, { mode: 0o755 });
+    fs.mkdirSync(path.join(mine, ".git", "hooks"), { recursive: true });
+    git(mine, "remote", "set-url", "--push", "origin", url);
+    hook("pre-commit", `fatal: Authentication failed for '${url}'\nfix the licence header in a.js`);
+    put(mine, "c.txt", "c\n");
+    for (const push of [false, true]) {
+      const { status, body } = await post("commit", { message: "msg", push, all: true });
+      assert.deepEqual([status, body.authRequired, body.committed], [400, undefined, undefined]);
+      assert.match(body.error, /fix the licence header in a\.js/);
+    }
+    fs.rmSync(path.join(mine, ".git", "hooks", "pre-commit"));
+    const refused = await post("commit", { message: "msg", push: true, all: true });
+    assert.deepEqual([refused.status, refused.body.committed, refused.body.authRequired, refused.body.said], [400, true, true, "Nobody pushes on Sundays.\nCome back tomorrow."]);
+    // A hook before the push, where the other side answers.
+    git(mine, "config", "--unset", "remote.origin.pushurl");
+    hook("pre-push", "fatal: Authentication failed for 'https://licences.example/list/'\nthe licence server says no");
+    const late = await post("push");
+    assert.deepEqual([late.status, late.body.authRequired], [400, undefined]);
+    assert.match(late.body.error, /the licence server says no/);
+  } finally { server.closeAllConnections(); server.close(); }
+}));
+
 test("(6) a remote branch is switched to as a branch, and the list names branches only", () => world(async ({ mine, ok, post, branches }) => {
   const head = () => git(mine, "symbolic-ref", "HEAD").trim();
   assert.deepEqual(await branches(), { current: "main", locals: ["main"], remotes: ["origin/feature/x", "origin/main"] });

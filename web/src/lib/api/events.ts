@@ -287,8 +287,10 @@ export interface SetupSource {
   error?: string;
   host?: string;
   /** Beside ACCESS_REJECTED and SUBMODULE_ACCESS, when an access went along and git says what was wrong with it: `why` is the sentence for it. */
-  reason?: "token" | "password" | "right";
+  reason?: "token" | "password" | "right" | "host";
   why?: string;
+  /** What the host itself wrote when it refused, line by line. */
+  said?: string;
   /** Clone only: the address without user info and the branch (absent = the repository default). */
   url?: string;
   branch?: string;

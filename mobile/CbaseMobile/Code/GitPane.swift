@@ -48,6 +48,8 @@ final class GitModel: ObservableObject {
     @Published var loading = true
     @Published var busy = false
     @Published var error = ""
+    /// What the host itself wrote when it refused, and beside which message (`said(of:)`).
+    private var words = (error: "", said: "")
     /// Messages of the project containers ("Project starting …") — text of the server, without a key of its own.
     @Published var hint = ""
     /// Whether a fetch has ever SUCCEEDED — only then does "no repos" really mean "no repository".
@@ -297,12 +299,17 @@ final class GitModel: ObservableObject {
             return nil
         } catch {
             if let asked, let loss = GitOperation.loss((error as? APIError)?.body.map(JSONValue.object)) { asked(loss); return "" }
-            if let refusal = error as? APIError { refused?(refusal) }
+            if let refusal = error as? APIError {
+                words = (refusal.localizedDescription, refusal.body?["said"]?.stringValue ?? "")
+                refused?(refusal)
+            }
             if report { self.error = error.localizedDescription }
             onError?(error)
             return error.localizedDescription
         }
     }
+
+    func said(of error: String) -> String { !error.isEmpty && words.error == error ? words.said : "" }
 
     /// The answer of an action. One that takes longer than a request may live (hooks, a big checkout, a push) first answers 409
     /// `GIT_RUNNING`: still working, not failed. Its answer is then fetched under its id until it is there (server devtools/git-long-action.js;
@@ -616,6 +623,7 @@ struct GitPane: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if let hintAddition { hintAddition }
                         InlineError(message: model.error)
+                        HostSaid(text: model.said(of: model.error))
                         if !model.hint.isEmpty {
                             Text(model.hint).font(.footnote).foregroundStyle(.secondary)
                         }
@@ -1370,6 +1378,7 @@ struct GitCommitField: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("git-commit-error\(identifier)")
+                HostSaid(text: model.said(of: error))
             }
         }
     }
