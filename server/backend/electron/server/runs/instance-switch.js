@@ -79,13 +79,15 @@ export function instancePinned(chatId) {
   throw new InstanceChoiceError(T`This chat is the child chat of a graph run and works fixed in ${where}, where its run began — its instance does not change.`, { code: "INSTANCE_PINNED" });
 }
 
-/** A binding to a folder on a connected machine → { name, root }; null for everything else. */
+/** A binding to a folder on a connected machine → { name, root, own: it is one of the person, machineId }; null for everything else. */
 function thereOf(instance) {
   const id = machineCopyOf(instance);
   if (id === null) return null;
   const copy = store.getMachineCopy(id);
-  return { name: store.getMachine(copy?.machineId)?.name || "?", root: copy?.root || "?" };
+  return { name: store.getMachine(copy?.machineId)?.name || "?", root: copy?.root || "?", own: copy?.kind === "folder", machineId: copy?.machineId || "" };
 }
+/** The folder of the person this chat works in on a machine → { name, root, machineId }, null: anywhere else, a copy too. */
+export const folderOnMachine = (chatId) => { const there = thereOf(store.chatInstance(chatId)); return there?.own ? there : null; };
 /** A chat on a machine leaves it, and a chat comes there, only over POST /api/chats/:id/place (machines/place.js): everything else is a 409. */
 const onlyByPlace = () => new InstanceChoiceError(T("This chat works on a connected machine. Choose another place at the place of the chat."), { code: "MACHINE_PLACE" });
 export function placePinned(chatId) { if (chatId && thereOf(store.getChat(String(chatId))?.instance)) throw onlyByPlace(); }
@@ -109,7 +111,11 @@ const placeInWords = (instance) => {
  *  (machines/place.js); without it, nothing did. `by`: "agent", it asked for this itself (cbase_machine); "parent" or "start",
  *  the chat that started it or the human who set it up chose where it begins. `ended`: the names of the services that end because it left. */
 export function instanceSwitchHint(instance, { from = null, carried = "", by = "human", ended = [] } = {}) {
-  if (by === "parent" || by === "start") return `${by === "parent" ? "The chat that started you chose this place for you" : "The human chose this place when setting this chat up"}: you work ${placeInWords(instance)}, in a copy made of its project folder as it was then. ${oneLine(carried)}`;
+  if (by === "parent" || by === "start") {
+    const there = thereOf(instance);
+    const what = !there ? ". " : there.own ? ". It is a folder of the human: nothing was copied into it, what you change is changed there at once, and nobody fetches it. " : ", in a copy made of its project folder as it was then. ";
+    return `${by === "parent" ? "The chat that started you chose this place for you" : "The human chose this place when setting this chat up"}: you work ${placeInWords(instance)}${what}${oneLine(carried)}`.trim();
+  }
   return `${by === "agent" ? "This chat changed its place, as you asked." : "The human changed the place of this chat."} It now works ${placeInWords(instance)}; before, it worked ${placeInWords(from)}. `
     + (carried ? oneLine(carried) : "Nothing was copied: files, commits, installed packages, terminals and services of the old place stay there, and its paths mean nothing here.")
     + (ended.length ? ` What ran there of the services of the project ends, because no other chat works in that folder: ${ended.map(oneLine).join(", ")}.` : "");

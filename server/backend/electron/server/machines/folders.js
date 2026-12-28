@@ -13,10 +13,14 @@ const invalid = (text) => Object.assign(new Error(text), { status: 400, code: "F
 /** The row of `folder` for this chat's project: the one the chat stands in, one that is there, or a new one. `about.main`: it is a worktree, and this the
  *  folder of its repository (machine/files.js). It keeps where on the server the chat
  *  came from (`fromInstance`), also from one folder to the next: that is where it goes back to. */
-export async function folderThere(chat, machineId, folder) {
-  const { root, caseSensitive, main } = await operate(machineId, "place", { folder }).catch((e) => {
-    throw ["NOT_FOUND", "OP_BAD"].includes(e?.code) ? invalid(T`There is no such folder on ${store.getMachine(machineId)?.name || machineId}: ${folder}`) : e;
-  });
+export const folderThere = async (chat, machineId, folder) => folderRow(chat, machineId, await folderMeasured(machineId, folder));
+
+/** What the machine says of a folder: its real path, its case rule, and of a worktree the folder of its repository. */
+export const folderMeasured = (machineId, folder) => operate(machineId, "place", { folder }).catch((e) => {
+  throw ["NOT_FOUND", "OP_BAD"].includes(e?.code) ? invalid(T`There is no such folder on ${store.getMachine(machineId)?.name || machineId}: ${folder}`) : e;
+});
+/** The row of a measured folder, without waiting for anything. */
+export function folderRow(chat, machineId, { root, caseSensitive, main }) {
   const fields = { machineId, workspaceId: chat.workspaceId, projectId: chat.projectId || null, kind: "folder", root };
   const now = store.getChat(chat.id)?.instance || "";
   const present = store.getMachineCopy(machineCopyOf(now));

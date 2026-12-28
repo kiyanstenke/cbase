@@ -13,6 +13,7 @@
 //   changePlace(chatId, wish)          → { chat, place, state, copy?, fetched? }   the switch, for a person: POST /api/chats/:id/place; `by: "agent"`: for the
 //                                      agent itself (move.js), which is told so and is woken too when it did not work out
 //   refusedThere(chat, machineId, { folder, endWork })   what speaks against this place now, asked before anything is looked up or anybody is asked: throws
+//   beginInFolder(chat, machineId, measured)   a new chat of an agent begins in a folder there (child-place.js)
 //   turnStopped(chatId)                its turn was stopped, by a person or by the chat above it (runs/state.js stopRun) → was a move taken back?
 //
 // TO A COPY (a machine without `folder`): `state: "building"` with `copy: { id }`; the chat works on here until the copy stands and moves then
@@ -50,7 +51,7 @@ import { stopChat } from "../workflows/stop-chat.js";
 import { letGo } from "./adopt.js";
 import { machineOnline, refusalOf } from "./channel.js";
 import { beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endLeaving, endWith, homeOf, leaveCopy, leavingOf, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
-import { folderThere, foldersOf } from "./folders.js";
+import { folderRow, folderThere, foldersOf } from "./folders.js";
 import { allowed, refusalAt, scopeOf } from "./permission.js";
 
 const no = noFromMachine;
@@ -206,7 +207,8 @@ function carriedOut({ about }) {
   return "The code came along: every branch, the open changes and the untracked files, as a working copy of its own. Installed packages, builds, running services, terminals "
     + `and ignored files did not${left.length ? `, nor did ${some(left)}` : ""}. Your commits and open changes here go back to the server as branches when a turn ends; push nothing for that.`;
 }
-const stayedOf = (came) => {
+/** What a fetch could not bring, as the end of a sentence. */
+export const stayedOf = (came) => {
   const stayed = (came?.notes || []).filter((n) => ["refused", "left-out", "worktree", "broken"].includes(n.kind)).map((n) => `${[n.repo, n.path].filter(Boolean).join("/")}${n.reason ? ` (${n.reason.split("\n")[0].slice(0, 120)})` : ""}`);
   return stayed.length ? `; this stayed on the machine: ${some(stayed)}` : "";
 };
@@ -235,6 +237,14 @@ setMover({
 function leaveTo(chat, copy, to, { wake, came, by, agent, home: folder }) {
   const instance = backTo(chat, copy, to);
   moveChat(chat.id, instance, { wake, by, agent, own: folder, carried: carriedBack(copy, came, { home: backOnServer(chat, copy), to: instance, folder }) });
+}
+
+/** A new chat begins in a folder of the person, who has said yes to it (child-place.js) → the row */
+export function beginInFolder(chat, machineId, measured, { carried = "" } = {}) {
+  const copy = folderRow(chat, machineId, measured);
+  bind(chat.id, `machine-${copy.id}`);
+  tellAgent(chat.id, `machine-${copy.id}`, { from: chat.instance, wake: false, carried, by: "parent", ended: [] });
+  return copy;
 }
 
 const changing = new Set();

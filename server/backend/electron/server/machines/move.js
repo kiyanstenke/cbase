@@ -1,5 +1,5 @@
-// What an AGENT does with the connected machines: the route of the tool cbase_machine (mcp/tools/machine.js), and the place of a child chat it starts
-// (chats/child-chats.js). Who may go where is decided in place.js, for an agent as for a person; here is what holds for an agent beyond that.
+// What an AGENT does with the connected machines: the route of the tool cbase_machine (mcp/tools/machine.js), and the machine of a child chat it starts
+// (child-place.js). Who may go where is decided in place.js, for an agent as for a person; here is what holds for an agent beyond that.
 //
 //   POST /api/chats/:id/agent-machine   { action: "list" } → { here, moving?, machines, note? }; `moving`: where the chat goes as soon as its turn is over
 //                                       { action: "move", machine?, folder? } → { changed, place, state, hint }, or { error, code } where the words stand below
@@ -11,7 +11,7 @@
 // ONLY THE MAIN AGENT of a coding chat (communication/sender.js), and of a chat with a job nobody but the person: every later occurrence would move with it.
 // It names machines, never ids, and hears only of those that are allowed for its project (place.js machineForAgent).
 //
-// A FOLDER an agent names is the person's own, nothing is copied and nothing comes back: so the person is asked every time, on a card like that of any other
+// A FOLDER an agent names, for its chat or for a child it starts, is the person's own, nothing is copied and nothing comes back: so the person is asked every time, on a card like that of any other
 // approval (runs/permissions.js), also in a chat that otherwise runs without asking, and no rule remembers it. The call stands open meanwhile, so its answer
 // is a stream (airlock-routes.js holdingStream): the status is 200 from the beginning, and a no is `{ error, code }` in the one line it ends with.
 //
@@ -36,7 +36,7 @@ import { allowed, changePlace, machineForAgent, mayGoThere, refusalAt, scopeOf }
 import { systemText } from "./prompt.js";
 
 const no = (status, code, text) => Object.assign(new Error(text), { status, code });
-const SERVER = "server";
+export const SERVER = "server";
 
 // ── list ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const CLI = { claude: "Claude Code", codex: "Codex" };
@@ -69,17 +69,18 @@ export function machinesFor(chat) {
 }
 
 // ── move ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** The word of the person for this folder, or an error. */
-async function askForFolder(chat, machine, folder, signal) {
+/** The word of the person for this folder, or an error. `child`: the title of a new child chat of this one, which is to work there (child-place.js). */
+export async function askForFolder(chat, machine, folder, signal, { child = null } = {}) {
   const minutes = Math.round(CARDS_DEADLINE_MS() / 60_000);
   const card = new AbortController();
   const further = () => card.abort(signal.reason);
   signal.addEventListener("abort", further, { once: true });
   const clock = setTimeout(() => card.abort(Object.assign(new Error(`The human has not answered within ${minutes} minutes.`), { deadline: true })), CARDS_DEADLINE_MS());
   try {
-    const description = inUiLanguage(() => T`Work in ${folder} on ${machine.name}? Nothing is copied, what the agent changes is changed there at once.`);
-    const said = await requestPermission(chat.id, { toolName: "mcp__cbase__cbase_machine", input: { machine: machine.name, folder }, airlock: { server: "cbase", tool: "cbase_machine", description, writing: true }, signal: card.signal });
-    if (said?.behavior !== "allow") throw no(403, "FOLDER_REFUSED", `The human did not allow this folder: ${said?.message || "declined"}. The chat stays where it is.`);
+    const description = inUiLanguage(() => T`Work in ${folder} on ${machine.name}? Nothing is copied, what the agent changes is changed there at once.` + (child === null ? "" : ` ${T`This is for a new child chat: “${child}”.`}`));
+    const tool = child === null ? "cbase_machine" : "cbase_child_chat";
+    const said = await requestPermission(chat.id, { toolName: `mcp__cbase__${tool}`, input: { machine: machine.name, folder, ...(child === null ? {} : { title: child }) }, airlock: { server: "cbase", tool, description, writing: true }, signal: card.signal });
+    if (said?.behavior !== "allow") throw no(403, "FOLDER_REFUSED", `The human did not allow this folder: ${said?.message || "declined"}. ${child === null ? "The chat stays where it is." : "No child chat was started."}`);
   } finally { clearTimeout(clock); signal.removeEventListener("abort", further); }
 }
 

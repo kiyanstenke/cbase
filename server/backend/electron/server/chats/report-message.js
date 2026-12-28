@@ -1,7 +1,7 @@
 // The text of a delivered report (./child-reports.js). Without the data layer: web/test/chat-report-binding.test.mjs builds messages with it
 // and reads them as the clients do.
 //
-// A part: `{ chatId, title, state, text, refs, branch?, dir?, came?, machine? }`, `state` one of WAKING (./report-states.js) or SILENT.
+// A part: `{ chatId, title, state, text, refs, branch?, dir?, came?, machine?, folder?, away? }`, `away`: the chat it goes to works on a machine itself, `state` one of WAKING (./report-states.js) or SILENT.
 
 import { T } from "../i18n.js";
 import { buildMessage } from "../runs/message-marker.js";
@@ -24,8 +24,9 @@ const titleOf = (s) => oneLine(s).replace(/chat:/gi, "chat ");
 function details(p) {
   return [
     ...(p.refs.length ? [`${T("References")}: ${p.refs.join(", ")}`] : []),
-    ...(p.branch ? [T`Branch: ${p.branch} (${p.dir}) — merge it if your task needs that.`] : []),
-    ...(p.came ? [T`Its work on ${p.machine} stands here as: ${p.came} — merge it if your task needs that.`] : []),
+    ...(p.branch ? [p.away ? T`Branch: ${p.branch}, on the server — not in your folder: this chat reaches it when it works on the server.` : T`Branch: ${p.branch} (${p.dir}) — merge it if your task needs that.`] : []),
+    ...(p.came ? [p.away ? T`Its work on ${p.machine} stands on the server as: ${p.came} — not in your folder: this chat reaches it when it works on the server.` : T`Its work on ${p.machine} stands here as: ${p.came} — merge it if your task needs that.`] : []),
+    ...(p.folder ? [T`It works on ${p.machine} in ${p.folder}: what it changed is there, nothing of it comes here.`] : []),
   ];
 }
 /** One report among several, in the one form the clients read. ONE line, references included: what begins a line, the server wrote. */

@@ -7,6 +7,7 @@
     "machine-away.test.js",
     "machine-begins.test.js",
     "machine-belongings.test.js",
+    "machine-child-place.test.js",
     "machine-children.test.js",
     "machine-code.test.js",
     "machine-code-again.test.js",

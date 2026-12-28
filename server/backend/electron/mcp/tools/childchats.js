@@ -44,7 +44,8 @@ const childChatTools = [
       fork: { type: "boolean", description: "start, optional: true = the child begins with your chat's history (at Codex or another provider than yours as text, cut to what fits). Default: false (only the task)" },
       worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch; needs a project with a repo. Default: false (your instance's folder)" },
       // Only where the human has connected one (the marker of cbase_machine, ../offering.js): nobody else pays for the words.
-      ...(process.env.CBASE_MACHINES === "1" ? { machine: str("start, optional: the name of a connected machine of the human (cbase_machine, action 'list'): the child begins there in a copy of its own of your folder, with your open changes. Not with worktree. Its branches come back and stand in its report. If you work on a machine yourself, leave it out: the child then shares your folder") } : {}),
+      ...(process.env.CBASE_MACHINES === "1" ? { machine: str("start, optional: the name of a connected machine of the human (cbase_machine, action 'list'): the child begins there in a copy of its own of your folder, with your open changes. Not with worktree. Its branches come back and stand in its report. If you work on a machine yourself: without it the child shares your folder, another machine or \"server\" gives it one of its own there with your commits and open changes"),
+        folder: str("start, optional: the whole path of an existing folder on `machine` in which the child works instead, also without a project. Nothing is copied and nothing comes back; the human confirms it on a card every time") } : {}),
       wake: { type: "string", enum: ["each", "all", "never"], description: "start, optional: when the child's reports wake you. Default: each" },
       role: { type: "string", maxLength: 2000, description: "start, optional: a fixed role that applies in every turn of the child, also after its history was compacted (e.g. \"You only review, you change no code\"). Only the human can change it later" },
       model: str("start, optional: the child's model — \"provider::model\" or a bare name of your provider. Default: yours"),
@@ -68,16 +69,19 @@ const childChatTools = [
           state: a.state, text: typeof a.text === "string" ? a.text : "", ...(a.refs === undefined ? {} : { refs: a.refs }), ...(a.entry === undefined ? {} : { entry: a.entry }), ...markers(),
         });
       }
-      return api("POST", `/api/chats/${enc(chatId())}/child-chats`, {
+      const r = await api("POST", `/api/chats/${enc(chatId())}/child-chats`, {
         task: typeof a.task === "string" ? a.task : "",
         ...(typeof a.title === "string" && a.title.trim() ? { title: a.title } : {}),
         // Only an explicit true counts.
         ...(a.fork === true ? { fork: true } : {}),
         ...(a.worktree === true ? { worktree: true } : {}),
         // An empty text is no choice; anything else goes to the server, which refuses a wrong one.
-        ...Object.fromEntries(["entry", "wake", "role", "model", "effort", "machine"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
+        ...Object.fromEntries(["entry", "wake", "role", "model", "effort", "machine", "folder"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
         ...markers(),
       });
+      // While a person decides about a folder, or code is fetched, the answer has begun already: its no comes as a word in it.
+      if (r?.error) throw Object.assign(new Error(String(r.error)), { response: r });
+      return r;
     },
   },
 ];

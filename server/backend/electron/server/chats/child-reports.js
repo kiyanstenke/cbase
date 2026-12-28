@@ -59,7 +59,8 @@ import { readMessage } from "../runs/message-marker.js";
 import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
-import { workOnMachine } from "../runs/machine-run.js";
+import { folderOnMachine } from "../runs/instance-switch.js";
+import { machineNameOf, workOnMachine } from "../runs/machine-run.js";
 import { branchNow, ownWorktree } from "../runs/own-worktree.js";
 import { waitsForPerson } from "../runs/logins.js";
 import { owedTurn } from "../runs/next-turn.js";
@@ -435,10 +436,13 @@ function settleChat(parentId, read) {
 const workElsewhere = (chat) => (store.chatInstance(chat.parentChatId) === chat.instance ? null : workOnMachine(chat.id));
 function place(chat) {
   const { names, machine } = workElsewhere(chat) || {};
-  if (names) return { came: names, machine };
+  const away = Boolean(machineNameOf(chat.parentChatId));
+  if (names) return { came: names, machine, away };
+  const folder = folderOnMachine(chat.id), above = folderOnMachine(chat.parentChatId);
+  if (folder) return folder.machineId === above?.machineId && folder.root === above.root ? {} : { machine: folder.name, folder: folder.root };
   const wt = ownWorktree(chat);
   // In the folder of the chat above there is nothing it would not see itself.
-  return wt && wt.dir !== ownWorktree(store.getChat(chat.parentChatId))?.dir ? { branch: branchNow(wt), dir: wt.dir } : {};
+  return wt && wt.dir !== ownWorktree(store.getChat(chat.parentChatId))?.dir ? { branch: branchNow(wt), dir: wt.dir, away } : {};
 }
 const reportPart = (chat, r) => ({ chatId: chat.id, title: (chat.title || "Chat").trim(), state: r.state, text: r.text, refs: r.refs, ...place(chat) });
 /** A child that came to rest without a report: its last answer — only one it gave after its newest input. `left`: the tasks it still owes, `waits`: what

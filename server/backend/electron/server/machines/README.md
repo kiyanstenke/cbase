@@ -37,6 +37,7 @@ it hosts processes and files and decides nothing about chats.
 | `permission.js` | who may work on a machine, asked before every turn and at every step of a turn whose loop runs here |
 | `place.js` | where a chat works, chosen: who may, every refusal with its code, the switch itself, the choice of an agent |
 | `move.js` | what an agent does with them (`cbase_machine`): what it hears of them, the move it asks for, the card for a folder of the person; the machine a child chat or a scheduled job begins on |
+| `child-place.js` | where a child chat begins that an agent starts: a copy, a folder of the person after their word, the server or another machine with the code of its parent |
 | `routes.js` | the routes of the machines, what the gateway says about them (`PUT /api/machines/known`), the event `machine` |
 | `language.js` | what `../lsp/` has to know of a folder there: may a language server work in it now (reachable, allowed, trusted by a person), are its packages there; ends those that may no longer |
 | `setup.js` | Claude Code, Codex or the language servers are set up there: begun by a person, cancelled, asked for again after a lost connection, why it failed |
@@ -227,6 +228,13 @@ scheduled job a person sets up there (`machine` of `POST …/scheduled`). It sta
 (`about.begins` of the copy, `beginsIn` in `copies.js`, asked by `gate.js`). If the copy cannot be made its turns end with the reason, and a child reports it to
 the chat above: nothing it was to do there is done here instead, unless somebody chooses its place anew. That holds when the machine is removed meanwhile too: the row of
 the copy stays, without a machine (`makingLost`), and a copy a chat is to begin in is never dismissed (409 `COPY_IN_USE`).
+
+**Where else may a child begin?** (`child-place.js`) In an existing `folder` there: the card stands in the chat of the parent, and there is no child before the yes, so a
+no, a deadline or a machine that went away leaves none. And for a parent that works in a copy itself on the server (`machine: "server"`) or on another machine: what stands in its copy
+now is fetched in the middle of its turn, the child gets a folder of its own here with it (`given` in `home.js`, also where nothing was done, and only whole), and a
+copy elsewhere is made from that folder. So nothing goes from one machine to the other but over this server. The way back ends here too: no work of a child gets into the
+copy of its parent, and the report says that (`away` in `../chats/report-message.js`). Out of a folder of the person nothing is fetched, so nothing is carried from there. A
+fork that begins elsewhere than its parent on a machine reads the history as text: the newest part of the session is still over there.
 
 **Who may take a move back?** Its agent, by asking for the place it is at, until its turn is over; a person at any time. **Stop** takes back what only the agent asked for
 (`turnStopped` in `place.js`); a place a person chose stays chosen, but nothing begins there by itself then. When a person and the agent ask for the same, it is one move, and

@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A chat that starts a child chat can have it begin in a folder that is on one of your machines already (`folder` of `cbase_child_chat`), also without a project. Nothing
+  is copied and nothing comes back. You are asked on a card every time, also in a chat that runs without asking; after a no, or if the folder or the machine is not
+  there, no child is started. If another chat works in that folder, both agents are told.
+- A chat that works in a copy on a machine can send a child to the server or to another of your machines (`machine`: `"server"` or its name). The child gets a folder of
+  its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
+  copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible.
+
 ## [0.20.0] - 2026-12-28
 
 ### Added
