@@ -92,7 +92,7 @@ async function story(code, base) {
   const told = (c, lang, n) => waitForTruthy(() => c.heard.filter((e) => e.type === "ui_lang" && e.lang === lang).length >= n, `it hears of ${lang}`);
   const sends = (c, what, why) => assert.equal(c.sent.join(), what, why);
   /** The answer has arrived and what hung on it is done. */
-  const answered = async (c, n) => { await waitForTruthy(() => c.answered >= n, "the answer"); await new Promise((r) => { setTimeout(r, 0); }); };
+  const answered = async (c, n) => { await waitForTruthy(() => c.answered >= n, "the answer"); await new Promise((r) => { setImmediate(r); }); };
   try {
     await fetch(`${base}/api/ui-lang`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ lang: "en", zone: "UTC" }) });
     const mac = client({ lang: "de", zone: "Europe/Berlin" });
