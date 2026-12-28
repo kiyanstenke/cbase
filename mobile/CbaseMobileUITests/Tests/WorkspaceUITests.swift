@@ -192,8 +192,9 @@ final class WorkspaceUITests: LookUITestBase {
         deletion(server, ["running": [Any](), "unsaved": ["projects": [project("Till", place([repo()]))], "beside": place()]])
         app.buttons["workspace-check-again"].tap()
         XCTAssertTrue(waitUntilGone(running, timeout: 10))
-        XCTAssertTrue(waitUntil(timeout: 10) { only.label == self.said("Everything git tracks is committed and pushed.") }, only.label)
+        // Below the screen's edge by now: the list has only the rows near it, and one that is not there has no words to ask for.
         reach(app, only, "That nothing is lost")
+        XCTAssertTrue(waitUntil(timeout: 10) { only.label == self.said("Everything git tracks is committed and pushed.") }, only.label)
         attach(app, "nothing is lost")
         XCTAssertFalse(refused.exists, "Still refused because of work that is over")
         reach(app, delete, "The button")
