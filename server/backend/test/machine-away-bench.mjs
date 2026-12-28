@@ -80,3 +80,6 @@ export const withAway = (run, { files = { "a.txt": "1\n", ".gitignore": "install
   } finally { Object.assign(time, usual); SIGN_IN.of = asked; }
 }, { both: true, ...o });
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** How often the history says it. */
+export const said = (b, word, id) => b.lines(id).filter((t) => word.test(t)).length;
+export const stillHere = async (b) => { await b.quiet(); assert.equal(b.now().instance ?? null, null); };
