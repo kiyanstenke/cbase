@@ -61,6 +61,8 @@ test("a short drop of the line changes nothing, and neither does a long one whil
   await b.reached(1);
   await b.goes();
   b.clock.pass(AWAY_MS - 1);
+  await b.quiet();
+  assert.deepEqual([b.now().instance, b.copy().about.away], [`machine-${b.copyId}`, undefined], "not a moment before its time");
   await b.comes();
   b.clock.pass(AWAY_MS * 3);
   b.open(1);
