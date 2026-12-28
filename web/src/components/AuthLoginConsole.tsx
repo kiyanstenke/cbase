@@ -28,7 +28,8 @@ const liveTheme = (): Record<string, string> => {
   return xtermWithAccent(THEMES[mode], mode, getAccent());
 };
 
-type Session = { id: string; available: boolean; error?: string };
+/** `available` false: there is none, `error` says why. Missing it says nothing: what has an `id` runs. */
+type Session = { id?: string; available?: boolean; error?: string };
 /** `account`: a further account signs in, in its own place; without it the first one. `code`: with a code to type in instead of the browser
  *  coming back to this computer (Codex). `connectBody`: what another route wants to know (a sign-in on a connected machine: whose). `elsewhere`: it does
  *  not run on this server, so the hint at the terminal of this server is left out. */
@@ -72,7 +73,9 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
         sess = typeof r.terminal === "string" ? { id: r.terminal, available: true } : r.terminal ?? r;
       } catch (e) { if (!disposed) { setErr(String((e as Error).message)); setStatus("unavailable"); } return; }
       if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
-      if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
+      /** Nobody will see it here, so what runs does not go on behind it. */
+      const giveUp = (why: string) => { if (sess.id) endTerminalBehind(sess.id); tid = ""; setErr(why); setStatus("unavailable"); };
+      if (!sess.id || sess.available === false) { giveUp(sess.error || (elsewhere ? "" : tr("node-pty not available"))); return; }
       tid = sess.id;
       if (!holder.current) return;
 
@@ -81,7 +84,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
       termRef.current = term;
       const fit = new FitAddon();
       term.loadAddon(fit);
-      term.open(holder.current);
+      try { term.open(holder.current); } catch (e) { giveUp(String((e as Error).message)); return; }
       try { fit.fit(); } catch { /* ignore */ }
       setStatus("ready");
 

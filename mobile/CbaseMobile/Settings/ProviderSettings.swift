@@ -634,11 +634,13 @@ final class LoginConsole: ObservableObject {
         Task {
             do {
                 let response = try await ask()
-                guard response.available else {
+                let created = TerminalSession(id: UUID().uuidString, title: "", termId: response.id, client: client, apiBase: "")
+                guard response.available, !response.id.isEmpty else {
+                    // Nobody will see it here, so what runs does not go on behind it.
+                    if !response.id.isEmpty { leave(created) }
                     if mine == round { error = response.error ?? L("Login not available") }
                     return
                 }
-                let created = TerminalSession(id: UUID().uuidString, title: "", termId: response.id, client: client, apiBase: "")
                 guard mine == round else { return leave(created) }
                 terminal = created
                 await created.start()

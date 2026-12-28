@@ -19,7 +19,7 @@ export const ownMachine = (more = {}) => ({
   createdAt: 1000, rev: 1, grants: [], approvers: [], startApproved: false, log: { count: 1284, at: Date.now() - 60e3, brokenAt: null }, ...more,
 });
 export const grant = (kind, ref, name, more = {}) => ({ grant: `${kind}-${ref}`, kind, ref, name, confirmed: true, approved: false, ...more });
-export const copyOf = (id, machineId, more = {}) => ({ id, machineId, kind: "copy", projectId: "p1", workspaceId: "w1", root: "/Users/ada/cbase/shop/front", state: "ready", fetchedAt: Date.now() - 600e3, createdAt: 2000, size: 1.2e9, chatId: null, dirty: false, step: null, branches: [], notes: [], missed: [], error: "", chats: [], ...more });
+export const copyOf = (id, machineId, more = {}) => ({ id, machineId, kind: "copy", projectId: "p1", workspaceId: "w1", root: "/Users/ada/cbase/shop/front", state: "ready", fetchedAt: Date.now() - 600e3, createdAt: 2000, size: 1.2e9, chatId: null, dirty: false, step: null, branches: [], notes: [], missed: [], error: "", chats: [], begins: false, machineName: "Workbench", home: null, trust: null, data: [], ...more });
 
 export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = [SHOP] } = {}) {
   const w = { own, copies, workspaces, pairings: new Map(), packages: ["darwin-arm64"], can: {}, used: {}, checks: { m1: CHECKS }, defaults: {}, extra: {}, files: null, large: [], setup: null, writes: false, folders: null, refuse: null, seen: [], places: [], data: null, services: null, asked: [], moved: "now", turn: false };
@@ -35,7 +35,7 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
     const refused = w.refuse?.(method, p, body);
     if (refused) return refused;
     let m;
-    if (p === "/gw/machines") return ok({ machines: w.own, packages: w.packages });
+    if (p === "/gw/machines") return ok({ machines: w.own, packages: w.packages, offers: [] });
     if ((m = /^\/gw\/machines\/pairings\/([^/]+)(\/approve)?$/.exec(p))) {
       const pairing = w.pairings.get(m[1]);
       if (!pairing) return no(404, "CODE_UNKNOWN", "unknown code");
@@ -75,8 +75,10 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
     if ((m = /^\/api\/machines\/([^/]+)\/(checks|folders|signin|setup)$/.exec(p))) {
       if (m[2] === "folders" && !q.get("chatId") && !scopeOf(q)) return no(400, "BODY", "For which chat or project? `chatId` or `projectId` is missing."); // `w.before`: a server from before 0.20.1
       if (m[2] === "folders") return ok(w.folders ?? { path: "/Users/ada/code", parent: "/Users/ada", folders: [{ name: "shop", path: "/Users/ada/code/shop" }, { name: "tools", path: "/Users/ada/code/tools" }], more: false });
-      if (m[2] === "setup") w.setup = { what: body.what, state: "running", error: "" };
-      return m[2] === "checks" ? ok({ checks: w.checks[m[1]] ?? CHECKS }) : { status: 202, json: {} };
+      if (m[2] === "signin") return { status: 201, json: { terminal: { id: `t-${body.provider}`, shell: body.provider, available: true } } };
+      if (m[2] === "checks") return ok({ checks: w.checks[m[1]] ?? CHECKS });
+      w.setup = method === "DELETE" ? null : { what: body.what, state: "running", error: "" };
+      return method === "DELETE" ? ok({ ok: true }) : { status: 202, json: {} };
     }
     if ((m = /^\/api\/projects\/([^/]+)\/machine$/.exec(p))) {
       if ("defaultMachine" in body) w.defaults[m[1]] = body.defaultMachine;
@@ -89,17 +91,17 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
       w.places.push({ chat: m[1], ...body });
       if (state === "now" && body.place !== "server" && !w.copies.some((c) => c.id === `c-${m[1]}`)) w.copies = [...w.copies, copyOf(`c-${m[1]}`, body.place, { chats: [{ id: m[1], title: "" }] })];
       if (state === "building") w.copies = [...w.copies, copyOf(`c-${m[1]}`, body.place, { chatId: m[1], state: "building", fetchedAt: null })];
-      return ok({ chat: { id: m[1], workspaceId: "w1", instance: state !== "now" ? w.chats[m[1]]?.instance ?? null : body.place !== "server" ? `machine-c-${m[1]}` : body.instance && body.instance !== "main" ? body.instance : null }, place: body.place, state, ...(body.place === "server" && w.came ? { fetched: { branches: w.came, notes: w.missed ?? [] } } : {}) });
+      return ok({ chat: { id: m[1], workspaceId: "w1", instance: state !== "now" ? w.chats[m[1]]?.instance ?? null : body.place !== "server" ? `machine-c-${m[1]}` : body.instance && body.instance !== "main" ? body.instance : null }, place: body.place, state, ...(state === "building" ? { copy: { id: `c-${m[1]}` } } : {}), ...(body.place === "server" && w.came ? { fetched: { branches: w.came, notes: w.missed ?? [] } } : {}) });
     }
     if (/\/machine\/services$/.test(p)) return w.services ? ok({ machine: { id: "m1", name: "Workbench" }, instance: "p1/machine-c1", services: w.services }) : ok({ machine: null, instance: null, services: [] });
     if ((m = /\/services\/(\d+)\/(start|stop|log)$/.exec(p))) {
       w.asked.push([m[2], Number(m[1]), q.get("instance")]);
       if (m[2] === "log") return ok({ log: "ready on 3000\n" });
       w.services = w.services.map((s) => (s.id === Number(m[1]) ? { ...s, running: m[2] === "start", address: m[2] === "start" && s.port ? `localhost:${s.port}` : null, hasLog: true } : s));
-      return ok(m[2] === "start" ? { mode: "simple", pid: null } : { killed: 1, stopped: true });
+      return m[2] === "start" ? { status: 202, json: { mode: "simple", pid: null, key: "service:1" } } : ok({ killed: 1, stopped: true });
     }
     if (/\/machine\/data$/.test(p)) {
-      if (!w.data) return no(404, "NOTHING", "no route");
+      if (!w.data) return no(404, "NOT_FOUND", "Nothing waits for an answer about data here.");
       if (method === "GET") return ok(w.data);
       w.data = { ...w.data, waits: false, error: "", running: (body.services ?? []).some((x) => x.way === "copy") };
       return { status: 202, json: {} };

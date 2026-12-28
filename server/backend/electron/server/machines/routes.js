@@ -7,7 +7,7 @@
 //   GET    /api/machines/:id/folders?path=&chatId=|projectId=|workspaceId=   { path, parent, folders:[{ name, path }], more }; `workspaceId`: for a chat that is not
 //                                         made yet and has no project; only a permission for the whole workspace opens it
 //   POST   /api/machines/:id/checks       { checks }: measured now
-//   POST   /api/machines/:id/signin       { provider: "claude" | "codex", remote? } → 201 { terminal: { id, shell } }: the CLI there signs in, in a
+//   POST   /api/machines/:id/signin       { provider: "claude" | "codex", remote? } → 201 { terminal: { id, shell, available: true } }: the CLI there signs in, in a
 //                                         terminal like any other (/api/terminal/:id). `remote`: nobody sits at the machine; Codex then shows a code to
 //                                         enter anywhere. The machine measures again when it ends, and the event says so
 //   POST   /api/machines/:id/setup        { what: "claude" | "codex" | "lsp" } → 202: sets it up there; `setup` of the list and of the event tells the rest
@@ -72,7 +72,7 @@ const SIGN_IN = { claude: () => ["auth", "login"], codex: (remote) => (remote ? 
 function signIn(machine, { provider, remote }) {
   const inst = { kind: "machine", machineId: machine.id, copyId: null, workspaceId: "-", projectId: null, identifier: null, root: machineRoots(machine.id).chats, paths: machine.paths };
   const { id, shell } = createTerminal({ command: provider, args: SIGN_IN[provider](remote === true), cwd: inst.root, env: {}, tag: `machine:${machine.id}`, instance: inst });
-  return { terminal: { id, shell } };
+  return { terminal: { id, shell, available: true } }; // as the sign-ins of this server answer (account/routes.js): the consoles of web and iOS read it
 }
 
 function tell(id) {

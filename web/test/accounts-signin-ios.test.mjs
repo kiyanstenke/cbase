@@ -1,7 +1,8 @@
 // What the iOS app does around several accounts, COMPILED out of its sources (lib/swift-run.mjs) and run against the UI tests' fixture server.
 //   (a) an account created for a sign-in goes when that is cancelled, when another one takes its place and when the page goes, also when the server
 //       answers only afterwards; one that got through stays. One the server has refused ends with its sentence, until the next one begins
-//   (b) the terminal of a sign-in: a further Codex account can ask for a code; letting go of an earlier one leaves the next alone
+//   (b) the terminal of a sign-in: a further Codex account can ask for a code; letting go of an earlier one leaves the next alone; one the app does not
+//       show is ended, and one the server started is shown also where the answer does not say `available`
 //   (c) the label is not said twice; every list read and nothing else counts as one
 //   (d) the rings name the account only where the provider has several
 //   (e) usage begins with the account of the open workspace, which stands first; what somebody picked goes before
@@ -117,6 +118,14 @@ func held() async throws { _ = try await client.send("/fixture/held") }
   let before = TerminalSession.killed.count
   console.end(two)
   out["console"] = ["\\(before)", console.terminal == nil ? "ended" : "open"]
+  let there = console.start(client: client) { decoded(TerminalSessionResponse.self, "{\\"id\\":\\"there\\",\\"shell\\":\\"codex\\"}") }
+  while console.terminal == nil, console.error.isEmpty { await Task.yield() }
+  let shownThere = console.terminal?.termId ?? "-"
+  console.end(there)
+  _ = console.start(client: client) { decoded(TerminalSessionResponse.self, "{\\"id\\":\\"unseen\\",\\"available\\":false,\\"error\\":\\"no\\"}") }
+  while console.error.isEmpty, console.terminal == nil { await Task.yield() }
+  for _ in 0..<1000 where !TerminalSession.killed.contains("unseen") { await Task.yield() }
+  out["unseen"] = [shownThere, console.error, "\\(TerminalSession.killed.contains("unseen"))"]
 
   func about(_ label: String) -> String { decoded(ProviderAccount.self, "{\\"id\\":\\"claude\\",\\"provider\\":\\"claude\\",\\"label\\":\\"\\(label)\\",\\"address\\":\\"a@example.com\\",\\"plan\\":\\"max\\"}").about }
   out["about"] = [about("Work"), about("a@example.com"), about("a@example.com · Max")]
@@ -203,6 +212,7 @@ function check(got) {
   assert.deepEqual([got.late, got.through], [["-", ...THREE], ["claude", "claude-00000005", "codex", "openrouter"]]);
   assert.deepEqual([got.refusal.slice(0, 3), got.refusal[3].includes("anna@example.com"), got.refusal.slice(4)], [["false", "true", "-"], true, ["", "false"]]);
   assert.deepEqual([bodies, got.console], [[{ account: "codex-00000004" }, { account: "codex-00000004", device: true }], ["1", "ended"]]);
+  assert.deepEqual(got.unseen, ["there", "no", "true"]);
   assert.deepEqual([got.about, got.reads], [["Max · a@example.com", "Max", ""], 2]);
   assert.deepEqual(got.rings.map((r) => [...r].sort()), [["Claude (anna@example.com)", "Codex"], ["Claude (Work)", "Codex (build@example.com)"]]);
   assert.deepEqual(got.filter, [["claude", "-", "claude", W], [W, "-", W, "claude"], ["claude", "claude", W, "claude"], ["claude", "-", "claude", W]]);
@@ -241,6 +251,7 @@ for (const [what, file, edit] of [
   ["(c) a list read does not count", ACCOUNTS, ["            reads += 1\n", ""]],
   ["(b) the code is not asked for", CONSOLE, ["device: code ? true : nil", "device: nil"]],
   ["(b) the one before ends the next", CONSOLE, ["guard mine == round else { return }\n        round += 1", "round += 1"]],
+  ["(b) a terminal nobody sees goes on", CONSOLE, ["if !response.id.isEmpty { leave(created) }", ""]],
   ["(d) the ring does not say whose it is", STORE, ['"\\(provider) (\\($0))"', "provider"]],
   ["(e) usage begins with the first account", FILTER, ["inOrder(several).first?.id", "several.first?.id"]],
   ["(f) a chat gets a choice nobody made", CHAT, ["guard isDraft else { return }", ""]],

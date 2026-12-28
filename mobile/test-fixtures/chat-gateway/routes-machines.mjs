@@ -97,8 +97,8 @@ export async function routesMachines(ctx) {
   }
   // One terminal for everything here: what the program there prints is no matter of these tests.
   if (/^\/api\/machines\/[^/]+\/signin$/.test(path) && method === "POST") {
-    world.seen.push({ method, path, body: await body(req) });
-    return json(res, 201, { terminal: { id: terminalId, shell: "claude" } });
+    const { status, json: answer } = world.answer(method, path, await body(req));
+    return json(res, status, { terminal: { ...answer.terminal, id: terminalId } });
   }
   // Whose turn runs: only the main chat has one here.
   if (path === "/api/active-runs" && method === "GET") return json(res, 200, { items: S.running ? [{ id: chatId, kind: "chat", chatId, phase: "running" }] : [], counts: {}, now: Date.now() });

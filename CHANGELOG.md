@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
 ### Fixed
 
+- Signing in to Claude Code or Codex on a connected machine, on the web and in the desktop app, shows its console again. It said "node-pty not available"
+  although the sign-in had started there. A console that gives up now ends what the server started for it.
 - A chat that is not begun yet and belongs to no project can go to a connected machine: its folders are shown when the workspace is allowed there, on the web
   and in the iOS app. Where a server and an app of different versions do not understand each other in this sheet, it says so in plain words.
 - A newly connected machine is called as its computer is named ("MacBook Pro"), no longer as the network calls it. `--name` still goes first, and one that

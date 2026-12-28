@@ -29,6 +29,7 @@
     "machine-data-ended.test.js",
     "machine-data-source.test.js",
     "machine-files.test.js",
+    "machine-forms.test.js",
     "machine-gate.test.js",
     "machine-accounts.test.js",
     "machine-go-on.test.js",
