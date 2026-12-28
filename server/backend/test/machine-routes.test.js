@@ -364,7 +364,7 @@ test("an agent gets the one allowed machine, the project's default, or a list to
   assert.equal(code("macbook"), MACHINE);
   assert.equal(code("Box")[0], "MACHINE_OFFLINE");
   store.updateChat(b.here.id, { projectId: PROJECT });
-  assert.deepEqual((await b.ask("PUT", `/api/projects/${PROJECT}/machine`, { defaultMachine: MACHINE, extraFiles: [".env"] })).body, { defaultMachine: MACHINE, extraFiles: [".env"] });
+  assert.deepEqual((await b.ask("PUT", `/api/projects/${PROJECT}/machine`, { defaultMachine: MACHINE, extraFiles: [".env"] })).body, { defaultMachine: MACHINE, extraFiles: [".env"], whenAway: "wait", awayMinutes: null, backMinutes: null });
   assert.equal(code(), MACHINE);
   assert.equal((await b.ask("GET", `/api/machines?projectId=${PROJECT}`)).body.machines.find((m) => m.id === MACHINE).isDefault, true);
   for (const wrong of [{ defaultMachine: "nobody" }, { extraFiles: ["../x"] }, { extraFiles: ["/etc"] }, { extraFiles: "x" }, { other: 1 }]) assert.ok((await b.ask("PUT", `/api/projects/${PROJECT}/machine`, wrong)).status >= 400, JSON.stringify(wrong));

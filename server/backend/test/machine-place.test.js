@@ -127,8 +127,9 @@ test("rows: only what is given changes, an unknown field throws, null and [] sta
   assert.throws(() => copy({ state: "done" }), /CHECK/);
   assert.equal(store.changeMachineCopy("0000000000", { state: "ready" }), null);
 
-  assert.deepEqual(store.machineProject("shop"), { projectId: "shop", defaultMachine: null, extraFiles: null }, "never asked");
-  assert.deepEqual(store.saveMachineProject("shop", { extraFiles: [] }), { projectId: "shop", defaultMachine: null, extraFiles: [] }, "asked: none");
+  const nothing = { projectId: "shop", defaultMachine: null, extraFiles: null, whenAway: null, awayMinutes: null, backMinutes: null };
+  assert.deepEqual(store.machineProject("shop"), nothing, "never asked");
+  assert.deepEqual(store.saveMachineProject("shop", { extraFiles: [] }), { ...nothing, extraFiles: [] }, "asked: none");
   assert.deepEqual(store.saveMachineProject("shop", { defaultMachine: "mac00001" }).extraFiles, []);
 
   const c = copy();
