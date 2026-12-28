@@ -33,10 +33,7 @@ struct MachinePage: View {
     @State private var name = ""
     @FocusState private var naming: Bool
     @StateObject private var told = Told()
-    @StateObject private var login = LoginConsole()
-    @State private var round = 0
-    @State private var signing: String?
-    @State private var measuring = false
+    @StateObject private var signIn = MachineSigning()
     @State private var removing: (copy: MachineCopy, force: String?)?
     /// Asked who works under a permission, before it goes.
     @State private var asking = ""
@@ -73,7 +70,7 @@ struct MachinePage: View {
         }
         .onAppear { name = m.name }
         .onChange(of: m.name) { _, new in if !naming { name = new } }
-        .onDisappear { login.end(round) }
+        .onDisappear { signIn.end() }
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
@@ -213,15 +210,13 @@ struct MachinePage: View {
     private func checks(_ m: OwnMachine, _ here: PlaceMachine) -> some View {
         let c = here.checks, may = m.connected && !m.stopped
         return CbSettingGroup(title: L("What is there")) {
-            if let setup = here.setup, setup.state == "failed" {
-                MachineSentence(text: L("{what} could not be loaded: {error}", ["what": MachineRules.programName(setup.what) ?? L("Language servers"), "error": setup.error]), warns: true).accessibilityIdentifier("machine-setup-failed")
-            }
+            MachineSetupFailed(here: here)
             ForEach(["claude", "codex"], id: \.self) { provider in
                 if let s = c?.cli?.of(provider) { program(m, here, provider, s, may) }
             }
             if let servers = c?.cli?.lsp {
                 CbSettingRow(title: L("Language servers"), hint: servers.installed ? L("for the editor") : L("not loaded yet"), withInfo: false) {
-                    if !servers.installed { setup(m, here, "lsp", servers.bytes, may) }
+                    if !servers.installed { MachineSetupButton(store: store, told: told, here: here, what: "lsp", bytes: servers.bytes, may: may) }
                 }
             }
             if c != nil {
@@ -233,14 +228,9 @@ struct MachinePage: View {
                 CbSettingRow(title: MachineRules.permissionText(p.id), hint: p.state == "denied" ? L("The system refuses it to cbase.") : L("The system has not been asked yet."))
             }
             CbSettingRow(title: c?.disk.map { L("{size} free", ["size": formatBytes($0.freeBytes)]) } ?? L("Not measured yet."), withInfo: false) {
-                PillButton(title: measuring ? "…" : L("Check again"), disabled: !may || measuring) { Task { await measure() } }.accessibilityIdentifier("machine-check")
+                PillButton(title: signIn.measuring ? "…" : L("Check again"), disabled: !may || signIn.measuring) { Task { await signIn.measure(id, store, told) } }.accessibilityIdentifier("machine-check")
             }
         }
-    }
-    private func measure() async {
-        measuring = true
-        await told.send { try await store.measure(id) }
-        measuring = false
     }
     @ViewBuilder
     private func program(_ m: OwnMachine, _ here: PlaceMachine, _ provider: String, _ s: MachineSignIn, _ may: Bool) -> some View {
@@ -255,33 +245,11 @@ struct MachinePage: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("machine-cli-\(provider)")
             Spacer(minLength: 8)
-            if !loaded { setup(m, here, provider, s.bytes, may) } else if s.signedIn != true || soon {
-                PillButton(title: L("Sign in"), disabled: !may || signing != nil) { signIn(provider) }.accessibilityIdentifier("machine-signin-\(provider)")
+            if !loaded { MachineSetupButton(store: store, told: told, here: here, what: provider, bytes: s.bytes, may: may) } else if s.signedIn != true || soon {
+                PillButton(title: L("Sign in"), disabled: !may || signIn.provider != nil) { signIn.begin(provider, on: id, store) }.accessibilityIdentifier("machine-signin-\(provider)")
             }
         }
-        if signing == provider {
-            AuthLoginConsoleView(login: login, title: provider == "claude" ? L("Claude sign-in") : L("Codex sign-in"))
-            if let terminal = login.terminal { MachineSignInEnd(terminal: terminal) { signing = nil; login.end(round); Task { await measure() } } }
-            PillButton(title: L("Cancel")) { signing = nil; login.end(round) }.accessibilityIdentifier("machine-signin-cancel")
-        }
-    }
-    /// The program there signs in, in a terminal like any other. Nobody sits at the machine: Codex then shows a code to enter anywhere.
-    private func signIn(_ provider: String) {
-        guard let client = store.client else { return }
-        struct Body: Encodable { let provider: String; let remote: Bool }
-        struct Answer: Decodable { let terminal: TerminalSessionResponse }
-        signing = provider
-        round = login.start(client: client) { try await (client.post("/api/machines/\(id)/signin", body: Body(provider: provider, remote: true)) as Answer).terminal }
-    }
-    @ViewBuilder
-    private func setup(_ m: OwnMachine, _ here: PlaceMachine, _ what: String, _ bytes: Double?, _ may: Bool) -> some View {
-        let running = here.setup?.state == "running"
-        if running, here.setup?.what == what {
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text(L("Being loaded …")).font(.caption).foregroundStyle(CbColor.textMuted) }.accessibilityIdentifier("machine-setup-running-\(what)")
-        } else {
-            PillButton(title: (bytes ?? 0) > 0 ? L("Load ({size})", ["size": formatBytes(bytes)]) : L("Load##setup"), disabled: !may || running) { change { try await store.setUp(m.id, what) } }
-                .accessibilityIdentifier("machine-setup-\(what)")
-        }
+        if signIn.provider == provider { MachineSignInRows(signIn: signIn, login: signIn.login) { await signIn.measure(id, store, told) } }
     }
 
     // ── Folders of the chats ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -377,13 +345,6 @@ struct MachinePage: View {
         }
         .accessibilityIdentifier(id)
     }
-}
-
-/// Hears that the sign-in there is over.
-private struct MachineSignInEnd: View {
-    @ObservedObject var terminal: TerminalSession
-    let over: () -> Void
-    var body: some View { Color.clear.frame(height: 0).onChange(of: terminal.status) { _, now in if now == .exited { over() } } }
 }
 
 /// How another iPhone is added: there, not here.

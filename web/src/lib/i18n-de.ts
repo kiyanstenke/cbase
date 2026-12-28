@@ -5564,6 +5564,8 @@ export const DE: Record<string, string> = {
   "Load {provider} on {name}": "{provider} auf {name} laden",
   "Which files outside of Git there are could not be read: {error}": "Welche Dateien außerhalb von Git es gibt, ließ sich nicht lesen: {error}",
   "Looks for files outside of Git …": "Sucht Dateien außerhalb von Git …",
+  "A copy needs a project. Choose one for this chat first.": "Für eine Kopie braucht es ein Projekt. Wähle zuerst eins für diesen Chat.",
+  "{name} may ask now whether cbase may read this folder. The question has to be answered there.": "{name} fragt jetzt vielleicht, ob cbase diesen Ordner lesen darf. Die Frage muss dort beantwortet werden.",
   "Without a choice .env files go along, with the secrets in them, or what was chosen for this project before; the others stay behind.": "Ohne Auswahl gehen .env-Dateien samt ihren Geheimnissen mit, oder was für dieses Projekt schon einmal gewählt wurde; die anderen bleiben hier.",
   "The model of this chat works on the server. Without a connection to {name} only the running command finishes there; the next step waits until it is back.": "Das Modell dieses Chats arbeitet auf dem Server. Ohne Verbindung zu {name} geht dort nur der laufende Befehl zu Ende; der nächste Schritt wartet, bis sie wieder da ist.",
   "The running turn ends here.": "Der laufende Lauf endet hier.",

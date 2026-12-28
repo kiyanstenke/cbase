@@ -369,6 +369,15 @@ enum MachineRules {
         return cli.signedIn == false ? Missing(what: .signin, name: provider == "claude" ? "Claude" : "Codex") : nil
     }
 
+    /// Reading this folder may bring up a question of the system over there, which only somebody in front of that machine can answer: it guards the folder, and
+    /// the machine has never put the question itself. What the system would say nobody can ask it, so this is a "may". `~` is the home of the person there.
+    static func mayBeAsked(_ checks: MachineChecks?, _ path: String) -> Bool {
+        let parts = path.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "/")
+        let home = parts[0] == "~" ? 1 : parts.count > 3 && parts[0].isEmpty && parts[1] == "Users" && !parts[2].isEmpty ? 3 : 0
+        guard home > 0, parts.count > home, ["Desktop", "Documents", "Downloads"].contains(parts[home]) else { return false }
+        return (checks?.permissions ?? []).contains { $0.id == parts[home].lowercased() && $0.state == "unasked" }
+    }
+
     /// Which of the chosen files outside of Git hold secrets, said before the copy is made; "" when none does.
     static func secretsText(_ files: [ExtraFile], chosen: Set<String>) -> String {
         let named = 4, paths = files.filter { $0.secret == true && chosen.contains($0.path) }.map(\.path)

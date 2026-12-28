@@ -5,14 +5,14 @@
 // it is confirmed, and never calls it allowed before the machine has.
 import { useState } from "react";
 import { BackButton, Hint, Modal, ModalTitle, Spinner, Toggle, Unread, field, ghost, ghostSm, quietDangerSm, select } from "@/components/CbKit";
-import { AuthLoginConsole } from "@/components/AuthLoginConsole";
 import { AllowMachine, putGrant } from "@/components/machines/AllowMachine";
 import { RemoveMachine, StopMachine, TakeAway } from "@/components/machines/MachineEnds";
+import { CLIS, SetupButton, SetupFailed, SignInThere, useMeasure, type Cli } from "@/components/machines/MachineProgram";
 import { Command, StateWord, Stayed } from "@/components/machines/parts";
 import { useConfirm } from "@/components/Prompts";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { api, errorFields, type Workspace } from "@/lib/api";
-import { MAX_CHATS, cancelSetup, changeMachine, measureMachine, removeApprover, removeCopy, setupOnMachine, signInPath, takeTrustBack, type GrantWish, type MachineChange, type MachineCopy, type OwnMachine, type PlaceMachine, type SignIn } from "@/lib/api/machines";
+import { MAX_CHATS, changeMachine, removeApprover, removeCopy, takeTrustBack, type GrantWish, type MachineChange, type MachineCopy, type OwnMachine, type PlaceMachine, type SetupBody, type SignIn } from "@/lib/api/machines";
 import { dateLocale, useT } from "@/lib/i18n";
 import { chatsWithout, confirmText, grantTree, grantsWith, momentText, permissionText, platformText, refusalText, signInEnds, startAgainText, type GrantNode, type GrantState } from "@/lib/machines";
 import { copiesNow, machineChanged, readCopies, readMachinesAgain } from "@/lib/machines-store";
@@ -187,31 +187,20 @@ function Grants({ machine, onSheet }: { machine: OwnMachine; onSheet: (s: Sheet)
 
 // ── What is there ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const CLIS = [["claude", "Claude Code"], ["codex", "Codex"]] as const;
-
 function Checks({ machine, here, isThis }: { machine: OwnMachine; here: PlaceMachine; isThis: boolean }) {
   const t = useT();
   const [error, setError] = useState("");
-  const [measuring, setMeasuring] = useState(false);
-  const [signing, setSigning] = useState<(typeof CLIS)[number][0] | null>(null);
+  const [signing, setSigning] = useState<Cli | null>(null);
   const c = here.checks;
-  const measure = async () => {
-    setMeasuring(true);
-    await told(async () => { setError(""); await measureMachine(machine.id); await readMachinesAgain(); }, setError)();
-    setMeasuring(false);
-  };
-  const setup = (what: "claude" | "codex" | "lsp") => told(async () => { setError(""); await setupOnMachine(machine.id, { what }); await readMachinesAgain(); }, setError);
+  const { measuring, measure } = useMeasure(machine.id, setError);
   const may = machine.connected && machine.state === "ok";
-  const setupButton = (what: "claude" | "codex" | "lsp", bytes: number | null | undefined) => (here.setup?.state === "running" && here.setup.what === what
-    ? <span className="flex items-center gap-2 text-[12px] text-dim" data-machine-setup-running={what}><Spinner />{t("Being loaded …")}<button type="button" className={ghostSm} onClick={() => void told(async () => { setError(""); await cancelSetup(machine.id); await readMachinesAgain(); }, setError)()} data-machine-setup-cancel>{t("Cancel")}</button></span>
-    : <button type="button" className={ghostSm} disabled={!may || here.setup?.state === "running"} onClick={() => void setup(what)()} data-machine-setup={what}>{bytes ? t("Load ({size})", { size: fmtBytes(bytes) }) : t("Load##setup")}</button>);
+  const setupButton = (what: SetupBody["what"], bytes: number | null | undefined) => <SetupButton here={here} what={what} bytes={bytes} may={may} onError={setError} />;
   const end = (s: SignIn) => (s.endsAt ? new Date(s.endsAt).toLocaleDateString(dateLocale(), { day: "numeric", month: "long", year: "numeric" }) : "");
-  const failed = here.setup?.state === "failed" ? here.setup : null;
   const missing = (c?.tools ?? []).filter((x) => !x.found).map((x) => x.name);
   return (
     <Group title={t("What is there")}>
       {error && <Row title={<span className="text-danger">{error}</span>} />}
-      {failed && <Row title={<span className="text-danger" data-machine-setup-failed>{t("{what} could not be loaded: {error}", { what: failed.what === "lsp" ? t("Language servers") : CLIS.find(([id]) => id === failed.what)![1], error: failed.error })}</span>} />}
+      {here.setup?.state === "failed" && <Row title={<SetupFailed here={here} />} />}
       {CLIS.map(([id, label]) => {
         const s = c?.cli?.[id];
         if (!s) return null;
@@ -223,12 +212,7 @@ function Checks({ machine, here, isThis }: { machine: OwnMachine; here: PlaceMac
           </Row>
         );
       })}
-      {signing && (
-        <div className="p-3.5" data-machine-signin-open>
-          <AuthLoginConsole key={signing} connectPath={signInPath(machine.id)} connectBody={{ provider: signing, ...(isThis ? {} : { remote: true }) }} title={signing === "claude" ? "Claude sign-in" : "Codex sign-in"} elsewhere onExit={() => { setSigning(null); void measure(); }} />
-          <div className="mt-2 flex justify-end"><button type="button" className={ghostSm} onClick={() => setSigning(null)}>{t("Cancel")}</button></div>
-        </div>
-      )}
+      {signing && <div className="p-3.5"><SignInThere machineId={machine.id} provider={signing} isThis={isThis} onExit={() => { setSigning(null); void measure(); }} onCancel={() => setSigning(null)} /></div>}
       {c?.cli?.lsp && <Row title={t("Language servers")} hint={c.cli.lsp.installed ? t("for the editor") : t("not loaded yet")}>{!c.cli.lsp.installed && setupButton("lsp", c.cli.lsp.download ?? c.cli.lsp.bytes)}</Row>}
       {c && <Row title="Docker" hint={!c.docker ? t("not found. Services in containers cannot run there.") : c.docker.running ? t("runs##docker") : t("installed, but not running")} />}
       {missing.length > 0 && <Row title={t("Not found")} hint={missing.join(", ")} />}

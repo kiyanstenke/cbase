@@ -41,6 +41,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   start, so a line about a chat that moved could stand in English in a German app. The web and the desktop app now say theirs whenever you come back to them
   or click, if another device has said something else meanwhile.
 - HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
+- Moving a chat to a connected machine: a program that is missing there is loaded in the sheet itself, and signed in to there, with the same controls as in the
+  settings. Its button used to close the sheet and open the settings of the machine at the top. While a folder in Documents, Desktop or Downloads is read, a
+  quiet line says that the system there may be asking its person; and a chat without a project says that a copy needs one. On the web and in the iOS app,
+  where a program that is being loaded can now be cancelled too.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28

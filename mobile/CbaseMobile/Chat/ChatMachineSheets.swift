@@ -6,7 +6,7 @@ import SwiftUI
 //
 // Identifiers: `machine-way-copy|folder`, `machine-extra`, `machine-extra-<path>`, `machine-extra-unread`, `machine-secrets`, `machine-mode`, `machine-mode-text`, `machine-thinks-here`,
 // `machine-open-work`, `machine-move`, `machine-move-now`; `machine-back`, `machine-turn-ends`, `machine-services-end`, `machine-into`; `machine-bring-commit|open|agent|later`, `machine-came-<n>`,
-// `machine-brought-<n>`; `machine-folder-path`, `machine-folder-up`, `machine-folder-<name>`.
+// `machine-brought-<n>`; `machine-folder-path`, `machine-folder-up`, `machine-folder-<name>`, `machine-folder-asks`; `machine-no-project`.
 
 /// The yes of both sheets: one button for a chat at rest, two where a turn runs.
 private struct MoveButtons: View {
@@ -61,7 +61,6 @@ private final class Move: ObservableObject {
 }
 
 struct ChatMoveSheet: View {
-    @EnvironmentObject private var state: AppState
     @ObservedObject var model: ChatViewModel
     @ObservedObject var store: MachinesStore
     let machineId: String
@@ -74,6 +73,7 @@ struct ChatMoveSheet: View {
     @State private var unread: String?
     @State private var chosen: Set<String> = []
     @State private var openFiles = false
+    @StateObject private var signIn = MachineSigning()
 
     /// nil: a chat without a project has nothing to copy, it works in a folder.
     private var project: Project? { model.workspace.projects.first { $0.id == model.chat.projectId } }
@@ -82,23 +82,15 @@ struct ChatMoveSheet: View {
 
     var body: some View {
         MachineSheetFrame(title: L("Continue on {name}", ["name": name]), locked: moving.running, close: { dismiss() }) {
-            if let missing = MachineRules.missing(store.place(machineId)?.checks, provider: model.providerNow) {
-                Section {
-                    MachineSentence(text: missing.text, warns: true)
-                    Button(missing.way(name)) {
-                        dismiss()
-                        state.openSettings("machines:\(machineId)")
-                    }
-                    .accessibilityIdentifier("machine-signin-way")
-                }
-            }
+            MachineMissing(store: store, signIn: signIn, machineId: machineId, provider: model.providerNow)
             if let project {
                 Section {
                     MachineWay(title: L("In a copy of {project}", ["project": project.name]), hint: L("With all branches and open changes. Its work comes back to the server as branches."), on: !inFolder, identifier: "machine-way-copy") { inFolder = false }
                     MachineWay(title: L("In a folder that is there"), hint: L("Nothing is copied, and nothing comes back."), on: inFolder, identifier: "machine-way-folder") { inFolder = true }
                 }
             }
-            if byFolder { MachineFolderChoice(store: store, machineId: machineId, chatId: model.isDraft ? nil : model.chat.id, projectId: model.chat.projectId, workspaceId: model.workspace.id, path: $folder) } else { files }
+            if project == nil { Section { MachineSentence(text: L("A copy needs a project. Choose one for this chat first.")).accessibilityIdentifier("machine-no-project") } }
+            if byFolder { MachineFolderChoice(store: store, machineId: machineId, busy: moving.running, chatId: model.isDraft ? nil : model.chat.id, projectId: model.chat.projectId, workspaceId: model.workspace.id, path: $folder) } else { files }
             mode
             if MachineRules.worksOnServer(model.providerNow) {
                 Section {
@@ -119,6 +111,7 @@ struct ChatMoveSheet: View {
             }
         }
         .task { await readFiles() }
+        .onDisappear { signIn.end() }
     }
 
     private func readFiles() async {
@@ -199,12 +192,14 @@ struct ChatMoveSheet: View {
 private struct MachineFolderChoice: View {
     @ObservedObject var store: MachinesStore
     let machineId: String
+    /// Something works with the chosen folder right now.
+    let busy: Bool
     let chatId: String?
     let projectId: String?
     let workspaceId: String
     @Binding var path: String
     @State private var at: MachineFolders?
-    @State private var reading = false
+    @State private var reading: String?
     @State private var error = ""
     /// The newest question counts: two quick taps into folders answer in any order.
     @State private var asked = 0
@@ -222,12 +217,19 @@ private struct MachineFolderChoice: View {
             if !error.isEmpty { MachineSentence(text: error, warns: true).accessibilityIdentifier("machine-folder-error") }
             if let parent = at?.parent { row(L("Up one folder"), "arrow.turn.left.up", "machine-folder-up") { await read(parent) } }
             ForEach(at?.folders ?? []) { f in row(f.name, "folder", "machine-folder-\(f.name)") { await read(f.path) } }
-            if at == nil, reading { CbLoading(compact: true) }
+            if at == nil, reading != nil { CbLoading(compact: true) }
             if at?.folders.isEmpty == true { Text(L("No folders in here.")).font(.caption).foregroundStyle(CbColor.textMuted) }
             if at?.more == true { Text(L("There are more. Type the path.")).font(.caption).foregroundStyle(CbColor.textMuted) }
+            // One that was read has its answer; what waits for it otherwise only looks slow.
+            if MachineRules.mayBeAsked(store.place(machineId)?.checks, awaited), reading != nil || busy || at?.path != path {
+                Text(L("{name} may ask now whether cbase may read this folder. The question has to be answered there.", ["name": store.name(machineId)]))
+                    .font(.caption).foregroundStyle(CbColor.textMuted).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("machine-folder-asks")
+            }
         }
         .task { if at == nil { await read(path) } }
     }
+    private var awaited: String { reading.flatMap { $0.isEmpty ? nil : $0 } ?? path }
     private func row(_ title: String, _ symbol: String, _ id: String, _ act: @escaping () async -> Void) -> some View {
         Button { Task { await act() } } label: {
             HStack(spacing: 10) {
@@ -243,7 +245,7 @@ private struct MachineFolderChoice: View {
     private func read(_ to: String) async {
         asked += 1
         let mine = asked
-        reading = true
+        reading = to
         error = ""
         do {
             let list = try await store.folders(machineId, path: to, chatId: chatId, projectId: projectId, workspaceId: workspaceId)
@@ -251,7 +253,7 @@ private struct MachineFolderChoice: View {
             at = list
             if !to.isEmpty { path = list.path }
         } catch is CancellationError {} catch { if mine == asked { self.error = error.localizedDescription } }
-        if mine == asked { reading = false }
+        if mine == asked { reading = nil }
     }
 }
 

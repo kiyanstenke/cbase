@@ -12,7 +12,7 @@ const FILES = {
   bar: ["Chat", "ChatGitBar.swift"], git: ["Code", "GitPane.swift"], job: ["Code", "ScheduledMachine.swift"], dialog: ["Code", "ScheduledDetail.swift"], creation: ["Models", "ScheduledModels.swift"], services: ["Chat", "ChatMachineServices.swift"], answers: ["Chat", "AnswerFiles.swift"], cards: ["Chat", "ChatCards.swift"], approval: ["Chat", "ApprovalCard.swift"], models: ["Models", "Models.swift"], board: ["Chat", "BoardSave.swift"],
   header: ["Chat", "ChatHeader.swift"], data: ["Chat", "ChatMachineData.swift"], projects: ["Code", "ProjectsPane.swift"],
   hooks: ["Settings", "AgentHooksSettings.swift"], rules: ["Settings", "HooksExtras.swift"],
-  shell: ["Shell", "AppShell.swift"], settings: ["Settings", "SettingsView.swift"], page: ["Settings", "MachinePage.swift"], allow: ["Settings", "MachineSheets.swift"], phone: ["Settings", "MachinePhone.swift"], list: ["Settings", "MachinesSettings.swift"], plist: ["Info.plist"],
+  shell: ["Shell", "AppShell.swift"], settings: ["Settings", "SettingsView.swift"], page: ["Settings", "MachinePage.swift"], program: ["Settings", "MachineProgram.swift"], allow: ["Settings", "MachineSheets.swift"], phone: ["Settings", "MachinePhone.swift"], list: ["Settings", "MachinesSettings.swift"], plist: ["Info.plist"],
 };
 const SOURCES = Object.fromEntries(Object.entries(FILES).map(([k, p]) => [k, read(...p)]));
 const has = (file, ...parts) => (s) => parts.every((p) => s[file].includes(p));
@@ -58,7 +58,12 @@ const CUTS = {
   "the code of a machine is scanned, never pasted": [(s) => !/UIPasteboard|PasteButton/.test(s.phone) && !/TextField\([^)]*code/i.test(s.phone), "phone", "import AVFoundation\n", "import AVFoundation\nlet pasted = UIPasteboard.general.string\n"],
   "a code out of the environment is read by debug builds only": [(s) => !s.phone.replace(/#if DEBUG[\s\S]*?#(?:else|endif)/g, "").includes("CBASE_MACHINE_CODE") && s.phone.includes("CBASE_MACHINE_CODE"), "phone", "            #if DEBUG\n", "            #if true\n"],
   "iOS may ask for the camera": [has("plist", "<key>NSCameraUsageDescription</key>"), "plist", "NSCameraUsageDescription", "NSCameraDescription"],
-  "a sign-in there is one without a browser of its own": [has("page", "/signin\", body: Body(provider: provider, remote: true)"), "page", "remote: true)", "remote: false)"],
+  "a sign-in there is one without a browser of its own": [has("program", "/signin\", body: Body(provider: provider, remote: true)"), "program", "remote: true)", "remote: false)"],
+  "what is missing there is loaded and signed in to in the sheet, with the pieces of the settings": [(s) => has("sheets", "MachineMissing(store: store, signIn: signIn, machineId: machineId, provider: model.providerNow)", ".onDisappear { signIn.end() }")(s) && !s.sheets.includes("openSettings") && ["sheets", "page"].every((f) => s[f].includes("@StateObject private var signIn = MachineSigning()"))
+    && ["MachineSetupButton(store: store, told: told, here: here, what: provider", "MachineSetupFailed(here: here", "MachineSignInRows(signIn: signIn"].every((x) => s.page.includes(x) && s.program.includes(x)), "sheets", ".onDisappear { signIn.end() }", ""],
+  "what is loaded there can be ended": [has("program", "store.cancelSetUp(here.id)"), "program", "store.cancelSetUp(here.id)", "store.read()"],
+  "a folder the system there may ask about says so while it is read and while the chat moves": [has("sheets", "MachineRules.mayBeAsked(store.place(machineId)?.checks, awaited), reading != nil || busy || at?.path != path {", "machineId: machineId, busy: moving.running,"), "sheets", "busy: moving.running,", "busy: false,"],
+  "a chat without a project learns what a copy needs": [has("sheets", 'if project == nil { Section { MachineSentence(text: L("A copy needs a project.'), "sheets", "if project == nil { Section", "if false { Section"],
 };
 test("iPhone, machines: every connection stands", () => assert.deepEqual(Object.entries(CUTS).filter(([, [holds]]) => !holds(SOURCES)).map(([name]) => name), []));
 test("iPhone, machines: a connection taken away is noticed", () => {

@@ -366,6 +366,11 @@ final class MachinesStore: ObservableObject {
         try await signedIn().send("/api/machines/\(id)/setup", body: ["what": what])
         await read()
     }
+    /// Ends what is being set up there; nothing of it stays.
+    func cancelSetUp(_ id: String) async throws {
+        try await signedIn().send("/api/machines/\(id)/setup", method: .delete)
+        await read()
+    }
     func removeCopy(_ id: String, force: Bool) async throws {
         try await signedIn().send("/api/machines/copies/\(id)", method: .delete, body: ["force": force])
         await readAgain()

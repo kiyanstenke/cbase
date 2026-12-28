@@ -11,14 +11,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AllowMachine } from "@/components/machines/AllowMachine";
 import { useThisMachine } from "@/components/machines/MachineConnect";
 import { BackToServer, BringIn, MoveToMachine } from "@/components/machines/MoveChat";
-import { Hint, ghostSm } from "@/components/CbKit";
 import { errorFields, type Chat, type Workspace } from "@/lib/api";
 import { changeChatPlace, removeCopy, type CopyStep, type GrantWish, type MachineCopy, type OwnMachine, type PlaceAnswer } from "@/lib/api/machines";
 import { nameRoot } from "@/lib/buffer-coordinates";
 import { useT } from "@/lib/i18n";
-import { cameBack, cliMissing, machineBase, missingText, missingWay, movingAt, placeRow, startAgainText, worksOnServer, type PlaceRow, type Scope } from "@/lib/machines";
+import { cameBack, machineBase, movingAt, placeRow, startAgainText, worksOnServer, type PlaceRow, type Scope } from "@/lib/machines";
 import { machinesNow, readCopies, readMachinesAgain, useChatMachine, useMachines, type ChatMachine } from "@/lib/machines-store";
-import { openSettings } from "@/lib/settings-jump";
 import { shellMachine, shellMachineCan, shellMachineId } from "@/lib/shell-bridge";
 import { instanceTitle } from "@/components/projects/InstanceDialogs";
 
@@ -139,19 +137,6 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
     setSheet((s) => (s?.of === of ? { ...s, of: id, chatId: id } : s));
     return id;
   };
-  const signIn = (machineId: string) => {
-    const missing = cliMissing(listed?.find((m) => m.id === machineId)?.checks, provider);
-    if (!missing) return undefined;
-    const name = nameOf(machineId);
-    return (
-      <div className="mb-3" data-machine-signin-hint={missing.what}>
-        <Hint tone="warn">
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5"><span className="min-w-0 flex-1 basis-48">{missingText(missing, t)}</span>
-            <button type="button" className={ghostSm} onClick={() => { close(); openSettings(`machines:${machineId}`); }}>{missingWay(missing, name, t)}</button></span>
-        </Hint>
-      </div>
-    );
-  };
   const open = sheet?.of === of ? sheet : null;
   const goal = waiting ? listed?.find((m) => m.id === waiting.machineId) : undefined;
   return {
@@ -170,7 +155,7 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
       ? { name: thisMachine ? nameOf(thisMachine) || null : null, go: () => void goHere(), busy: going } : null,
     sheet: !open ? null
       : open.kind === "to" ? (
-        <MoveToMachine machine={{ id: open.machineId, name: nameOf(open.machineId) }} isThis={thisMachine === open.machineId} workspaceId={workspace.id} project={open.project} chatId={open.chatId} turn={turn} hint={signIn(open.machineId)}
+        <MoveToMachine machine={{ id: open.machineId, name: nameOf(open.machineId) }} isThis={thisMachine === open.machineId} workspaceId={workspace.id} project={open.project} chatId={open.chatId} turn={turn} here={listed?.find((m) => m.id === open.machineId) ?? null}
           mode={mode} provider={provider} thinksHere={worksOnServer(provider)} ensureChat={madeForSheet} onMoved={(a) => { setSheet((s) => (s?.chatId === a.chat.id ? null : s)); moved(a); }} onClose={close} />
       ) : open.kind === "allow" && ownOf(open.machineId) ? (
         <AllowMachine machine={ownOf(open.machineId)!} wishes={wishesFor(open.project)} onClose={close}

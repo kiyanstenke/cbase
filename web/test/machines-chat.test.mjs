@@ -17,7 +17,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cases } from "./fixtures/chat-bench.mjs";
-import { MENU, MOVE, PLACE, allowed, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
+import { held } from "./fixtures/component-bench.mjs";
+import { FOLDER, MENU, MOVE, PLACE, PROGRAM, allowed, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
 import { CHECKS, ownMachine } from "./fixtures/machines-world.mjs";
 
 const PATCHED = { id: "A", workspaceId: "w1", projectId: "p1", folderId: null, title: "Chat A", effort: "medium", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 };
@@ -226,7 +227,41 @@ cases(test, assert, {
     await h.menu();
     await h.press('[data-chat-machine="m1"]');
     assert.match((await h.see("[data-machine-signin-hint]")).textContent, /Nobody is signed in to Claude there/);
-  }, { more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { claude: { ...CHECKS.cli.claude, signedIn: false, account: null } } }; } }), { [PLACE]: [["if (!missing) return undefined;", "return undefined;"]] }],
+  }, { more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { claude: { ...CHECKS.cli.claude, signedIn: false, account: null } } }; } }), { [MOVE]: [["{here && <MissingThere", "{false && <MissingThere"]] }],
+
+  // The way out stands where the lack is said: loaded and signed in without leaving the sheet, and then nothing is missing any more.
+  ...Object.fromEntries([["claude", "claude-opus-5-6", "Claude Code", "Claude"], ["codex", "gpt-5.6-sol", "Codex", "Codex"]].map(([provider, model, program, account]) => [
+    `machines at a chat: ${program} is loaded and signed in to in the sheet itself`, [at(async (s, w, h) => {
+      const heard = (setup, cli) => { w.setup = setup; if (cli) w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: { ...CHECKS.cli.claude, ...cli } } }; h.event({ type: "machine", id: "m1", connected: true }); };
+      const hint = () => h.q("[data-machine-signin-hint]"), load = `[data-machine-signin-hint] [data-machine-setup="${provider}"]`;
+      await s.go("A");
+      await h.menu();
+      await h.press('[data-chat-machine="m1"]');
+      assert.match((await h.see(load)).textContent, new RegExp(`^Load ${program} on Workbench \\(`));
+      await h.press(load);
+      await h.press("[data-machine-setup-cancel]");
+      await h.see(load);
+      await h.press(load);
+      await h.see(`[data-machine-setup-running="${provider}"]`);
+      assert.equal(h.sent("POST", /setup$/).concat(h.sent("DELETE", /setup$/)).map((x) => `${x.method} ${x.body?.what ?? ""}`).join(), `POST ${provider},POST ${provider},DELETE `);
+      heard({ what: provider, state: "failed", error: "The disk there is full." });
+      await h.b.until(() => /could not be loaded: The disk there is full\./.test(hint().textContent), "why it failed");
+      await h.press(load);
+      await h.see("[data-machine-setup-running]");
+      heard(null, { signedIn: false, account: null, endsAt: null });
+      const signIn = `[data-machine-signin-hint] [data-machine-signin="${provider}"]`;
+      assert.equal((await h.see(signIn)).textContent, `Sign in to ${account} on Workbench`);
+      await h.press(signIn);
+      const console = await h.b.until(() => h.b.stream(`/api/terminal/t-${provider}/stream`), "the console listens to the terminal there");
+      assert.equal(JSON.stringify(h.sent("POST", /signin$/)[0].body), JSON.stringify({ provider, remote: true }));
+      w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: CHECKS.cli.claude } };
+      (console.listeners.exit ?? []).forEach((f) => f({ data: "{}" }));
+      await h.b.until(() => !hint(), "nothing is missing any more");
+      assert.equal(h.sent("POST", /checks$/).length, 1, "the machine was asked again");
+      assert.ok(h.q("[data-machine-move]"), "still in the sheet");
+      assert.equal(h.q("[data-machine]"), null, "and no settings were opened");
+    }, { chats: { A: { projectId: "p1", provider, model } }, more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: { version: null, offered: "1", bytes: 1e8, signedIn: null, account: null, endsAt: null } } }; } }),
+    [["work(); await readMachinesAgain();", "work();"], ["<SetupFailed here={here} only={cli} />", ""], ["setSigning(false); void measure();", "setSigning(false);"], [" bytes={here.checks?.cli?.[cli]?.bytes}", ""]].map((one) => ({ [PROGRAM]: [one] }))]])),
 
   "machines at a chat: a program that is not loaded there is said before the chat moves": [at(async (s, w, h) => {
     await s.go("A");
@@ -252,6 +287,38 @@ cases(test, assert, {
       assert.equal(w.places.length, 0, "the switch moves nothing");
     }, { chats, more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, codex: CHECKS.cli.claude } }; b.on("PATCH", /^\/api\/chats\/A$/, (m, body) => ({ ...PATCHED, ...Object.assign(chats.A, body) })); } })(replace); },
     { [MOVE]: here ? [["{thinksHere && <p", "{false && <p"]] : [["<ModeThere provider={provider} mode={mode} />", ""]] }]])),
+
+  // The system over there asks its person the first time cbase reads such a folder; whoever waits here sees nothing of it.
+  "machines at a chat: a folder the system there may ask about says so while it is awaited": [at(async (s, w, h) => {
+    const listed = held(), moved = held(), code = { path: "/Users/ada/Documents/code", parent: "/Users/ada/Documents", folders: [], more: false }, line = () => h.q("[data-machine-folder-asks]");
+    w.folders = { path: "/Users/ada", parent: "/Users", folders: [{ name: "Documents", path: "/Users/ada/Documents" }, { name: "Movies", path: "/Users/ada/Movies" }], more: false };
+    await h.menu();
+    await h.press('[data-chat-machine="m1"]');
+    assert.equal(/A copy needs a project\. Choose one for this chat first\./.test((await h.see("[data-machine-no-project]")).textContent), true);
+    await h.see('[data-machine-folder="Documents"]');
+    assert.equal(line(), null, "the home is not one of them");
+    w.refuse = (method, p) => (/folders$/.test(p) ? listed.promise : null);
+    await h.press('[data-machine-folder="Documents"]');
+    assert.equal((await h.b.until(line, "said while it is read")).textContent, "Workbench may ask now whether cbase may read this folder. The question has to be answered there.");
+    listed.give({ status: 200, json: code });
+    await h.b.until(() => !line(), "it was answered");
+    w.refuse = (method, p) => (/place$/.test(p) ? moved.promise : null);
+    await h.press('[data-machine-move="afterTurn"]');
+    await h.b.until(line, "said while the chat moves");
+    moved.give({ status: 409, json: { code: "MACHINE_PLACE", error: "The system refuses it." } });
+    await h.b.until(() => !line() && h.q("[data-machine-move-error]"), "over");
+    w.refuse = null;
+    w.checks.m1 = { ...w.checks.m1, permissions: [{ id: "documents", state: "ok" }] };
+    h.event({ type: "machine", id: "m1", connected: true });
+    h.b.type(h.q("[data-machine-folder-path]"), "/Users/ada/Downloads/x");
+    await h.b.settle();
+    assert.equal(line(), null, "the machine says nothing about that one");
+    h.b.type(h.q("[data-machine-folder-path]"), "/Users/ada/Documents/x");
+    await h.b.settle();
+    assert.equal(line(), null, "it has been asked");
+  }, { chats: {}, more: (b, w) => { w.checks.m1 = { ...CHECKS, permissions: [{ id: "documents", state: "unasked" }] }; b.on("POST", /^\/api\/chats$/, () => ({ id: "B", workspaceId: "w1", projectId: null, folderId: null, title: "", model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 })); } }),
+  [...[["mayBeAsked(checks, reading || path)", "mayBeAsked(checks, path)"], ["(reading || busy || at?.path !== path)", "reading"], ["(reading || busy || at?.path !== path) && ", ""]].map((one) => ({ [FOLDER]: [one] })),
+    { "lib/machines.ts": [['p.id === id && p.state === "unasked"', "p.id === id"]] }, { [MOVE]: [["{!project && <p", "{project && <p"]] }]],
 
   "machines at a chat: without a machine and without copies there is no choice": [at(async (s, w, h) => {
     await s.go("A");

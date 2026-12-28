@@ -8,8 +8,9 @@ import { ServicesEnd } from "@/components/machines/MachineServices";
 import { Hint, Modal, ModalTitle, ghost, primary, select } from "@/components/CbKit";
 import { PERM_MODES } from "@/components/chat/ChatCatalog";
 import { FolderChoice } from "@/components/machines/FolderChoice";
+import { MissingThere } from "@/components/machines/MachineProgram";
 import { Stayed, Way } from "@/components/machines/parts";
-import { bringIn, changeChatPlace, projectMachineFiles, setProjectMachine, type Brought, type CameBranch, type CopyNote, type ExtraFiles, type MachineCopy, type OpenWork, type PlaceAnswer, type PlaceWish } from "@/lib/api/machines";
+import { bringIn, changeChatPlace, projectMachineFiles, setProjectMachine, type Brought, type CameBranch, type CopyNote, type ExtraFiles, type MachineCopy, type OpenWork, type PlaceAnswer, type PlaceMachine, type PlaceWish } from "@/lib/api/machines";
 import { dateLocale, useT } from "@/lib/i18n";
 import { momentText, secretsText, serverText } from "@/lib/machines";
 import { useMachines, type ChatMachine } from "@/lib/machines-store";
@@ -78,7 +79,7 @@ function ModeThere({ provider, mode }: { provider: string; mode: { now: string; 
   );
 }
 
-export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, turn, hint, mode, provider, thinksHere, ensureChat, onMoved, onClose }: {
+export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, turn, here, mode, provider, thinksHere, ensureChat, onMoved, onClose }: {
   machine: { id: string; name: string };
   isThis: boolean;
   workspaceId: string;
@@ -86,8 +87,8 @@ export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, t
   project: { id: string; name: string } | null;
   chatId: string | null;
   turn: boolean;
-  /** What is missing there for this chat (a sign-in), with its way out. */
-  hint?: React.ReactNode;
+  /** What the server knows about that machine; null: it is not in the list any more. */
+  here: PlaceMachine | null;
   mode: { now: string; pick: (id: string) => Promise<unknown> };
   provider: string;
   /** The model of this chat works on the server, only its tools there. */
@@ -124,7 +125,7 @@ export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, t
   return (
     <Modal onClose={onClose} width={480} label={t("Continue on {name}", { name: machine.name })} z="z-[70]">
       <ModalTitle>{t("Continue on {name}", { name: machine.name })}</ModalTitle>
-      {hint}
+      {here && <MissingThere here={here} isThis={isThis} provider={provider} />}
       {project && (
         <div className="cb-kit-pane mb-3 divide-y divide-edge/60 overflow-hidden rounded-2xl">
           <Way name="machine-way" on={way === "copy"} onPick={() => setWay("copy")} data={{ "data-machine-way": "copy" }}
@@ -133,7 +134,8 @@ export function MoveToMachine({ machine, isThis, workspaceId, project, chatId, t
             title={t("In a folder that is there")} hint={t("Nothing is copied, and nothing comes back.")} />
         </div>
       )}
-      {way === "folder" && <FolderChoice machineId={machine.id} isThis={isThis} scope={{ chatId, projectId, workspaceId }} path={folder} onPath={setFolder} />}
+      {!project && <p className="mb-3 text-[12.5px] leading-relaxed text-dim" data-machine-no-project>{t("A copy needs a project. Choose one for this chat first.")}</p>}
+      {way === "folder" && <FolderChoice machineId={machine.id} name={machine.name} checks={here?.checks ?? null} busy={state.busy} isThis={isThis} scope={{ chatId, projectId, workspaceId }} path={folder} onPath={setFolder} />}
       {/* Above the list, so it is read without unfolding anything, also where the choice was made long ago. */}
       {way === "copy" && secrets && <div className="mb-3" data-machine-secrets><Hint tone="warn">{secrets}</Hint></div>}
       {way === "copy" && extra && offered.length > 0 && (

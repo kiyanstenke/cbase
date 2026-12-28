@@ -242,6 +242,8 @@ let LocDEMachines: [String: String] = [
     "Files outside of Git: {n} of {m} go along": "Dateien außerhalb von Git: {n} von {m} gehen mit",
     "These files go along, with the secrets in them: {names}": "Diese Dateien gehen mit, samt den Geheimnissen darin: {names}",
     "Which files outside of Git there are could not be read: {error}": "Welche Dateien außerhalb von Git es gibt, ließ sich nicht lesen: {error}",
+    "A copy needs a project. Choose one for this chat first.": "Für eine Kopie braucht es ein Projekt. Wähle zuerst eins für diesen Chat.",
+    "{name} may ask now whether cbase may read this folder. The question has to be answered there.": "{name} fragt jetzt vielleicht, ob cbase diesen Ordner lesen darf. Die Frage muss dort beantwortet werden.",
     "Looks for files outside of Git …": "Sucht Dateien außerhalb von Git …",
     "Without a choice .env files go along, with the secrets in them, or what was chosen for this project before; the others stay behind.": "Ohne Auswahl gehen .env-Dateien samt ihren Geheimnissen mit, oder was für dieses Projekt schon einmal gewählt wurde; die anderen bleiben hier.",
     "Permission mode": "Rechte-Modus",

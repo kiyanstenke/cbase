@@ -87,12 +87,13 @@ async function start(replace, { chats = {}, projects = [], gateway = false, prep
   await s.mount();
   return s;
 }
-/** Registers every case `[check, sabotage]` twice: as it is, and with the sabotage, which has to fail at a check, not at its anchor. */
+/** Registers every case `[check, sabotage]` twice: as it is, and with the sabotage, which has to fail at a check, not at its anchor. A list of sabotages:
+ *  with each of them alone. */
 export function cases(test, assert, all) {
   const caught = (e) => e.code === "ERR_ASSERTION" || /^never happened/.test(e.message) || assert.fail(e);
   for (const [name, [check, sabotage]] of Object.entries(all)) {
     test(name, () => check());
-    test(`counter-test ${name}`, () => assert.rejects(check(sabotage), caught));
+    [sabotage].flat().forEach((one, i, { length }) => test(`counter-test ${length > 1 ? `${i + 1} ` : ""}${name}`, () => assert.rejects(check(one), caught)));
   }
 }
 export const run = (check, world) => async (replace) => { const s = await start(replace, typeof world === "function" ? world() : world); try { await check(s, s.b); } finally { await s.b.close(); } };

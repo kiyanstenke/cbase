@@ -92,6 +92,8 @@ const CASES = {
   rule: [every(["Bash(npm test:*)", "Bash(npm test:*) @machine:m1", "WebFetch @machine:m9", "Read(a @machine:x) @machine:m1", "Read(a @machine:x)", "Read @machine:"], [null, [], [own({ name: "Laptop" })]], [null, [], [place()]]),
     (M, r, o, h) => { const { call, where } = M.permissionRule(r, o, h, t); return [call, where]; }],
   asks: [["desktop", "documents", "downloads", "local-network", "camera"].map((x) => [x]), (M, x) => M.permissionText(x, t)],
+  guarded: [every([null, { permissions: [] }, { permissions: [{ id: "documents", state: "unasked" }, { id: "desktop", state: "ok" }, { id: "downloads", state: "denied" }, { id: "local-network", state: "unasked" }] }],
+    ["", "~", "/", "/Users/ada", "/Users/ada/Documents", " /Users/ada/Documents/ ", "~/Documents/code", "/Users//Documents", "/Users/ada/Documents2", "/Users/ada/code/Documents", "/home/ada/Documents", "/Users/ada/Desktop/x", "/Users/ada/Downloads", "/Users/ada/documents"]), (M, c, p) => M.mayBeAsked(c, p)],
   ends: [ENDS.map((s) => [s]), (M, s) => M.signInEnds(s, NOW) === "soon"],
   missing: [every(MISSING, ["claude", "codex", "openrouter"]), (M, c, p) => { const m = M.cliMissing(c, p); return [M.worksOnServer(p), m && [m.what, M.missingText(m, t), M.missingWay(m, "Workbench", t)]]; }],
   secrets: [every([OUTSIDE], [[], ["a"], ["a", "b", "c", "d"], ["a", "b", "c", "d", "e", "f"], ["x", "f"]]), (M, files, chosen) => M.secretsText(files, chosen, t)],
@@ -143,6 +145,7 @@ func say(_ name: String, _ a: [JSONValue]) throws -> Any {
     return [first.mapValues(\\.rawValue), try json(R.dataChoices(s, ways))] as [Any]
   case "rule": let r = R.permissionRule(try read(a[0]), own: try read(a[1]), here: try read(a[2])); return [r.call, r.place]
   case "asks": return R.permissionText(try read(a[0]))
+  case "guarded": return R.mayBeAsked(try read(a[0], MachineChecks?.self), try read(a[1], String.self))
   case "ends": return R.signInEnds(try read(a[0]), now: Date(timeIntervalSince1970: ${NOW / 1000}))
   case "missing": let p = try read(a[1], String.self); return [R.worksOnServer(p), or(R.missing(try read(a[0]), provider: p).map { [$0.what.rawValue, $0.text, $0.way("Workbench")] })] as [Any]
   case "secrets": return R.secretsText(try read(a[0]), chosen: Set(try read(a[1], [String].self)))
@@ -208,6 +211,8 @@ const EDITS = [
   ["data", "replace: s.there ? true : nil", "replace: nil"],
   ["data", '$0.there ? .keep : ', ""],
   ["ends", "guard s.signedIn == true, ", "guard "],
+  ["guarded", ' && $0.state == "unasked"', ""],
+  ["guarded", " && !parts[2].isEmpty", ""],
   ["missing", 'if (cli.version ?? "").isEmpty { return Missing(what: .load, name: program) }', ""],
   ["secrets", "$0.secret == true && chosen.contains", "chosen.contains"],
   ["secrets", "paths.count - named", "paths.count"],

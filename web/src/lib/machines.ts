@@ -12,6 +12,7 @@
 //   noticeAt(…)                        the quiet line at a chat whose machine cannot be reached, was stopped or is no longer allowed
 //   cliMissing(checks, provider)       what is missing there before a turn of this provider can begin
 //   missingText, missingWay            the same in words, and what the button to the way out says
+//   mayBeAsked(checks, path)           may reading this folder bring up a question of the system there?
 //   refusalText(e, t)                  why the gateway said no, in the language of the person
 //   typedCode(text)                    a code as the gateway wrote it
 //   movingAt(copies, chatId)           the copy a chat waits for, or the one that could not be made
@@ -269,6 +270,12 @@ export const dataChoices = (services: DataService[], ways: Record<string, DataWa
 
 const PERMISSIONS: Record<string, string> = { desktop: "Folder Desktop", documents: "Folder Documents", downloads: "Folder Downloads", "local-network": "Local network" };
 /** What a system asks its person for, by the id the machine reports; an id nobody knows here is shown as it is. */
+/** Reading this folder may bring up a question of the system over there, which only somebody in front of that machine can answer: it guards the folder, and
+ *  the machine has never put the question itself. What the system would say nobody can ask it, so this is a "may". `~` is the home of the person there. */
+export function mayBeAsked(checks: MachineChecks | null | undefined, path: string): boolean {
+  const id = /^(?:~|\/Users\/[^/]+)\/(Desktop|Documents|Downloads)(?:\/|$)/.exec(path.trim())?.[1].toLowerCase();
+  return Boolean(id) && (checks?.permissions ?? []).some((p) => p.id === id && p.state === "unasked");
+}
 export const permissionText = (id: string, t: T) => (PERMISSIONS[id] ? t(PERMISSIONS[id]) : id);
 
 /** A standing permission as its list shows it: the call, and where it holds ("" on the server). The rule itself names its machine by the id

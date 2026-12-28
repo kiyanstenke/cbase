@@ -47,7 +47,7 @@ async function page({ world, replace, shell, at, lang = "en", refuse = null } = 
     event: (e) => b.stream("/api/events").emit(e),
   };
 }
-const DETAIL = "components/machines/MachineDetail.tsx", ENDS = "components/machines/MachineEnds.tsx", ALLOW = "components/machines/AllowMachine.tsx", CONNECT = "components/machines/MachineConnect.tsx";
+const DETAIL = "components/machines/MachineDetail.tsx", ENDS = "components/machines/MachineEnds.tsx", ALLOW = "components/machines/AllowMachine.tsx", CONNECT = "components/machines/MachineConnect.tsx", PROGRAM = "components/machines/MachineProgram.tsx";
 const CHAT = { id: "ch1", title: "Fix the cart" };
 const inGerman = (key) => JSON.parse(fs.readFileSync(new URL("../src/lib/i18n-de.ts", import.meta.url), "utf8").split(`${JSON.stringify(key)}: `)[1].split(",\n")[0]);
 const unread = (method, p) => (p === "/api/machines/copies" ? { status: 502, json: { error: "The container is busy." } } : null);
@@ -378,7 +378,7 @@ const CASES = {
         await x.b.until(() => x.b.stream("/api/terminal/t-codex/stream"), "the console listens to the terminal the server started");
       } finally { await x.b.close(); }
     },
-    broken: [[DETAIL, "await takeTrustBack(c.id);", ""], [DETAIL, "...(isThis ? {} : { remote: true })", ""], ["components/AuthLoginConsole.tsx", "sess.available === false", "!sess.rows"], [DETAIL, 'here.setup?.state === "running" && here.setup.what === what', "false"], [DETAIL, 'here.setup?.state === "failed" ? here.setup : null', "null"], [DETAIL, "signInEnds(s, Date.now()) !== null", "false"],
+    broken: [[DETAIL, "await takeTrustBack(c.id);", ""], [PROGRAM, "...(isThis ? {} : { remote: true })", ""], ["components/AuthLoginConsole.tsx", "sess.available === false", "!sess.rows"], [PROGRAM, 'here.setup?.state === "running" && here.setup.what === what', "false"], [PROGRAM, 'here.setup?.state === "failed" ? here.setup : null', "null"], [DETAIL, 'here.setup?.state === "failed" && ', "false && "], [DETAIL, "signInEnds(s, Date.now()) !== null", "false"],
       ["lib/machines.ts", "n.file ? \"file\" : ", ""], ["components/machines/parts.tsx", "if (!lines.length) return null;", ""]],
   },
   name: {

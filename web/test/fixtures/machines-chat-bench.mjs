@@ -3,7 +3,7 @@
 import { run } from "./chat-bench.mjs";
 import { copyOf, grant, machinesWorld, ownMachine, SHOP } from "./machines-world.mjs";
 
-export const PLACE = "components/machines/chatPlace.tsx", MOVE = "components/machines/MoveChat.tsx", NOTICE = "components/machines/MachineNotice.tsx", MENU = "components/chat/ChatInstanceChoice.tsx", STORE = "lib/machines-store.ts";
+export const PLACE = "components/machines/chatPlace.tsx", MOVE = "components/machines/MoveChat.tsx", NOTICE = "components/machines/MachineNotice.tsx", PROGRAM = "components/machines/MachineProgram.tsx", FOLDER = "components/machines/FolderChoice.tsx", MENU = "components/chat/ChatInstanceChoice.tsx", STORE = "lib/machines-store.ts";
 export const allowed = (more = {}) => ownMachine({ grants: [grant("workspace", "w1", "Shop")], ...more });
 
 /** The chat pane with a world of machines. `check(s, w, h)`. */
