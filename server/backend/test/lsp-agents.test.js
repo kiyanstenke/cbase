@@ -18,12 +18,14 @@
 //   (12) the texts count that the server computed on, not those the session holds when the answer is written: a person who types and
 //       saves meanwhile, a formatter overtaken by a save, a second agent => 409, nothing written; an unsaved keystroke alone too
 //   (13) a file that is not UTF-8 is never written back: rename, format and code action answer 409, every byte stays
+//   (14) one file under two names (a link) in one change: written once if both mean the same text, otherwise nothing at all
 // Counter-tests (ONE sabotage each, the whole file run): clipped without the cap => (2) red; pos without +1 => (1) red; writeEdit
 // without returning the lock (`locked`) => (3) red; code_action without the disabled check => (4) red; plattenReconcile for buffers
 // only again => (7) red (409 instead of written) and (10) red; writeEverythingOrNothing takes `text` unchecked as the old state again
 // => (7) red (written instead of 409); unite merely concatenating again => (8) red; locationOf without the branch for agents => (9)
 // red; agents.js without `{ agent: true }` => (11) red; writeEdit taking the text of the session's document again instead of `texts` =>
-// (12) red; decodeText (runtime/text-bytes.js) with `buf.toString("utf8")` => (13) red.
+// (12) red; decodeText (runtime/text-bytes.js) with `buf.toString("utf8")` => (13) red;
+// writeEverythingOrNothing without `id` => (14) red (the second name found the first one's text: the change half done).
 //
 // Run (from server/backend/): CBASE_EMBED_OFFLINE=1 node --test test/lsp-agents.test.js
 import assert from "node:assert/strict";
@@ -228,6 +230,24 @@ test("(7) a disk document the agent has since changed itself — rename computes
   // Without `text` (a file the session does not know) the disk applies.
   assert.deepEqual(writeEverythingOrNothing({}, [{ lex: pc, edits }]).changed, [pc]);
   assert.equal(read(pc), "xnew\n");
+});
+
+test("(14) one file under two names in one change is written once; two different texts for it write nothing", () => {
+  const edit = (newText) => [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText }];
+  const root = path.dirname(file("where.ts", "")), folder = path.join(root, "twin"), linked = path.join(root, "linked");
+  fs.mkdirSync(folder);
+  fs.symlinkSync("twin", linked);
+  const one = path.join(folder, "one.ts"), hard = path.join(root, "hard.ts");
+  fs.writeFileSync(one, "");
+  fs.linkSync(one, hard);
+  for (const [kind, other, area] of [["a linked folder", path.join(linked, "one.ts")], ["a hard link", hard], ["a hard link in an area", hard, [fs.realpathSync(root)]]]) {
+    fs.writeFileSync(one, "old text\n");
+    const beside = file("beside.ts", "old\n"), plan = (a, b) => [{ lex: beside, edits: edit("new") }, { lex: other, edits: edit(a) }, { lex: one, edits: edit(b) }];
+    assert.throws(() => writeEverythingOrNothing({ area }, plan("new", "fresh")), (e) => e.status === 409 && /sind eine Datei/.test(e.body.error), kind);
+    assert.deepEqual([read(one), read(beside)], ["old text\n", "old\n"], `${kind}: nothing written`);
+    assert.deepEqual(writeEverythingOrNothing({ area }, plan("new", "new")).changed, [beside, other, one], kind);
+    assert.deepEqual([read(one), read(other), read(beside)], ["new text\n", "new text\n", "new\n"], kind);
+  }
 });
 
 test("(8) edit and caught applyEdit on the same file apply ONE AFTER THE OTHER — one change per file", async () => {

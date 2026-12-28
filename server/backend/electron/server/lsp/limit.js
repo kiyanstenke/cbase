@@ -314,6 +314,18 @@ function newText(p, bytes) {
   try { fresh = applyEdits(old, p.edits); data = encodeText(fresh); } catch (e) { throw new LspError(400, { error: T`${p.lex}: ${e?.message || e} — nothing written` }); }
   return { lex: p.lex, old, fresh, data };
 }
+// Before the first write: every name can be written (`closed(f)`: why not, or null), and two names of one file (a linked folder) mean the same text: it is
+// written once, the second one is marked `twin`.
+function oncePerFile(finished, closed) {
+  const byId = new Map();
+  for (const f of finished.filter((x) => x.fresh !== x.old)) {
+    const why = closed(f);
+    if (why) throw notWritable(f.lex, why);
+    const id = f.id ?? f, twin = byId.get(id);
+    if (twin && twin.fresh !== f.fresh) throw new LspError(409, { error: T`${twin.lex} and ${f.lex} are one file, and the change gives them different texts — nothing written` });
+    if (twin) f.twin = true; else byId.set(id, f);
+  }
+}
 export const stale = (lex) => new LspError(409, { error: T`${lex} changed since the language server computed — nothing written` });
 
 /**
@@ -331,10 +343,11 @@ export function writeEverythingOrNothing(target, plan) {
     let bytes;
     try { bytes = target?.area ? readInArea(p.lex, target.area, undefined, { maxBytes: READ_MAX }) : readWithoutBlock(p.lex, null); }
     catch (e) { throw notReadable(p.lex, e); }
-    const f = { ...newText(p, bytes), bytes };
-    if (f.fresh !== f.old) try { openable(f.lex, target?.area, { link: false }); } catch (e) { throw notWritable(f.lex, e?.code || e?.message || e); }
-    finished.push(f);
+    let id = null;
+    try { const st = fs.statSync(p.lex, { bigint: true }); id = `${st.dev}:${st.ino}`; } catch { /* gone just now: the write says so */ }
+    finished.push({ ...newText(p, bytes), bytes, id });
   }
+  oncePerFile(finished, (f) => { try { openable(f.lex, target?.area, { link: false }); } catch (e) { return e?.code || e?.message || e; } return null; });
   if (typeof target?.beforeWrite === "function") {
     const locked = target.beforeWrite(finished.map((f) => f.lex));
     if (locked) return { changed: [], locked };
@@ -342,7 +355,7 @@ export function writeEverythingOrNothing(target, plan) {
   const changed = [];
   for (const f of finished) {
     if (f.fresh === f.old) continue;
-    try { replaceTextFile(f.lex, target?.area, f.data, (now) => { if (!now.equals(f.bytes)) throw Object.assign(new Error("changed"), { code: "ECONFLICT" }); }, { link: false }); }
+    if (!f.twin) try { replaceTextFile(f.lex, target?.area, f.data, (now) => { if (!now.equals(f.bytes)) throw Object.assign(new Error("changed"), { code: "ECONFLICT" }); }, { link: false }); }
     catch (e) { throw brokenOff(finished, f, e, changed); }
     changed.push(f.lex);
   }
@@ -363,14 +376,7 @@ export async function writeEverythingOrNothingCopy(target, plan) {
     if (now[i].error && now[i].error.code !== "ENOTUTF8") throw notReadable(p.lex, now[i].error);
     return { ...newText(p, now[i].data), sha: now[i].sha256, id: now[i].id, closed: now[i].closed };
   });
-  const byId = new Map();
-  for (const f of finished.filter((x) => x.fresh !== x.old)) {
-    if (f.closed) throw notWritable(f.lex, f.closed);
-    // Two names of one file (a link below the folder): written once, and only if both names mean the same text.
-    const twin = byId.get(f.id);
-    if (twin && twin.fresh !== f.fresh) throw new LspError(409, { error: T`${twin.lex} and ${f.lex} are one file, and the change gives them different texts — nothing written` });
-    if (twin) f.twin = true; else byId.set(f.id, f);
-  }
+  oncePerFile(finished, (f) => f.closed);
   if (typeof target?.beforeWrite === "function") {
     const locked = target.beforeWrite(finished.map((f) => f.lex));
     if (locked) return { changed: [], locked };
