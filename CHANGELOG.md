@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A rename or a fix of the language service that reaches one file under two names (a linked folder) writes it once, instead of stopping in the middle of the change.
 - On a connected Mac without Apple's developer tools an agent that tries `git` or `python3` gets an error it can read; nothing opens the system's dialog to install them any more. In your own terminal there it still asks.
 - `deploy machine --unsigned` says that the package was only built, not "rolled out", and refuses `--commit`.
+- iOS: uploading files, folders or photos into a project folder asks before it overwrites files that are there already, as the web does: overwrite, skip, or
+  cancel. If the folder cannot be read, nothing is uploaded.
 
 ## [0.19.0] - 2026-12-28
 

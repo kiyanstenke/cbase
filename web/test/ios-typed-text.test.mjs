@@ -92,7 +92,7 @@ ${cut(assignments, "    func attach<Choice>(", "    /// An image as an attachmen
     var uploading: Bool { attaching > 0 }
 }
 extension CodeBrowserModel {
-${cut(code, "    func upload(_ urls: [URL], into dir", "    /// After an upload, reload").replace("private func", "func")}
+${cut(code, "    func upload(_ urls: [URL], into dir", "    /// What of an upload may be sent").replace("private func", "func")}
 }
 @MainActor func pickPhotos(_ selected: [Photo], _ target: String, _ model: CodeBrowserModel) async {
     await Task { @MainActor in
@@ -129,6 +129,8 @@ func L(_ s: String, _ p: [String: String]) -> String { p.reduce(s) { $0.replacin
     var uploading = false, uploadDone = 0, uploadTotal = 0, error = ""
     func error(_ e: Error) { error = e.localizedDescription }
     func reloadUploadTarget(_ dir: String) async { error = "" }
+    /// Nothing is in the way (upload-present-ios.test.mjs).
+    func allowed(_ rels: [String], into dir: String) async -> Set<String>? { Set(rels) }
 }`;
 const FILE_DRIVER = (dir) => `
 @MainActor func main() async throws {

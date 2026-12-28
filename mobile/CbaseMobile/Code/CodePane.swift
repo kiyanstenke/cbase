@@ -37,6 +37,9 @@ final class CodeBrowserModel: ObservableObject {
     @Published var uploading = false
     @Published var uploadDone = 0
     @Published var uploadTotal = 0
+    /// Files of an upload that are there already: the upload waits for the answer (`CodeSidebar` asks).
+    @Published private(set) var present: [String] = []
+    private var answered: CheckedContinuation<UploadPresent.Answer, Never>?
     /// Image preview of the open file (instead of "Binary file").
     @Published var image: UIImage?
     @Published var imageBytes = 0
@@ -300,8 +303,10 @@ final class CodeBrowserModel: ObservableObject {
                 jobs.append((url, url.lastPathComponent))
             }
         }
-        uploadTotal = jobs.count
         guard !jobs.isEmpty else { return say(unread: unread) }
+        guard let allowed = await allowed(jobs.map(\.relative), into: dir) else { return }
+        jobs.removeAll { !allowed.contains($0.relative) }
+        uploadTotal = jobs.count
 
         var batch: [Item] = []
         var batchBytes = 0
@@ -348,15 +353,18 @@ final class CodeBrowserModel: ObservableObject {
 
     /// Put photos from the system picker into a folder. They arrive as bytes (no file URL),
     /// but are chunked the same way — a camera photo easily has 10 MB.
-    func uploadPhotos(_ items: [(name: String, data: Data)], into dir: String) async {
+    func uploadPhotos(_ photos: [(name: String, data: Data)], into dir: String) async {
         struct Item: Encodable { let path: String; let dataB64: String; let append: Bool? }
         struct Body: Encodable { let dir: String; let files: [Item] }
-        guard !items.isEmpty else { return }
+        guard !photos.isEmpty else { return }
         let chunk = 3 * 1024 * 1024
         uploading = true
         uploadDone = 0
-        uploadTotal = items.count
+        uploadTotal = 0
         defer { uploading = false }
+        guard let allowed = await allowed(photos.map(\.name), into: dir) else { return }
+        let items = photos.filter { allowed.contains($0.name) }
+        uploadTotal = items.count
         do {
             for item in items {
                 var offset = 0
@@ -378,6 +386,30 @@ final class CodeBrowserModel: ObservableObject {
         } catch {
             self.error(error)
         }
+    }
+
+    /// What of an upload may be sent (Code/UploadPresent.swift). nil: nothing, because the person cancelled or a folder could not be read.
+    private func allowed(_ rels: [String], into dir: String) async -> Set<String>? {
+        do {
+            return try await UploadPresent.allowed(in: dir, rels, entries: { folder in
+                let listing: DirListing = try await self.client.get(
+                    "\(self.apiBase)/files/tree",
+                    query: [URLQueryItem(name: "path", value: folder)] + self.instanceQuery
+                )
+                return listing.entries.map { .init(name: $0.name, isFolder: $0.isDirectory) }
+            }, ask: { names in
+                await withCheckedContinuation { self.answered = $0; self.present = names }
+            })
+        } catch {
+            self.error(error)
+            return nil
+        }
+    }
+
+    func answerPresent(_ answer: UploadPresent.Answer) {
+        present = []
+        answered?.resume(returning: answer)
+        answered = nil
     }
 
     /// After an upload, reload and expand exactly the target folder — otherwise the
@@ -1033,6 +1065,18 @@ struct CodeSidebar: View {
         ) { entry in
             Button(L("Delete"), role: .destructive) { Task { await model.delete(path: entry.path) } }
             Button(L("Cancel"), role: .cancel) {}
+        }
+        // Only its buttons answer: the binding is also written when the page goes away, and the question then stands here again.
+        .alert(L("Overwrite files?"), isPresented: Binding(get: { !model.present.isEmpty }, set: { _ in })) {
+            Button(L("Overwrite"), role: .destructive) { model.answerPresent(.overwrite) }
+                .accessibilityIdentifier("code-upload-overwrite")
+            Button(L("Skip")) { model.answerPresent(.skip) }
+                .accessibilityIdentifier("code-upload-skip")
+            Button(L("Cancel"), role: .cancel) { model.answerPresent(.cancel) }
+        } message: {
+            let names = model.present
+            Text(L("These files already exist in this folder: {names}", ["names": names.prefix(10).joined(separator: ", ")])
+                + (names.count > 10 ? "\n" + L("and {n} more", ["n": names.count - 10]) : ""))
         }
         // Put files OR whole folders into the project — the counterpart of
         // dropping a folder in the desktop client.
