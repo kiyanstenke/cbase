@@ -30,7 +30,7 @@ import { copyInRuntimeFolder, readFromRuntimeFolder } from "../runs/runtime-writ
 import { sse } from "../runtime/sse.js";
 import { pathOf } from "../runtime/machine-paths.js";
 import * as store from "../store.js";
-import { machineOnline, machineRoots, put } from "./channel.js";
+import { machineOnline, machineRoots, onDeparture, put } from "./channel.js";
 import { machineInstance } from "./instance.js";
 import { askThere, filesFrom } from "./program-there.js";
 import { placePrompt } from "./prompt.js";
@@ -218,7 +218,7 @@ async function home(chatId, inst) {
   const still = () => (runsThere.has(chatId) ? "out" : "home");
   try {
     if (recordOf(machineId, chatId)?.session === "out" && worksThere()) {
-      if (chat.claudeSessionId && ["claude", "codex"].includes(providerForChat(chat))) await bringSession(inst, providerForChat(chat), chat.claudeSessionId);
+      if (chat.claudeSessionId && ["claude", "codex"].includes(providerForChat(chat))) await bringSession(inst, providerForChat(chat), chat.claudeSessionId, () => recordOf(machineId, chatId)?.session === "out");
       if (recordOf(machineId, chatId)?.session === "out") note(machineId, chatId, { session: still() });
     }
     if (recordOf(machineId, chatId)?.files === "out") {
@@ -260,7 +260,10 @@ export function machineBack(machineId) {
 /** null: this chat has nothing out there. Otherwise → the names of the machines whose end of the memory does not come any more. */
 export function elsewhere(chatId, machineId = null) {
   if (!recordsOf(chatId).some(([id, r]) => id !== machineId && r.session === "out") && !underway.has(chatId)) return null;
-  return onItsWay(chatId).then(() => recordsOf(chatId).filter(([id, r]) => id !== machineId && r.session === "out").map(([id]) => {
+  // Nobody waits for a machine that has gone: it may not come back for hours, and what it sends then is not taken any more (`home`).
+  let end = () => {};
+  const went = new Promise((r) => { const left = () => { if (!recordsOf(chatId).some(([id]) => machineOnline(id))) r(); }; end = onDeparture(left); left(); });
+  return Promise.race([onItsWay(chatId), went]).finally(() => end()).then(() => recordsOf(chatId).filter(([id, r]) => id !== machineId && r.session === "out").map(([id]) => {
     note(id, chatId, { session: "left" });
     return nameOf(id);
   }));

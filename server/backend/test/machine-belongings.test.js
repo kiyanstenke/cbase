@@ -63,7 +63,8 @@ for (const provider of ["claude", "codex"]) {
     b.open(1); b.open(2);
     await b.send('Report\nWRITES {"report.md":"One","screens/a.txt":"A","workflows/run.js":"of the server","graph-1.json":"{}"}');
     await b.over();
-    const list = () => b.waitForTruthy(async () => { const o = await outputs(b); return o.entries.length ? o : null; }, "the outputs are here");
+    // They come one after the other.
+    const list = () => b.waitForTruthy(async () => { const o = await outputs(b); return o.entries.length >= 2 ? o : null; }, "both outputs are here");
     const { roots, entries } = await list();
     assert.deepEqual(entries.map((e) => e.path).sort(), ["report.md", "screens/a.txt"], "what the server keeps there comes from nobody else");
     assert.ok(roots.includes(path.join(chatFolder(b), "outputs")), "a path in an answer finds the file here");

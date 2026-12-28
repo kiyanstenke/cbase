@@ -40,7 +40,8 @@ export async function laySession(inst, { provider, sid }, { unsure = false, begi
 const ROLLOUT = /^\d{4}\/\d\d\/\d\d\/rollout-[A-Za-z0-9.:_-]+\.jsonl$/;
 const relative = (rel) => rel.split("/").every((p) => p && p !== "." && p !== ".." && !p.includes("\\") && !p.includes("\0"));
 
-export async function bringSession(inst, provider, sid) {
+/** `wanted()` false: a turn has begun elsewhere meanwhile, and nothing that still comes is written. */
+export async function bringSession(inst, provider, sid, wanted = () => true) {
   const home = machineMirror(inst.machineId, provider);
   const copy = inMirror(home, provider, sid);
   const own = provider === "claude" ? copy?.file ?? path.join(home, "projects", sessionSlug(inst.root), `${sid}.jsonl`) : null;
@@ -59,11 +60,13 @@ export async function bringSession(inst, provider, sid) {
   const have = had.map(([rel, file]) => { const { size } = fs.statSync(file); return [rel, size, tailOf(file, size)]; });
   const { short } = await filesFrom(inst, { do: "session", provider, sid, have }, {
     begin(f) {
+      if (!wanted()) return null;
       const file = placeOf(f.rel);
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       return `${file}.part`;
     },
     each(f, part) {
+      if (!wanted()) { fs.rmSync(part, { force: true }); return; }
       const file = placeOf(f.rel);
       if (!f.from) { fs.renameSync(part, file); return; }
       fs.appendFileSync(file, fs.readFileSync(part));
