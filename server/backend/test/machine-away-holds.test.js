@@ -4,7 +4,8 @@
 // SABOTAGE (each seen red; the names are those of the tests):
 //   machines/away.js          MOST not asked → "a line that comes and goes …"; SIGN_IN not asked → "nobody signed in …"; no new try after AGAIN_MS → the same and "a merge
 //                             nobody finished here …"; `allowed` not asked in mayLeave → "a permission taken away …"; heldThere empty → "an open workflow …"
-//   machines/code-again.js    the look at the folders before the first one changes left out → "a merge nobody finished there …"; `shared` empty → "several repositories …"
+//                             `unfit` without a new copy → "a merge nobody finished there …"; only the first chat bound → "two chats in one copy …"
+//   machines/code-again.js    `shared` empty → "several repositories …"
 //   machines/code-program.js  `standing` not asked in advance → "a file outside Git in the way there …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -213,7 +214,7 @@ test("two chats in one copy leave together into one folder and go back together,
   await b.comes();
   b.clock.pass(BACK_MS);
   b.server.open(1);
-  await b.quiet();
+  await waitForTruthy(() => !store.getActiveRun(b.here.id), "the first turn is over");
   assert.deepEqual([at(b.here.id), at(other.id)], [null, null], "one of them still works here");
   b.server.open(2);
   await b.back();

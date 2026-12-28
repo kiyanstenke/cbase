@@ -1,4 +1,6 @@
 // The server ends in the middle of a move nobody asked for (machines/away.js `awayAgain`), and the model that thinks on the server (OpenRouter) makes both ways.
+//
+// SABOTAGE of machines/away.js (each seen red): awayAgain without arriveHere, or without settle → "the server ends right after …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

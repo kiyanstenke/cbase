@@ -257,7 +257,7 @@ the agent is woken.
 (`shared`, `../runs/own-worktree.js`), and one with a worktree of its own begins at the commit it stands at.
 
 **Jobs and workflows** have no place of their own: they work where their chat does. A graph workflow in the background is pinned to the copy of the chat that
-started it. While the machine is away an occurrence or a step waits; an occurrence says so once. What a machine refuses (stopped, not allowed, nobody signed
+started it. While the machine is away an occurrence or a step waits (an occurrence in a copy goes on here if that was chosen); an occurrence says so once. What a machine refuses (stopped, not allowed, nobody signed
 in) ends an occurrence with a notice and is not tried again by itself, for only a person can change it. The notice of a run names the branches.
 
 ## A copy of the project

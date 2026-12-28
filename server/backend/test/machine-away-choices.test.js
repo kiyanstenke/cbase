@@ -1,4 +1,8 @@
 // Whatever a person chooses while a chat is on the server because its machine is away counts, and nothing brings it back by itself after that (machines/away.js).
+//
+// SABOTAGE (each seen red; the names are those of the tests):
+//   machines/away.js          setWhenAway("wait") without endAway → "the choice taken back: …"; a stopped turn taken for one that is cut off → "stopped while …"
+//   machines/copies.js        newCopy without the word of the project → "the default of a project …"
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as store from "../electron/server/store.js";

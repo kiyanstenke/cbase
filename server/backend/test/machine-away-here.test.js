@@ -1,4 +1,8 @@
 // The machine goes away in the middle of a turn, the chat goes on on the server, and goes back with what it did here (machines/away.js, code-again.js).
+//
+// SABOTAGE (each seen red; the names are those of the tests):
+//   machines/away.js          the order not handed on (`order`) → the first two; the time not counted (dueIn 0) → "a short drop …"
+//   machines/code-again.js    `keep` null → "work on both sides …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";

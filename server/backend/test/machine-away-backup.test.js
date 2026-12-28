@@ -1,4 +1,7 @@
 // What a long turn does in a copy on a machine comes to the server before the turn ends (machines/backup.js): when, when not, and that the agent there does not notice.
+//
+// SABOTAGE of machines/backup.js (each seen red; the names are those of the tests): no first look → "commits and open changes …"; the mark not compared → "nothing changed …";
+// the pause not doubled → "a look that fails …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";

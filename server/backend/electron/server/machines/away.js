@@ -7,6 +7,7 @@
 //   onItsWay(chatId)                 also asked by gate.js: why its next turn waits a moment, because the chat is on its way, or ""
 //   setWhenAway(copy, word)          "server" | "wait"; "wait" also ends what is under way: the chats stay where they are now
 //   awayKnown(machineId)             the gateway said something new of it (routes.js `known`)
+//   onTheMove(copyId)                is something being done with this copy at this moment?
 //   awayOf(chat)                     → what the interface shows of it (routes.js), or null: no copy
 //
 // THE CHOICE BELONGS TO THE FOLDER, not to one chat. Several chats can work in one copy (a parent and its children do): they leave together, into ONE folder here, and go back
@@ -25,8 +26,8 @@
 //   are ended; what was not fetched is fetched; the copy there takes up the state of here (code-again.js), or a new one is made when it cannot. A connection that breaks in the middle
 //   leaves the chats here, and the next one begins anew.
 // NO PING-PONG  after MOST moves within WITHIN_MS the chats stay here, and the history says it.
-// WHAT STANDS IN THE ROW  `about.away` = { chats, lead, since, instance, state: "going"|"here", began, from, owed: { <chat>: words }, ended, worked } from the
-//   moment the chats leave until they are back; `about.moves`: when they left; `about.said`: what was said once.
+// WHAT STANDS IN THE ROW  `about.away` = { chats, lead, since, instance, state: "going"|"here", from, began, left, branch, owed: { <chat>: what it has not heard yet }, stays, ended }
+//   from the moment the chats leave until they are back; `about.moves`: when they left; `about.said`: what was said once.
 import { inUiLanguage, T } from "../i18n.js";
 import { claudeStatus, codexStatus, readAccount } from "../account/account-status.js";
 import { accountFor, accountProvider } from "../providers/accounts.js";
@@ -61,6 +62,7 @@ const gone = new Map();      // machine → since when it has no connection, as 
 const there = new Map();     // machine → { at }: this connection, and since when it stands
 const plans = new Map();     // copy → ends its clock
 const moving = new Set();    // copies on which something is being done now
+export const onTheMove = (id) => moving.has(id);
 const asked = new Set();     // chats whose turn is just finding its machine away
 const telling = new Set();   // chats that have come here and have not heard of it yet: their next turn is to begin with that
 const returning = new Map(); // chat → the name of the machine it is on its way to

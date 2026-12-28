@@ -4,22 +4,22 @@
 //   dir, copy()           the folder of the copy as this computer keeps it, its row now
 //   clock                 every wait of minutes: pass(ms) lets them pass; nothing in these tests waits by the clock
 //   choose(word, id?)     PUT machine/away · shown(id?) GET of it
+//   quiet()               a move that has begun has come to its end, whatever that is
 //   finish()              the first turn here ends
 //   goes() · comes()      the connection breaks, and nobody gets through; it is there again
 //   onServer(id?)           waits until the chat works on the server → its folder there · back(id?) waits until it is in its copy again
 //   cutOff(repo?)         one turn there is fetched (b.txt), the second is cut off, and the first turn here stands at its gate → the folder here
 //   lines(id?)            what the history says about its place
 import assert from "node:assert/strict";
-import { AWAY_MS, BACK_MS, SIGN_IN } from "../electron/server/machines/away.js";
+import { AWAY_MS, BACK_MS, SIGN_IN, onTheMove } from "../electron/server/machines/away.js";
 import { time } from "../electron/server/machines/backup.js";
 import { machineOnline } from "../electron/server/machines/channel.js";
-import { inEnglish } from "../electron/server/i18n.js";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { MACHINE } from "./machine-bench.mjs";
 import { commit, withProject } from "./machine-code-bench.mjs";
 
-export { AWAY_MS, BACK_MS, inEnglish };
+export { AWAY_MS, BACK_MS };
 function fakeClock() {
   let now = Date.now(), jobs = [];
   const run = (job) => { if (!jobs.includes(job)) return; jobs = jobs.filter((j) => j !== job); now = Math.max(now, job.at); job.fn(); };
@@ -74,7 +74,7 @@ export const withAway = (run, { files = { "a.txt": "1\n", ".gitignore": "install
         return home;
       },
       finish: async () => { b.server.open(1); await b.over(); },
-      quiet: async () => { for (let n = 0; n < 5; n++) await new Promise((r) => setImmediate(r)); await b.ask("GET", "/api/machines"); },
+      quiet: () => waitForTruthy(() => !onTheMove(copy.id), "whatever had begun is over"),
     };
     await run(bench);
   } finally { Object.assign(time, usual); SIGN_IN.of = asked; }
