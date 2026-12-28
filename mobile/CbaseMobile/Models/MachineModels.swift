@@ -285,7 +285,25 @@ struct ExtraFiles: Decodable, Hashable, Sendable {
     var offered: [ExtraFile] { files + (large ?? []).filter { f in !files.contains { $0.path == f.path } } }
 }
 struct ProjectExtraFiles: Encodable, Sendable { let extraFiles: [String] }
-struct ProjectMachine: Decodable, Sendable { let defaultMachine: String? }
+/// `whenAway`: what a new copy of the project begins with ("wait", "server"); nil: a server that does not know the choice yet. The minutes nil: as the server is set.
+struct ProjectMachine: Decodable, Hashable, Sendable {
+    let defaultMachine: String?
+    var whenAway: String?
+    var awayMinutes: Int?
+    var backMinutes: Int?
+}
+
+/// What a chat in a copy does when its machine is away. `onServerSince`: it works on the server for that reason, and goes back by itself; nil: it does not.
+struct ChatAway: Decodable, Hashable, Sendable {
+    struct Machine: Decodable, Hashable, Sendable { let id: String; let name: String; let connected: Bool }
+    let copyId: String
+    let machine: Machine
+    let whenAway: String
+    let awayMinutes: Int
+    var onServerSince: Double?
+    var goingBack: Bool?
+}
+struct ChatAwayAnswer: Decodable, Sendable { let away: ChatAway? }
 
 /// `place`: "server" or a machine. `folder`: one that is there; without it a copy of the project. `when`: a running turn ends first, or is
 /// stopped. `endWork`: background work that cannot move ends. `lastState`: back without the machine, with what was fetched last. `instance`: back

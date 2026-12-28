@@ -1,9 +1,10 @@
 "use client";
 
 // The quiet lines at a chat that has to do with a machine: its copy is being made or could not be made, or the machine cannot be reached, was stopped,
-// is no longer allowed or is gone, or nobody is signed in there. One line at a time, the first that explains why nothing moves. "Continue on the server" is a button here, never only a word.
+// is no longer allowed or is gone, or nobody is signed in there, or the chat works on the server because it is away. One line at a time, the first that explains why nothing moves. "Continue on the server" is a button here, never only a word.
 import { useEffect, useState } from "react";
 import { ghostSm } from "@/components/CbKit";
+import { AwayWords } from "@/components/machines/ChatAway";
 import type { ChatPlace } from "@/components/machines/chatPlace";
 import { MachineDataCard } from "@/components/machines/MachineData";
 import { MachineServiceList } from "@/components/machines/MachineServices";
@@ -41,6 +42,9 @@ function MachineLine({ place, chatId, busy, provider }: { place: ChatPlace; chat
         {!moving.gone && <button type="button" className={ghostSm} onClick={() => place.to(moving.copy.machineId)} data-machine-again>{t("Try again")}</button>}
       </>
     ));
+  }
+  if (!on && place.away?.now.onServerSince) {
+    return line("on-server", <AwayWords now={place.away.now} />, <button type="button" className={ghostSm} onClick={() => place.away?.choose("wait")} data-machine-stay-here>{t("Stay here")}</button>);
   }
   const missing = !notice && on?.machine ? cliMissing(on.machine.checks, provider) : null;
   if (missing) return line("missing", missingText(missing, t), <button type="button" className={ghostSm} onClick={() => openSettings(`machines:${on!.machine!.id}`)} data-machine-signin-way>{missingWay(missing, on!.machine!.name, t)}</button>);

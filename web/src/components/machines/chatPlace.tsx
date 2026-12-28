@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AllowMachine } from "@/components/machines/AllowMachine";
 import { useThisMachine } from "@/components/machines/MachineConnect";
+import { useChatAway, type AwayChoice } from "@/components/machines/ChatAway";
 import { BackToServer, BringIn, MoveToMachine } from "@/components/machines/MoveChat";
 import { errorFields, type Chat, type Workspace } from "@/lib/api";
 import { changeChatPlace, removeCopy, type CopyStep, type GrantWish, type MachineCopy, type OwnMachine, type PlaceAnswer } from "@/lib/api/machines";
@@ -40,6 +41,8 @@ export type ChatPlace = {
   giveUp: () => Promise<void>;
   /** In the desktop app: this chat goes on on the machine the app runs on. null: a browser, or it is there already. */
   here: { name: string | null; go: () => void; busy: boolean } | null;
+  /** What it does when the machine of its copy is away; null: it has none. */
+  away: AwayChoice;
   sheet: React.ReactNode;
 };
 
@@ -79,6 +82,7 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
   const bound = (): Bound => ({ of, chatId, project: project && { id: project.id, name: project.name } });
 
   const failed = useCallback((e: unknown) => pushInfo("Note", errorFields(e).text), [pushInfo]);
+  const away = useChatAway(chatId, failed);
   const nameOf = (id: string) => listed?.find((m) => m.id === id)?.name ?? own?.find((m) => m.id === id)?.name ?? "";
   const placed = useCallback((id: string, instance: string | null | undefined) => setChats((cs) => cs.map((c) => (c.id === id ? { ...c, instance: instance ?? null } : c))), [setChats]);
   const moved = (answer: PlaceAnswer) => {
@@ -142,7 +146,7 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
   const open = mine && { ...mine, project: mine.project && (workspace.projects.find((p) => p.id === mine.project!.id) ?? mine.project) };
   const goal = waiting ? listed?.find((m) => m.id === waiting.machineId) : undefined;
   return {
-    on, rows, scope,
+    on, rows, scope, away: fixed ? null : away,
     moving: waiting ? { copy: waiting, name: nameOf(waiting.machineId) || waiting.machineName || t("Machine"), step: steps.get(waiting.id) ?? waiting.step ?? null, connected: goal?.connected !== false, gone: Boolean(listed) && !goal } : null,
     came: chatId && copies ? cameBack(copies, chatId, activeChat?.instance) : null,
     to, allow: (machineId) => setSheet({ kind: "allow", machineId, then: false, ...bound() }),

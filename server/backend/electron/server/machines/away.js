@@ -4,7 +4,7 @@
 //   watchAway()                      server.js → ends it. SIGN_IN.of(account) → false: nobody is signed in to it on this server (tests answer for it)
 //   awayAgain()                      server.js, behind the resumption of the turns: what the last server run had begun of a move is brought to its end
 //   goesOnHere(chatId)               asked by gate.js for a turn that finds its machine away: does the chat go on here, now or later? Then the turn waits for that
-//   returnsNow(chatId)               the name of the machine, while the chat is on its way back and its next turn begins there, or ""
+//   onItsWay(chatId)                 also asked by gate.js: why its next turn waits a moment, because the chat is on its way, or ""
 //   setWhenAway(copy, word)          "server" | "wait"; "wait" also ends what is under way: the chats stay where they are now
 //   awayKnown(machineId)             the gateway said something new of it (routes.js `known`)
 //   awayOf(chat)                     → what the interface shows of it (routes.js), or null: no copy
@@ -21,7 +21,7 @@
 //   folder here. The history says so once. A usage limit here holds nobody: the turn waits for it like any other, or for the machine.
 // THERE  the processes of the chats count as ended from the moment they leave. The first thing the service hears when it is back is that they end (channel.js `welcome`), and
 //   nothing else of this begins before they are gone. As long as the machine is without a connection but awake, they may work on: their work is what `kept` is for.
-// BACK  The machine has been there for `backMinutes` without a break. The next turn waits (`returnsNow`), the running one and its agents end by themselves, monitors
+// BACK  The machine has been there for `backMinutes` without a break. The next turn waits (`onItsWay`), the running one and its agents end by themselves, monitors
 //   are ended; what was not fetched is fetched; the copy there takes up the state of here (code-again.js), or a new one is made when it cannot. A connection that breaks in the middle
 //   leaves the chats here, and the next one begins anew.
 // NO PING-PONG  after MOST moves within WITHIN_MS the chats stay here, and the history says it.
@@ -34,7 +34,7 @@ import { providerForChat } from "../providers/index.js";
 import { wakeChat } from "../projectbox/idle.js";
 import { backgroundWork } from "../runs/background.js";
 import { lastTaskList } from "../runs/compaction-attachments.js";
-import { instanceForProject } from "../runs/instance.js";
+import { instanceForProject, switchAfterTurn } from "../runs/instance.js";
 import { stopMonitor } from "../runs/monitors.js";
 import { ownTree, shareTree } from "../runs/own-worktree.js";
 import { compacting, pendingRunInputs, running, stopRun, waitForRunEnd } from "../runs/state.js";
@@ -50,6 +50,8 @@ import { lastKnown } from "./home.js";
 import { allowed, bind, endWorkOf, openWorkOf, refusalAt, scopeOf, setReturner, some, stayedOf, tellAgent } from "./place.js";
 
 export const AWAY_MS = 5 * 60_000, BACK_MS = 2 * 60_000;
+/** What stood against a move is asked again after this long: a sign-in, a merge or a workflow may be done with by then. */
+export const AGAIN_MS = 5 * 60_000;
 export const MOST = 3, WITHIN_MS = 6 * 3600_000;
 const ORDER_MAX = 60_000, SAID_MAX = 4_000;
 const fromEnvironment = (name, usual) => { const n = Number(process.env[name]); return Number.isFinite(n) && process.env[name] ? n : usual; };
@@ -60,6 +62,7 @@ const there = new Map();     // machine → { at }: this connection, and since w
 const plans = new Map();     // copy → ends its clock
 const moving = new Set();    // copies on which something is being done now
 const asked = new Set();     // chats whose turn is just finding its machine away
+const telling = new Set();   // chats that have come here and have not heard of it yet: their next turn is to begin with that
 const returning = new Map(); // chat → the name of the machine it is on its way to
 
 const minutesOr = (n, ms) => (Number.isFinite(n) && n !== null ? n * 60_000 : ms);
@@ -91,7 +94,9 @@ function mayLeave(id) {
 const sinceOf = (copy) => gone.get(copy.machineId) ?? time.now();
 const dueIn = (copy) => sinceOf(copy) + timesOf(copy).away - time.now();
 const turnStandsThere = (chatId) => turnsAway().some((t) => t.chatId === chatId);
-const hasToDo = ({ id }) => (asked.has(id) && running.has(id)) || turnStandsThere(id) || store.getPendingResume(id)?.reason === "machine" || Boolean(pendingRunInputs.get(id)?.length);
+/** A turn there that is to go on: one somebody has stopped only waits for its end. */
+const cutOffThere = (chatId) => turnStandsThere(chatId) && !store.getActiveRun(chatId)?.machineStop;
+const hasToDo = ({ id }) => (asked.has(id) && running.has(id)) || cutOffThere(id) || store.getPendingResume(id)?.reason === "machine" || Boolean(pendingRunInputs.get(id)?.length);
 
 function plan(id, ms, fn) {
   plans.get(id)?.();
@@ -126,12 +131,18 @@ async function cannotGoOn(copy, chats) {
 
 async function leave(id) {
   if (moving.has(id) || !mayLeave(id)) return;
-  if (!chatsThere(id).some(hasToDo)) return; // the next that is to do something there asks (goesOnHere)
+  if (!chatsThere(id).some(hasToDo)) { // the next that is to do something there asks (goesOnHere), but for a message behind a turn somebody has stopped
+    if (chatsThere(id).some((c) => turnStandsThere(c.id))) plan(id, timesOf(store.getMachineCopy(id)).away, () => leave(id));
+    return;
+  }
   moving.add(id);
   try { await leaveNow(id); } catch (e) {
     console.error(`[machine] copy ${id}: its chats do not go on here: ${e?.message || e}`);
     if (mayLeave(id)) sayOnce(id, chatsThere(id).map((c) => c.id), "failed", T`${nameOf(store.getMachineCopy(id))} is away. The chat waits for it, because its state could not be put into a folder here: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`);
-  } finally { moving.delete(id); }
+  } finally {
+    moving.delete(id);
+    if (mayLeave(id) && !plans.has(id)) plan(id, AGAIN_MS, () => leave(id));
+  }
 }
 async function leaveNow(id) {
   for (;;) {
@@ -168,7 +179,7 @@ function orderOf(chat) {
 function depart(copy, chats, lead, home) {
   const away = {
     chats: chats.map((c) => c.id), lead: lead.id, since: time.now(), state: "going", from: statesOf(copy), began: store.chatWorktree(lead.id)?.stood?.repos || {}, left: home.left, branch: home.branch,
-    owed: Object.fromEntries(chats.map((c) => [c.id, { turn: turnStandsThere(c.id), order: turnStandsThere(c.id) ? orderOf(c) : "", work: openWorkOf(c.id).map((w) => w.name) }])),
+    owed: Object.fromEntries(chats.map((c) => [c.id, { turn: cutOffThere(c.id), order: cutOffThere(c.id) ? orderOf(c) : "", work: openWorkOf(c.id).map((w) => w.name) }])),
     // Somebody had asked for the server already: then it is no loan.
     stays: chats.filter((c) => leavingOf(copy, c.id)).map((c) => c.id), ended: [],
   };
@@ -183,6 +194,7 @@ function arriveHere(id) {
   const lead = store.getChat(away.lead);
   const order = [away.lead, ...away.chats.filter((c) => c !== away.lead)].map((c) => store.getChat(c)).filter((c) => c?.instance === `machine-${id}`);
   const ended = [];
+  for (const chatId of Object.keys(away.owed)) telling.add(chatId);
   for (const c of order) {
     const services = bind(c.id, copy.fromInstance, null, { goesBack: true, line: T`${nameOf(copy)} is away. The chat goes on on the server, with the state that was fetched last, on the branch ${away.branch}.` });
     ended.push(...services);
@@ -196,6 +208,10 @@ function arriveHere(id) {
 
 /** The turns there are over for this server, and every chat hears where it is. Whatever of it a server that ended had not done is done by the next. */
 async function settle(id) {
+  const ids = Object.keys(store.getMachineCopy(id)?.about.away?.owed || {});
+  try { await settleNow(id); } finally { for (const c of ids) if (telling.delete(c)) wakeSoon(c); }
+}
+async function settleNow(id) {
   const { away, ...about } = store.getMachineCopy(id)?.about || {};
   if (!away) return;
   const lacks = await lackingHere(store.getMachineCopy(id)).catch(() => []);
@@ -209,6 +225,7 @@ async function settle(id) {
     }
     const now = store.getMachineCopy(id)?.about.away, { [chatId]: its, ...owed } = now?.owed || {};
     if (!its) continue;
+    switchAfterTurn(chatId); // it is told here, and better
     changeAway(id, { owed });
     if (chat && (store.getChat(chatId)?.instance || null) === now.instance) tellGone(store.getMachineCopy(id), { ...about, away: now }, chatId, its, lacks);
   }
@@ -228,9 +245,10 @@ function tellGone(copy, { missed = [], away }, chatId, { turn, order, work }, la
     lacks.length ? `The machine reported these, and this place does not have them: ${some(lacks)}.` : "",
     "What can only be done there you do not work around: put it on your task list (cbase_task_list) as an open entry, and on the agenda if the human should know. When the machine is back, this chat goes back there with your commits and open changes, and you are woken for it.",
   ].filter(Boolean).join(" ");
+  telling.delete(chatId);
   const waits = Boolean(store.getPendingResume(chatId)) || Boolean(pendingRunInputs.get(chatId)?.length);
   tellAgent(chatId, copy.fromInstance, { from: `machine-${copy.id}`, wake: turn && !waits, carried, by: "away", ended: away.ended, order });
-  queueMicrotask(() => { if (!running.has(chatId)) wakeChat(chatId, time.now()); });
+  wakeSoon(chatId);
 }
 
 // What the machine reported and this place lacks. The names are the machine's own: nothing here knows what any of them is good for.
@@ -244,7 +262,10 @@ async function lackingHere(copy) {
 }
 
 // ── Back ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export const returnsNow = (chatId) => (returning.has(chatId) && !worksOn(chatId) ? returning.get(chatId) : "");
+export function onItsWay(chatId) {
+  if (telling.has(chatId)) return T("The chat is moving to the server. It goes on there in a moment.");
+  return returning.has(chatId) && !worksOn(chatId) ? T`The chat is going back to ${returning.get(chatId)}. It goes on there.` : "";
+}
 /** Work beside the turn that comes to its end here; its report belongs to a turn, which it may have here. */
 const worksOn = (chatId) => backgroundWork(chatId).some((w) => w.kind !== "monitor");
 
@@ -274,7 +295,7 @@ async function comeBack(id, { chosen = false } = {}) {
     return;
   }
   const no = cannotGoBack(copy, chats);
-  if (no) { sayOnce(id, chats.map((c) => c.id), no.code, T`${nameOf(copy)} is connected again, but the chat stays on the server: ${no.text}`); return; }
+  if (no) { sayOnce(id, chats.map((c) => c.id), no.code, T`${nameOf(copy)} is connected again, but the chat stays on the server: ${no.text}`); planBack(id, AGAIN_MS); return; }
   moving.add(id);
   const link = there.get(copy.machineId), held = new Set();
   try { await backNow(id, held, () => there.get(copy.machineId) === link && machineOnline(copy.machineId)); } catch (e) {
@@ -285,6 +306,7 @@ async function comeBack(id, { chosen = false } = {}) {
   } finally {
     moving.delete(id);
     for (const c of held) { returning.delete(c); wakeSoon(c); }
+    if (!plans.has(id)) planBack(id, AGAIN_MS); // nothing, unless they are still here
   }
 }
 const wakeSoon = (chatId) => queueMicrotask(() => { if (!running.has(chatId)) wakeChat(chatId, time.now()); });
@@ -429,7 +451,7 @@ export function watchAway() {
     over = true;
     for (const off of offs) off();
     for (const end of plans.values()) end();
-    for (const m of [plans, gone, there, moving, asked, returning]) m.clear();
+    for (const m of [plans, gone, there, moving, asked, telling, returning]) m.clear();
     setReturner(null);
   };
 }

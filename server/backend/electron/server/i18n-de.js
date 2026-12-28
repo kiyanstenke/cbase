@@ -2656,6 +2656,7 @@ export const DE = {
   "Bring the chat back to the server first, then choose its new place.": "Hol den Chat erst auf den Server zurück, dann wähle seinen neuen Ort.",
   "This chat belongs to no project, so there is nothing to copy. Choose a folder on the machine.": "Dieser Chat gehört zu keinem Projekt, es gibt also nichts zu kopieren. Wähle einen Ordner auf der Maschine.",
   "The place or the project of this chat changed meanwhile.": "Der Ort oder das Projekt dieses Chats hat inzwischen gewechselt.",
+  "The chat is moving to the server. It goes on there in a moment.": "Der Chat zieht gerade auf den Server um und macht dort gleich weiter.",
   "The chat is going back to {}. It goes on there.": "Der Chat zieht gerade zurück auf {0} und macht dort weiter.",
   "{} is not connected. If it does not come back soon, the chat goes on on the server.": "{0} ist nicht verbunden. Kommt es nicht bald zurück, macht der Chat auf dem Server weiter.",
   "{} is away. The chat waits for it, because a workflow is open that works there.": "{0} ist weg. Der Chat wartet darauf, weil ein Workflow offen ist, der dort arbeitet.",

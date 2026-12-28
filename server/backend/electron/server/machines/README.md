@@ -34,6 +34,9 @@ it hosts processes and files and decides nothing about chats.
 | `docker-there.js` | the one place that starts programs for services and asks Docker, by the project name of the copy |
 | `data.js` | the data of the databases: the question to the person, PostgreSQL from container to container, what goes when it was interrupted |
 | `home.js` | the way back into a folder: a chat that leaves its copy goes on in a working folder of its own here |
+| `away.js` | a chat whose machine is away goes on here, and back when it is there again: when, who, how often, and what it is told |
+| `backup.js` | what stands in the copies is fetched during a long turn too: how often, when not, and the clock of both |
+| `code-again.js` | the way back of the code into a copy that is there already; what nobody had fetched stands beside it |
 | `permission.js` | who may work on a machine, asked before every turn and at every step of a turn whose loop runs here |
 | `place.js` | where a chat works, chosen: who may, every refusal with its code, the switch itself, the choice of an agent |
 | `move.js` | what an agent does with them (`cbase_machine`): what it hears of them, the move it asks for, the card for a folder of the person; the machine a child chat or a scheduled job begins on |
@@ -284,6 +287,14 @@ in) ends an occurrence with a notice and is not tried again by itself, for only 
   meanwhile nothing is written over, and the agent is told where its work stands. Its branch only goes forward: work that does not hold what was committed here meanwhile
   gets a branch beside it (`advance` in `code-program.js`), and everybody is told the branch that is checked out there now (`branchNow`), not the one it was made with. If nothing was done there, or its instance is not the one the copy was
   made from, it goes on where it was. Such a folder belongs to one instance of one project (`../runs/own-worktree.js`).
+- **And when its machine is away?** It waits, or it goes on here (`about.whenAway` of the copy, `away.js`). The choice belongs to the copy: every chat in it leaves and goes back with the others,
+  into one folder. Away counts from the last connection, or from the start of this server; a machine somebody stopped or may not use any more is not "away". The old
+  processes count as ended the moment the chats leave, and the service ends them with the first word it hears; before that is done nothing looks at the copy.
+- **Back into the old copy, or a new one?** The old one: its packages, ignored files and data are there. `code-again.js` moves only repositories in which something was done here. Did both sides
+  work, the copy stands at the state of here afterwards, its commits stay on their branch and its open changes are a commit on `cbase/unfetched-<chat>`. A copy
+  that cannot take that (a merge open there, a file in the way) is left as it is, and a new one is made beside it.
+- **What does the fetch during a turn disturb?** Nothing: it reads with an index of its own, takes no lock and runs no hook. An unchanged fingerprint is not fetched, and a slow line is asked
+  less often (`backup.js`).
 - **And into the project folder here?** Only by the word of a person, `POST /api/machines/copies/:id/bring`: as a commit or as open changes. The open changes here
   stay open and the staged ones staged; a conflict, a file in the way, a staged change of the same file or another git at work is a no with its paths and
   nothing is written. What fails in the middle is undone. While an agent works in that folder it is a 409 `FOLDER_BUSY`.

@@ -71,6 +71,8 @@ final class MachinesStore: ObservableObject {
     @Published private(set) var lookedFor: Set<String> = []
     /// Counts what may have changed the question about data (`machine_data`, a machine came or went), per chat; "" for all of them.
     @Published private(set) var dataTicks: [String: Int] = [:]
+    /// What the chats that were opened do when their machine is away.
+    @Published private(set) var aways: [String: ChatAway] = [:]
     /// The moment of the newest machine this person has seen on the page.
     @Published private(set) var looked = 0.0
 
@@ -199,6 +201,8 @@ final class MachinesStore: ObservableObject {
         case "run": aRunChanged()
         case "machine_data", "machine_services":
             if let chat = event["chatId"]?.stringValue { dataTicks[chat, default: 0] &+= 1 }
+        case "machine_away":
+            for chat in event["chats"]?.arrayValue ?? [] { if let id = chat.stringValue { dataTicks[id, default: 0] &+= 1 } }
         default: break
         }
     }
@@ -408,8 +412,11 @@ final class MachinesStore: ObservableObject {
         try await (signedIn().get("/api/machines", query: Self.scope(nil, projectId)) as PlaceMachines).machines
     }
     func setDefault(_ projectId: String, _ machine: String?) async throws -> String? {
-        let body: JSONValue = .object(["defaultMachine": machine.map(JSONValue.string) ?? .null])
-        return try await (signedIn().put("/api/projects/\(projectId)/machine", body: body) as ProjectMachine).defaultMachine
+        try await setProject(projectId, ["defaultMachine": machine.map(JSONValue.string) ?? .null]).defaultMachine
+    }
+    func ofProject(_ projectId: String) async throws -> ProjectMachine { try await signedIn().get("/api/projects/\(projectId)/machine") }
+    func setProject(_ projectId: String, _ what: [String: JSONValue]) async throws -> ProjectMachine {
+        try await signedIn().put("/api/projects/\(projectId)/machine", body: JSONValue.object(what))
     }
     /// A turn is waited for, a copy is made behind the answer; fetching before the way back takes as long as the work is large.
     func move(_ chatId: String, _ wish: PlaceWish) async throws -> PlaceAnswer {
@@ -417,6 +424,15 @@ final class MachinesStore: ObservableObject {
         Task { await readCopies() }
         return answer
     }
+    /// What it does when its machine is away; none for a chat in no copy, and on a server that does not know the question yet. A read that failed claims
+    /// nothing; the next word of the server asks again.
+    func readAway(_ chatId: String) async {
+        do { aways[chatId] = try await (signedIn().get("/api/chats/\(chatId)/machine/away") as ChatAwayAnswer).away } catch let no as APIError where no.status == 404 { aways[chatId] = nil } catch {}
+    }
+    func setAway(_ chatId: String, _ word: String) async throws {
+        aways[chatId] = try await (signedIn().put("/api/chats/\(chatId)/machine/away", body: ["whenAway": word]) as ChatAwayAnswer).away
+    }
+
     /// nil: nothing to choose, also on a server that does not know the question yet.
     func data(_ chatId: String) async throws -> MachineData? {
         do { return try await signedIn().get("/api/chats/\(chatId)/machine/data") } catch let no as APIError where no.status == 404 { return nil }

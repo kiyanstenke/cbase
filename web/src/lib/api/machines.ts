@@ -125,8 +125,11 @@ export const machineFolders = (id: string, path: string, scope: MachineScope) =>
   api<MachineFolders>(`/api/machines/${enc(id)}/folders${query({ path, ...scopeQuery(scope) })}`, { cache: "no-store" });
 
 /** What of a project goes along although Git does not know it. `extraFiles` null: nobody has chosen yet. */
-export type ProjectMachineBody = { defaultMachine?: string | null; extraFiles?: string[] | null };
-export type ProjectMachine = { defaultMachine: string | null; extraFiles: string[] | null };
+export type WhenAway = "wait" | "server";
+/** `whenAway`: what a new copy of the project begins with. The minutes null: as the server is set. */
+export type ProjectMachineBody = { defaultMachine?: string | null; extraFiles?: string[] | null; whenAway?: WhenAway; awayMinutes?: number | null; backMinutes?: number | null };
+export type ProjectMachine = { defaultMachine: string | null; extraFiles: string[] | null; whenAway?: WhenAway; awayMinutes?: number | null; backMinutes?: number | null };
+export const projectMachine = (projectId: string) => api<ProjectMachine>(`/api/projects/${enc(projectId)}/machine`, { cache: "no-store" });
 export const setProjectMachine = (projectId: string, body: ProjectMachineBody) => send<ProjectMachine>("PUT", `/api/projects/${enc(projectId)}/machine`, body);
 /** `chosen`: goes along, as somebody chose it or, as long as nobody has (`asked` false), as the server would. `more`: there are more than are named. */
 export type ExtraFile = { path: string; size: number; secret?: boolean; chosen: boolean };
@@ -145,6 +148,18 @@ export type PlaceWish = { place: string; folder?: string; when?: "afterTurn" | "
 export type PlaceAnswer = { chat: Chat; place: string; state: "now" | "afterTurn" | "building"; copy?: { id: string }; fetched?: { branches?: CameBranch[]; notes?: CopyNote[] } };
 export type OpenWork = { kind: string; name: string };
 export const changeChatPlace = (chatId: string, wish: PlaceWish) => send<PlaceAnswer>("POST", `/api/chats/${enc(chatId)}/place`, wish);
+
+/** What a chat in a copy does when its machine is away. `onServerSince`: it works on the server for that reason, and goes back by itself; null: it does not. */
+export type ChatAway = { copyId: string; machine: { id: string; name: string; connected: boolean }; whenAway: WhenAway; awayMinutes: number; backMinutes: number; onServerSince: number | null; goingBack: boolean };
+const awayPath = (chatId: string) => `/api/chats/${enc(chatId)}/machine/away`;
+/** null: the chat works in no copy, or the server does not know the question yet. */
+export async function chatAway(chatId: string): Promise<ChatAway | null> {
+  try { return (await api<{ away?: ChatAway | null }>(awayPath(chatId), { cache: "no-store" }))?.away ?? null; } catch (e) {
+    if ((e as { httpStatus?: number }).httpStatus === 404) return null;
+    throw e;
+  }
+}
+export const setChatAway = (chatId: string, whenAway: WhenAway) => send<{ away: ChatAway | null }>("PUT", awayPath(chatId), { whenAway });
 
 // ── The data of a project's services ────────────────────────────────────────────────────────────────────────────────────────
 

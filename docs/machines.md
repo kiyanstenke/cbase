@@ -58,6 +58,22 @@ out of a folder of yours nothing is carried away. The folders cbase keeps there 
 **When the machine is away** (asleep, no network), what runs there goes on as long as the machine is awake, and the chat shows what it missed when the
 machine is back. An OpenRouter chat finishes its running command and then waits, because its model works on the server.
 
+**Going on without the machine.** A chat that works in a copy waits for its machine. In the menu of its place you can choose "Go on on the server" instead; the
+default for new chats of a project is on its "Instances" tab, with the two times.
+
+- *Away.* If the machine has had no connection for five minutes and the chat has something to do (its turn was cut off, or a message waits), the chat goes on on
+  the server, in a folder of its own, with the state that was fetched last. cbase fetches commits and open changes at the end of every turn and every few minutes
+  during a long one. The agent is told what may be missing and what this place lacks, and puts what only the machine can do on its task list.
+- *Back.* When the machine has been connected for two minutes, whatever the chat still had running there is ended first. Then the turn on the server comes to its
+  end, and the chat goes back into its copy with its commits and open changes. Work of the copy that had never been fetched is not mixed in: it stands beside it as
+  a branch, and the history names it. If the copy cannot take the state (a merge is open there, a file is in the way), a new copy is made and the old one stays.
+- *Together.* Chats that share a copy, such as a chat and its children, move together.
+- *Waiting all the same.* A chat waits if a workflow is open in it, if nobody is signed in to its provider on the server, or if you stopped the machine or took
+  its permission back. After three moves within six hours it stays on the server.
+- *Your word counts.* If you choose a place yourself, choose "Wait" or "Stay here", or archive the chat, it does not move by itself any more.
+
+A machine without a connection that is awake works on until it is back. Services and databases that ran in the copy do not run on the server.
+
 **When the chat comes back** to the server, it goes on in a working folder of its own, on a branch of its own. The project folder on the server stays as it is
 until you bring the work in.
 

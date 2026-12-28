@@ -572,7 +572,7 @@ export function ChatStage(props: ChatStageProps) {
           {/* The fixed hints in the same column as the dock: the reading column itself, 784 px minus its own side padding (2 x 24 px) = 736;
               on a narrow stage the same width as the dock. They belong to the conversation: they are not shown in the code area
               (the chat tab carries the mark). */}
-          {!codeFront && activeId && (limitWait || wfRun || machinePlace.on || machinePlace.moving) && (
+          {!codeFront && activeId && (limitWait || wfRun || machinePlace.on || machinePlace.moving || machinePlace.away?.now.onServerSince) && (
             <div className="relative mx-auto flex w-full max-w-[784px] flex-col gap-1.5 px-4 pb-2 empty:hidden sm:px-6">
         {/* The machine this chat works on is away or stopped, or a copy is being made for it. */}
         <MachineNotice place={machinePlace} chatId={activeId} busy={busy} provider={currentProvider} />

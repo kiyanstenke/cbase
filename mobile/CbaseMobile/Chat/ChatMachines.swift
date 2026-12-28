@@ -6,7 +6,8 @@ import SwiftUI
 // Choosing never moves a chat by itself: a sheet says what moves, what ends and what stays, then its yes does it (Chat/ChatMachineSheets.swift). The
 // sheet hangs on the model of its chat, so it can never move another one; a draft becomes a chat only with the yes.
 //
-// Identifiers: `chat-machine-notice` with its buttons `machine-to-server`, `machine-give-up`, `machine-again`, `machine-signin-way`. The entries of the
+// Identifiers: `chat-machine-notice` with its buttons `machine-to-server`, `machine-give-up`, `machine-again`, `machine-signin-way`,
+// `machine-stay-here`. The entries of the
 // menu are found by their words: SwiftUI hands no identifier down to them.
 
 enum ChatPlaceSheet: Identifiable {
@@ -34,6 +35,8 @@ struct ChatPlace {
     let moving: Moving?
     /// Fetched work that nobody has brought in yet.
     let came: MachineCopy?
+    /// What it does when the machine of its copy is away; nil: it has none.
+    let away: ChatAway?
 
     init(_ store: MachinesStore, _ model: ChatViewModel) {
         let chat = model.chat, id = model.isDraft ? nil : chat.id
@@ -45,6 +48,7 @@ struct ChatPlace {
             let name = [store.name(copy.machineId), copy.machineName ?? "", L("Machine")].first { !$0.isEmpty } ?? ""
             return Moving(copy: copy, name: name, step: store.steps[copy.id] ?? copy.step, connected: store.place(copy.machineId)?.connected != false, gone: store.here != nil && store.place(copy.machineId) == nil)
         }
+        away = chat.instancePinned || model.archived ? nil : id.flatMap { store.aways[$0] }
         came = id.flatMap { MachineRules.cameBack(store.copies ?? [], chatId: $0, instance: chat.instance) }
     }
     /// Only a list that was read can say that it is gone.
@@ -73,6 +77,9 @@ extension ChatViewModel {
             await machines.readCopies()
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
+    func chooseAway(_ word: String) async {
+        do { try await machines?.setAway(chat.id, word) } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
     /// A message of the person that is no draft of theirs: the field and what stands in it stay as they are.
     func tellAgent(_ text: String) async throws {
         struct Body: Encodable { let text: String; let sendId: String }
@@ -100,6 +107,9 @@ struct ChatMachines: ViewModifier {
                 guard store.here != nil, !model.isDraft else { return }
                 await store.readCopies()
                 await store.lookFor([model.chat.instance])
+            }
+            .task(id: "\(model.chat.id) \(store.here != nil) \(model.chat.instance ?? "") \(store.dataTick(model.chat.id))") {
+                if store.here != nil, !model.isDraft { await store.readAway(model.chat.id) }
             }
             .sheet(item: $model.placeSheet, onDismiss: { onward = allowed; allowed = nil }) { which in
                 sheet(which).cbSheet(.whole)
@@ -154,8 +164,21 @@ struct ChatMachineEntries: View {
                 }
             }
         }
+        if let away = place.away {
+            Section(L("When {name} is away", ["name": away.machine.name])) {
+                choice(L("Wait"), "wait", away)
+                choice(L("Go on on the server"), "server", away, L("After {n} minutes, if there is something to do. It goes back by itself.", ["n": away.awayMinutes]))
+            }
+        }
         if let came = place.came {
             Section { Button(L("Bring in what came back …")) { model.placeSheet = .bring(came) } }
+        }
+    }
+    private func choice(_ title: String, _ word: String, _ away: ChatAway, _ hint: String = "") -> some View {
+        let chosen = away.whenAway == word
+        return Button { if !chosen { Task { await model.chooseAway(word) } } } label: {
+            if chosen { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+            if chosen, !hint.isEmpty { Text(verbatim: hint) }
         }
     }
 }
@@ -209,6 +232,10 @@ struct ChatMachineStrip: View {
         } else if let notice {
             row(MachineRules.noticeText(notice, when: MachineRules.momentText(notice.since, now: now, locale: Loc.locale))) {
                 button(L("Continue on the server"), "machine-to-server", main: true) { if let on = place.on { model.placeSheet = .back(on, nil) } }
+            }
+        } else if place.on == nil, let away = place.away, let since = away.onServerSince {
+            row(MachineRules.awayText(away, when: MachineRules.momentText(since, now: now, locale: Loc.locale))) {
+                button(L("Stay here"), "machine-stay-here", main: true) { Task { await model.chooseAway("wait") } }
             }
         } else if let machine = place.on?.machine, let missing = MachineRules.missing(machine.checks, provider: model.providerNow) {
             row(missing.text) { button(missing.way(machine.name), "machine-signin-way", main: true) { state.openSettings("machines:\(machine.id)") } }

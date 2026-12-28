@@ -181,6 +181,11 @@ enum MachineRules {
         var connected = true
         var slots: PlaceMachine.Slots?
     }
+    /// Why a chat of a machine works on the server just now.
+    static func awayText(_ a: ChatAway, when: String) -> String {
+        if !a.machine.connected { return L("On the server since {time}, {name} is away", ["time": when, "name": a.machine.name]) }
+        return a.goingBack == true ? L("Going back to {name}", ["name": a.machine.name]) : L("On the server since {time}, {name} is connected again", ["time": when, "name": a.machine.name])
+    }
     /// Why a parked turn waits for its machine: `evidence` of the wait row, "places", "update" or "copy" (the one it begins in is still being made);
     /// anything else: it is not back yet. `m` nil: which machine is not known here (yet), and still nobody waits for a limit.
     static func waitText(_ evidence: String, _ m: Awaited?) -> String {

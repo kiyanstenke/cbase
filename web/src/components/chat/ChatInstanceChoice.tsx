@@ -13,6 +13,7 @@
 // where there is one here. While the chat works on a machine no instance is marked; choosing one leads back to the server.
 import { Menu, MenuEntry, MenuSeparator } from "@/components/CbKit";
 import { CaretDown } from "@/components/chat/ChatIcons";
+import { AwayEntries } from "@/components/machines/ChatAway";
 import type { ChatPlace } from "@/components/machines/chatPlace";
 import { MachineIcon } from "@/components/machines/parts";
 import { instanceTitle } from "@/components/projects/InstanceDialogs";
@@ -118,6 +119,7 @@ export function ChatInstanceChoice({ t, location, options, active, onPick, onCop
       {rows.length > 0 && <MenuSeparator />}
       {rows.length > 0 && <div className="px-2.5 pb-1 pt-1.5 text-[11px] text-dim">{t("Your machines")}</div>}
       {rows.map((r) => <MachineEntry key={r.id} r={r} t={t} place={place} />)}
+      <AwayEntries away={place.away} />
       {place.came && (
         <>
           <MenuSeparator />

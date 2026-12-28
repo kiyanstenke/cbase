@@ -22,7 +22,7 @@
 //   cameBack(copies, chatId, instance) the copy whose fetched work can be brought in here
 //
 // A PERMISSION IS A WISH until the machine has noted it (`confirmed`). Nothing here calls a wish allowed.
-import type { CopyNote, CopyStep, DataChoice, DataService, ExtraFile, GrantKind, GrantWish, MachineChecks, MachineCopy, MachineGrant, OwnMachine, PlaceMachine, SignIn } from "./api/machines.js";
+import type { ChatAway, CopyNote, CopyStep, DataChoice, DataService, ExtraFile, GrantKind, GrantWish, MachineChecks, MachineCopy, MachineGrant, OwnMachine, PlaceMachine, SignIn } from "./api/machines.js";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 
@@ -163,6 +163,11 @@ export function noticeText(n: Notice, when: string, t: T): string {
     case "away": return t("{name} is not connected. Wake it, or continue on the server.", { name: n.name });
   }
 }
+/** Why a chat of a machine works on the server just now. */
+export const awayText = (a: ChatAway, when: string, t: T): string =>
+  !a.machine.connected ? t("On the server since {time}, {name} is away", { time: when, name: a.machine.name })
+    : a.goingBack ? t("Going back to {name}", { name: a.machine.name })
+    : t("On the server since {time}, {name} is connected again", { time: when, name: a.machine.name });
 /** Why a parked turn waits for its machine: `evidence` of the wait row, "places", "update" or "copy" (the one it begins in is still being made); anything
  *  else: it is not back yet. `m` null: which machine is not known here (yet), and still nobody waits for a limit. */
 export const waitText = (evidence: string, m: { name: string; connected?: boolean; slots?: { used: number; max: number } } | null, t: T): string =>

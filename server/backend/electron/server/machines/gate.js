@@ -24,7 +24,7 @@ import { isHalted, rememberHalted } from "../runs/project-lock.js";
 import { onRunEnd, running } from "../runs/state.js";
 import * as store from "../store.js";
 import { leftOverOf, machineOnline } from "./channel.js";
-import { goesOnHere, returnsNow } from "./away.js";
+import { goesOnHere, onItsWay } from "./away.js";
 import { beginsIn } from "./copies.js";
 import { refusalAt, scopeOf } from "./place.js";
 import { UPDATE_LOOK_MS, holdsForUpdate } from "./update.js";
@@ -61,8 +61,8 @@ export function machineLock(chatId, purpose, core = null, now = Date.now()) {
   const machineId = machineOfCopy(name);
   const projectId = chat?.projectId || null;
   if (machineId === null) {
-    const back = purpose === "turn" && !core ? returnsNow(chatId) : "";
-    if (back) return wait(projectId, "back", T`The chat is going back to ${back}. It goes on there.`);
+    const moves = purpose === "turn" && !core ? onItsWay(chatId) : "";
+    if (moves) return wait(projectId, "moves", moves);
     const copy = chat && !core ? beginsIn(chat.id) : null;
     if (!copy) return null;
     const at = store.getMachine(copy.machineId)?.name || copy.about.gone || "?";

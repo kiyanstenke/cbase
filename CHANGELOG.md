@@ -17,12 +17,19 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
   copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible. In the middle of a merge, a rebase or the like
   no child is started, and the parent hears how to end it. Repositories the child does not have, submodules among them, are named to both.
+- A chat that works in a copy on a machine can go on on the server when that machine is away: "Go on on the server" in the menu of its place, with a default and
+  the times per project on its "Instances" tab. After five minutes without a connection, and only if there is something to do, the chat goes on with the state
+  fetched last. When the machine has been back for two minutes, the chat returns to its copy with its commits and open changes; what had not been fetched from
+  there stands beside it as a branch. The agent and the history say every move. Without the choice a chat waits, as before.
+- Work in a copy on a machine is also fetched every few minutes during a long turn, commits and open changes, and only when something has changed.
 - A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
   device shows the new name without a reload, an open agenda and the sheet that moves a chat too. A name of blanks and invisible characters alone is none.
 - HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
   `PUT /api/ui-lang` takes `chosen: true` when a person chose the language.
 - HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`, `host`) and `why`, the sentence
   for it; the answers of the Git routes with `authRequired` carry the same `reason`. `said` is what the host itself wrote.
+- HTTP API: `GET` and `PUT /api/chats/:id/machine/away` read and set what a chat does when its machine is away (`whenAway`: `wait` or `server`), and the event
+  `machine_away` tells a change. `GET /api/projects/:id/machine` is new; it and its `PUT` carry `whenAway`, `awayMinutes` and `backMinutes`.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ### Changed
