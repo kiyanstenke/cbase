@@ -107,7 +107,9 @@ final class AccountsUITests: LookUITestBase {
         cancel.tap()
         XCTAssertTrue(waitForFixture(timeout: 12) { self.calls(server, "DELETE").count == 1 }, "The cancelled account stayed")
 
-        // Somebody who is connected already: the server ends it, and the page says under which name.
+        // Somebody who is connected already: the server ends it, and the page says under which name. Without the console the card is short again, and
+        // the button may lie under the header.
+        XCTAssertTrue(scrollUp(app, app.buttons["account-add-claude"]), "“Add account” cannot be reached")
         app.buttons["account-add-claude"].tap()
         reach(app, cancel, "The sign-in")
         says(server, ["twice": "claude-00000003"])

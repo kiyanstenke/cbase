@@ -814,8 +814,11 @@ class CbaseUITestBase: XCTestCase {
     /// stays short — a long drag downward would, in a sheet, pull not the list but the
     /// sheet itself.
     func scrollUp(_ app: XCUIApplication, _ element: XCUIElement, attempts: Int = 5) -> Bool {
+        // Under the glass of the header a row counts as hittable, and the bar takes the tap.
+        let bar = app.navigationBars.firstMatch
+        let reachable = { element.exists && element.isHittable && !(bar.exists && element.frame.midY < bar.frame.maxY) }
         for _ in 0..<attempts {
-            if element.exists, element.isHittable { return getsOperable(element) }
+            if reachable() { return getsOperable(element) }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(
                 forDuration: 0.02,
                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
@@ -824,7 +827,7 @@ class CbaseUITestBase: XCTestCase {
             )
             Thread.sleep(forTimeInterval: 0.35)
         }
-        return element.exists && element.isHittable && getsOperable(element)
+        return reachable() && getsOperable(element)
     }
 
     /// Flips a SwiftUI `Toggle` in a settings list whose label carries several
