@@ -17,6 +17,8 @@ app.setPath("userData", DATA);
 app.setPath("home", HOME);
 process.env.HOME = HOME;
 app.commandLine.appendSwitch("use-mock-keychain");
+// Nobody sees these pages, and macOS then gives them the lowest priority there is (4 instead of 47, measured): on a busy Mac they stood still for more than 30 s.
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.setActivationPolicy("accessory"); // no icon in the Dock
 app.on("window-all-closed", () => {});
 BrowserWindow.prototype.show = () => {}; // the window comes up for nobody

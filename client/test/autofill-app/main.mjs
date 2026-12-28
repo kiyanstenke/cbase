@@ -13,6 +13,8 @@ import { PAGES } from "./pages.mjs";
 const { CBASE_BENCH_OUT: OUT, CBASE_BENCH_DATA: DATA } = process.env;
 app.setPath("userData", DATA);
 app.commandLine.appendSwitch("use-mock-keychain");
+// Nobody sees these pages, and macOS then gives them the lowest priority there is (4 instead of 47, measured): on a busy Mac they stood still for more than 30 s.
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.setActivationPolicy("accessory"); // no icon in the Dock
 app.on("window-all-closed", () => {});
 let away = () => {}; // the views go before the process: with them it ends in a crash

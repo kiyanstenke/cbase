@@ -12,6 +12,8 @@ import { AT, COOKIES, DAY, OTHERS } from "./cookies.mjs";
 const { CBASE_BENCH_OUT: OUT, CBASE_BENCH_DATA: DATA } = process.env;
 app.setPath("userData", DATA);
 app.commandLine.appendSwitch("use-mock-keychain");
+// Nobody sees these pages, and macOS then gives them the lowest priority there is (4 instead of 47, measured): on a busy Mac they stood still for more than 30 s.
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.setActivationPolicy("accessory"); // no icon in the Dock
 const got = {};
 app.on("window-all-closed", () => {});
@@ -77,7 +79,7 @@ async function withTabs(jar) {
   const slow = async () => {
     await page.executeJavaScript(`for (const [p, o] of [["page", {}], ["outlives", { keepalive: true }], ["worker", {}]]) fetch("/slow-" + p, o).catch(() => {}); 1`);
     const under = () => Object.fromEntries(web.held.map((x) => [x.path, x.sid]));
-    // Seen missing once, all three, in a gate of 28.12.2026 and in none of 54 repetitions: if it happens again, this says who did not answer.
+    // Seen missing in two gates of 28.12.2026, before the pages kept their priority: if it happens again, this says who did not answer.
     await until(() => Object.keys(under()).length === 3).catch(async (e) => {
       const within = (p) => Promise.race([p.catch(String), new Promise((r) => { setTimeout(r, 2_000, "no answer"); })]);
       const state = await within(page.executeJavaScript(`navigator.serviceWorker.ready.then((r) => [document.visibilityState, r.active?.state, r.waiting?.state, navigator.serviceWorker.controller?.state].join())`));
