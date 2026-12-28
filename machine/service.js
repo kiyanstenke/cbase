@@ -277,6 +277,7 @@ export async function startService({ url, approach = async () => ({ url, headers
     // A shell asks for git by its name, and would meet what stands first in the PATH.
     if (frame.purpose === "git" && inPath("git", env) !== inPath("git", env, standIns)) no("PROGRAM_MISSING", "git is not installed on this machine");
     const [program, all] = programOf(frame.program, args, env, standIns);
+    if (frame.purpose !== "terminal") Object.assign(env, platform.noDialog(env)); // an agent that tries `git` must not put a dialog on the screen
     return { program, args: all, cwd: frame.cwd, env };
   }
   /** The environment of the login shell as it is now: a program may have been installed since. One question for all who ask meanwhile. */

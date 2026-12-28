@@ -6,10 +6,10 @@
 // platform/"; `familyIn` without comparing the start time → "a number that belongs to somebody else"; an unknown system falls back to
 // linux → "an unknown system"; the folder of the socket taken as it is → "a folder others can write to"; a question that broke off read as "none" → "a
 // question that breaks off"; a door of macOS taken for the program behind it, or another folder of tools for the one that was chosen and is gone
-// → "what only stands in".
+// → "what only stands in"; `noDialogBelow` always {} → the same.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -18,7 +18,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { signatureFits } from "../approval.js";
 import { FUNCTIONS, SYSTEMS, platformFor } from "../platform/index.js";
-import { standInsBelow } from "../platform/darwin/developer-tools.js";
+import { noDialogBelow, standInsBelow } from "../platform/darwin/developer-tools.js";
 import { addressOf } from "../platform/linux.js";
 import { familyIn } from "../platform/posix-common.js";
 import { inPath, measure } from "../checks.js";
@@ -129,11 +129,15 @@ test("what only stands in for a program is seen without starting it, counts as n
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-machine-tools-")));
   try {
     const lay = (...parts) => { const file = path.join(root, ...parts); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `#!/bin/sh\necho "$0" >> "${root}/ran"\necho 2.1.0\n`, { mode: 0o755 }); return file; };
+    const named = (env = {}) => Object.entries(noDialogBelow(root, env)).map(([n, v]) => [n, fs.existsSync(v)]);
     const names = (env = {}) => standInsBelow(root, env).map((f) => path.relative(root, f));
     const [git, python, xcodebuild] = ["git", "python3", "xcodebuild"].map((n) => path.relative(root, lay("usr", "bin", n)));
     assert.deepEqual(names(), [git, python, xcodebuild], "no developer tools at all");
+    assert.deepEqual(named(), [["DEVELOPER_DIR", false]]);
+    assert.deepEqual(named({ DEVELOPER_DIR: path.join(root, "none") }), [], "what the person named stays");
     for (const n of ["git", "python3"]) lay("Library/Developer/CommandLineTools/usr/bin", n);
     assert.deepEqual(names(), [xcodebuild], "the small ones");
+    assert.deepEqual(named(), [], "git is there: nothing would ask");
     fs.mkdirSync(path.join(root, "var/db"), { recursive: true });
     fs.symlinkSync("/Applications/Tools.app/Contents/Developer", path.join(root, "var/db/xcode_select_link"));
     assert.deepEqual(names(), [git, python, xcodebuild], "the ones that were chosen are gone: no others take their place");
@@ -156,6 +160,14 @@ test("what only stands in for a program is seen without starting it, counts as n
     assert.equal(fs.existsSync(path.join(root, "ran")), false, "nothing was started");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
   for (const f of here.standIns(process.env)) assert.ok(path.isAbsolute(f));
+});
+
+test("a named folder that is missing: the door of the system says so and ends, it opens no dialog", { skip: !fs.existsSync("/usr/bin/xcrun") && "no Mac" }, () => {
+  const DEVELOPER_DIR = path.join(process.env.HOME, "none");
+  for (const door of ["git", "python3"]) {
+    const { status, stderr } = spawnSync(path.join("/usr/bin", door), ["--version"], { env: { PATH: "/usr/bin:/bin", DEVELOPER_DIR }, encoding: "utf8" });
+    assert.deepEqual([status, stderr.trim()], [1, `xcrun: error: missing DEVELOPER_DIR path: ${DEVELOPER_DIR}`], door);
+  }
 });
 
 test("listeners names address and port", async () => {

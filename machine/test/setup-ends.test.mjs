@@ -8,6 +8,8 @@
 //                         `clearLeftovers` without its loop (hangs) → "a crash …"
 //   machine/service.js    `halt` or `close` waiting for the set-up before anything else (hang) → "everything stopped …", "the service ends …"; the set-up not
 //                         ended by `halt` (hangs) → "everything stopped …"; `cancels` not compared → "cancelled while …"; `clearLeftovers` not called (hangs) → "a crash …"
+// And here, for its bench: what the system would ask with a dialog is asked by nobody but the person in their terminal (machine/service.js, `noDialog`
+// not laid into the environment, or into that of the terminal too → "a program that is not installed …").
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -172,4 +174,16 @@ test("a crash of the service leaves an npm: the next one ends it, with what it s
   assert.equal(m.watch.alive.size, 3);
   await m.service();
   await Promise.all(ALL.map((n) => m.watch.gone(n)));
+}));
+
+test("a program that is not installed is named to an agent by an error, not to the person by a dialog; in their own terminal the system may ask", () => withLists(async (m) => {
+  await m.service({ platform: { ...HERE, noDialog: (env) => (env.PATH ? { CBASE_TEST_NO_DIALOG: "named" } : {}) } });
+  const l = await m.link();
+  const js = "process.stdout.write(`[${process.env.CBASE_TEST_NO_DIALOG}]`)";
+  for (const [i, purpose] of ["run", "tool", "mcp", "agent", "service"].entries()) {
+    await l.node(i + 1, js, { purpose }).of("exit", i + 1);
+    assert.equal(l.text(i + 1), "[named]", purpose);
+  }
+  await l.node(9, js, { purpose: "terminal" }).of("exit", 9);
+  assert.equal(l.text(9), "[undefined]");
 }));

@@ -62,6 +62,7 @@ export const stop = makeStop(family);
 export const shell = loginShell;
 export const posixShell = () => "/bin/sh";
 export const standIns = () => FUNCTIONS.standIns;
+export const noDialog = () => FUNCTIONS.noDialog;
 
 /** The address of /proc/net/tcp* : 32-bit words, each in the byte order of the machine. */
 export function addressOf(hex) {

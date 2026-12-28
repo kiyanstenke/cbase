@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - With more than 300 files in conflict the git bar and the app say how many there are and that the list is cut off; the ones left out were counted as staged.
 - After /clear a message the provider refused before no longer counts: with OpenRouter the first refusal in the new conversation was taken for the second in a row.
 - A rename or a fix of the language service that reaches one file under two names (a linked folder) writes it once, instead of stopping in the middle of the change.
+- On a connected Mac without Apple's developer tools an agent that tries `git` or `python3` gets an error it can read; nothing opens the system's dialog to install them any more. In your own terminal there it still asks.
 
 ## [0.19.0] - 2026-12-28
 

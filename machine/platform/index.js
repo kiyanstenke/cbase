@@ -36,6 +36,8 @@
 //   posixShell()           → a path, or null
 //   standIns(env)          → [file]: programs of the system that lie there without being installed. Starting one would open the system's own dialog that
 //                            wants to install it, so the service takes them for not there: it neither starts nor offers them. Looked at, never started
+//   noDialog(env)          → { name: value }: variables with which such a program, started by another one, says that nothing is there instead of opening
+//                            that dialog. For everything nobody sits in front of
 //   endpoint(folder)       → where the commands on this machine reach the service of this folder (`net` listens on it and connects to it)
 //   listeners()            → [{ port, address, program, pid }]; `pid` null: of a process of somebody else
 //   permissions()          → [{ id, state }] · ask(id) → state
@@ -58,7 +60,7 @@ export const SYSTEMS = Object.freeze(["darwin", "linux"]);
 /** The contract: every function with the answer of a system that cannot do it (`undefined`: every system must). */
 export const FUNCTIONS = Object.freeze({
   paths: undefined, can: undefined, key: undefined, family: undefined, families: undefined, stop: undefined, shell: undefined, posixShell: undefined, listeners: undefined,
-  endpoint: undefined, scope: null, standIns: Object.freeze([]),
+  endpoint: undefined, scope: null, standIns: Object.freeze([]), noDialog: Object.freeze({}),
   confirm: "none", notify: false, autostart: false, awake: false, permissions: Object.freeze([]), ask: "unasked", trash: false, verifyPackage: false, signer: null, unbacked: false, packaged: null,
 });
 

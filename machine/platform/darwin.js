@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setAutostart } from "./darwin/launch-agent.js";
-import { standInsBelow } from "./darwin/developer-tools.js";
+import { noDialogBelow, standInsBelow } from "./darwin/developer-tools.js";
 import { signedLike, teamOf } from "./darwin/signature.js";
 import { native, ownScope, processesHelper, starter } from "./darwin/starter.js";
 import { FUNCTIONS, markIn } from "./index.js";
@@ -69,6 +69,7 @@ export { endpoint };
 export const shell = loginShell;
 export const posixShell = () => "/bin/sh";
 export const standIns = (env = process.env) => standInsBelow("/", env);
+export const noDialog = (env = process.env) => noDialogBelow("/", env);
 
 export async function listeners() {
   const out = await run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"]);

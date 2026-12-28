@@ -18,3 +18,12 @@ export function standInsBelow(root, env) {
   const tools = toolsFolder(root, env);
   return DOORS.filter((name) => !tools || !fs.existsSync(path.join(tools, "usr/bin", name))).map((name) => path.join(root, "usr/bin", name));
 }
+
+/**
+ * What a program needs in its environment so that nothing it starts opens that dialog, by whatever way it finds the door: with a folder of tools NAMED, a door that has
+ * nothing behind it says "missing DEVELOPER_DIR path: …" and ends with 1. Nothing where the tools are there, or where a folder is named already.
+ */
+export function noDialogBelow(root, env) {
+  if (env.DEVELOPER_DIR || !standInsBelow(root, env).includes(path.join(root, "usr/bin/git"))) return {};
+  return { DEVELOPER_DIR: path.join(root, "Library/Developer/not-installed-here") };
+}
