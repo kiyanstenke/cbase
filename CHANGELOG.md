@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
 ### Added
 
 - A chat that starts a child chat can have it begin in a folder that is on one of your machines already (`folder` of `cbase_child_chat`), also without a project. Nothing
@@ -1551,7 +1553,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/kiyanstenke/cbase/compare/v0.17.0...v0.18.0

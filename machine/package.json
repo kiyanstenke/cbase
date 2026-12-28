@@ -1,6 +1,6 @@
 {
   "name": "cbase-machine",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "cbase Machine — the service that lets chats work on a connected machine of the user",
   "private": true,
   "license": "AGPL-3.0-only",
