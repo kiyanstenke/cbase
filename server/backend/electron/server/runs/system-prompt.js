@@ -854,15 +854,15 @@ function worktreePrompt(info, { foreground = false, project = null, childChat = 
   const branch = childChat ? branchNow(info) : info.branch;
   const repos = (info?.repos || []).map((r) => `${r.name} → ${r.target}`).join("; ");
   const where = foreground ? "Change files ONLY there." : "Your working folder is this worktree.";
-  const main = project?.path ? ` The project folder ${project.path} is the main folder of other runs — read only${info.fromMachine ? ", unless the human asks for the work there" : ""}.` : "";
+  const main = project?.path ? ` The project folder ${project.path} is the main folder of other runs — read only${info.fromMachine && !info.given ? ", unless the human asks for the work there" : ""}.` : "";
   // Repos without a checked-in file were skipped by workflows/worktree.js — the sentence stands only if there is one
   // (otherwise byte-identical, golden).
   const empty = (info?.skipped || []).map((r) => `${r.name} (${r.root})`).join("; ");
   return [
     "# Own worktree",
-    `${childChat ? "This chat" : "This workflow run"} works in ${info.shared ? "the" : "its own"} Git worktree${info.shared ? " of the chat that started it" : ""}: ${info.dir} (branch ${branch}, ${info.fromMachine ? `with the work ${info.shared ? "that" : "this"} chat brought back from a machine of the human` : "branched off the HEAD of the main folder"}).${repos ? ` Repos: ${repos}.` : ""}`,
+    `${childChat ? "This chat" : "This workflow run"} works in ${info.shared ? "the" : "its own"} Git worktree${info.shared ? " of the chat that started it" : ""}: ${info.dir} (branch ${branch}, ${info.fromMachine ? info.given ? "with the commits and open changes of a chat that works on a machine of the human" : `with the work ${info.shared ? "that" : "this"} chat brought back from a machine of the human` : "branched off the HEAD of the main folder"}).${repos ? ` Repos: ${repos}.` : ""}`,
     `${where}${main}`,
-    ...(info.fromMachine && !shared ? [`Commit your work on the branch ${branch}. Only when the human asks for it in the project folder, merge the branch there; what is open there stays.`] : childChat && !shared ? [`Commit your work on the branch ${branch}. The chat that started you merges it if its task needs that — do not merge it into another branch yourself.`] : []),
+    ...(info.fromMachine && !info.given && !shared ? [`Commit your work on the branch ${branch}. Only when the human asks for it in the project folder, merge the branch there; what is open there stays.`] : childChat && !shared ? [`Commit your work on the branch ${branch}. The chat that started you merges it if its task needs that — do not merge it into another branch yourself.`] : []),
     ...(empty ? [`Without a checkout of their own because no file is checked in yet: ${empty} — you read these folders in the main folder (read only).`] : []),
     shared ? `You share this worktree with ${info.shared ? "the chat that started you" : "the chat"} and its other agents: stay on its branch.`
       : "You do not check out the base branch: to branch off use `git fetch` and `git switch -c <branch> origin/<BASE>` (BASE = the base branch your task names).",

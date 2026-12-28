@@ -9,6 +9,7 @@
 //   onSettled(fn) · settle(chatId)    fn(chatId) when the place a chat was to begin in stands, will not, or was chosen anew → ends it
 //   makingLost(machineId)             before a machine is forgotten: what was being made there will not be → call it when the machine is gone
 //   homeOf(id, chat, to)              the folder of its own the chat goes on in here with its work (home.js), or null
+//   codeInto(id, chat)                the code fetched last, with its open changes, in a folder of its own here for a new chat (child-place.js) → { dir, branch, left }
 //   setMover({ openWork, endWork, backTo, arrive, leave, failed })   place.js: what moves a chat; `about` is handed through to it ({ endWork, wake, by, … })
 //   fetchCode(id, o)                  → { branches, news, notes, fetchedAt }; one at a time per copy. `branches`: all that stands here of it now
 //                                     [{ repo, branch, commits, open, aside, state:"new"|"moved"|"same" }], `open`: the one with the open changes
@@ -50,7 +51,7 @@ import { machineOnline, machineRoots, operate, refusalOf } from "./channel.js";
 import { bringIn, codeBack } from "./code-back.js";
 import { codeOut, filesOutside, hiddenRefs, mirrorKey, placeThere, repoAt } from "./code-out.js";
 import { CodeError, ask, wasAway } from "./code-way.js";
-import { comeHomeOrNot } from "./home.js";
+import { comeHome, comeHomeOrNot } from "./home.js";
 
 /** The program runs in the container of the project: one that is stopped or being worked on is waited for, a stopped one is started by the question. */
 export async function containerReady(inst, signal = null) {
@@ -390,6 +391,17 @@ export function homeOf(id, chat, to) {
   return inLine(id, () => carries(copy, async (signal) => {
     try { await containerReady(target.inst, signal); } catch (e) { if (signal.aborted) throw e; return null; } // its work stands on its branches
     return comeHomeOrNot({ chat, copy: readyCopy(id), project: store.getProject(copy.projectId), inst: target.inst });
+  }));
+}
+
+export function codeInto(id, chat) {
+  const copy = readyCopy(id), target = targetOf(copy);
+  if (!target || (target.inst?.instance || "main") !== (chat.instance || "main")) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
+  return inLine(id, () => carries(copy, async (signal) => {
+    await containerReady(target.inst, signal);
+    const home = await comeHome({ chat, copy: readyCopy(id), project: store.getProject(copy.projectId), inst: target.inst, given: true });
+    if (!home?.dir) throw new CodeError("CODE_FAILED", "The commits of the copy are not in the project here.");
+    return home;
   }));
 }
 
