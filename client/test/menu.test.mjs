@@ -23,7 +23,7 @@ import { DE as MACHINE } from "../machine/i18n-de.js";
 import { buildWorld, foreignOrigin, loadMainProcess, loadPreload, pageWith, untilWindow } from "./shell-harness.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), GATEWAY = "http://gateway.test:7719";
-const skip = process.platform === "darwin" ? false : "the app is one for macOS";
+const skip = os.type() === "Darwin" ? false : "the app is one for macOS"; // not process.platform: shell-harness.mjs has set that to "darwin" by now
 let running = null;
 after(() => { running?.kill("SIGKILL"); });
 

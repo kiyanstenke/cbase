@@ -1624,6 +1624,11 @@
       },
       {
         "file": "machine/test/platform.test.mjs",
+        "title": "a named folder that is missing: the door of the system says so and ends, it opens no dialog",
+        "reason": "xcrun and the stand-ins for git and python3 in /usr/bin are programs of macOS"
+      },
+      {
+        "file": "machine/test/platform.test.mjs",
         "title": "xcode-select says that folder is there: only what asks for a tool hears that it is not",
         "reason": "xcode-select and xcrun are programs of macOS"
       },
