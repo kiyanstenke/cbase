@@ -21,9 +21,17 @@ const reports = async (replace) => {
     const sent = () => b.calls.filter((c) => c.method === "PUT" && c.path === "/api/ui-lang").map((c) => c.body);
     await b.until(() => sent().length, "the report");
     assert.deepEqual(sent(), [{ lang: "en", zone: "Pacific/Kiritimati" }]);
+    // Another window of this browser has chosen: this one draws itself anew in that language.
+    await b.settle();
+    const words = () => b.doc.body.innerHTML, english = words();
+    window.localStorage.setItem("cbase-lang", "de");
+    window.dispatchEvent(new window.StorageEvent("storage", { key: "cbase-lang" }));
+    await b.settle();
+    assert.deepEqual([b.doc.documentElement.lang, words() !== english], ["de", true], "still the old language");
   } finally { Intl.DateTimeFormat.prototype.resolvedOptions = resolved; await b.close(); }
 };
 cases(test, assert, {
-  "the start reports the browser's time zone": [reports, { [I18N]: [["JSON.stringify(zone ? { lang: l ?? getLang(), zone } : { lang: l ?? getLang() })", "JSON.stringify({ lang: l ?? getLang() })"]] }],
+  "the start reports the browser's time zone": [reports, { [I18N]: [["...(zone ? { zone } : {}), ", ""]] }],
+  "a language chosen in another window is drawn here": [reports, { [I18N]: [["  listeners.forEach((fn) => fn());\n", ""]] }],
   "… from the header, on every page": [reports, { [NAV]: [["() => reportLanguageInUse()", "() => {}"]] }],
 });

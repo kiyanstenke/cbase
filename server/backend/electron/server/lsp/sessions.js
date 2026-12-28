@@ -30,7 +30,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import * as store from "../store.js";
-import { T, atUiLangSwitch, getUiLang } from "../i18n.js";
+import { T, atUiLangChosen, getUiLang } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { inProject } from "../runtime/inProject.js";
 import { refusedThere } from "../runtime/onMachine.js";
@@ -231,7 +231,7 @@ class Session {
     this.messages = null;      // on a machine: the address of the bundle with the server's texts in the language of the interface
     this.lost = null;          // on a machine: why nobody hears of the process any more
     this.usedAt = Date.now();
-    this.locale = getUiLang(); // fixed for the lifetime of the process (a change restarts, languageSwitched)
+    this.locale = getUiLang(); // fixed for the lifetime of the process (a choice in the settings restarts, languageChosen)
     this.carryover = null;      // the predecessor's documents (language switch) — `didOpen` before `ready`, then DIAGNOSTIC_EVENT
     this.state = "off";
     this.error = null;
@@ -497,8 +497,8 @@ export async function sessionFor(target, language, { carryover = null } = {}) {
     throw new LspNot(situation.reason, { language, state: situation.state || "off", ...(situation.error ? { error: situation.error } : {}) });
   }
   if (s && s.root !== resolved(target.root, target.instance)) { end(s, "root"); s = null; }
-  // The UI language changed — the server still speaks the old one (it is fixed at start); VS Code reloads the window for that.
-  if (s && s.locale !== getUiLang() && (s.state === "ready" || s.state === "error")) { end(s, "language"); s = null; }
+  // The language of a running server is fixed at its start, and it keeps it: the server's own (i18n.js) follows the client in use, and a restart at every
+  // change from one to the other would throw away all it has read. Only a choice in the settings restarts it (languageChosen).
   if (s && (s.state === "starting" || s.state === "ready")) { s.usedAt = Date.now(); return readyOf(s, k); }
   if (s && s.state === "error" && Date.now() - s.startedAt < RESTART_GAP_MS) {
     throw new LspNot("error", { language, state: "error", error: s.error || "" });
@@ -542,17 +542,18 @@ async function readyOf(s, k) {
 
 const openSwitch = []; // the restarts per switch until languageSwitchFinished collects them (at most 16)
 /**
- * The UI language changed — every running (or starting) session whose server still speaks the old one restarts AT ONCE, like
+ * A person chose the UI language — every running (or starting) session whose server speaks another one restarts AT ONCE, like
  * VS Code, which restarts the app for that: end the old one in order (`shutdown`/`exit`, open requests throw `EEND` immediately),
  * start the new one with the new `locale`/`VSCODE_L10N_BUNDLE_LOCATION`, `didOpen` its documents (with buffer and version as
  * before), then DIAGNOSTIC_EVENT to the windows. A session in the new language stays; one in `error` starts only on the next
- * use (sessionFor). Hooked to `atUiLangSwitch` (below, at load). → the restarts (tests wait for them).
+ * use (sessionFor), without waiting. Hooked to `atUiLangChosen` (below, at load). → the restarts (tests wait for them).
  */
-export function languageSwitched() {
+export function languageChosen() {
   const now = getUiLang();
   const fresh = [];
   const gone = [];
   for (const old of [...sessions.values()]) {
+    if (old.locale !== now && old.state === "error") end(old, "language");
     if (old.locale === now || (old.state !== "ready" && old.state !== "starting")) continue;
     const including = new Map((old.carryover || []).map((d) => [d.uri, d]));
     for (const d of old.documents.values()) including.set(d.uri, carryoverOf(d));
@@ -574,7 +575,7 @@ export function languageSwitchFinished() {
   const list = openSwitch.splice(0);
   return Promise.all(list).then((x) => x.flat());
 }
-atUiLangSwitch(() => { void languageSwitched(); });
+atUiLangChosen(() => { void languageChosen(); });
 
 /** The running (ready) session, without starting — or null. */
 export function runningSession(target, language) {

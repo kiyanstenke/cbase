@@ -31,14 +31,30 @@ export function getLang(): Lang {
 // Switch language: the backend first, it writes notifications and messages in this language — refused, this throws and everything stays in
 // the old one instead of the page and the server speaking two. Then localStorage + <html lang> + re-render all useLang/useT users.
 export async function setLang(l: Lang) {
-  await syncLangToBackend(l);
+  await syncLangToBackend(l, true);
   try {
     localStorage.setItem(KEY, l);
   } catch {
     /* private mode or similar — then only for this session */
   }
+  show(l);
+}
+const show = (l: Lang) => {
   document.documentElement.lang = l;
   listeners.forEach((fn) => fn());
+};
+
+/** What another window of this client has chosen since holds here as well: they share what is stored (tabs, the windows of the desktop app). */
+export function takeStoredLang() {
+  let l: string | null = null;
+  try { l = localStorage.getItem(KEY); } catch { /* private mode or similar: every window for itself */ }
+  if ((l === "de" || l === "en") && l !== getLang()) show(l);
+}
+/** … as soon as it chooses it. → ends it. */
+export function followStoredLang(): () => void {
+  const heard = (e: StorageEvent) => { if (e.key === KEY) takeStoredLang(); };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
 }
 
 /** The device's IANA time zone; "" where it cannot be read. */
@@ -50,12 +66,13 @@ export function deviceZone(): string {
 // the server holds another language (lib/language-report.ts). Carries the device's time zone:
 // the server writes clock times in history and notifications (clockText in server/backend/electron/server/i18n.js) — in the
 // container otherwise in UTC.
-export async function syncLangToBackend(l?: Lang): Promise<{ zoneRejected?: boolean }> {
-  const zone = deviceZone();
+// `chosen`: a person chose it in the settings; only then do language servers that speak another one restart.
+export async function syncLangToBackend(l?: Lang, chosen = false): Promise<{ zoneRejected?: boolean }> {
+  const zone = deviceZone(), body = { lang: l ?? getLang(), ...(zone ? { zone } : {}), ...(chosen ? { chosen } : {}) };
   const r = await fetch("/api/ui-lang", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(zone ? { lang: l ?? getLang(), zone } : { lang: l ?? getLang() }),
+    body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `HTTP ${r.status}`);
   return ((await r.json().catch(() => null)) as { zoneRejected?: boolean } | null) ?? {};

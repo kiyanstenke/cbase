@@ -2,6 +2,9 @@
 // language-report.ts, here the real module in two windows, against the real routes). The Mac says German; the phone, opened later, English; the line
 // about a chat that then moves by a click at the Mac has to be German again.
 //
+// Several windows of ONE client (tabs, the windows of the desktop app) share what is stored: a language chosen in one holds in all, and the one that comes
+// to the front next does not put its old one back.
+//
 // That nothing answers an event is seen at the event itself: a client that did would have asked before the next line here runs.
 // Every SABOTAGE below, a line of the module taken away, has to be noticed on every run.
 import assert from "node:assert/strict";
@@ -14,29 +17,39 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { startServer } from "../electron/server/server.js";
-import { T } from "../electron/server/i18n.js";
+import { T, atUiLangChosen } from "../electron/server/i18n.js";
 
 const WEB = fileURLToPath(new URL("../../../web/", import.meta.url));
 const { build } = createRequire(path.join(WEB, "package.json"))("esbuild");
 
-/** The module of the web client with everything below it; `cut`: a line of it replaced. */
-async function moduleText(cut = null) {
+/** The module of the web client with everything below it; `cut`: a line of it (or of `file`) replaced. */
+async function moduleText(cut = null, cutFile = "language-report") {
   const plugin = { name: "cuts", setup(b) {
-    b.onLoad({ filter: /src\/lib\/language-report\.ts$/ }, ({ path: file }) => {
+    b.onLoad({ filter: new RegExp(`src/lib/${cutFile}\\.ts$`) }, ({ path: file }) => {
       const contents = fs.readFileSync(file, "utf8");
       if (cut && contents.split(cut[0]).length !== 2) throw new Error(`anchor not exactly once: ${cut[0]}`);
       return { contents: cut ? contents.replace(cut[0], () => cut[1]) : contents, loader: "ts" };
     });
   } };
-  const out = await build({ stdin: { contents: 'export { reportLanguageInUse } from "@/lib/language-report";', resolveDir: path.join(WEB, "src"), loader: "ts" }, bundle: true, write: false, format: "iife", globalName: "client",
+  const out = await build({ stdin: { contents: 'export { reportLanguageInUse } from "@/lib/language-report"; export { setLang } from "@/lib/i18n";', resolveDir: path.join(WEB, "src"), loader: "ts" }, bundle: true, write: false, format: "iife", globalName: "client",
     alias: { "@": path.join(WEB, "src") }, nodePaths: [path.join(WEB, "node_modules")], define: { "process.env.NODE_ENV": '"test"' }, plugins: [plugin], logLevel: "silent" });
   return out.outputFiles[0].text;
 }
 
+/** What the windows of one client share. A change is told to the others, not to the one that made it, and not while `deaf` (a window that was asleep). */
+function sharedStore(deaf = false) {
+  const kept = new Map(), windows = new Set();
+  return { windows, of: (w) => ({ getItem: (k) => kept.get(k) ?? null, setItem(k, v) {
+    kept.set(k, String(v));
+    if (!deaf) for (const other of windows) if (other !== w) other.dispatchEvent(Object.assign(new Event("storage"), { key: k }));
+  } }) };
+}
+
 /** One window: its language and zone, what it asked for, what the server told it, and what its person does. */
-function windowOf(code, base, { lang, zone, front = true, old = false }) {
+function windowOf(code, base, { lang, zone, front = true, old = false, store = sharedStore() }) {
   const w = new EventTarget(), d = new EventTarget(), c = { sent: [], heard: [], answered: 0, front, w };
   Object.assign(d, { documentElement: { lang }, hasFocus: () => c.front });
+  store.windows.add(w);
   class Source extends EventTarget {
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
     readyState = 1; stop = new AbortController();
@@ -58,7 +71,7 @@ function windowOf(code, base, { lang, zone, front = true, old = false }) {
     }
   }
   const context = vm.createContext({
-    window: w, document: d, navigator: { language: lang }, localStorage: { getItem: () => null, setItem() {} }, location: new URL(base), EventSource: Source, console, process: { env: { NODE_ENV: "test" } }, URL, URLSearchParams, setTimeout, clearTimeout, setInterval: (...a) => { const t = setInterval(...a); t.unref(); return t; }, clearInterval, AbortController,
+    window: w, document: d, navigator: { language: lang }, localStorage: store.of(w), location: new URL(base), EventSource: Source, console, process: { env: { NODE_ENV: "test" } }, URL, URLSearchParams, setTimeout, clearTimeout, setInterval: (...a) => { const t = setInterval(...a); t.unref(); return t; }, clearInterval, AbortController,
     Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone }) }) },
     fetch: async (address, o = {}) => {
       if (/ui-lang$/.test(address) && o.method === "PUT") c.sent.push(JSON.parse(o.body).lang);
@@ -67,6 +80,8 @@ function windowOf(code, base, { lang, zone, front = true, old = false }) {
   });
   vm.runInContext(code, context);
   c.end = context.client.reportLanguageInUse();
+  c.choose = (l) => context.client.setLang(l);
+  c.speaks = () => d.documentElement.lang;
   c.does = (kind) => (kind === "visibilitychange" ? d : w).dispatchEvent(new Event(kind));
   return c;
 }
@@ -126,6 +141,27 @@ async function story(code, base) {
   } finally { for (const c of open) c.end(); }
 }
 
+/** Two windows of one client: chosen in the one, while the other has the old language and comes to the front afterwards. */
+async function windows(code, base, deaf) {
+  const store = sharedStore(deaf), at = { zone: "Europe/Berlin", store }, open = [];
+  let chosen = 0;
+  const off = atUiLangChosen(() => { chosen += 1; });
+  try {
+    const a = windowOf(code, base, { lang: "de", ...at }), b = windowOf(code, base, { lang: "de", front: false, ...at });
+    open.push(a, b);
+    await waitForTruthy(() => a.heard.length && b.heard.length && a.answered, "both listen");
+    assert.equal(chosen, 0, "what a client speaks is no choice");
+    await a.choose("en");
+    assert.equal(chosen, 1, "this is one");
+    if (!deaf) assert.equal(b.speaks(), "en", "the other window changes with it");
+    await waitForTruthy(() => b.heard.some((e) => e.type === "ui_lang" && e.lang === "en"), "it hears of it");
+    b.front = true;
+    b.does("focus");
+    assert.deepEqual([b.speaks(), b.sent.join()], ["en", ""], "it does not put the old one back");
+    assert.equal(T("Chat not found"), "Chat not found");
+  } finally { off(); for (const c of open) c.end(); }
+}
+
 const SABOTAGES = [
   ['held = heldIn(e); });', "{ held = heldIn(e); report(); } });"],
   [' else if (e.type === "ui_lang") held = heldIn(e);', ""],
@@ -137,16 +173,25 @@ const SABOTAGES = [
   ["if (held) report();", "report();"],
 ];
 
-test("the server writes in the language of the client that is being used, and two of them never answer each other", async () => {
+async function withServer(run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-ui-language-"));
   const server = await startServer({ port: 0, dataRoot: path.join(root, "data"), webDir: path.join(root, "web"), pickDirectory: null, notify: null });
-  const base = `http://127.0.0.1:${server.address().port}`;
-  try {
-    await story(await moduleText(), base);
-    for (const cut of SABOTAGES) await assert.rejects(story(await moduleText(cut), base), assert.AssertionError, `unnoticed: ${cut[0]}`);
-  } finally {
+  try { await run(`http://127.0.0.1:${server.address().port}`); } finally {
     server.closeAllConnections?.();
     await new Promise((r) => { server.close(r); });
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
   }
-});
+}
+
+test("the server writes in the language of the client that is being used, and two of them never answer each other", () => withServer(async (base) => {
+  await story(await moduleText(), base);
+  for (const cut of SABOTAGES) await assert.rejects(story(await moduleText(cut), base), assert.AssertionError, `unnoticed: ${cut[0]}`);
+}));
+
+test("a language chosen in one window holds in every window of this client, also in one that was asleep", () => withServer(async (base) => {
+  for (const deaf of [false, true]) await windows(await moduleText(), base, deaf);
+  const fails = async (cut, file, deaf) => assert.rejects(windows(await moduleText(cut, file), base, deaf), assert.AssertionError, `unnoticed: ${cut[0]}`);
+  await fails(["const unfollow = followStoredLang();", "const unfollow = () => {};"], "language-report", false);
+  await fails(["    takeStoredLang();\n", ""], "language-report", true);
+  await fails(["await syncLangToBackend(l, true);", "await syncLangToBackend(l);"], "i18n", false);
+}));

@@ -44,7 +44,7 @@ struct LanguageSettingsView: View {
     private func apply(_ lang: AppLang) async {
         guard lang != Loc.lang, current == Loc.lang else { return }
         current = lang
-        guard await told.send({ try await session.report(language: lang) }) else {
+        guard await told.send({ try await session.report(language: lang, chosen: true) }) else {
             current = Loc.lang
             return
         }

@@ -39,8 +39,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   A Mac that is listed already keeps its name until Touch ID is switched on there anew.
 - The server writes in the language of the app you are using. With one device in German and another in English, the one opened last decided until the next
   start, so a line about a chat that moved could stand in English in a German app. The web and the desktop app now say theirs whenever you come back to them
-  or click, if another device has said something else meanwhile.
+  or click, if another device has said something else meanwhile. Language servers keep running then; only a language chosen in the settings restarts them.
+- A language chosen in one window holds in every window of the browser or the desktop app at once. One that still had the old language put it back as soon as
+  it came to the front.
 - HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
+  `PUT /api/ui-lang` takes `chosen: true` when a person chose the language.
 - Moving a chat to a connected machine: a program that is missing there is loaded in the sheet itself, and signed in to there, with the same controls as in the
   settings. Its button used to close the sheet and open the settings of the machine at the top. While a folder in Documents, Desktop or Downloads is read, a
   quiet line says that the system there may be asking its person; and a chat without a project says that a copy needs one. On the web and in the iOS app,

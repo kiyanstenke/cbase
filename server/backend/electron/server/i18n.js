@@ -10,21 +10,24 @@ import { DE } from "./i18n-de.js";
 const DEFAULT_LANG = process.env.CBASE_UI_LANG === "de" ? "de" : "en";
 let uiLang = DEFAULT_LANG;
 
-// Whoever must hear a CHANGE of language: lsp/sessions.js restarts the language servers whose messages still speak the old
-// language immediately (like VS Code, which restarts the app when the display language changes). Only on a real change —
-// the sync at app start (PUT /api/ui-lang with the same language) calls nobody.
-const switchListeners = new Set();
-export function atUiLangSwitch(fn) {
-  switchListeners.add(fn);
-  return () => switchListeners.delete(fn);
+// Whoever must hear that a person CHOSE a language in the settings: lsp/sessions.js restarts the language servers whose messages still speak
+// another one immediately (like VS Code, which restarts the app when the display language changes). A client that only says which language it
+// speaks because it is being used (settings/routes.js) calls nobody: with two of them that happens at every change from one to the other.
+const chosenListeners = new Set();
+export function atUiLangChosen(fn) {
+  chosenListeners.add(fn);
+  return () => chosenListeners.delete(fn);
 }
 
 export function setUiLang(l) {
-  const prior = uiLang;
   uiLang = l === "de" || l === "en" ? l : DEFAULT_LANG;
-  if (uiLang === prior) return;
-  for (const fn of [...switchListeners]) {
-    try { fn(uiLang, prior); } catch (e) { console.warn("[ui-lang] language switch listener:", e?.message || e); }
+}
+
+/** … and a person chose it. Also where the server speaks it already: what runs may still speak another one. */
+export function chooseUiLang(l) {
+  setUiLang(l);
+  for (const fn of [...chosenListeners]) {
+    try { fn(uiLang); } catch (e) { console.warn("[ui-lang] language chosen, listener:", e?.message || e); }
   }
 }
 

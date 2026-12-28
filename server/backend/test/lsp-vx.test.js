@@ -1,14 +1,17 @@
-// A language switch restarts the language servers IMMEDIATELY: i18n.js `atUiLangSwitch` -> lsp/sessions.js `languageSwitched` —
+// A language chosen in the settings restarts the language servers IMMEDIATELY: i18n.js `atUiLangChosen` -> lsp/sessions.js `languageChosen` —
 // the old session leaves in order (lsp/connection.js farewell: `shutdown`, `exit`), the new one starts with the new `locale`, its
 // documents get `didOpen` (buffer and version as before, lsp/documents.js `reopenDocuments`), then `lsp/diagnostic_refresh` goes to
 // the windows.
 //   (1) de -> en: fresh without a click — events off/starting/ready/diagnostic_refresh, the old process got shutdown and exit and is
 //       gone, ONE process lives; the diagnostics of the same buffer (WITHOUT text: the document went along) speak English
-//   (2) same language: no listener, no restart (same process) — not even when languageSwitched itself is called
+//   (2) same language chosen, or another one only reported by a client in use: no restart (same process)
 //   (3) a running request ends cleanly (502 instead of hanging), one made during the switch goes to the new session
 //   (4) de -> en -> de in one go: the starting en session passes its documents on, in the end ONE process in de, diagnostics without text
 //   (5) `workspace/diagnostic/refresh` of a server => the same event
-// Counter-tests: no listener at the switch => (1) red; a switch to the same language that restarts => (2) red.
+//   (6) a client in use reports another language, again and again: every server keeps running in its own, a request in flight is answered, and one that
+//       starts takes the language of now; a choice then restarts what speaks another one, also where the server speaks the chosen one already
+// Counter-tests: no listener at the choice => (1) red; a choice of the same language that restarts => (2) red; setUiLang calling the listeners, or the
+// comparison of the language back in sessionFor => (6) red; the route without `chosen` => (6) red.
 //
 // Run (from server/backend/): CBASE_EMBED_OFFLINE=1 node --test test/lsp-vx.test.js
 import assert from "node:assert/strict";
@@ -17,11 +20,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { endAllSessions, groupsInB, setStatusReporter, sessionsCount, languageSwitched, languageSwitchFinished } from "../electron/server/lsp/sessions.js";
+import { endAllSessions, groupsInB, setStatusReporter, sessionsCount, languageChosen, languageSwitchFinished } from "../electron/server/lsp/sessions.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { setLspTable } from "../electron/server/lsp/table.js";
 import { DIAGNOSTIC_EVENT, STATUS_EVENT } from "../electron/server/lsp/contract.js";
-import { atUiLangSwitch, getUiLang, setUiLang } from "../electron/server/i18n.js";
+import { chooseUiLang, getUiLang, setUiLang } from "../electron/server/i18n.js";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-lsp-vx-")));
 const project = path.join(root, "proj");
@@ -108,7 +111,7 @@ test("(1) de → en: fresh at once, old process gone in order, one process, diag
   assert.deepEqual(await notices(), ["Unbekannte Eigenschaft: 'colr'"]);
   const old = pid();
   const mark = events.length;
-  setUiLang("en"); // just that — no further call, no click
+  chooseUiLang("en"); // just that — no further call, no click
   const refresh = await event((e) => e.type === DIAGNOSTIC_EVENT, mark);
   assert.deepEqual(refresh, { type: DIAGNOSTIC_EVENT, projectId: "pvx", instance: null, language: "css" });
   await languageSwitchFinished();
@@ -128,24 +131,18 @@ test("(1) de → en: fresh at once, old process gone in order, one process, diag
   assert.equal(await language(), "en");
 });
 
-test("(2) same language: no listener, no restart", async () => {
-  const prior = pid();
-  let called = 0;
-  const from = atUiLangSwitch(() => { called += 1; });
-  try {
-    const n = events.length;
-    setUiLang("en");
-    assert.equal(called, 0, "setUiLang with the same language calls nobody");
-    assert.deepEqual(await languageSwitched(), [], "languageSwitched starts nothing that already speaks the language");
-    assert.equal(pid(), prior);
-    assert.deepEqual(events.slice(n), []);
-  } finally { from(); }
+test("(2) same language: no restart", async () => {
+  const prior = pid(), n = events.length;
+  chooseUiLang("en");
+  assert.deepEqual(await languageChosen(), [], "nothing starts that already speaks the language");
+  assert.equal(pid(), prior);
+  assert.deepEqual(events.slice(n), []);
 });
 
 test("(3) a running request ends cleanly with an error, one during the switch goes to the new session", async () => {
   const hangs = hover(7);
   await hover(0); // the server works in order: once this one is answered, it has the hanging one
-  setUiLang("de");
+  chooseUiLang("de");
   const during = language();
   const r = await hangs;
   assert.equal(r.status, 502, JSON.stringify(r.body));
@@ -157,8 +154,8 @@ test("(3) a running request ends cleanly with an error, one during the switch go
 });
 
 test("(4) de → en → de in one go: the documents pass through the starting session, in the end ONE process in de", async () => {
-  setUiLang("en");
-  setUiLang("de");
+  chooseUiLang("en");
+  chooseUiLang("de");
   const fresh = await languageSwitchFinished();
   assert.ok(fresh.every((s) => s && s.locale === "de" && s.state === "ready"), "every restart ends in the ready de session");
   assert.equal(sessionsCount(), 1);
@@ -171,4 +168,26 @@ test("(5) workspace/diagnostic/refresh of a server ⇒ lsp/diagnostic_refresh", 
   const r = await hover(8);
   assert.equal(r.status, 200);
   assert.deepEqual(await event((e) => e.type === DIAGNOSTIC_EVENT, mark), { type: DIAGNOSTIC_EVENT, projectId: "pvx", instance: null, language: "css" });
+});
+
+test("(6) two clients in use take turns: no server restarts, and a request in flight is answered; a choice restarts what speaks another language", async () => {
+  const before = pid(), n = events.length;
+  assert.equal(getUiLang(), "de");
+  for (const l of ["en", "de", "en"]) {
+    const running = hover(0);
+    setUiLang(l); // what the route does for a client that only says what it speaks
+    assert.equal((await running).status, 200);
+    assert.equal(await language(), "de", "the running server keeps its language");
+  }
+  assert.equal(pid(), before);
+  assert.deepEqual(events.slice(n), []);
+  // The server speaks English by now, the language server German: choosing English is no change for the one, and one for the other.
+  chooseUiLang("en");
+  await languageSwitchFinished();
+  assert.notEqual(pid(), before);
+  assert.equal(await language(), "en");
+  setUiLang("de");
+  endAllSessions("test");
+  await ed("diagnostics", buffer({ text: TEXT }));
+  assert.equal(await language(), "de", "one that starts takes the language of now");
 });

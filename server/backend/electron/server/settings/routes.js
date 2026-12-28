@@ -10,7 +10,7 @@ import { WAKE_NOTICE_DEFAULT, WAKE_NOTICE_MAX, setTreeWakeNotice, treeWakeNotice
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { broadcast } from "../runtime/sse.js";
-import { T, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
+import { T, chooseUiLang, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
 import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
 import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentModelFor, agentModelSetting, agentRow, autoModelFor } from "./agent-models.js";
@@ -59,7 +59,8 @@ export async function settingsRoutes(ctx) {
         // determined, and the browser's ICU knows zones the container's does not. So: language saved, zone left
         // unchanged, and both the response (`zoneRejected`) and the log say so.
         const before = `${getUiLang()} ${getUiZone()}`;
-        setUiLang(b.lang);
+        // `chosen`: a person chose it in the settings. Without it a client only says what it speaks, because it is being used.
+        if (b.chosen === true) chooseUiLang(b.lang); else setUiLang(b.lang);
         store.setSetting("ui_lang", getUiLang());
         const zoneRejected = b.zone !== undefined && !zoneValid(b.zone);
         if (zoneRejected) console.log(`[ui-lang] zone ${JSON.stringify(String(b.zone).slice(0, 80))} is not a valid IANA time zone — ignored, language ${getUiLang()} applied.`);

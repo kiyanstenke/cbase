@@ -468,10 +468,11 @@ final class SessionStore: ObservableObject {
     }
 
     /// The server writes notifications and messages in this language, and clock times in this zone.
-    func report(language: AppLang) async throws {
+    /// `chosen`: a person chose it in the settings; only then do language servers that speak another one restart.
+    func report(language: AppLang, chosen: Bool = false) async throws {
         guard let client else { return }
-        struct Body: Encodable { let lang: String; let zone: String }
-        _ = try await client.send("/api/ui-lang", method: .put, body: Body(lang: language.rawValue, zone: TimeZone.current.identifier), timeout: 10)
+        struct Body: Encodable { let lang: String; let zone: String; let chosen: Bool }
+        _ = try await client.send("/api/ui-lang", method: .put, body: Body(lang: language.rawValue, zone: TimeZone.current.identifier, chosen: chosen), timeout: 10)
     }
 
     /// At every start and return to the front, as the web does at its start: otherwise the server keeps speaking the language of whichever
