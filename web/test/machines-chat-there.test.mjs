@@ -154,7 +154,7 @@ cases(test, assert, {
     const said = (await h.see("[data-limit-machine]")).textContent;
     assert.equal(said, "Begins as soon as the copy on Workbench stands.");
     assert.ok(!/Session limit/.test(s.text()));
-  }, { copies: [copyOf("c1", "m1", { chatId: "A", state: "building", begins: true, fetchedAt: null })] }), { "components/chat/ChatStage.tsx": [["machinePlace.on?.machine ?? machinePlace.moving, t)", "machinePlace.on?.machine ?? null, t)"]] }],
+  }, { copies: [copyOf("c1", "m1", { chatId: "A", state: "building", begins: true, fetchedAt: null })] }), { "components/chat/ChatStage.tsx": [["machinePlace.on?.machine ?? machinePlace.moving, machinePlace.away", "machinePlace.on?.machine ?? null, machinePlace.away"]] }],
 
   "machines at a chat: in the desktop app one click leads through connecting and allowing to the move": [at(async (s, w, h) => {
     await s.go("A");

@@ -5503,6 +5503,7 @@ export const DE: Record<string, string> = {
   "prepares": "bereitet vor",
   "Waits for a free place on {name} ({used} of {max})": "Wartet auf einen freien Platz auf {name} ({used} von {max})",
   "{name} takes a new version of cbase first.": "{name} übernimmt zuerst eine neue Version von cbase.",
+  "Waits for {name}. If it is still away at {time}, the chat goes on on the server.": "Wartet auf {name}. Ist sie um {time} noch weg, macht der Chat auf dem Server weiter.",
   "Waits until {name} is connected again.": "Wartet, bis {name} wieder verbunden ist.",
   "This chat works on {name}. The browser there cannot be shown here yet.": "Dieser Chat arbeitet auf {name}. Den Browser dort kann cbase hier noch nicht zeigen.",
   "There is no code map of a machine yet.": "Eine Codekarte gibt es für eine Maschine noch nicht.",

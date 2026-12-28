@@ -187,12 +187,13 @@ enum MachineRules {
         return a.goingBack == true ? L("Going back to {name}", ["name": a.machine.name]) : L("On the server since {time}, {name} is connected again", ["time": when, "name": a.machine.name])
     }
     /// Why a parked turn waits for its machine: `evidence` of the wait row, "places", "update" or "copy" (the one it begins in is still being made);
-    /// anything else: it is not back yet. `m` nil: which machine is not known here (yet), and still nobody waits for a limit.
-    static func waitText(_ evidence: String, _ m: Awaited?) -> String {
+    /// anything else: it is not back yet, and `goesAt` says when the chat goes on on the server instead ("": it does not). `m` nil: which machine is not known here (yet), and still nobody waits for a limit.
+    static func waitText(_ evidence: String, _ m: Awaited?, goesAt: String = "") -> String {
         guard let m else { return L("Waits for its machine.") }
         if evidence == "copy", m.connected { return L("Begins as soon as the copy on {name} stands.", ["name": m.name]) }
         if evidence == "places", let slots = m.slots { return L("Waits for a free place on {name} ({used} of {max})", ["name": m.name, "used": slots.used, "max": slots.max]) }
-        return evidence == "update" ? L("{name} takes a new version of cbase first.", ["name": m.name]) : L("Waits until {name} is connected again.", ["name": m.name])
+        if evidence == "update" { return L("{name} takes a new version of cbase first.", ["name": m.name]) }
+        return !goesAt.isEmpty && evidence != "copy" ? L("Waits for {name}. If it is still away at {time}, the chat goes on on the server.", ["name": m.name, "time": goesAt]) : L("Waits until {name} is connected again.", ["name": m.name])
     }
     /// A moment, as short as it can be said: the time today, else the day with it.
     static func momentText(_ ms: Double, now: Date, locale: Locale) -> String {

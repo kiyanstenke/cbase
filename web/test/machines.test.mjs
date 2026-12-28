@@ -134,11 +134,13 @@ const CHECKS = {
     assert.equal(M.cameBack([at({ branches: work })], "a", null)?.id, "c1");
     assert.equal(M.cameBack([at({ branches: work })], "a", "machine-c1"), null, "it still works there");
     assert.equal(M.cameBack([at({ branches: [{ ...work[0], commits: 0 }] })], "a", null), null, "nothing was done there");
-    const waits = (evidence, m) => M.waitText(evidence, m, t);
+    const waits = (evidence, m, goesAt = "") => M.waitText(evidence, m, goesAt, t);
     const w = { name: "Workbench", connected: true, slots: { used: 3, max: 3 } };
     assert.equal(waits("places", w), "Waits for a free place on Workbench (3 of 3)");
     assert.equal(waits("copy", w), "Begins as soon as the copy on Workbench stands.");
     assert.equal(waits("copy", { ...w, connected: false }), "Waits until Workbench is connected again.");
+    assert.equal(waits("MACHINE_OFFLINE", { ...w, connected: false }, "14:20"), "Waits for Workbench. If it is still away at 14:20, the chat goes on on the server.");
+    assert.equal(waits("copy", { ...w, connected: false }, "14:20"), "Waits until Workbench is connected again.", "it is only made there");
     assert.equal(waits("copy", null), "Waits for its machine.", "never a limit");
     assert.equal(M.stepText({ step: "send", done: 1, total: 3 }, true, t), "33 %");
     assert.equal(M.stepText(null, true, t), "prepares");

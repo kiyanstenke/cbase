@@ -154,10 +154,10 @@ export function LimitStrip({
   const others = normOthers(wait.others), scope = t("For all chats of this workspace");
   const accountButton = "min-w-0 max-w-[220px] shrink truncate rounded-full border border-edge px-2 py-0.5 text-[11px] text-fg hover:bg-hover disabled:opacity-40";
   return (
-    <div className={`cb-kit-pane flex items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 text-[12px]${others.length ? " flex-wrap gap-y-1" : ""}`} data-limit-strip>
+    <div className={`cb-kit-pane flex items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 text-[12px]${others.length || machine ? " flex-wrap gap-y-1" : ""}`} data-limit-strip>
       <span className="shrink-0 text-dim"><ClockIcon /></span>
-      <span className={machine ? "min-w-0 text-fg/75" : "shrink-0 text-fg/75"} data-limit-machine={machine ? "" : undefined}>{machine ?? wait.limitText}</span>
-      <span className="min-w-0 flex-1 truncate text-dim">
+      <span className={machine ? "min-w-0 flex-1 basis-56 text-fg/75" : "shrink-0 text-fg/75"} data-limit-machine={machine ? "" : undefined}>{machine ?? wait.limitText}</span>
+      <span className={`min-w-0 truncate text-dim${machine ? "" : " flex-1"}`}>
         {machine ? "" : gate
           ? `${t("Credit gate: no new turn is started above {pct}%.", { pct: threshold })} · ${gateTime}`
           : wait.reason === "probe"

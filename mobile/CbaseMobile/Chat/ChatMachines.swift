@@ -275,5 +275,6 @@ struct ChatMachineStrip: View {
 @MainActor
 func machineWaitText(_ wait: LimitWaitState, _ place: ChatPlace) -> String? {
     guard wait.reason == "machine" else { return nil }
-    return MachineRules.waitText(wait.evidence, place.on?.machine.map { .init(name: $0.name, connected: $0.connected, slots: $0.slots) } ?? place.moving.map { .init(name: $0.name, connected: $0.connected) })
+    let goesAt = place.away?.goesAt.map { MachineRules.momentText($0, now: Date(), locale: Loc.locale) } ?? ""
+    return MachineRules.waitText(wait.evidence, place.on?.machine.map { .init(name: $0.name, connected: $0.connected, slots: $0.slots) } ?? place.moving.map { .init(name: $0.name, connected: $0.connected) }, goesAt: goesAt)
 }

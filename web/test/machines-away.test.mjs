@@ -4,16 +4,17 @@
 //   (a) the menu of the place shows the choice of a chat in a copy, and of no other, and a click changes it
 //   (b) while it works on the server for that reason a line says since when, and whether the machine is there again; "Stay here" ends that
 //   (c) what the server says by itself (`machine_away`) is read
+//   (d) a turn that waits for the machine says when the chat goes on on the server instead, if it will
 //
 // Every case runs once as it is and once with its sabotage (second entry), which a check has to notice.
 //
 // Run:  node --test web/test/machines-away.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cases } from "./fixtures/chat-bench.mjs";
+import { cases, wait } from "./fixtures/chat-bench.mjs";
 import { NOTICE, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
 
-const AWAY = "components/machines/ChatAway.tsx", LIB = "lib/machines.ts";
+const AWAY = "components/machines/ChatAway.tsx", LIB = "lib/machines.ts", STAGE = "components/chat/ChatStage.tsx";
 const away = (more = {}) => ({ copyId: "c1", machine: { id: "m1", name: "Workbench", connected: true }, whenAway: "wait", awayMinutes: 5, backMinutes: 2, onServerSince: null, goingBack: false, ...more });
 const onServer = (more = {}) => away({ whenAway: "server", onServerSince: Date.now(), machine: { id: "m1", name: "Workbench", connected: false }, ...more });
 const with_ = (state, rest = {}) => ({ ...rest, more: (b, w) => { w.away = state; } });
@@ -63,4 +64,12 @@ cases(test, assert, {
     await h.see('[data-machine-when-away="server"]');
     assert.doesNotMatch(h.notice(), /On the server since/);
   }, with_(onServer(), inCopy())), { [NOTICE]: [["if (!on && place.away?.now.onServerSince)", "if (place.away?.now.onServerSince)"]] }],
+
+  "machines, away: a turn that waits says when the chat goes on on the server": [at(async (s, w, h) => {
+    await s.go("A", { limitWait: wait({ reason: "machine", evidence: "MACHINE_OFFLINE" }) });
+    await h.b.until(() => /^Waits for Workbench\. If it is still away at \d+:\d+.*, the chat goes on on the server\.$/.test(h.q("[data-limit-machine]")?.textContent ?? ""), "when it goes on");
+    w.away = { ...w.away, goesAt: null };
+    h.event({ type: "machine_away", chats: ["A"] });
+    await h.b.until(() => h.q("[data-limit-machine]")?.textContent === "Waits until Workbench is connected again.", "it does not any more");
+  }, with_(away({ whenAway: "server", goesAt: Date.now() + 60_000 }), inCopy())), { [STAGE]: [["machinePlace.away?.now.goesAt ? momentText(", "null ? momentText("]] }],
 });

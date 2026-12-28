@@ -149,8 +149,9 @@ export type PlaceAnswer = { chat: Chat; place: string; state: "now" | "afterTurn
 export type OpenWork = { kind: string; name: string };
 export const changeChatPlace = (chatId: string, wish: PlaceWish) => send<PlaceAnswer>("POST", `/api/chats/${enc(chatId)}/place`, wish);
 
-/** What a chat in a copy does when its machine is away. `onServerSince`: it works on the server for that reason, and goes back by itself; null: it does not. */
-export type ChatAway = { copyId: string; machine: { id: string; name: string; connected: boolean }; whenAway: WhenAway; awayMinutes: number; backMinutes: number; onServerSince: number | null; goingBack: boolean };
+/** What a chat in a copy does when its machine is away. `onServerSince`: it works on the server for that reason, and goes back by itself; null: it does not.
+ *  `goesAt`: a turn waits, and at this moment the chat goes on on the server if the machine is still away. `paused`: it went too often and goes back only when its machine is chosen. */
+export type ChatAway = { copyId: string; machine: { id: string; name: string; connected: boolean }; whenAway: WhenAway; awayMinutes: number; backMinutes: number; onServerSince: number | null; goingBack: boolean; goesAt?: number | null; paused?: boolean };
 const awayPath = (chatId: string) => `/api/chats/${enc(chatId)}/machine/away`;
 /** null: the chat works in no copy, or the server does not know the question yet. */
 export async function chatAway(chatId: string): Promise<ChatAway | null> {

@@ -40,7 +40,7 @@ import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
 import type { ChatPlace } from "@/components/machines/chatPlace";
 import { MachineNotice } from "@/components/machines/MachineNotice";
 import { MachineIcon } from "@/components/machines/parts";
-import { waitText } from "@/lib/machines";
+import { momentText, waitText } from "@/lib/machines";
 import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
 import { CodemapView } from "@/components/codemap/CodemapView";
 import { BoardView } from "@/components/chat/BoardView";
@@ -587,7 +587,7 @@ export function ChatStage(props: ChatStageProps) {
             onAbort={cancelLimitWait}
             onAccount={continueWithAccount}
             queued={queued.length > 0}
-            machine={limitWait?.reason === "machine" ? waitText(limitWait.evidence ?? "", machinePlace.on?.machine ?? machinePlace.moving, t) : null}
+            machine={limitWait?.reason === "machine" ? waitText(limitWait.evidence ?? "", machinePlace.on?.machine ?? machinePlace.moving, machinePlace.away?.now.goesAt ? momentText(machinePlace.away.now.goesAt, Date.now(), dateLocale()) : "", t) : null}
           />
         )}
         {/* Running workflow: progress as a fixed head above the history, with Skip and Cancel. Finished/aborted runs stay as a quiet

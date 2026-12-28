@@ -294,6 +294,7 @@ struct ProjectMachine: Decodable, Hashable, Sendable {
 }
 
 /// What a chat in a copy does when its machine is away. `onServerSince`: it works on the server for that reason, and goes back by itself; nil: it does not.
+/// `goesAt`: a turn waits, and at this moment the chat goes on on the server if the machine is still away.
 struct ChatAway: Decodable, Hashable, Sendable {
     struct Machine: Decodable, Hashable, Sendable { let id: String; let name: String; let connected: Bool }
     let copyId: String
@@ -302,6 +303,7 @@ struct ChatAway: Decodable, Hashable, Sendable {
     let awayMinutes: Int
     var onServerSince: Double?
     var goingBack: Bool?
+    var goesAt: Double?
 }
 struct ChatAwayAnswer: Decodable, Sendable { let away: ChatAway? }
 

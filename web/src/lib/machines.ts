@@ -169,12 +169,14 @@ export const awayText = (a: ChatAway, when: string, t: T): string =>
     : a.goingBack ? t("Going back to {name}", { name: a.machine.name })
     : t("On the server since {time}, {name} is connected again", { time: when, name: a.machine.name });
 /** Why a parked turn waits for its machine: `evidence` of the wait row, "places", "update" or "copy" (the one it begins in is still being made); anything
- *  else: it is not back yet. `m` null: which machine is not known here (yet), and still nobody waits for a limit. */
-export const waitText = (evidence: string, m: { name: string; connected?: boolean; slots?: { used: number; max: number } } | null, t: T): string =>
+ *  else: it is not back yet, and `goesAt` says when the chat goes on on the server instead ("": it does not). `m` null: which machine is not known here (yet), and still
+ *  nobody waits for a limit. */
+export const waitText = (evidence: string, m: { name: string; connected?: boolean; slots?: { used: number; max: number } } | null, goesAt: string, t: T): string =>
   !m ? t("Waits for its machine.")
     : evidence === "copy" && m.connected !== false ? t("Begins as soon as the copy on {name} stands.", { name: m.name })
     : evidence === "places" && m.slots ? t("Waits for a free place on {name} ({used} of {max})", { name: m.name, used: m.slots.used, max: m.slots.max })
-    : evidence === "update" ? t("{name} takes a new version of cbase first.", { name: m.name }) : t("Waits until {name} is connected again.", { name: m.name });
+    : evidence === "update" ? t("{name} takes a new version of cbase first.", { name: m.name })
+    : goesAt && evidence !== "copy" ? t("Waits for {name}. If it is still away at {time}, the chat goes on on the server.", { name: m.name, time: goesAt }) : t("Waits until {name} is connected again.", { name: m.name });
 /** What of a project stays on the machines when it is removed, with its databases; "" for nothing. */
 export function staysText(copies: MachineCopy[], projectId: string, t: T): string {
   const names = copies.filter((c) => c.projectId === projectId && c.state !== "error").map((c) => `${c.root || t("a copy that is not finished")}${c.data?.length ? ` (${t("with databases in Docker: {names}", { names: c.data.join(", ") })})` : ""}`);

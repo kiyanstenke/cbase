@@ -176,6 +176,7 @@ let LocDEMachines: [String: String] = [
     "{name} is not connected. Wake it, or continue on the server.": "{name} ist nicht verbunden. Weck die Maschine auf oder mach auf dem Server weiter.",
     "Waits for a free place on {name} ({used} of {max})": "Wartet auf einen freien Platz auf {name} ({used} von {max})",
     "{name} takes a new version of cbase first.": "{name} übernimmt zuerst eine neue Version von cbase.",
+    "Waits for {name}. If it is still away at {time}, the chat goes on on the server.": "Wartet auf {name}. Ist sie um {time} noch weg, macht der Chat auf dem Server weiter.",
     "Waits until {name} is connected again.": "Wartet, bis {name} wieder verbunden ist.",
     "waits until it is connected again": "wartet, bis sie wieder verbunden ist",
     "sends the code": "überträgt den Code",

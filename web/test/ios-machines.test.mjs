@@ -78,7 +78,7 @@ const CASES = {
   }],
   event: [[{ type: "machine_run", chatId: "a", reachable: false, waits: true, since: 7 }, { type: "machine_run", chatId: "a", reachable: false }, { type: "machine_run", chatId: "a", reachable: true, waits: true }, { type: "machine", chatId: "a", reachable: false }, { type: "machine_run", reachable: false }].map((e) => [e]),
     (M, e) => { const r = M.machineRunFrom(e); return r && [r.chatId, r.run && [r.run.waits, r.run.since]]; }],
-  waits: [every(["places", "update", "copy", "MACHINE_OFFLINE", ""], [null, { name: "Workbench" }, { name: "Workbench", connected: false }, { name: "Workbench", connected: true, slots: { used: 1, max: 2 } }]), (M, e, m) => M.waitText(e, m, t)],
+  waits: [every(["places", "update", "copy", "MACHINE_OFFLINE", ""], [null, { name: "Workbench" }, { name: "Workbench", connected: false }, { name: "Workbench", connected: true, slots: { used: 1, max: 2 } }], ["", "14:20"]), (M, e, m, at) => M.waitText(e, m, at, t)],
   stays: [every([COPIES, []], ["p1", "p2", "p3"]), (M, c, id) => M.staysText(c, id, t)],
   moving: [["a", "b", "c", "d", "g", "zz"].map((id) => [COPIES, id]), (M, c, id) => M.movingAt(c, id)?.id ?? null],
   came: [every([COPIES], ["a", "d", "e"], [null, "copy-x", "machine-c5"]), (M, c, id, i) => M.cameBack(c, id, i)?.id ?? null],
@@ -130,7 +130,7 @@ func say(_ name: String, _ a: [JSONValue]) throws -> Any {
     guard let n = R.notice(machine: try read(a[0]), own: try read(a[1]), run: run, busy: try read(a[3]), onServer: try read(a[4]), scope: try read(a[5], ScopeGiven.self).scope) else { return NSNull() }
     return [n.kind.rawValue, n.name, n.since, n.phone, n.approved, n.ofProject, R.noticeText(n, when: "10:12")] as [Any]
   case "event": return or(R.run(from: a[0]).map { [$0.chatId, or($0.run.map { [$0.waits, $0.since] as [Any] })] as [Any] })
-  case "waits": return R.waitText(try read(a[0]), try read(a[1], WaitedFor?.self).map { .init(name: $0.name, connected: $0.connected ?? true, slots: $0.slots) })
+  case "waits": return R.waitText(try read(a[0]), try read(a[1], WaitedFor?.self).map { .init(name: $0.name, connected: $0.connected ?? true, slots: $0.slots) }, goesAt: a[2].stringValue ?? "")
   case "stays": return R.staysText(try read(a[0]), projectId: try read(a[1]))
   case "moving": return or(R.moving(try read(a[0]), chatId: try read(a[1]))?.id)
   case "came": return or(R.cameBack(try read(a[0]), chatId: try read(a[1]), instance: a[2].stringValue)?.id)
