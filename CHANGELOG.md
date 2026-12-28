@@ -6,6 +6,25 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A chat that works in a copy on a machine can go on on the server when that machine is away: "Go on on the server" in the menu of its place, with a default and
+  the times per project on its "Instances" tab. After five minutes without a connection, and only if there is something to do, the chat goes on with the state
+  fetched last. When the machine has been back for two minutes, the chat returns to its copy with its commits and open changes; what had not been fetched from
+  there stands beside it as a branch. The agent and the history say every move, and name what was made on the server and does not travel (ignored files, stashes).
+  A chat you put on the server yourself stays there. Without the choice a chat waits, as before; with it, the waiting line says when it goes on on the server.
+- Work in a copy on a machine is also fetched every few minutes during a long turn, commits and open changes, and only when something has changed.
+- HTTP API: `GET` and `PUT /api/chats/:id/machine/away` read and set what a chat does when its machine is away (`whenAway`: `wait` or `server`), and the event
+  `machine_away` tells a change. `GET /api/projects/:id/machine` is new; it and its `PUT` carry `whenAway`, `awayMinutes` and `backMinutes`. `goesAt` says when
+  a chat that waits goes on on the server.
+
+### Fixed
+
+- A chat that comes back from a machine into its folder on the server no longer replaces a file there that Git ignores by one of the same name it brings. The folder stays as it
+  is, and the chat hears where its work stands.
+- A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
+  this end is missing, and what arrives later no longer replaces the newer memory of the chat.
+
 ## [0.21.0] - 2026-12-28
 
 ### Added
@@ -17,20 +36,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
   copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible. In the middle of a merge, a rebase or the like
   no child is started, and the parent hears how to end it. Repositories the child does not have, submodules among them, are named to both.
-- A chat that works in a copy on a machine can go on on the server when that machine is away: "Go on on the server" in the menu of its place, with a default and
-  the times per project on its "Instances" tab. After five minutes without a connection, and only if there is something to do, the chat goes on with the state
-  fetched last. When the machine has been back for two minutes, the chat returns to its copy with its commits and open changes; what had not been fetched from
-  there stands beside it as a branch. The agent and the history say every move, and name what was made on the server and does not travel (ignored files, stashes).
-  A chat you put on the server yourself stays there. Without the choice a chat waits, as before; with it, the waiting line says when it goes on on the server.
-- Work in a copy on a machine is also fetched every few minutes during a long turn, commits and open changes, and only when something has changed.
 - A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
   device shows the new name without a reload, an open agenda and the sheet that moves a chat too. A name of blanks and invisible characters alone is none.
 - HTTP API: "init" of `GET /api/events` carries `uiLang: { lang, zone }`, and the event `ui_lang` tells a change.
   `PUT /api/ui-lang` takes `chosen: true` when a person chose the language.
 - HTTP API: beside `ACCESS_REJECTED` and `SUBMODULE_ACCESS` a source of a project's setup carries `reason` (`token`, `password`, `right`, `host`) and `why`, the sentence
   for it; the answers of the Git routes with `authRequired` carry the same `reason`. `said` is what the host itself wrote.
-- HTTP API: `GET` and `PUT /api/chats/:id/machine/away` read and set what a chat does when its machine is away (`whenAway`: `wait` or `server`), and the event
-  `machine_away` tells a change. `GET /api/projects/:id/machine` is new; it and its `PUT` carry `whenAway`, `awayMinutes` and `backMinutes`.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ### Changed
@@ -45,8 +56,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A chat its agent moves to a folder on a machine works in exactly the folder on the card. If a link has taken its place before you answered, the chat stays where it is.
 - A child chat with a worktree of its own is created only when that worktree stands. If the turn that asked for it is stopped, its chat archived or the server ends meanwhile,
   there is no child without a task any more, and the half-made worktree is cleared away.
-- A chat that comes back from a machine into its folder on the server no longer replaces a file there that Git ignores by one of the same name it brings. The folder stays as it
-  is, and the chat hears where its work stands.
 - Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
 - Signing in to Claude Code or Codex on a connected machine, on the web and in the desktop app, shows its console again. It said "node-pty not available"
   although the sign-in had started there. A console that gives up now ends what the server started for it.
@@ -75,8 +84,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - An agent that creates a skill in a project whose name two projects of the workspace have is told so, with their ids; the skill went into the first of them.
 - Stopping the agents of a connected Mac, or ending what a chat runs there, no longer says that everything has ended while a program that keeps handing itself on goes on.
   On Linux this was put right before.
-- A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
-  this end is missing, and what arrives later no longer replaces the newer memory of the chat.
 
 ## [0.20.0] - 2026-12-28
 
