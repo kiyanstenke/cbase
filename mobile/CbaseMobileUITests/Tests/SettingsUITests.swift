@@ -1454,20 +1454,21 @@ final class SettingsUITests: CbaseUITestBase {
         attach(app, "Notifications: a refused change")
     }
 
+    /// Signed out in every answer of the fixture (`/api/providers` and `/api/accounts`): where the two contradict each other, the page takes the
+    /// sign-in for got through at its first question and closes it.
+    private func claudeSignedOut(_ server: String) { _ = fixturePost(server + "/fixture/accounts", body: ["connected": ["claude": false]]) }
+
     /// The page asks every few seconds whether the sign-in is through, and each round starts a process on the server: with the page
     /// closed it stops. The clock is the services' own poll, which goes on.
     /// Counter-test: a free-standing `Task` in `ProviderSettings` instead of `.task(id: connecting)` keeps asking (red).
     func testSignInPollEndsWithThePage() throws {
         let server = try requireFixture()
-        let provider = { (id: String, connected: Bool) -> [String: Any] in ["id": id, "label": id, "connected": connected, "models": []] }
-        let app = launchApp(server: server, preparation: {
-            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/providers", "json": ["active": "codex", "providers": [provider("codex", true), provider("claude", false)]]])
-        })
+        let app = launchApp(server: server, preparation: { self.claudeSignedOut(server) })
         XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
         openSettings(app, page: "Providers")
         let asked = { self.fixtureSeen(server, "GET /api/account") }
         let connect = app.buttons["provider-connect-claude"]
-        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        XCTAssertTrue(roleInSheet(app, connect))
         let before = asked()
         connect.tap()
         XCTAssertTrue(waitForFixture(timeout: 20) { asked() >= before + 2 }, "The page does not ask whether the sign-in is through")
@@ -1605,14 +1606,15 @@ final class SettingsUITests: CbaseUITestBase {
         attach(app, "Delete account: wrong password")
     }
 
-    /// The console of a sign-in stands in a row of a list; scrolled out of sight, the sign-in goes on. With the page it ends.
-    /// Counter-test: with the terminal held by the row (`.onDisappear` in `AuthLoginConsoleView`) scrolling ends it (red).
+    /// The console of a sign-in stands in a row of a list; the device turned, and the row scrolled out of sight, the sign-in goes on. With the page
+    /// it ends. Nothing is typed into it: the list keeps a row whose field has had the keyboard.
+    /// Counter-tests: with the terminal held by the row (`.onDisappear` in `AuthLoginConsoleView`) scrolling ends it (red); a page that lets go of
+    /// the sign-in when its size class changes is named before anything is scrolled (red).
     func testASignInOutlivesScrollingItsConsoleAway() throws {
         let server = try requireFixture()
-        let provider = { (id: String, connected: Bool) -> [String: Any] in ["id": id, "label": id, "connected": connected, "models": []] }
         let terminal = "50000000-0000-4000-8000-000000000001"
         let app = launchApp(server: server, preparation: {
-            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/providers", "json": ["active": "codex", "providers": [provider("claude", false), provider("codex", true)]]])
+            self.claudeSignedOut(server)
             _ = self.fixturePost(server + "/fixture/answer", body: ["method": "POST", "path": "/api/account/connect", "json": ["id": terminal, "available": true]])
         })
         XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
@@ -1626,6 +1628,12 @@ final class SettingsUITests: CbaseUITestBase {
         // Upright the whole list fits around the console; across it does not.
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitUntil(timeout: 10) { app.frame.width > app.frame.height }, "The device does not turn")
+        // The page has asked how the sign-in stands since: what ends it, ends it before anything is scrolled.
+        let turned = fixtureSeen(server, "GET /api/accounts")
+        XCTAssertTrue(waitForFixture(timeout: 20) { self.fixtureSeen(server, "GET /api/accounts") >= turned + 2 }, "After turning, the page does not ask any more: the sign-in is over")
+        XCTAssertTrue(console.exists, "Turning the device ended the sign-in")
+        XCTAssertEqual(ended(), 0, "Turning the device ended the sign-in")
         // Beside the cards: over the console a swipe scrolls the console.
         let drag = { (from: Double, to: Double) in
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from))
