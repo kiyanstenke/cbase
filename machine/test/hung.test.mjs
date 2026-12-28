@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import test from "node:test";
@@ -100,8 +101,11 @@ test("a hard end reaches the whole group, whoever stands in the list by now", as
 
 test("no list misses what hands itself on while it is read", async () => {
   const { family } = await platformFor();
-  // Each one starts the next and ends at once: at every moment there is one, and never the same for long.
-  const first = spawn("/bin/sh", ["-c", 'echo; read _; relay() { [ "$1" -gt 0 ] || exec sleep 1000; (relay $(($1 - 1))) & }; relay 20000'], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+  // Each one starts the next and ends at once: at every moment there is one, and never the same for long. A program anew each time, not a shell within a
+  // shell: that one grows and breaks off. The last one ends by itself, should nobody be left to end the group.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-relay-")), relay = path.join(dir, "relay");
+  fs.writeFileSync(relay, '#!/bin/sh\n[ "$1" -gt 0 ] || exec sleep 20\n"$0" $(($1 - 1)) &\n', { mode: 0o755 });
+  const first = spawn("/bin/sh", ["-c", 'echo; read _; "$0" 100000 &', relay], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
   try {
     await once(first.stdout, "data");
     const known = await family({ pid: first.pid, own: true, grouped: true });
@@ -110,7 +114,7 @@ test("no list misses what hands itself on while it is read", async () => {
     const seen = [];
     for (let i = 0; i < 60; i++) seen.push((await family({ known, grouped: true })).length);
     assert.ok(seen.every((n) => n > 0), `somebody is always there: ${seen}`);
-  } finally { process.kill(-first.pid, "SIGKILL"); }
+  } finally { process.kill(-first.pid, "SIGKILL"); fs.rmSync(dir, { recursive: true }); }
 });
 
 test("what forks and ends faster than anybody reads a list is ended all the same", () => withMachine(async (m) => {
