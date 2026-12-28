@@ -1031,7 +1031,7 @@ async function overNetwork(git, root, step, { submodules = false } = {}) {
     if (e && !e.situation && !e.containerStands && !e.containerPaused) {
       const out = async (args) => String(await git(root, args).catch(() => "")).split("\n");
       const rows = (await out(["remote", "-v"])).map((z) => z.split("\t")[1]?.replace(/ \((?:fetch|push)\).*$/, ""));
-      if (submodules) rows.push(...(await out(["config", "--local", "--get-regexp", "^submodule\\..*\\.url$"])).map((z) => z.slice(z.indexOf(" ") + 1)));
+      if (submodules) rows.push(...(await out(["config", "--get-regexp", "--local", "^submodule\\..*\\.url$"])).map((z) => z.slice(z.indexOf(" ") + 1)));
       e.remotes = [...new Set(rows.filter(Boolean))];
     }
     throw e;

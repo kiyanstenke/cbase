@@ -28,7 +28,7 @@ import { gitLocation, realGit } from "./projectbox-git-scenario.mjs";
 
 test("(1) reading by name, everything else is writing", () => {
   const read = [["status", "--porcelain"], ["-c", "a=b", "--literal-pathspecs", "diff", "--staged"], ["log", "-1"], ["stash", "list"], ["stash", "show", "-p", "x"], ["worktree", "list"],
-    ["submodule", "status"], ["branch", "-r", "--format=x"], ["config", "--get", "k"], ["remote", "get-url", "origin"], ["rev-parse", "HEAD"], ["cat-file", "blob", "x"]];
+    ["submodule", "status"], ["branch", "-r", "--format=x"], ["config", "--get", "k"], ["config", "--get-regexp", "--local", "^k"], ["remote", "-v"], ["remote", "get-url", "origin"], ["rev-parse", "HEAD"], ["cat-file", "blob", "x"]];
   const write = [["commit", "-m", "status"], ["add", "-A"], ["stash", "push"], ["stash", "pop"], ["stash"], ["checkout", "main"], ["-c", "a=b", "update-index"], ["worktree", "add", "x"],
     ["submodule", "update"], ["branch", "-D", "x"], ["branch", "new"], ["config", "k", "v"], ["remote", "add", "o", "u"], ["something-new"], []];
   for (const a of read) assert.deepEqual([gitDeadline(a).writing, gitDeadline(a).timeout], [false, READ_DEADLINE_MS], a.join(" "));

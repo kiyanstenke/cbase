@@ -5,7 +5,7 @@
 //       scheme nothing, a file outside with a token, no position => null; the capabilities `document_link`/`document_color` from the
 //       capabilities
 //   (2) `colors`: intact entries, channels 0…1, capped at COLORS_CAP (VS Code `editor.colorDecoratorsLimit` 500)
-//   (3) the language: initialize carries `locale` (UI language), the environment of the entry reaches the process, a language switch
+//   (3) the language: initialize carries `locale` (UI language), the environment of the entry reaches the process, a language chosen
 //       restarts the session at next use (then without bundle); TS gets `initializationOptions.locale`
 //   (4) the bundles: CSS/JSON/Markdown find their German bundle in the source tree, in the container only next to the packages
 //       (`CBASE_LSP_PACKAGES/cbase-lsp-l10n`), English none; the files are verbatim those from microsoft/vscode-loc (sha256) and
@@ -26,7 +26,7 @@ import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { COLORS_CAP, colorsOf } from "../electron/server/lsp/actions.js";
 import { L10N_EXTENSION, L10N_FOLDER, SERVER_SCRIPT, entryFor, l10nBundle, setLspTable } from "../electron/server/lsp/table.js";
 import { EDITOR_ACTIONS, CAPABILITIES } from "../electron/server/lsp/contract.js";
-import { getUiLang, setUiLang } from "../electron/server/i18n.js";
+import { chooseUiLang, getUiLang, setUiLang } from "../electron/server/i18n.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-lsp-vu-")));
@@ -137,12 +137,14 @@ test("(2) colors: intact entries, channels 0…1, capped", async () => {
   assert.deepEqual(colorsOf(null), []);
 });
 
-test("(3) language: locale in initialize, environment at the process, switch => restart; TS gets initializationOptions.locale", async () => {
+test("(3) language: locale in initialize, environment at the process, a choice => restart; TS gets initializationOptions.locale", async () => {
   const sah = async () => JSON.parse((await ed("hover", q(0))).body.contents);
   assert.deepEqual(await sah(), { locale: "de", init: {}, env: "file:///bundle-de.json" });
-  setUiLang("en");
-  assert.deepEqual(await sah(), { locale: "en", init: {}, env: null }, "restarted after the switch, without bundle");
-  setUiLang("de");
+  setUiLang("en"); // the client in use speaks English: what runs keeps its language
+  assert.equal((await sah()).locale, "de");
+  chooseUiLang("en");
+  assert.deepEqual(await sah(), { locale: "en", init: {}, env: null }, "restarted after the choice, without bundle");
+  chooseUiLang("de");
   assert.equal((await sah()).locale, "de");
   setLspTable(null);
   try {
