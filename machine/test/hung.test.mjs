@@ -3,9 +3,10 @@
 // SABOTAGE (each seen red; "hangs" waits for a process that is never ended): no `clock` in `request` (hangs), the holder not ended (hangs), the stop not noted by `stopHere`
 // → "a service that hangs is ended"; the family of the holder not looked at → "only starting"; no sign of life → "long work"; the groups left out of `familyIn`, or one led by
 // somebody else followed → "a child forked"; the group not ended as a whole → "reaches the whole group"; not noted by the looks → "faster than anybody reads"; `around`
-// answering with nothing → "cannot even be ended"; a damaged state thrown by `without` → "a damaged state".
+// answering with nothing → "cannot even be ended"; /proc read in one round alone (linux.js) → "no list misses", on Linux; a damaged state thrown by `without` → "a damaged state".
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -95,6 +96,21 @@ test("a hard end reaches the whole group, whoever stands in the list by now", as
   await stop({ grouped: true }, "soft");
   await stop({ grouped: true }, "hard");
   assert.equal(await over, "SIGKILL");
+});
+
+test("no list misses what hands itself on while it is read", async () => {
+  const { family } = await platformFor();
+  // Each one starts the next and ends at once: at every moment there is one, and never the same for long.
+  const first = spawn("/bin/sh", ["-c", 'echo; read _; relay() { [ "$1" -gt 0 ] || exec sleep 1000; (relay $(($1 - 1))) & }; relay 20000'], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+  try {
+    await once(first.stdout, "data");
+    const known = await family({ pid: first.pid, own: true, grouped: true });
+    assert.equal(known[0].group, first.pid);
+    first.stdin.end("\n");
+    const seen = [];
+    for (let i = 0; i < 60; i++) seen.push((await family({ known, grouped: true })).length);
+    assert.ok(seen.every((n) => n > 0), `somebody is always there: ${seen}`);
+  } finally { process.kill(-first.pid, "SIGKILL"); }
 });
 
 test("what forks and ends faster than anybody reads a list is ended all the same", () => withMachine(async (m) => {

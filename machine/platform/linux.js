@@ -35,18 +35,26 @@ export const key = {
 // The start time counts from the start of the computer: only with that together it stands for one process.
 let started = null;
 const boot = () => { started ??= fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); return started; };
+// /proc is read one process after the other, and one that hands itself on meanwhile (starts the next and ends) would stand in no list: neither it, which is
+// gone when its turn comes, nor the next, which was not there yet. So whoever has come since is read as well, until nobody has.
+const ROUNDS = 50;
 function rows() {
-  const found = [];
-  const read = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } }; // another user's, or ended meanwhile
-  for (const name of fs.readdirSync("/proc")) {
-    if (!/^\d+$/.test(name)) continue;
-    let stat;
-    try { stat = fs.readFileSync(`/proc/${name}/stat`, "utf8"); } catch { continue; } // ended meanwhile
-    // The name in parentheses may hold spaces and parentheses itself: count from the last one.
-    const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    if (f[0] !== "Z" && f[0] !== "X") found.push({ pid: Number(name), ppid: Number(f[1]), pgid: Number(f[2]), startedAt: `${boot()}:${f[19]}`, mark: markIn(read(`/proc/${name}/environ`)), name: stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")) });
+  const found = [], seen = new Set();
+  for (let round = 0; round < ROUNDS; round++) {
+    const come = fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n) && !seen.has(n));
+    if (!come.length) break;
+    for (const name of come) { seen.add(name); const row = rowOf(name); if (row) found.push(row); }
   }
   return found;
+}
+const read = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } }; // another user's, or ended meanwhile
+function rowOf(name) {
+  let stat;
+  try { stat = fs.readFileSync(`/proc/${name}/stat`, "utf8"); } catch { return null; } // ended meanwhile
+  // The name in parentheses may hold spaces and parentheses itself: count from the last one.
+  const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  if (f[0] === "Z" || f[0] === "X") return null;
+  return { pid: Number(name), ppid: Number(f[1]), pgid: Number(f[2]), startedAt: `${boot()}:${f[19]}`, mark: markIn(read(`/proc/${name}/environ`)), name: stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")) };
 }
 export const families = async (procs) => { const all = rows(); return procs.map((p) => familyIn(all, p)); };
 export const family = async (proc) => (await families([proc]))[0];
