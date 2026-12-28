@@ -43,6 +43,7 @@ const TABLE = {
   "devtools/user-browser.js": "refuses: notOnMachine",
   "dynworkflows/run.js": "there: its agents (runs/agents.js); the run keeps the identifier of its place",
   "machines/adopt.js": "there",
+  "machines/away.js": "rows: in which of the two places of its copy is the chat now, and may its next turn begin there?",
   "machines/belongings.js": "rows: does the chat still work in this folder?",
   "machines/child-place.js": "refuses: out of a folder of the person nothing is carried (MACHINE_PLACE); out of a copy its work is fetched first",
   "machines/copies.js": "refuses: a chat on a machine is brought back before it goes elsewhere (place.js), so its code is never asked for there",

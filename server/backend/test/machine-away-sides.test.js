@@ -29,7 +29,7 @@ test("work on both sides: nothing is mixed. The copy goes to the state of here, 
   assert.equal(git(b.dir, "rev-parse", "main"), theirs, "its commits stay on the branch they were made on");
   const open = git(b.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/cbase/").split("\n").find((n) => n.includes("unfetched"));
   assert.equal(git(b.dir, "show", `${open}:a.txt`), "1\nunseen and open");
-  const line = b.lines().find((t) => t.includes("noch nicht geholt"));
+  const line = b.lines().find((t) => t.includes("steht daneben"));
   assert.ok(line.includes(open) && line.includes("main"), line);
   const here = git(b.project, "for-each-ref", "--format=%(refname:short)", "refs/heads/machine", "refs/heads/machine-open");
   assert.ok(here.split("\n").some((n) => git(b.project, "rev-parse", n) === theirs), here);

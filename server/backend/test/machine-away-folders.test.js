@@ -3,12 +3,14 @@
 //
 // SABOTAGE (each seen red; the names are those of the tests):
 //   machines/away.js          `unfit` without a new copy → "a merge nobody finished there …"; no new try after AGAIN_MS → "a merge nobody finished here …"
+//   machines/copies.js        makeIt() without the look at `about.folder` → "the folder here is gone …"
 //   machines/code-again.js    `shared` empty → "several repositories …"
 //   machines/code-program.js  `standing` not asked in advance → "a file outside Git in the way there …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { AGAIN_MS } from "../electron/server/machines/away.js";
+import { stepOf } from "../electron/server/machines/copies.js";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { BACK_MS, said, stillHere, withAway } from "./machine-away-bench.mjs";
@@ -37,6 +39,29 @@ for (const [what, spoil, whole] of [
   whole(b.dir);
   assert.equal(fresh.about.whenAway, "server", "the choice goes along");
   assert.ok(said(b, /entsteht eine neue/) >= 1, b.lines().join("\n"));
+}));
+
+test("the folder here is gone before the new copy is made: none is made of anything else, and the chat stays", () => withAway(async (b) => {
+  const home = await b.cutOff();
+  commit(home, "here.txt", "1\n");
+  git(b.dir, "checkout", "-qb", "side");
+  commit(b.dir, "a.txt", "side\n");
+  git(b.dir, "checkout", "-q", "main");
+  commit(b.dir, "a.txt", "main\n");
+  assert.throws(() => git(b.dir, "merge", "side"));
+  await b.finish();
+  write(b.project, "a.txt", "open work of the person\n");
+  await b.comes();
+  b.clock.pass(BACK_MS);
+  const making = await waitForTruthy(() => { const c = store.listMachineCopies({ chatId: b.here.id }).find((x) => x.id !== b.copyId); if (c) b.wire.cut(); return c; }, "a new copy is being made");
+  assert.equal(making.state, "building");
+  await b.goes();
+  await waitForTruthy(() => stepOf(making.id)?.waits, "it waits for the machine");
+  fs.rmSync(home, { recursive: true });
+  await b.comes();
+  await waitForTruthy(() => store.getMachineCopy(making.id)?.state === "error", "it cannot be made");
+  assert.match(store.getMachineCopy(making.id).error, /auf dem Server gearbeitet hat, ist weg/);
+  assert.equal(b.at(), null);
 }));
 
 test("a merge nobody finished here: the chat stays, that is said once, and it goes back when the merge is done", () => withAway(async (b) => {

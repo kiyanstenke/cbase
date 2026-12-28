@@ -65,13 +65,18 @@ default for new chats of a project is on its "Instances" tab, with the two times
   the server, in a folder of its own, with the state that was fetched last. cbase fetches commits and open changes at the end of every turn and every few minutes
   during a long one. The agent is told what may be missing and what this place lacks, and puts what only the machine can do on its task list.
 - *Back.* The first thing that happens when the machine is there again is that whatever the chat still had running there ends. When it has been connected for two
-  minutes, the turn on the server comes to its end, and the chat goes back into its copy with its commits and open changes. Work of the copy that had never been
-  fetched is not mixed in: it stands beside it as a branch, and the history names it. If the copy cannot take the state (a merge is open there, a file is in the
-  way), a new copy is made and the old one stays.
-- *Together.* Chats that share a copy, such as a chat and its children, move together.
+  minutes, the turn on the server comes to its end, and the chat goes back into its copy with its commits and open changes. Whatever was in the copy and is not
+  part of what the chat goes on with is not mixed in: it stands beside it as a branch, and the history names it. If the copy cannot take the state (a merge is
+  open there, a file is in the way), a new copy is made and the old one stays. Only the folder the chat worked in on the server goes back: if it is gone, the
+  chat stays and says so.
+- *What does not travel.* Ignored files such as a new `.env`, secrets, large files and stashes stay where they were made, on both ways. What was made of them on
+  the server is named in the history when the chat goes back, by name only.
+- *Together.* Chats that share a copy, such as a chat and its children, move together, also those in the archive. At most one of the two places is worked in at any
+  time: the way back begins when none of them works any more, and as long as one does, the others are answered on the server.
 - *Waiting all the same.* A chat waits if a workflow is open in it, if nobody is signed in to its provider on the server, or if you stopped the machine or took
-  its permission back. After three moves within six hours it stays on the server.
-- *Your word counts.* If you choose a place yourself, choose "Wait" or "Stay here", or archive the chat, it does not move by itself any more.
+  its permission back. After three moves within six hours it stays on the server until you choose the machine; then it goes back into the same copy.
+- *Your word counts.* A chat you put on the server stays there, also when the others go back, until you choose its machine. "Wait" and "Stay here" count for all chats
+  of the copy.
 
 A machine without a connection that is awake works on until it is back. Services and databases that ran in the copy do not run on the server.
 

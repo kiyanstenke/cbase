@@ -158,6 +158,8 @@ export async function startFakeMachine({ url, headers = {}, limits = {}, paths =
     tells: (o) => { says = o; child.send({ says }); },
     /** The service ends in order, as at an update or when the person signs out, and is started again. */
     restart: async () => { child.send("close"); await over; run(); },
+    /** The computer sleeps, as a whole for its service: it stands still, and goes on where it was. */
+    sleeps: (on = true) => child.kill(on ? "SIGSTOP" : "SIGCONT"),
     /** Another service on the same folder. → its exit code */
     second: () => service()[1],
     fullDisk: async (on) => { if (on) fs.writeFileSync(full, ""); else fs.rmSync(full); },

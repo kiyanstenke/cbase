@@ -60,9 +60,9 @@ export function machineLock(chatId, purpose, core = null, now = Date.now()) {
   const name = core?.identifier ? instanceNameFromIdentifier(core.identifier) : chat ? instanceNameForChat(chat.id, chat.projectId) : "main";
   const machineId = machineOfCopy(name);
   const projectId = chat?.projectId || null;
+  const moves = purpose === "turn" && chat ? onItsWay(chat.id) : null;
+  if (moves) return moves.error ? error(projectId, { code: "MACHINE_PLACE", message: moves.error }) : wait(projectId, "moves", moves.text);
   if (machineId === null) {
-    const moves = purpose === "turn" && !core ? onItsWay(chatId) : "";
-    if (moves) return wait(projectId, "moves", moves);
     const copy = chat && !core ? beginsIn(chat.id) : null;
     if (!copy) return null;
     const at = store.getMachine(copy.machineId)?.name || copy.about.gone || "?";

@@ -1,6 +1,7 @@
 // What a long turn does in a copy on a machine comes to the server before the turn ends (machines/backup.js): when, when not, and that the agent there does not notice.
 //
-// SABOTAGE of machines/backup.js (each seen red; the names are those of the tests): no first look → "commits and open changes …"; the mark not compared → "nothing changed …";
+// SABOTAGE of machines/backup.js (each seen red; the names are those of the tests): no first look → "commits and open changes …"; the mark not compared → "nothing changed …"; compared
+// without the time of the last fetch → "back to an earlier state …";
 // the pause not doubled → "a look that fails …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -64,6 +65,31 @@ test("nothing changed: nothing is fetched. After the turn nobody looks any more"
   b.clock.pass(BACKUP_MS * 30);
   await b.quiet();
   assert.deepEqual(b.clock.waits(), [], "no look is planned");
+}));
+
+test("back to an earlier state after another fetch in between: it is fetched again, although that look had seen it once", () => withAway(async (b) => {
+  await b.say("First");
+  await b.reached(1);
+  write(b.dir, "a.txt", "good");
+  b.clock.pass(BACKUP_MS);
+  await cameHere(b, "a.txt", "good");
+  await looked(b);
+  write(b.dir, "a.txt", "bad");
+  b.open(1);
+  await b.over();
+  await waitForTruthy(() => !b.copy().dirty, "the end of the turn has fetched the other state");
+  await b.say("Second");
+  await b.reached(2);
+  write(b.dir, "a.txt", "good");
+  const before = b.copy().fetchedAt;
+  await looked(b);
+  b.clock.pass(BACKUP_MS);
+  await waitForTruthy(() => b.copy().fetchedAt !== before, "it is fetched");
+  await b.goes();
+  b.clock.pass(AWAY_MS);
+  assert.equal(read(await b.onServer(), "a.txt"), "good");
+  await b.server.reached(1);
+  await b.finish();
 }));
 
 test("a look that fails is tried again later and later", () => withAway(async (b) => {

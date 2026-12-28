@@ -272,20 +272,28 @@ export async function graphWorktreeRepos(project, inst = instanceOf(project?.id)
  * Creates the worktree of a run. `project` = `{ name, path }` (focusedProject), `root` = the location of the run
  * folders (required; the caller takes the worktree root of the runtime folder, runs/runtime-location.js — the same as
  * for the subagents' worktrees). `bases`: relative path of a repo → the commit its worktree begins at instead of HEAD.
+ * `numbered`: an earlier folder or branch of the same chat stays, and this one gets a number.
  */
-export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph", plan = null, bases = null } = {}) {
+export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph", plan = null, bases = null, numbered = false } = {}) {
   if (!startId) throw new Error("createGraphWorktree: startId missing");
   if (!WORKTREE_KINDS.includes(kind)) throw new Error(`createGraphWorktree: kind ${JSON.stringify(kind)} — allowed: ${WORKTREE_KINDS.join(", ")}`);
   const baseValue = root || "";
   if (!baseValue) throw new Error("createGraphWorktree: no root for worktrees");
   const inst = instance !== undefined ? instance : instanceOf(project?.id); // asked once, for the whole build-up
   const candidates = await graphWorktreeRepos(project, inst);
-  const dir = path.join(baseValue, `${kind}-${startId}`);
+  let again = "";
+  const taken = async () => {
+    if (fs.existsSync(path.join(baseValue, `${kind}-${startId}${again}`))) return true;
+    for (const k of candidates) if ((await git(k.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branchFor(startId, kind)}${again}`], inst)).ok) return true;
+    return false;
+  };
+  if (numbered) for (let n = 2; await taken(); n++) again = `.${n}`;
+  const dir = path.join(baseValue, `${kind}-${startId}${again}`);
   // An existing folder does not belong to this call — it is neither used nor (on failure) removed.
   if (fs.existsSync(dir)) throw new Error(T`The worktree folder ${dir} already exists.`);
   // Inside the runtime folder without a link leading out (runs/runtime-location.js createWorktreeRoot).
   createWorktreeRoot(baseValue);
-  const info = { dir, branch: branchFor(startId, kind), repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };
+  const info = { dir, branch: `${branchFor(startId, kind)}${again}`, repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };
   if (inst && inst.instance && inst.instance !== "main") info.identifier = inst.identifier || `${inst.projectId}/${inst.instance}`; // the copy
   try {
     for (const k of candidates) {

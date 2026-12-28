@@ -289,10 +289,12 @@ in) ends an occurrence with a notice and is not tried again by itself, for only 
   made from, it goes on where it was. Such a folder belongs to one instance of one project (`../runs/own-worktree.js`).
 - **And when its machine is away?** It waits, or it goes on here (`about.whenAway` of the copy, `away.js`). The choice belongs to the copy: every chat in it leaves and goes back with the others,
   into one folder. Away counts from the last connection, or from the start of this server; a machine somebody stopped or may not use any more is not "away". The old
-  processes count as ended the moment the chats leave, and the service ends them with the first word it hears; before that is done nothing looks at the copy.
+  processes count as ended the moment the chats leave, and the service ends them with the first word it hears; before that is done nothing looks at the copy. At most one of the
+  two places is worked in at any time: that is the invariant at the head of `away.js`, and `machine-away-any-order.test.js` watches it over random rows of events.
 - **Back into the old copy, or a new one?** The old one: its packages, ignored files and data are there. `code-again.js` moves only repositories in which something was done here. Did both sides
-  work, the copy stands at the state of here afterwards, its commits stay on their branch and its open changes are a commit on `cbase/unfetched-<chat>`. A copy
-  that cannot take that (a merge open there, a file in the way) is left as it is, and a new one is made beside it.
+  work, the copy stands at the state of here afterwards, its commits stay on their branch and its open changes are a commit on `cbase/unfetched-<chat>`, unless what comes is proved to
+  hold them. A copy that cannot take that (a merge open there, a file in the way) is left as it is, and a new one is made beside it. What goes back is the folder recorded at the
+  departure (`away.folder`) and never what `sourceOf` would fall back to: that is the project folder of the person.
 - **What does the fetch during a turn disturb?** Nothing: it reads with an index of its own, takes no lock and runs no hook. An unchanged fingerprint is not fetched, and a slow line is asked
   less often (`backup.js`).
 - **And into the project folder here?** Only by the word of a person, `POST /api/machines/copies/:id/bring`: as a commit or as open changes. The open changes here

@@ -27,8 +27,9 @@
 //                                         copy, whoever works in it or nobody; by the chat, the one it works in or worked in last
 //   GET·PUT /api/projects/:id/machine     { defaultMachine?, extraFiles?, whenAway?: "wait"|"server", awayMinutes?, backMinutes? }: what a chat that goes into a copy begins with, and how long
 //                                         a machine is waited for (null: as this server is set)
-//   GET    /api/chats/:id/machine/away    { away: null | { copyId, machine:{ id, name, connected }, whenAway:"wait"|"server", awayMinutes, backMinutes, onServerSince, goingBack } }: what happens
-//                                         when the machine of its copy is away (away.js); null: it works in no copy. `onServerSince`: it is here for that reason
+//   GET    /api/chats/:id/machine/away    { away: null | { copyId, machine:{ id, name, connected }, whenAway:"wait"|"server", awayMinutes, backMinutes, onServerSince, goingBack, goesAt, paused } }: what happens
+//                                         when the machine of its copy is away (away.js); null: it works in no copy. `onServerSince`: it is here for that reason;
+//                                         `goesAt`: a turn waits, and then the chat goes on here; `paused`: it went too often and goes back only when its machine is chosen
 //   PUT    /api/chats/:id/machine/away    { whenAway } → the same; it holds for every chat in that copy
 //   POST   /api/chats/:id/place           place.js
 //   GET    /api/chats/:id/machine/services   { machine:{ id, name }|null, instance, services:[{ id, name, kind, port, startCommand, …state }] }: the services of its project in the

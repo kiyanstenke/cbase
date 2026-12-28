@@ -11,7 +11,9 @@
 //              done, for the project folder may have gone on since. One that does not come whole is an error and leaves nothing behind, and so is one nobody
 //              wants any more when it stands (`still()` throws). Its row says `half` until there is the chat (whoever creates that sets it again without):
 //              what a crash leaves is cleared at the next start (workflows/half-tree.js)
-//       always it gets a folder also where nothing was done, and where nothing was ever fetched: the machine went away and the chat goes on here (away.js)
+//       always { together: [<chat>] }: it gets a folder also where nothing was done, and where nothing was ever fetched: the machine went away and these chats go on here (away.js).
+//              Its folder is used again only if nobody else works in it and it can take the whole state; otherwise it stays as it is (`earlier`) and a new one is made
+//   → with `always` also took { <repo>: { head, open } }: the state each repository of the folder has now; one that is missing in it stands in `left`
 //   stillGiven(info) → does this folder hold exactly what was given to its chat (`info.given`)? Then nothing in it is work of that chat
 //
 // ITS FOLDER is that of a child chat with a worktree (workflows/worktree.js, kind "machine"; `store.chatWorktree`), marked `fromMachine`. A chat that has one
@@ -19,7 +21,7 @@
 // sent). Otherwise nothing is written over, and the work stands on its branch. A folder it only shares with the chat that started it is not its own: it gets one.
 // ASKED TWICE it puts the newer state into the same folder: the chat may have begun one more turn there before it could leave.
 import path from "node:path";
-import { branchNow, ownTree } from "../runs/own-worktree.js";
+import { branchNow, earlierOf, ownTree } from "../runs/own-worktree.js";
 import { locationForProject, worktreeRoot } from "../runs/runtime-location.js";
 import * as store from "../store.js";
 import { dropTree, halfTree } from "../workflows/half-tree.js";
@@ -35,12 +37,22 @@ const WHY = {
   changed: "its folder here was changed meanwhile", missing: "its state did not come whole", unfinished: "a merge or rebase is not finished here", locked: "another Git process works here", exists: "files outside Git are in the way",
 };
 
-export async function comeHome({ chat, copy, project, inst, given = null, always = false }) {
+export async function comeHome({ chat, copy, project, inst, given = null, always = null }) {
   // As it is there now; one nobody has fetched yet has no `head`.
   const work = copy.repos.filter((e) => !e.bundle && (always || e.head !== undefined)).map((e) => ({ ...e, ...lastKnown(e) }));
   if (!given && !always && !work.some((e) => e.head !== e.base || (e.open || null) !== e.sentOpen)) return null;
   const left = [], former = [];
   let info = ownTree(chat, inst?.instance || "main"); // the chat itself still works there
+  if (always) {
+    // One that is shared belongs to another chat of the same copy: whoever goes along may use it.
+    const mine = info && store.chatsInWorktree(info.dir).every((c) => always.together.includes(c));
+    if (mine) {
+      const home = await follow({ chat, copy, inst, work, info, fresh: false, left, former, given });
+      if (home.dir && !home.left.some((x) => info.repos.some((r) => relOf(info, r) === x.repo))) return home;
+      left.length = former.length = 0;
+    }
+    info = null;
+  }
   if (info?.shared) info = null;
   const fresh = !info;
   if (fresh) {
@@ -51,9 +63,10 @@ export async function comeHome({ chat, copy, project, inst, given = null, always
       if (e.head && has && !has.lacks.length) bases.set(e.rel, e.head);
     }
     if (!bases.size) return null;
-    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases, plan: given && halfTree(chat.id) }).catch(async (e) => { if (given) await dropTree(chat.id); throw e; });
+    info = await createGraphWorktree({ startId: chat.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "machine", bases, plan: given && halfTree(chat.id), numbered: Boolean(always) }).catch(async (e) => { if (given) await dropTree(chat.id); throw e; });
     info.fromMachine = store.getMachine(copy.machineId)?.name || copy.machineId;
     if (given) Object.assign(info, { half: true, given: {} });
+    if (always) Object.assign(info, earlierOf(chat.id, always.together));
   }
   if (given) {
     try {
@@ -94,7 +107,7 @@ async function follow({ chat, copy, inst, work, info, fresh, left, former, given
   for (const e of work) if (!rels.includes(e.rel) && (given || e.head !== e.base || (e.open || null) !== e.sentOpen)) left.push({ repo: e.rel, reason: "it has no folder of its own here" });
   if (fresh || Object.keys(now).length) store.setChatWorktree(chat.id, { ...info, stood: { copyId: copy.id, repos: { ...stood, ...now } } });
   else return { dir: null, branch: null, left, former };
-  return { dir: info.dir, branch: branchNow(info), left, former };
+  return { dir: info.dir, branch: branchNow(info), left, former, took: now };
 }
 
 /** Asked of the same program that filled the folder: the commit it makes of open changes is the same for the same ones. */

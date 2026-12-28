@@ -34,9 +34,23 @@ export function ownTree(chat, instance) {
 export function shareTree(parent, childId, instance) {
   const tree = ownTree(parent, instance);
   if (!tree?.fromMachine) return null;
-  const { stood: _, ...info } = tree;
-  store.setChatWorktree(childId, { ...info, shared: parent.id });
+  joinTree(tree, parent.id, childId);
   return tree;
+}
+/** Chat `chatId` works in the folder `tree` of the chat `owner` from now on, whatever folder it had. */
+export function joinTree(tree, owner, chatId, together = [chatId]) {
+  const { stood: _, earlier: __, ...info } = tree;
+  store.setChatWorktree(chatId, { ...info, shared: owner, ...earlierOf(chatId, together) });
+}
+/** The folder a chat leaves for another one stays in its row (`earlier`), so that it goes with the chat if nothing is in it (chats/child-chats.js). One in which somebody but
+ *  `together` still works is theirs. → what the new row carries of it */
+export function earlierOf(chatId, together = [chatId]) {
+  const old = store.chatWorktree(chatId);
+  if (!old) return {};
+  const { earlier = [], stood: _, stays: __, shared, ...its } = old;
+  const owned = !shared || store.chatWorktree(shared)?.dir !== old.dir;
+  const all = [...earlier, ...(owned && store.chatsInWorktree(old.dir).every((c) => together.includes(c)) ? [its] : [])].slice(-20);
+  return all.length ? { earlier: all } : {};
 }
 
 function headOf(info, target) {

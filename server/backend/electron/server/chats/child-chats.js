@@ -370,6 +370,7 @@ export function childWorktreeClosed({ chatId } = {}) {
   const info = chatId ? store.chatWorktree(chatId) : null;
   if (!info) return;
   store.deleteChatWorktree(chatId);
+  for (const old of info.earlier || []) treeGoes(chatId, old);
   const others = store.chatsInWorktree(info.dir);
   if (info.shared && others.length) return;
   if (others.length) {
@@ -377,6 +378,9 @@ export function childWorktreeClosed({ chatId } = {}) {
     store.setChatWorktree(others[0], its);
     return;
   }
+  treeGoes(chatId, info);
+}
+function treeGoes(chatId, info) {
   const asGiven = async () => { try { return Boolean(info.given) && await stillGiven(info); } catch { return false; } }; // who cannot be asked says nothing: then the rule for all
   void withOpen(asGiven().then((yes) => removeGraphWorktree(info, { asGiven: yes }))).then((r) => {
     if (r.changed) console.log(`[child-chats] ${chatId}: the worktree ${info.dir} carries work — it stays (branch ${info.branch})`);

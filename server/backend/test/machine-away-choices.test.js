@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
+import { AGAIN_MS } from "../electron/server/machines/away.js";
 import { AWAY_MS, BACK_MS, withAway } from "./machine-away-bench.mjs";
 import { MACHINE } from "./machine-bench.mjs";
 import { commit, git } from "./machine-code-bench.mjs";
@@ -67,12 +68,18 @@ test("stopped while its machine is away: there is nothing to do any more, so not
   await b.finish();
 }));
 
-test("archived here: it stays in the archive and on the server", () => withAway(async (b) => {
+test("archived here: it stays in the archive and on the server, and goes back when it is taken out again", () => withAway(async (b) => {
   await b.cutOff();
   await b.finish();
   const r = await b.ask("PUT", `/api/chats/${b.here.id}/archive`, { archived: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  await stays(b);
+  await b.comes();
+  b.clock.pass(BACK_MS * 5);
+  await b.quiet();
+  assert.equal(b.now().instance ?? null, null);
+  assert.equal((await b.ask("PUT", `/api/chats/${b.here.id}/archive`, { archived: false })).status, 200);
+  b.clock.pass(AGAIN_MS);
+  await b.back();
 }));
 
 test("deleted here: the copy goes the way of every other whose chats are gone", () => withAway(async (b) => {

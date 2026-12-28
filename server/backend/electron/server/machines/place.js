@@ -52,7 +52,7 @@ import { stopGraphStart } from "../workflows/graph-start.js";
 import { stopChat } from "../workflows/stop-chat.js";
 import { letGo } from "./adopt.js";
 import { machineOnline, refusalOf } from "./channel.js";
-import { awayCopyOf, beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endAway, endLeaving, endWith, homeOf, leaveCopy, leavingOf, letWaysGo, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
+import { awayCopyOf, beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endAway, endLeaving, endWith, goesBackInto, homeOf, leaveCopy, leavingOf, letWaysGo, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
 import { folderApproved, folderChosen, folderRow } from "./folders.js";
 import { allowed, refusalAt, scopeOf } from "./permission.js";
 
@@ -150,11 +150,13 @@ async function stopTurn(chatId, turn) {
 
 /** The place itself: whatever begins from here on, a queued message too, begins there. What a person reads of it is in the language of the interface,
  *  whoever asked for it. `own`: the folder of its own it goes on in here (home.js). → the services that end because this chat leaves their folder */
-export function bind(chatId, instance, own = null, { line = "", goesBack = false } = {}) {
+export function bind(chatId, instance, own = null, { line = "", goesBack = false, by = "human" } = {}) {
   return inUiLanguage(() => {
     const left = machineCopyOf(store.chatInstance(chatId) || ""), goesOn = waitsForAccount(chatId);
     const ended = left ? endWith(left, chatId) : [];
-    if (!goesBack) endAway(awayCopyOf(chatId)?.id, chatId);
+    if (!goesBack) endAway(awayCopyOf(chatId)?.id, chatId, by);
+    const { stays, ...tree } = store.chatWorktree(chatId) || {};
+    if (stays && machineCopyOf(instance || "") !== null) store.setChatWorktree(chatId, tree); // it was to stay on the server, and now it does not
     const separator = line || (own?.dir ? `${instanceSeparatorText(instance)} ${T`Its work is in a folder of its own there, on the branch ${own.branch}. The project folder is as it was.`}` : true);
     chatInstanceSet(chatId, instance, { ofHuman: true, separator });
     if (left) chatLeft(left);
@@ -179,7 +181,7 @@ const newsTaken = (chatId) => withdrawQueued(chatId, "event", (e) => placeNews(e
 const wakeWith = (chatId, text) => inUiLanguage(() => deliverUserPrompt(store.getChat(chatId), { prompt: text, display: text, cause: "event" }));
 function moveChat(chatId, instance, { wake, carried, by, agent, own }) {
   const from = store.getChat(chatId).instance;
-  const ended = bind(chatId, instance, own);
+  const ended = bind(chatId, instance, own, { by: agent ? "agent" : by });
   tellAgent(chatId, instance, { from, wake, carried, by: agent ? "agent" : by, ended });
 }
 
@@ -279,7 +281,7 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
     if (place === "server") {
       if (before.place === "server") {
         const waited = Boolean(beginsIn(chatId)), making = copyOf(chatId);
-        endAway(awayCopyOf(chatId)?.id, chatId); // it stays: also when its machine is back
+        endAway(awayCopyOf(chatId)?.id, chatId, by); // it stays: also when its machine is back
         await beginsHere(chatId);
         await cancelCopy(making?.id);
         // It ended its turn to be woken there.
@@ -298,15 +300,15 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
         return { chat, place, state: "now" };
       }
       refusedThere(chat, place, { folder: Boolean(folder), endWork });
-      const left = folder ? null : awayCopyOf(chatId);
-      if (left?.machineId === place) {
+      const left = folder ? null : goesBackInto(chatId, place);
+      if (left) {
         // Into the copy it worked in before its machine went away, with what it did here.
         const turn = turnOf(chatId);
         if (turn !== null && when === "now") await stopTurn(chatId, turn);
         returner(left);
         return { chat: store.getChat(chatId), place, state: "afterTurn", copy: { id: left.id } };
       }
-      endAway(left?.id, chatId);
+      endAway(awayCopyOf(chatId)?.id, chatId, by);
       if (!folder) return await toCopy(chat, place, { when, endWork, by });
       if (!beginsIn(chatId)) await cancelCopy(copyOf(chatId)?.id); // one it is to begin in counts until the folder does: without either it would begin here
     }
@@ -332,7 +334,7 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
     const from = chat.instance;
     const waited = Boolean(beginsIn(chatId));
     if (waited) await beginsHere(chatId);
-    const ended = bind(chatId, instance); // the place first
+    const ended = bind(chatId, instance, null, { by }); // the place first
     if (endWork) await endWorkOf(chat);
     const over = turn === null || (when === "now" && await stopTurn(chatId, turn));
     tellAgent(chatId, instance, { from, wake: turn !== null, by, ended });

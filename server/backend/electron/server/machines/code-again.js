@@ -1,20 +1,26 @@
 // The code goes to a connected machine once more: into the copy a chat worked in before it went on here (away.js). Only what is new travels, straight into the
 // repositories of that copy, and its folder goes from the state it has to the one of here.
 //
-//   codeAgain({ copy, machine, copies, source, began, from, told, signal })   → { state: "done", repos, stood, kept, stayed } or { state: "unfit", reason, repo }
-//     source   { inst, root, own }: the folder the chat worked in here (copies.js sourceOf)
-//     began    { <repo>: { head, open } }: the state its folder here had when it began to work in it
-//     from     { <repo>: { head, open } }: the state of the copy that was fetched when the chat left it
+//   codeAgain({ copy, machine, copies, source, branches, began, given, onWay, onKept, still, signal })   → { state: "done", repos, stood, stayed, sent } or { state: "unfit", reason, repo }
+//     source   { inst, root, own }: the folder the chats worked in here, and no other (away.js `away.folder`)
+//     branches { <repo>: name }: the branch that folder was given; what stands on it goes onto the branch of the copy
+//     began    { <repo>: { head, open } }: the state that folder took up when the chats came here. One that is not in it was never brought here, and does not go back
+//     given    { <repo>: [{ head, open }] }: what an earlier way back that broke may have put into the copy already
+//     onWay    ({ <repo>: { head, open } }): called once, before the first folder there changes, so that `given` of the next way knows of it
+//     still    () throws when anybody works in the copy or in the folder here; asked before every folder that changes
 //     repos    the new value of machine_copies.repos · stood  { <repo>: { head, open } }: the state both sides have now, for home.js
-//     kept     [{ repo, branch, open }]: branches in the copy with work of there that is not in what the chat goes on with; `open`: it was not committed
+//     onKept   ([{ repo, branch, open, seen }]): branches in the copy with a state of there that is not in what the chat goes on with; `open`: it was not committed; `seen`: the chat
+//              had it here and went on without it
 //     stayed   [{ repo, reason }]: work of here that could not go along; it stands on its branches here
 //
 // WHY THE OLD COPY and not a new one: it holds what no repository does — installed packages, builds, the files outside Git, the data of its services — and nothing of the
 // person's or the agent's may be lost with it. A folder that cannot take the state (`unfit`: a merge or rebase nobody finished, a file in the way, a
 // repository it does not have) stays exactly as it is, and whoever asked makes a new copy beside it.
-// NOTHING IS MIXED. A repository in which nothing was done here is left alone, whatever happened there. In one with work on both sides the copy goes to the state
-// of here, and what only it had stands on a branch of its own there (`kept`); it was fetched before, so it is on the server too.
-// WHAT DOES NOT TRAVEL is what never does (code-out.js): ignored files, secrets, large files. The machine has its own.
+// NOTHING LEAVES THE COPY THAT IS NOT PROVED TO BE IN WHAT COMES. Proved is a commit the new state descends from, and open changes the folder here began with (`began`, by the very
+// commit it made of them) or got from here before (`given`). Everything else is put on a branch there first, and named (`kept`). What is only guessed counts as not
+// proved: a branch too many costs a line, one too few costs work.
+// NOTHING IS MIXED. A repository in which nothing was done here is left alone, whatever happened there.
+// WHAT DOES NOT TRAVEL is what never does (code-out.js): ignored files, secrets, large files, stashes. away.js names them (`besideOf`).
 import { T } from "../i18n.js";
 import { CodeError, ask, carry } from "./code-way.js";
 import { contentAlong, ofCbase, placeThere, repoAt } from "./code-out.js";
@@ -22,19 +28,20 @@ import { contentAlong, ofCbase, placeThere, repoAt } from "./code-out.js";
 const same = (a, b) => Boolean(a && b) && a.head === b.head && (a.open || null) === (b.open || null);
 const innerOf = (rels, rel) => rels.filter((x) => x !== rel && (rel === "" || x.startsWith(`${rel}/`))).map((x) => (rel ? x.slice(rel.length + 1) : x));
 
-export async function codeAgain({ copy, machine, copies, source, homeBranch = null, began, from, told = () => {}, signal = null }) {
+export async function codeAgain({ copy, machine, copies, source, branches = {}, began, given = {}, onWay = () => {}, onKept = () => {}, still = () => {}, told = () => {}, signal = null }) {
   const here = { inst: source.inst, cwd: source.root, signal };
   const there = { ...placeThere(machine, { copyId: copy.id, workspaceId: copy.workspaceId, projectId: copy.projectId }, copies), signal };
   told({ step: "look" });
-  const seen = await ask(here, { do: "look", root: source.root, worktrees: source.own === true });
+  const seen = await ask(here, { do: "look", root: source.root, worktrees: true });
   const rels = copy.repos.map((e) => e.rel);
   const stayed = [], ways = [];
   for (const r of seen.repos) {
     const now = { head: r.head, open: r.open.commit };
     const e = copy.repos.find((x) => x.rel === r.rel);
+    if (e && !began[r.rel]) { stayed.push({ repo: r.rel, reason: "its state had not come here, so what was done in it here stays on the server" }); continue; }
     const { oids } = await ask(here, { do: "reached", repo: repoAt(here, source.root, r.rel).repo });
-    const shared = [e?.base, from[r.rel]?.head, began[r.rel]?.head]; // a branch that only names one of these holds no work of here
-    const refs = movedHere(r, e, homeBranch, new Set(oids.filter((x) => !shared.includes(x))));
+    const shared = [e?.base, began[r.rel]?.head]; // a branch that only names one of these holds no work of here
+    const refs = movedHere(r, e, branches, new Set(oids.filter((x) => !shared.includes(x))));
     if (same(now, began[r.rel]) && !refs.length) continue;
     if (r.unfinished) throw new CodeError("CODE_UNFINISHED", T`A merge or rebase is not finished in the folder here (${r.rel || source.root}), so the chat stays. End it first.`);
     if (!e || e.head === undefined || (e.bundle && !e.base) || !r.head) return { state: "unfit", reason: "missing", repo: r.rel };
@@ -51,7 +58,8 @@ export async function codeAgain({ copy, machine, copies, source, homeBranch = nu
   }
   const hidden = `refs/cbase/server/${copy.id}`;
   const stood = Object.fromEntries(seen.repos.map((r) => [r.rel, { head: r.head, open: r.open.commit }]));
-  const after = new Map(), kept = [];
+  const after = new Map();
+  const orders = [];
   for (const { r, e, now, refs } of ways) {
     const at = repoAt(here, source.root, r.rel), to = repoAt(there, copy.root, r.rel);
     const wants = [...new Set([r.head, r.open.commit, r.open.staged, ...refs.map(([, oid]) => oid)].filter(Boolean))];
@@ -65,30 +73,38 @@ export async function codeAgain({ copy, machine, copies, source, homeBranch = nu
       if (no) return { state: "unfit", reason: no.text, repo: r.rel };
       for (const x of refused) stayed.push({ repo: r.rel, reason: x.text });
     }
-    // Where its folder was when the last fetch looked: work of there nobody has seen here is not what the chat went on from.
-    const theirs = { head: e.head, open: e.open || null };
-    const known = same(theirs, from[r.rel]);
-    const own = `cbase/server-${copy.about.names?.chat || copy.id}`;
-    const onto = r.branch && r.branch !== homeBranch?.[r.rel] && r.branch !== e.branch ? `refs/heads/${r.branch}` : null;
-    const done = await ask(to, {
-      do: "takeUp", repo: to.repo, inner: innerOf(rels, r.rel), ...now, from: theirs, branch: own, onto, refs, former: e.sent || {}, hidden,
-      keep: !known && theirs.open && theirs.open !== from[r.rel]?.open ? `cbase/unfetched-${copy.about.names?.chat || copy.id}` : null,
-    });
+    const theirs = { head: e.head, open: e.open || null }, had = [began[r.rel], ...(given[r.rel] || []), now];
+    const chat = copy.about.names?.chat || copy.id;
+    const onto = r.branch && r.branch !== branches[r.rel] && r.branch !== e.branch ? `refs/heads/${r.branch}` : null;
+    const order = {
+      do: "takeUp", repo: to.repo, inner: innerOf(rels, r.rel), ...now, from: theirs, branch: `cbase/server-${chat}`, onto, refs, former: e.sent || {}, hidden,
+      keep: theirs.open && !had.some((x) => (x.open || null) === theirs.open) ? `cbase/unfetched-${chat}` : null,
+    };
+    orders.push({ r, e, now, to, order, theirs, had });
+    // The bytes are there and nothing has changed yet: a folder that cannot take its state is found before the first one does.
+    const could = await ask(to, { ...order, dry: true });
+    if (could.state !== "done") return { state: "unfit", reason: could.reason, repo: r.rel };
+  }
+  if (orders.length) onWay(Object.fromEntries(orders.map(({ r, now }) => [r.rel, now])));
+  for (const { r, e, now, to, order, theirs, had } of orders) {
+    still();
+    const done = await ask(to, order);
     if (done.state !== "done") return { state: "unfit", reason: done.reason, repo: r.rel };
-    kept.push(...done.kept.map((branch) => ({ repo: r.rel, branch, open: true })));
-    if (!known && done.left && theirs.head !== from[r.rel]?.head) kept.push({ repo: r.rel, branch: done.left, open: false });
+    onKept([...done.kept.map((branch) => ({ repo: r.rel, branch, open: true, seen: false })), ...(done.apart && done.left ? [{ repo: r.rel, branch: done.left, open: false, seen: had.some((x) => x.head === theirs.head) }] : [])]);
+    const asked = new Set(order.refs.map(([n]) => n));
+    for (const name of Object.keys(done.heads || {})) if (!asked.has(`refs/heads/${name}`)) stayed.push({ repo: r.rel, reason: `a branch of that name was moved in the copy too: the state from the server stands beside it as ${name}` });
     after.set(r.rel, { ...e, head: now.head, open: now.open, branch: done.branch });
   }
-  return { state: "done", repos: copy.repos.map((e) => after.get(e.rel) || e), stood, kept, stayed, sent: ways.length > 0 };
+  return { state: "done", repos: copy.repos.map((e) => after.get(e.rel) || e), stood, stayed, sent: ways.length > 0 };
 }
 
 /** The branches and tags this folder has made or moved since the copy was made. The folder shares its repository with the project and with other chats: only what stands on a
  *  commit this folder itself has stood on (`mine`) is of this chat. The branch of the folder is what `takeUp` puts on the branch of the copy. */
-function movedHere(r, e, homeBranch, mine) {
+function movedHere(r, e, branches, mine) {
   const sent = e?.sent || {}, tags = e?.tags || {};
   return r.refs.filter(([n, oid, link]) => {
     if (link || ofCbase(n) || !mine.has(oid)) return false;
     if (n.startsWith("refs/tags/")) return tags[n.slice(10)] !== oid;
-    return n.startsWith("refs/heads/") && n !== `refs/heads/${homeBranch?.[r.rel]}` && sent[n.slice(11)] !== oid;
+    return n.startsWith("refs/heads/") && n !== `refs/heads/${branches[r.rel]}` && sent[n.slice(11)] !== oid && e?.last?.heads?.[n.slice(11)]?.oid !== oid; // what the copy has already is no news to it
   }).map(([n, oid]) => [n, oid]);
 }
