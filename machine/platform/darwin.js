@@ -56,8 +56,16 @@ async function rows({ scoped = false, named = false } = {}) {
       scope: scopeOf.get(Number(pid)), name: nameOf.has(Number(pid)) ? path.basename(nameOf.get(Number(pid))) : undefined,
     }));
 }
+// The system notes the numbers first and reads the processes one after the other then: one that hands itself on meanwhile (starts the next and ends) stands in
+// no list, neither it, which is gone when its turn comes, nor the next, which has no number noted. Of a group the system knows at once whether it has a member.
+// So a list without one, while the group is there, is read again.
+const ROUNDS = 5;
+const isThere = (group) => { try { process.kill(-group, 0); return true; } catch { return false; } }; // refused: ended and not collected, or somebody else's
 export const families = async (procs) => {
-  const all = await rows({ scoped: ownScope() && procs.some((p) => p.scopes?.length), named: procs.some((p) => p.named) });
+  const about = { scoped: ownScope() && procs.some((p) => p.scopes?.length), named: procs.some((p) => p.named) };
+  const groups = new Set(procs.flatMap((p) => [p.own ? p.pid : 0, ...(p.known || []).map((k) => k.group)]).filter((g) => g > 1));
+  let all = await rows(about);
+  for (let round = 1; round < ROUNDS && [...groups].some((g) => !all.some((r) => r.pgid === g) && isThere(g)); round++) all = await rows(about);
   return procs.map((p) => familyIn(all, p));
 };
 export const family = async (proc) => (await families([proc]))[0];

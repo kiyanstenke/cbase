@@ -61,6 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   and says what the token needs.
 - What a Git hook prints is shown as it is, also when it reads like a refused login: the Git bar asked for an access then, and the hook's text was gone.
 - An agent that creates a skill in a project whose name two projects of the workspace have is told so, with their ids; the skill went into the first of them.
+- Stopping the agents of a connected Mac, or ending what a chat runs there, no longer says that everything has ended while a program that keeps handing itself on goes on.
+  On Linux this was put right before.
 
 ## [0.20.0] - 2026-12-28
 
