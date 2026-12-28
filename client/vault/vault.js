@@ -44,17 +44,18 @@ class Refusal extends Error { constructor(code, more = {}) { super(code); this.c
 const refuse = (code, more) => { throw new Refusal(code, more); };
 const requestForm = new RegExp(REQUEST_ID_FORM);
 const noteForm = (v) => typeof v === "string" && v.length <= LIMITS.note && v.isWellFormed() && !/[^\P{Cc}\t\r\n]/u.test(v);
-/** What this Mac calls itself. */
-const macName = () => [...os.hostname().replace(/\.local$/, "").replace(/\p{Cc}/gu, "")].slice(0, 40).join("") || "Mac";
+const asName = (text) => [...String(text ?? "").replace(/\p{Cc}/gu, "").trim()].slice(0, 40).join("");
 /** What the helper says when it did not work, as a code of this file. */
 const TOUCH = { cancelled: "CANCELLED", locked: "TOUCH_LOCKED", failed: "CANCELLED", gone: "FINGERS" };
 
 /** `server`: the address this window belongs to (URL). `request(method, path, body, headers)` answers `{ status, json }`, status 0 =
  *  unreachable. `emit(event, data)` tells the page. `later`/`stop` are timers, `saveFile()` asks where to (null = cancelled), `accountGone()` hears that the
- *  account was deleted here. `openFile`, `openSettings`, `reader`: imports.js. `kept`: signins.js. `job()`: forms.js. */
-export function createVault({ server, request, memory, helper, clipboard, emit, saveFile, openFile = async () => null, openSettings = () => {}, reader = null, kept = null, job = () => null, accountGone = () => {}, lang = () => "en", now = Date.now, later = setTimeout, stop = clearTimeout }) {
+ *  account was deleted here. `openFile`, `openSettings`, `reader`: imports.js. `kept`: signins.js. `job()`: forms.js.
+ *  `computerName()`: what this Mac is called in its settings; without one the name of its network stands in the list of devices. */
+export function createVault({ server, request, memory, helper, clipboard, emit, saveFile, openFile = async () => null, openSettings = () => {}, reader = null, kept = null, job = () => null, computerName = async () => null, accountGone = () => {}, lang = () => "en", now = Date.now, later = setTimeout, stop = clearTimeout }) {
   const host = server.hostname;
-  let closed = false;
+  let closed = false, mac = null;
+  const macName = () => (mac ??= Promise.resolve().then(computerName).catch(() => null).then((name) => asName(name) || asName(os.hostname().replace(/\.local$/, "")) || "Mac"));
   let user = null; // of /gw/info
   let view = null; // the last answer of GET /gw/vault, kept up to date by our own writes
   let trouble = null; // memory.js setback, and `older` here
@@ -642,7 +643,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
   /** Whether the page that gave the running order is still there. */
   const stands = () => !closed && begun.cancels === cancels;
   const imports = createImports({ refuse, Refusal, ask, key, load, settled, view: () => view, secretOf, write, took, emit, openFile, openSettings, reader, now, later, stop, keepMs: TYPED_MS, stands });
-  const signins = createSignIns({ refuse, Refusal, ask, load, sound, view: () => view, places: place, emit, reader, kept, device: macName(), now, later, stop, keepMs: TYPED_MS, stands });
+  const signins = createSignIns({ refuse, Refusal, ask, load, sound, view: () => view, places: place, emit, reader, kept, device: macName, now, later, stop, keepMs: TYPED_MS, stands });
 
   const aside = createAside({ refuse, ask, key, load, settled, view: () => view, shown, toClipboard, changing, offerOf });
   const forms = createForms({ refuse, ask, load, settled, view: () => view, lock, open, entryOf, secretOf, shownHost, refusedOf, say, now, job, aside, offerOf });
@@ -707,6 +708,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
     /** Touch ID for this Mac. Asked for once right away, so that a prompt that does not work here shows now and not when it is needed. */
     async enrol() {
       settled();
+      const label = await macName();
       key();
       const made = await helper.create();
       if (made.error || !validPublicKey(made.publicKey)) refuse("TOUCH_OFF");
@@ -715,7 +717,7 @@ export function createVault({ server, request, memory, helper, clipboard, emit, 
       const same = crypto.timingSafeEqual(secret, mine.secret), wayKey = deviceWayKey(secret);
       for (const x of [secret, mine.secret]) x.fill(0);
       if (!same) refuse("TOUCH_OFF");
-      const id = crypto.randomUUID(), label = macName();
+      const id = crypto.randomUUID();
       const cipher = sealWrap(wayKey, key(), { kind: "device", userId: view.userId, wrapId: id, keyGen: view.keyGen });
       wayKey.fill(0);
       await landed(() => ask("POST", "/gw/vault/wraps", { id, kind: "device", keyGen: view.keyGen, cipher, label, deviceId: memory.deviceId(), platform: "macos" }, { open: true }), () => view.wraps?.some((w) => w.id === id));

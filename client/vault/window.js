@@ -22,6 +22,7 @@ import { importsKept } from "../import/kept.js";
 import { nativeCookies } from "../import/native.js";
 import { browserReader } from "../import/reader.js";
 import { levelDbReader } from "../import/storage.js";
+import { loadParts } from "../machine/parts.js";
 import { VAULT_OPEN_EVERY_MS, vaultPageRequest, vaultSenderAllowed } from "../shell-rules.js";
 import { vaultClipboard, vaultHelper } from "./helper.js";
 import { isReadableOnTheWay } from "./entry.js";
@@ -142,6 +143,7 @@ export function installVault({ mainWindow, serverUrl, senderMay, startOver }) {
       openFile: () => chosen({ properties: ["openFile"], filters: [{ name: "CSV", extensions: ["csv", "txt", "tsv"] }], defaultPath: app.getPath("downloads") }),
       openSettings: () => { execFile("/usr/bin/open", [FULL_DISK], () => { /* the page says where it is, too */ }); },
       job: () => job,
+      computerName: async () => (await loadParts()).platform?.name(),
       // In the main process and not in the helper: macOS lets only an app of its own into another one's data, not a program that comes with it.
       reader: browserReader({
         home: app.getPath("home"), work, server: new URL(base), helper, lang: () => lang, readLevelDb: levelDbReader({ BrowserWindow, session }),

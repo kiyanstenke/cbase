@@ -21,7 +21,7 @@ const TRIES = 2;
 const ONE = ["BODY", "EXCLUDED", "TOO_LARGE"];
 const PLACE = /^[\w.:-]{1,128}$/;
 
-/** `v`: `refuse`, `Refusal`, `ask`, `load`, `sound` (signed in, and nothing odd about the server), `view()`, `places()` (the workspaces, null = unknown), `emit`, `reader`, `kept` (../import/kept.js), `device` (the name
+/** `v`: `refuse`, `Refusal`, `ask`, `load`, `sound` (signed in, and nothing odd about the server), `view()`, `places()` (the workspaces, null = unknown), `emit`, `reader`, `kept` (../import/kept.js), `device()` (the name
  *  of this Mac), `now`, `later`, `stop`, `keepMs`, `stands()`. */
 export function createSignIns(v) {
   const { refuse, Refusal, reader, kept } = v, fromReader = readingWith(v, "NO_SIGNINS_THERE");
@@ -60,7 +60,7 @@ export function createSignIns(v) {
   }
 
   async function sent(d, { site, cookies, storage }) {
-    const value = { source: { browser: d.run.browser, profile: d.run.profile, profileLabel: d.run.label, device: v.device }, cookies, storage };
+    const value = { source: { browser: d.run.browser, profile: d.run.profile, profileLabel: d.run.label, device: await v.device() }, cookies, storage };
     for (let i = 1, renewed = false; ; i++) try {
       goesOn(d);
       const bound = { importId: d.key.importId, n: d.n, site };

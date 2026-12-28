@@ -35,6 +35,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   and in the iOS app. Where a server and an app of different versions do not understand each other in this sheet, it says so in plain words.
 - A newly connected machine is called as its computer is named ("MacBook Pro"), no longer as the network calls it. `--name` still goes first, and one that
   is connected already is renamed in the settings of your machines.
+- Your devices in the settings of the logins, and what an import of sign-ins came from, name a Mac as its person named it, no longer as the network calls it.
+  A Mac that is listed already keeps its name until Touch ID is switched on there anew.
 - HTTP API: `GET /api/machines/:id/folders` and `GET /api/machines` also take `workspaceId`.
 
 ## [0.20.0] - 2026-12-28

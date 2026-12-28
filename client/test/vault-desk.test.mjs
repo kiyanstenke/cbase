@@ -133,6 +133,17 @@ test("(4) the key: two minutes, the screen, a slow answer, the end of the window
   assert.equal(m.open, 0, "a timer outlives the window");
 }));
 
+test("(5) the list of devices shows this Mac by the name its person gave it, and by that of its network only where it has none", () => bench(async ({ mac: device }) => {
+  const long = "Ada’s Mac in the studio on the second floor, left";
+  for (const [name, computerName, shown] of [["one", async () => " Ada’s\u0007 Mac\n", "Ada’s Mac"], ["two", async () => long, long.slice(0, 40)],
+    ["three", async () => null, null], ["four", async () => { throw new Error("no such program"); }, null]]) {
+    const m = device(name, { computerName });
+    if (name === "one") await ready(m); else { await m.do("signIn", { username: "ada", password: WORDS }); await m.do("state"); await m.do("unlock", { password: WORDS }); }
+    const { ways } = await m.do("enrol"), { label } = ways.find((w) => w.here);
+    if (shown) assert.equal(label, shown); else assert.ok(label && !label.endsWith(".local") && label !== "null", label);
+  }
+}));
+
 test("(5) Touch ID: switched on, opens, and is over when the fingers change or the way is taken out", () => bench(async ({ mac: device }) => {
   const m = device("one");
   await ready(m);

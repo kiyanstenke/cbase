@@ -42,13 +42,13 @@ test("(1)(9) sign-ins go to the container sealed, without a vault, and the page 
   const r = await m.do("signinTake", order(P1, "example.com", "example.net"));
   assert.deepEqual([r.done, r.of, states(r)], [2, 2, [["example.com", "read"], ["example.net", "read"]]]);
   assert.deepEqual(c.got.map((g) => [g.scope, g.site, g.source.browser, g.source.profile, g.source.profileLabel, g.cookies.map((x) => [x.name, x.value])]), [[P1, "example.com", "chrome", "Default", "Ada", [["sid", VALUE]]], [P1, "example.net", "chrome", "Default", "Ada", [["net", VALUE]]]]);
-  assert.ok(c.got.every((g) => typeof g.source.device === "string" && g.source.device));
+  assert.ok(c.got.every((g) => g.source.device === "Ada’s Mac"), "by its own name");
   assert.equal(await c.over(1), 1, "the container keeps its key for nothing");
   for (const [where, text] of [["the page", JSON.stringify([m.told, m.events])], ["the server", JSON.stringify(m.sent)], ["the notes", fs.readFileSync(m.file, "utf8")]]) for (const secret of [VALUE, Buffer.from(VALUE).toString("base64")]) assert.ok(!text.includes(secret), `a cookie reaches ${where}`);
   assert.deepEqual(m.events.filter(([e]) => e === "import").map(([, d]) => d.done), [0, 1, 2]);
   const [run, ...others] = m.runs();
   assert.deepEqual([others.length, Object.keys(run).sort(), run.sites, run.scopes], [0, ["browser", "id", "label", "place", "profile", "scopes", "sites"], ["example.com", "example.net"], ["proj:p1"]]);
-}));
+}, undefined, { vault: { computerName: async () => "Ada’s Mac" } }));
 
 test("(2) nobody is asked for the key of the browser while the server or the place takes no import, nor for a website or a profile that is none", (t) => at(t, async ({ c, m }) => {
   c.old = true;

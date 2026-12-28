@@ -390,10 +390,12 @@ test("(10) the account is gone: the main window starts over, the window of the v
   const vault = { call: async () => ({ ok: true }), lock() {}, wake() {}, restart() {}, close() {} };
   const { world, win, open } = await startClient({ fakes: {
     "./browser.js": { installBrowser: () => ({ unregister() {}, destroyAll() {}, forgetMeasurements() {} }) }, "./vault.js": { API_LEVEL: 3, createVault: (o) => { given = o; return vault; } },
+    "../machine/parts.js": { loadParts: async () => ({ platform: { name: async () => "Ada’s Studio" } }) },
   } });
   try {
     const { vault: own } = await open({ page: "delete-account" }), loads = [], { loadURL } = win;
     win.loadURL = function (u) { loads.push(u); return loadURL.call(this, u); };
+    assert.equal(await given.computerName(), "Ada’s Studio", "the name of the settings of this Mac, by the module that knows the system");
     given.accountGone();
     assert.deepEqual([loads, own.destroyed], [[GATEWAY], false]);
     win.isDestroyed = () => true; // the main window went first
