@@ -71,7 +71,7 @@ export async function codeAgain({ copy, machine, copies, source, homeBranch = nu
     const own = `cbase/server-${copy.about.names?.chat || copy.id}`;
     const onto = r.branch && r.branch !== homeBranch?.[r.rel] && r.branch !== e.branch ? `refs/heads/${r.branch}` : null;
     const done = await ask(to, {
-      do: "takeUp", repo: to.repo, inner: innerOf(rels, r.rel), ...now, from: theirs, branch: own, onto, refs, was: e.sent || {}, hidden,
+      do: "takeUp", repo: to.repo, inner: innerOf(rels, r.rel), ...now, from: theirs, branch: own, onto, refs, former: e.sent || {}, hidden,
       keep: !known && theirs.open && theirs.open !== from[r.rel]?.open ? `cbase/unfetched-${copy.about.names?.chat || copy.id}` : null,
     });
     if (done.state !== "done") return { state: "unfit", reason: done.reason, repo: r.rel };

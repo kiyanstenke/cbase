@@ -29,7 +29,7 @@
 //                                            loses nothing by it
 //   lacks       { names }                    the programs of these names nobody would find here → { names }
 //   reached     { repo }                     the commits this very folder has stood on → { oids }: what was made in it, and not in another one of the same repository
-//   takeUp      { …advance, refs, was, keep, hidden }   the same in a copy whose chat worked elsewhere meanwhile, with the branches it made or moved there; see there
+//   takeUp      { …advance, refs, former, keep, hidden }   the same in a copy whose chat worked elsewhere meanwhile, with the branches it made or moved there; see there
 //   extras      { root, chosen?, worktrees? }   files outside Git a person may want to take along
 //   sendFiles   { root, files } · takeFiles { root, checksums?, expect?, max? }
 //   pointers    { repo, wants, haves } · lack { repo, oids }   the content of Git LFS that is here · is missing here
@@ -795,10 +795,10 @@ export function codeProgram(require, process) {
   }
   const reached = ({ repo }) => ({ oids: [...new Set((maybe(repo, ["reflog", "show", "--format=%H", "HEAD"]) || "").split("\n").filter(Boolean))].slice(0, 20_000) });
   /** A copy takes up what its chat did elsewhere: its folder goes from `from` to `head` and `open` (`advance`), and of `refs` [[name, oid]] every branch and tag that is
-   *  not what this side had when they parted (`was` { branch: oid }). A branch both sides moved stays as it is, and the other state stands beside it under
+   *  not what this side had when they parted (`former` { branch: oid }). A branch both sides moved stays as it is, and the other state stands beside it under
    *  a name of its own. `keep`: the open changes of this folder are nowhere in what comes, so they get a branch of their own first. `hidden`: the refs under
    *  which the objects travelled. → { state: "done", branch, left?, kept: [branch], heads: { branch: oid } } or what `advance` says when it is blocked */
-  function takeUp({ repo, refs = [], was = {}, keep = null, hidden = null, ...way }) {
+  function takeUp({ repo, refs = [], former = {}, keep = null, hidden = null, ...way }) {
     const names = () => new Map(refsOf(repo, "refs/heads", "refs/tags").map(([n, oid]) => [n, oid]));
     const free = (all, wish) => { for (let n = 1; ; n++) { const ref = n === 1 ? wish : `${wish}-${n}`; if (![...all.keys()].some((x) => x === ref || x.startsWith(`${ref}/`) || ref.startsWith(`${x}/`))) return ref; } };
     const why = "cbase: work done on the server";
@@ -818,11 +818,11 @@ export function codeProgram(require, process) {
     for (const [name, oid] of refs) {
       const all = names(), plain = name.slice(11), branch = name.startsWith("refs/heads/");
       const now = all.get(name);
-      if (now === oid || (branch && was[plain] === oid) || !present(repo, [oid]).length) continue;
+      if (now === oid || (branch && former[plain] === oid) || !present(repo, [oid]).length) continue;
       if (!branch) { if (!now && free(all, name) === name) make(name, oid); continue; } // a tag that is there already means what it means here
       let ref = name;
       if (now) {
-        if (!out.has(name) && (now === was[plain] || ask(repo, ["merge-base", "--is-ancestor", now, oid]).code === 0)) git(repo, ["update-ref", "-m", why, name, oid, now]);
+        if (!out.has(name) && (now === former[plain] || ask(repo, ["merge-base", "--is-ancestor", now, oid]).code === 0)) git(repo, ["update-ref", "-m", why, name, oid, now]);
         else if (ask(repo, ["merge-base", "--is-ancestor", oid, now]).code === 0) continue;
         else ref = [...all].find(([n, x]) => x === oid && n.startsWith(`${name}-server`))?.[0] || null;
       }

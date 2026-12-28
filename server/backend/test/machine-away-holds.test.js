@@ -1,9 +1,16 @@
 // What holds a chat back that would go on on the server or go back to its machine (machines/away.js, code-again.js): what is said, that it is said once, and that it
 // goes on as soon as nothing is in the way any more.
+//
+// SABOTAGE (each seen red; the names are those of the tests):
+//   machines/away.js          MOST not asked → "a line that comes and goes …"; SIGN_IN not asked → "nobody signed in …"; no new try after AGAIN_MS → the same and "a merge
+//                             nobody finished here …"; `allowed` not asked in mayLeave → "a permission taken away …"; heldThere empty → "an open workflow …"
+//   machines/code-again.js    the look at the folders before the first one changes left out → "a merge nobody finished there …"; `shared` empty → "several repositories …"
+//   machines/code-program.js  `standing` not asked in advance → "a file outside Git in the way there …"
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { AGAIN_MS, MOST, SIGN_IN } from "../electron/server/machines/away.js";
+import { openRequests, requestPermission } from "../electron/server/runs/permissions.js";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { AWAY_MS, BACK_MS, withAway } from "./machine-away-bench.mjs";
@@ -14,6 +21,35 @@ const said = (b, word, id) => b.lines(id).filter((t) => word.test(t)).length;
 const known = (b, more = {}, grants = [{ grant: "g", kind: "workspace", ref: b.ws.id, name: "w", confirmed: true, approved: false }]) => b.ask("PUT", "/api/machines/known", { machines: [{ id: MACHINE, name: "MacBook", platform: { os: "darwin", arch: "arm64", name: "macOS" }, version: "1", maxChats: 3, state: "ok", stopId: null, lastSeenAt: 1, createdAt: 1, grants, ...more }] });
 const stillHere = async (b) => { await b.quiet(); assert.equal(b.now().instance ?? null, null); };
 const stillThere = async (b) => { await b.quiet(); assert.deepEqual([b.now().instance, b.server.orders().length], [`machine-${b.copyId}`, 0]); };
+
+test("an open workflow is bound to the folder there: the chat waits, and moves when the workflow is over", () => withAway(async (b) => {
+  await b.say("Work");
+  await b.reached(1);
+  store.startWorkflowRun({ id: "run-1", chatId: b.here.id, workflowId: "flow", workflowName: "Flow", workspaceId: b.ws.id, projectId: "5a0b" });
+  await b.goes();
+  b.clock.pass(AWAY_MS);
+  await waitForTruthy(() => said(b, /weil ein Workflow offen ist/) === 1, "it is said");
+  await stillThere(b);
+  store.updateWorkflowRunById("run-1", { status: "done" });
+  b.clock.pass(AGAIN_MS);
+  await b.onServer();
+  await b.server.reached(1);
+  await b.finish();
+}));
+
+test("a card that stood open there is closed as refused when the chat leaves: nobody can answer it any more", () => withAway(async (b) => {
+  await b.say("Work");
+  await b.reached(1);
+  const decided = requestPermission(b.here.id, { toolName: "Bash", input: { command: "ls" } });
+  assert.equal(openRequests(b.here.id).length, 1);
+  await b.goes();
+  b.clock.pass(AWAY_MS);
+  await b.onServer();
+  assert.notEqual((await decided).behavior, "allow");
+  assert.deepEqual(openRequests(b.here.id), []);
+  await b.server.reached(1);
+  await b.finish();
+}));
 
 test("a line that comes and goes: after a few moves the chat stays on the server and says so once", () => withAway(async (b) => {
   for (let n = 1; n <= MOST; n++) {
