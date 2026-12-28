@@ -47,7 +47,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Moving a chat to a connected machine: a program that is missing there is loaded in the sheet itself, and signed in to there, with the same controls as in the
   settings. Its button used to close the sheet and open the settings of the machine at the top. While a folder in Documents, Desktop or Downloads is read, a
   quiet line says that the system there may be asking its person; and a chat without a project says that a copy needs one. On the web and in the iOS app,
-  where a program that is being loaded can now be cancelled too.
+  where a program that is being loaded can now be cancelled too. The sheet also says when the machine is away or loads something else first, follows what
+  another window or device does there, and drops a reason that is over.
 - When a Git host refuses the access that is stored for it, the row of a new project, the Git bar and the apps say what is wrong with it: the host does not
   accept the token, GitHub takes no password but only a personal access token, or the token has no right to this repository. It said only that the access was
   rejected. Any other reason (an address that is not allowed, a suspended account, terms to accept) is told in the words of the host, and what the host wrote

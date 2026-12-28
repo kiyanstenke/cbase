@@ -23,9 +23,10 @@ What a person sees of a machine of their own: connecting it, what may work on it
 - **A yes in the web is a wish.** It holds only when the machine has noted it (`confirmed`); until then every place says who confirms it, and no
   button here could. The same for starting again after a stop. Guards: `web/test/machines.test.mjs`, `web/test/machines-settings.test.mjs`.
 - **Choosing never moves a chat.** The entry of the menu (`chat/ChatInstanceChoice.tsx`) opens a sheet that says what goes along, what ends and what
-  stays; its yes does it, and a refusal of the server is said in its words. Guards: `web/test/machines-chat.test.mjs`, `web/test/machines-chat-there.test.mjs`.
+  stays; its yes does it, and a refusal of the server is said in its words. Guards: `web/test/machines-chat.test.mjs`,
+  `web/test/machines-chat-program.test.mjs`, `web/test/machines-chat-there.test.mjs`.
 - **A sheet belongs to one chat**, or to the draft it was opened in (`of` in `chatPlace.tsx`), and hands itself on to the chat made of that draft. Whatever
-  waits (the windows of the desktop app) looks again afterwards whether that one is still open, and says so if not. Guards: the same two.
+  waits (the windows of the desktop app) looks again afterwards whether that one is still open, and says so if not. Guards: `machines-chat.test.mjs`, `machines-chat-there.test.mjs`.
 - **Who works there is asked for the question** (`copiesNow` in `lib/machines-store.ts`): before a permission goes or a machine is removed. A list that could
   not be read is said and needs an explicit "anyway"; it never counts as "nobody". Guard: `web/test/machines-settings.test.mjs`.
 - **What the server says of a turn there** (`machine_run`) comes over the stream of the chat, not over the global one: `ChatPane.onEvent` hands it on.

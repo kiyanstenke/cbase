@@ -104,6 +104,7 @@ struct MachineMissing: View {
     var body: some View {
         if let here = store.place(machineId) {
             let missing = MachineRules.missing(here.checks, provider: provider), may = here.connected && !here.stopped
+            let loading = here.setup?.state == "running" ? here.setup?.what : nil
             if missing != nil || signIn.provider != nil || !told.reason.isEmpty {
                 Section {
                     if let missing, signIn.provider == nil {
@@ -115,9 +116,16 @@ struct MachineMissing: View {
                             PillButton(title: signIn.measuring ? "…" : missing.way(here.name), disabled: !may || signIn.measuring) { signIn.begin(provider, on: machineId, store) }.accessibilityIdentifier("machine-signin-\(provider)")
                         }
                     }
+                    if !here.connected {
+                        MachineSentence(text: L("{name} is not connected", ["name": here.name]) + ".").accessibilityIdentifier("machine-program-away")
+                    } else if missing?.what == .load, let loading, loading != provider {
+                        MachineSentence(text: L("{what} is being loaded there first.", ["what": MachineRules.programName(loading) ?? L("Language servers")])).accessibilityIdentifier("machine-program-busy")
+                    }
                     ToldLine(told: told)
                     MachineSignInRows(signIn: signIn, login: signIn.login) { await signIn.measure(machineId, store, told) }
                 }
+                // What could not be done is over with the state it was said in: the program came, or the machine is back.
+                .onChange(of: "\(missing.map { "\($0.what)" } ?? "") \(here.connected)") { if here.connected { told.say("") } }
             }
         }
     }

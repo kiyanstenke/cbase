@@ -1,5 +1,6 @@
 // Where a chat works, chosen by a person at the chat: the REAL ChatPane against invented machines (fixtures/machines-chat-bench.mjs). The server's
-// side of the move: server/backend/test/machine-place.test.js. What stands at a chat that is there: machines-chat-there.test.mjs.
+// side of the move: server/backend/test/machine-place.test.js. What stands at a chat that is there: machines-chat-there.test.mjs. Loading
+// and signing in from the sheet: machines-chat-program.test.mjs.
 //
 //   (a) the menu lists every machine; one that cannot be chosen says why and offers what can be done about it here
 //   (b) nothing moves before the yes; a draft becomes a chat only with it; a refusal stands there as the server says it and the chat stays
@@ -18,7 +19,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cases } from "./fixtures/chat-bench.mjs";
 import { held } from "./fixtures/component-bench.mjs";
-import { FOLDER, MENU, MOVE, PLACE, PROGRAM, allowed, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
+import { FOLDER, MENU, MOVE, PLACE, allowed, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
 import { CHECKS, SHOP, ownMachine } from "./fixtures/machines-world.mjs";
 
 const PATCHED = { id: "A", workspaceId: "w1", projectId: "p1", folderId: null, title: "Chat A", effort: "medium", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 };
@@ -228,40 +229,6 @@ cases(test, assert, {
     await h.press('[data-chat-machine="m1"]');
     assert.match((await h.see("[data-machine-signin-hint]")).textContent, /Nobody is signed in to Claude there/);
   }, { more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { claude: { ...CHECKS.cli.claude, signedIn: false, account: null } } }; } }), { [MOVE]: [["{here && <MissingThere", "{false && <MissingThere"]] }],
-
-  // The way out stands where the lack is said: loaded and signed in without leaving the sheet, and then nothing is missing any more.
-  ...Object.fromEntries([["claude", "claude-opus-5-6", "Claude Code", "Claude"], ["codex", "gpt-5.6-sol", "Codex", "Codex"]].map(([provider, model, program, account]) => [
-    `machines at a chat: ${program} is loaded and signed in to in the sheet itself`, [at(async (s, w, h) => {
-      const heard = (setup, cli) => { w.setup = setup; if (cli) w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: { ...CHECKS.cli.claude, ...cli } } }; h.event({ type: "machine", id: "m1", connected: true }); };
-      const hint = () => h.q("[data-machine-signin-hint]"), load = `[data-machine-signin-hint] [data-machine-setup="${provider}"]`;
-      await s.go("A");
-      await h.menu();
-      await h.press('[data-chat-machine="m1"]');
-      assert.match((await h.see(load)).textContent, new RegExp(`^Load ${program} on Workbench \\(`));
-      await h.press(load);
-      await h.press("[data-machine-setup-cancel]");
-      await h.see(load);
-      await h.press(load);
-      await h.see(`[data-machine-setup-running="${provider}"]`);
-      assert.equal(h.sent("POST", /setup$/).concat(h.sent("DELETE", /setup$/)).map((x) => `${x.method} ${x.body?.what ?? ""}`).join(), `POST ${provider},POST ${provider},DELETE `);
-      heard({ what: provider, state: "failed", error: "The disk there is full." });
-      await h.b.until(() => /could not be loaded: The disk there is full\./.test(hint().textContent), "why it failed");
-      await h.press(load);
-      await h.see("[data-machine-setup-running]");
-      heard(null, { signedIn: false, account: null, endsAt: null });
-      const signIn = `[data-machine-signin-hint] [data-machine-signin="${provider}"]`;
-      assert.equal((await h.see(signIn)).textContent, `Sign in to ${account} on Workbench`);
-      await h.press(signIn);
-      const console = await h.b.until(() => h.b.stream(`/api/terminal/t-${provider}/stream`), "the console listens to the terminal there");
-      assert.equal(JSON.stringify(h.sent("POST", /signin$/)[0].body), JSON.stringify({ provider, remote: true }));
-      w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: CHECKS.cli.claude } };
-      (console.listeners.exit ?? []).forEach((f) => f({ data: "{}" }));
-      await h.b.until(() => !hint(), "nothing is missing any more");
-      assert.equal(h.sent("POST", /checks$/).length, 1, "the machine was asked again");
-      assert.ok(h.q("[data-machine-move]"), "still in the sheet");
-      assert.equal(h.q("[data-machine]"), null, "and no settings were opened");
-    }, { chats: { A: { projectId: "p1", provider, model } }, more: (b, w) => { w.checks.m1 = { ...CHECKS, cli: { ...CHECKS.cli, [provider]: { version: null, offered: "1", bytes: 1e8, signedIn: null, account: null, endsAt: null } } }; } }),
-    [["work(); await readMachinesAgain();", "work();"], ["<SetupFailed here={here} only={cli} />", ""], ["setSigning(false); void measure();", "setSigning(false);"], [" bytes={here.checks?.cli?.[cli]?.bytes}", ""]].map((one) => ({ [PROGRAM]: [one] }))]])),
 
   "machines at a chat: a program that is not loaded there is said before the chat moves": [at(async (s, w, h) => {
     await s.go("A");

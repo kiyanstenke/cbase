@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { read, replaced } from "./lib/swift-run.mjs";
 
 const FILES = {
-  state: ["Models", "AppState.swift"], stream: ["Chat", "ChatViewModel+Stream.swift"], chat: ["Chat", "ChatView.swift"], machines: ["Chat", "ChatMachines.swift"], sheets: ["Chat", "ChatMachineSheets.swift"], strips: ["Chat", "ChatStrips.swift"],
+  state: ["Models", "AppState.swift"], store: ["Models", "MachinesStore.swift"], stream: ["Chat", "ChatViewModel+Stream.swift"], chat: ["Chat", "ChatView.swift"], machines: ["Chat", "ChatMachines.swift"], sheets: ["Chat", "ChatMachineSheets.swift"], strips: ["Chat", "ChatStrips.swift"],
   bar: ["Chat", "ChatGitBar.swift"], git: ["Code", "GitPane.swift"], job: ["Code", "ScheduledMachine.swift"], dialog: ["Code", "ScheduledDetail.swift"], creation: ["Models", "ScheduledModels.swift"], services: ["Chat", "ChatMachineServices.swift"], answers: ["Chat", "AnswerFiles.swift"], cards: ["Chat", "ChatCards.swift"], approval: ["Chat", "ApprovalCard.swift"], models: ["Models", "Models.swift"], board: ["Chat", "BoardSave.swift"],
   header: ["Chat", "ChatHeader.swift"], agenda: ["Chat", "AgendaSheet.swift"], data: ["Chat", "ChatMachineData.swift"], projects: ["Code", "ProjectsPane.swift"],
   hooks: ["Settings", "AgentHooksSettings.swift"], rules: ["Settings", "HooksExtras.swift"],
@@ -62,6 +62,9 @@ const CUTS = {
   "a sign-in there is one without a browser of its own": [has("program", "/signin\", body: Body(provider: provider, remote: true)"), "program", "remote: true)", "remote: false)"],
   "what is missing there is loaded and signed in to in the sheet, with the pieces of the settings": [(s) => has("sheets", "MachineMissing(store: store, signIn: signIn, machineId: machineId, provider: model.providerNow)", ".onDisappear { signIn.end() }")(s) && !s.sheets.includes("openSettings") && ["sheets", "page"].every((f) => s[f].includes("@StateObject private var signIn = MachineSigning()"))
     && ["MachineSetupButton(store: store, told: told, here: here, what: provider", "MachineSetupFailed(here: here", "MachineSignInRows(signIn: signIn"].every((x) => s.page.includes(x) && s.program.includes(x)), "sheets", ".onDisappear { signIn.end() }", ""],
+  "another program that is being loaded there, and a machine that is away, are said": [has("program", "if !here.connected {\n                        MachineSentence(text: L(\"{name} is not connected\"", "missing?.what == .load, let loading, loading != provider {"), "program", "let loading, loading != provider {", "let loading, loading == provider {"],
+  "an old reason goes with the state it was said in": [has("program", ".onChange(of: \"\\(missing.map { \"\\($0.what)\" } ?? \"\") \\(here.connected)\") { if here.connected { told.say(\"\") } }"), "program", "if here.connected { told.say(\"\") }", ""],
+  "a refused loading reads the state again": [(s) => (s.store.match(/catch \{ await read\(\); throw error \}/g) ?? []).length === 2, "store", "body: [\"what\": what]) } catch { await read(); throw error }", "body: [\"what\": what]) } catch { throw error }"],
   "what is loaded there can be ended": [has("program", "store.cancelSetUp(here.id)"), "program", "store.cancelSetUp(here.id)", "store.read()"],
   "a folder the system there may ask about says so while it is read and while the chat moves": [has("sheets", "MachineRules.mayBeAsked(store.place(machineId)?.checks, awaited), reading != nil || busy || at?.path != path {", "machineId: machineId, busy: moving.running,"), "sheets", "busy: moving.running,", "busy: false,"],
   "a chat without a project learns what a copy needs": [has("sheets", 'if project == nil { Section { MachineSentence(text: L("A copy needs a project.'), "sheets", "if project == nil { Section", "if false { Section"],

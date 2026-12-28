@@ -5528,6 +5528,7 @@ export const DE: Record<string, string> = {
   "Everybody in the network of {name} can reach port {ports}.": "Jeder im Netz von {name} erreicht Port {ports}.",
   "Stop there and start here": "Dort stoppen und hier starten",
   "{name} is not connected": "{name} ist nicht verbunden",
+  "{what} is being loaded there first.": "Dort wird zuerst {what} geladen.",
   "No output yet.": "Noch keine Ausgabe.",
   "Machine for agents": "Maschine für Agenten",
   "Agent asks": "Agent fragt",

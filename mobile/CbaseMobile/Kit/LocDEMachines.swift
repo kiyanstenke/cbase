@@ -307,6 +307,7 @@ let LocDEMachines: [String: String] = [
     "No output yet.": "Noch keine Ausgabe.",
     "waits for an answer about its data": "wartet auf eine Antwort zu seinen Daten",
     "{name} is not connected": "{name} ist nicht verbunden",
+    "{what} is being loaded there first.": "Dort wird zuerst {what} geladen.",
     "{address} on {name}": "{address} auf {name}",
     "It works in a copy of the project on {name}. A run that is due while {name} is not connected waits for it; what it changes comes back as a branch.": "Er arbeitet in einer Kopie des Projekts auf {name}. Ein Termin, zu dem {name} nicht verbunden ist, wartet darauf; was er ändert, kommt als Branch zurück.",
     "Where it works": "Wo er arbeitet",

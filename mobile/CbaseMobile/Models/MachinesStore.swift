@@ -363,12 +363,13 @@ final class MachinesStore: ObservableObject {
         await read()
     }
     func setUp(_ id: String, _ what: String) async throws {
-        try await signedIn().send("/api/machines/\(id)/setup", body: ["what": what])
+        // Read after a refusal, too: it may say that somebody else has begun it meanwhile.
+        do { try await signedIn().send("/api/machines/\(id)/setup", body: ["what": what]) } catch { await read(); throw error }
         await read()
     }
     /// Ends what is being set up there; nothing of it stays.
     func cancelSetUp(_ id: String) async throws {
-        try await signedIn().send("/api/machines/\(id)/setup", method: .delete)
+        do { try await signedIn().send("/api/machines/\(id)/setup", method: .delete) } catch { await read(); throw error }
         await read()
     }
     func removeCopy(_ id: String, force: Bool) async throws {

@@ -776,6 +776,7 @@
     "vault-ui.test.mjs",
     "machines.test.mjs",
     "machines-chat-code.test.mjs",
+    "machines-chat-program.test.mjs",
     "machines-chat-there.test.mjs",
     "machines-chat.test.mjs",
     "machines-data.test.mjs",
