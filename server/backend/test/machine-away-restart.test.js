@@ -7,32 +7,9 @@ import path from "node:path";
 import test from "node:test";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { AWAY_MS, BACK_MS, withAway } from "./machine-away-bench.mjs";
-import { MACHINE, withChatThere } from "./machine-bench.mjs";
-import { commit, git, newRepo } from "./machine-code-bench.mjs";
+import { NEVER, SOON, hints, withServer } from "./machine-away-server-bench.mjs";
+import { commit, git } from "./machine-code-bench.mjs";
 import { bash, modelOf, resultsIn } from "./machine-openrouter-bench.mjs";
-
-const SOON = { CBASE_MACHINE_AWAY_MS: "1", CBASE_MACHINE_BACK_MS: "1" }, NEVER = { CBASE_MACHINE_AWAY_MS: "1", CBASE_MACHINE_BACK_MS: "86400000" };
-/** A chat in a copy on the machine, with "go on on the server", and a server that can be killed. */
-const withServer = (run) => withChatThere("claude", async (b) => {
-  const dir = path.join(b.root, "workspace", "shop");
-  fs.mkdirSync(dir, { recursive: true });
-  newRepo(dir, { "a.txt": "1\n" });
-  const project = await b.projectWithoutInstance({ name: "Shop", path: dir });
-  const chat = await b.call("POST", "/api/chats", { workspaceId: b.ws.id, projectId: project.id, provider: "claude", model: "claude-haiku-4-5-20251001", permissionMode: "bypassPermissions" });
-  await b.known();
-  await b.call("POST", `/api/chats/${chat.id}/place`, { place: MACHINE });
-  const at = () => b.query("SELECT instance FROM chats WHERE id = ?", chat.id)[0].instance || null;
-  const instance = await waitForTruthy(at, "its copy stands");
-  const id = instance.slice("machine-".length);
-  const row = () => { const [r] = b.query("SELECT * FROM machine_copies WHERE id = ?", id); return { ...r, about: JSON.parse(r.about) }; };
-  const home = () => JSON.parse(b.query("SELECT info FROM chat_worktrees WHERE chat_id = ?", chat.id)[0].info).dir;
-  await b.call("PUT", `/api/chats/${chat.id}/machine/away`, { whenAway: "server" });
-  const say = (text) => b.call("POST", `/api/chats/${chat.id}/message`, { text });
-  await say("Work");
-  await b.reached(1);
-  await run({ ...b, id, instance, at, row, home, say, chatId: chat.id, there: b.machine.local(row().root), project: dir });
-}, { both: true });
-const hints = (b, word) => b.query("SELECT text FROM messages WHERE chat_id = ? AND role = 'hint'", b.chatId).filter((m) => word.test(m.text)).length;
 
 test("a new server counts from its own start, goes on with the move, and later brings the chat back, each said once", () => withServer(async (b) => {
   const seen = commit(b.there, "late.txt", "there\n");
