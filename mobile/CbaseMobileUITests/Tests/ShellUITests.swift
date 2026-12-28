@@ -1757,6 +1757,46 @@ final class ShellUITests: CbaseUITestBase {
         return value
     }
 
+    /// Turning the device takes nothing away: neither what is open nor what is typed, in a chat, in a sheet of half height over the settings and in
+    /// one of full height (a page further in with a sign-in under way: `SettingsUITests`).
+    /// Counter-test: a shell built anew with each turn (`AppShell().id(verticalSizeClass)` in `RootView`) loses the typed code (red).
+    func testATurnTakesNothingAway() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let outlivesTheTurn = { (field: XCUIElement, text: String, place: String) in
+            XCTAssertTrue(self.waitUntilHittable(field, timeout: 10), "\(place) is missing")
+            field.tap()
+            field.typeText(text)
+            let before = field.value as? String
+            for (turn, across) in [(UIDeviceOrientation.landscapeLeft, true), (.portrait, false)] {
+                XCUIDevice.shared.orientation = turn
+                XCTAssertTrue(self.waitUntil(timeout: 10) { (app.frame.width > app.frame.height) == across }, "The device does not turn")
+                XCTAssertTrue(field.waitForExistence(timeout: 5), "Turning closed \(place)")
+                XCTAssertEqual(field.value as? String, before, "Turning lost what was typed in \(place)")
+                self.attach(app, "\(place), \(across ? "across" : "upright again")")
+            }
+        }
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Your machines")
+        XCTAssertTrue(roleInSheet(app, app.buttons["machine-connect-code"]))
+        app.buttons["machine-connect-code"].tap()
+        outlivesTheTurn(app.textFields["machine-code"], "ABC", "the sheet of half height")
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        swipeLeftAcrossScreen(app)
+        XCTAssertTrue(waitUntilHittable(app.buttons["drawer-workspace-settings"], timeout: 10))
+        app.buttons["drawer-workspace-settings"].tap()
+        outlivesTheTurn(app.textFields["workspace-name"], " and more", "the settings of the workspace")
+        app.terminate()
+
+        app.launch()
+        try openFirstChat(app)
+        outlivesTheTurn(textEntry(app, "chat-composer"), "Half a sentence", "the chat")
+    }
+
     /// "Start" in the "New chat" sheet opens a DRAFT — the chat is created only with the first message, with the chosen
     /// values. Proves both: while the draft's composer stands, no chat is created yet; then the first message goes out.
     private func firstMessageInDraft(_ app: XCUIApplication, server: String, prior: Int?, _ text: String = "First message") {
