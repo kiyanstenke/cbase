@@ -15,6 +15,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   its own with the commits and open changes of its parent as they are at that moment. Its work stays on its branch on the server and does not come into the parent's
   copy; the report says so. Out of a folder that is not a copy nothing is carried, and the error says what is possible.
 
+### Fixed
+
+- Bringing work back from a machine names a cherry-pick or revert that is still going on between two commits, and files left in conflict, as not finished.
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

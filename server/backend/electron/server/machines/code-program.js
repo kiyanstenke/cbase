@@ -222,7 +222,7 @@ export function codeProgram(require, process) {
     return r.out.toString("utf8").split("\0").filter(Boolean).map((e) => { const i = e.indexOf("\n"); return i < 0 ? [e, "true"] : [e.slice(0, i), e.slice(i + 1)]; })
       .filter(([k]) => !/:\/\/.*@/.test(k)).map(([k, v]) => [k, withoutAccess(v)]);
   }
-  const UNFINISHED = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "rebase", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" };
+  const UNFINISHED = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "rebase", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", sequencer: "cherry-pick or revert" };
   const unfinishedOf = (repo) => Object.entries(UNFINISHED).find(([f]) => fs.existsSync(path.resolve(repo, word(repo, ["rev-parse", "--git-path", f]))))?.[1] || null;
 
   /** The other working folders of a repository → [{ id, dir, head, detached, open, leftOut, broken }]. Their commits and open changes lie in its objects, but on
@@ -254,7 +254,7 @@ export function codeProgram(require, process) {
     return {
       rel, head, branch, refs, shallow: shallowOf(dir), format: maybe(dir, ["rev-parse", "--show-object-format"]) || "sha1", settings: settingsOf(dir),
       exclude: (() => { try { return fs.readFileSync(path.resolve(dir, word(dir, ["rev-parse", "--git-path", "info/exclude"])), "utf8").slice(0, 1024 * 1024); } catch { return ""; } })(),
-      open: { commit: open.commit, staged: open.staged }, leftOut: open.leftOut.slice(0, LIST_MAX), stashes, lost, trees, unfinished: unfinishedOf(dir),
+      open: { commit: open.commit, staged: open.staged }, leftOut: open.leftOut.slice(0, LIST_MAX), stashes, lost, trees, unfinished: unfinishedOf(dir) || (git(dir, ["ls-files", "-u", "-z"]).length ? "conflict" : null), // the last one: of a stash, say
       partial: maybe(dir, ["config", "--local", "--get-regexp", "^remote\\..*\\.promisor$"]) !== null, lfs: fs.existsSync(path.join(commonDir(dir), "lfs", "objects")),
     };
   }
