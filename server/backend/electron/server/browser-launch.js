@@ -26,8 +26,10 @@ import { endGroup, trackGroup } from "./runtime/process-group.js";
 const inContainer = () => process.env.CBASE_CONTAINER === "1";
 
 // ── Find the Chromium binary ─────────────────────────────────────────────────
+/** The program, or null. A browser that is named (CBASE_CHROMIUM) is the only one: if it is not there, none starts, rather than the person's own. */
 export function resolveChromium() {
-  const cands = [process.env.CBASE_CHROMIUM];
+  const named = process.env.CBASE_CHROMIUM, cands = [];
+  if (named) return fs.existsSync(named) ? named : null;
   if (process.platform === "darwin") {
     cands.push(
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -46,7 +48,7 @@ export function resolveChromium() {
   } else {
     cands.push("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome");
   }
-  for (const c of cands) { if (c && fs.existsSync(c)) return c; }
+  for (const c of cands) { if (fs.existsSync(c)) return c; }
   return null;
 }
 
@@ -161,7 +163,7 @@ export async function launchBrowser({ again = () => true, ...what }) {
 // → the browser; or null: it was silent for `ms` and is gone. With `last` that is an error.
 async function launchOnce({ profileDir, instance = null, window, agent = false, onProcess = null }, ms, last = false) {
   const bin = resolveChromium();
-  if (!bin) throw new Error(T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
+  if (!bin) throw new Error(process.env.CBASE_CHROMIUM ? T`The browser that CBASE_CHROMIUM names is not there: ${process.env.CBASE_CHROMIUM}` : T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
   // Headful on a display of its own (cbase-display-run: Xvfb + openbox) wherever it runs — B or the project container (both images
   // carry the script). Without one (a developer's Mac) headless, and its viewers get no picture. A project container counts as able
   // exactly when B is (the same base image).

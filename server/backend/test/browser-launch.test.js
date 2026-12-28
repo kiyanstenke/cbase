@@ -10,9 +10,10 @@
 //       at once fails with its last words, one that cannot be started with the error.
 //   (4) One that says nothing is ended and started once more, on a profile nobody holds any more; the second one gets the time that is left. Not if
 //       the caller says no, and not where silence is only a slow disk.
+//   (6) A browser that is named and not there: none starts, and the error names it. An installed one is not taken in its place.
 //   (5) In the registry: the second is the one that counts. The end of the first gives no sign-ins back, however late it is noticed.
 //
-// Sabotages (each red): no second start, the second before the first is gone, `again` not asked (4); `starting === proc` left out (5); ANY_IMAGE without the grep, always --cdp-pipe (2); PIPE without `3<&0` (2); `--remote-debugging-port=0` added, one of
+// Sabotages (each red): the installed ones looked for after a named one (6); no second start, the second before the first is gone, `again` not asked (4); `starting === proc` left out (5); ANY_IMAGE without the grep, always --cdp-pipe (2); PIPE without `3<&0` (2); `--remote-debugging-port=0` added, one of
 // the two switches removed, AGENT_SWITCHES for everybody (3); the exit not listened to (3, hangs until its deadline).
 // Run:  node --test --test-reporter=tap server/backend/test/browser-launch.test.js
 import assert from "node:assert/strict";
@@ -24,7 +25,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CdpGate } from "../electron/server/browser-gate.js";
-import { launchBrowser, pipeCall } from "../electron/server/browser-launch.js";
+import { launchBrowser, pipeCall, resolveChromium } from "../electron/server/browser-launch.js";
 import { closeUserBrowser, ensureUserBrowser, getBrowser } from "../electron/server/browsers.js";
 import { endGroup } from "../electron/server/runtime/process-group.js";
 import { FAKE_CHROMIUM_PATH } from "./fake-chromium.mjs";
@@ -178,3 +179,15 @@ test("(5) the end of the silent one gives no sign-ins back", (t) => silentAfter(
     assert.equal(calls.filter((c) => c === "over").length, 1, "its own end does");
   });
 }));
+
+test("(6) a named browser that is not there is no reason to take another one", async (t) => {
+  const prior = process.env.CBASE_CHROMIUM, exists = fs.existsSync, none = path.join(bin, "no-such-browser");
+  t.after(() => { if (prior === undefined) delete process.env.CBASE_CHROMIUM; else process.env.CBASE_CHROMIUM = prior; });
+  t.mock.method(fs, "existsSync", (p) => p !== none && (/chrom/i.test(p) || exists(p))); // whatever may be installed is
+  process.env.CBASE_CHROMIUM = none;
+  assert.equal(resolveChromium(), null);
+  const profileDir = path.join(root, "profile-6");
+  await assert.rejects(launchBrowser({ profileDir, window: { width: 800, height: 600 } }), (e) => e.message.includes(none));
+  delete process.env.CBASE_CHROMIUM;
+  assert.ok(resolveChromium(), "without a name one that is installed");
+});

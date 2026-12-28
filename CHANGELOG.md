@@ -12,6 +12,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A further Codex account whose new sign-in is broken off is shown signed out: Codex has taken the old login back by then, and every chat with it failed.
   On a Mac the refusal of a first Claude account that is connected already says that its login stays in the keychain.
 - Models only a further Claude account has are offered as soon as its own sign-in has fetched their list, not only after something ran with it.
+- If the browser that `CBASE_CHROMIUM` names is not there, none is started and the message names it; before, the installed Chrome was taken without a word.
 
 ## [0.19.0] - 2026-12-28
 

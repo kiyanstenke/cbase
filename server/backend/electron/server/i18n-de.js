@@ -600,6 +600,7 @@ export const DE = {
   "Network {} stays: {}": "Netz {0} bleibt: {1}",
   "Networks not readable: {}": "Netze nicht lesbar: {0}",
   "New code repository: {}.": "Neues Code-Repo: {0}.",
+  "The browser that CBASE_CHROMIUM names is not there: {}": "Der Browser, den CBASE_CHROMIUM nennt, ist nicht da: {0}",
   "No Chromium found (set CBASE_CHROMIUM or install Chrome)": "Kein Chromium gefunden (CBASE_CHROMIUM setzen oder Chrome installieren)",
   "No Claude Code token found (keychain, $CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json, ~/.claude/.credentials.json, CLAUDE_CODE_OAUTH_TOKEN)": "Kein Claude-Code-Token gefunden (Schlüsselbund, $CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json, ~/.claude/.credentials.json, CLAUDE_CODE_OAUTH_TOKEN)",
   "No ElevenLabs key configured": "Kein ElevenLabs-Schlüssel hinterlegt",
