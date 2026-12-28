@@ -11,6 +11,7 @@
 //   runs/session-location.js without the mirrors → "the memory goes along …" (the server does not find it)
 //   machines/sessions.js takes a short file for a whole one → "a memory that could not be fetched …"
 //   machines/program-there.js lets an output it could not take run off with resume() → "a memory that cannot be written here …" (hangs)
+//   machines/belongings.js `home` writes its note without asking for the chat → "a chat that is deleted for good while …"
 //   server.js without machineBack → "a memory that could not be fetched …"
 //   machines/belongings.js `elsewhere` leaves the record as it is → "a memory that comes too late …"
 //   runs/system-prompt.js memoryInRounds without `bound` → "the instructions of the folder …"
@@ -166,9 +167,22 @@ test("a chat that is deleted for good leaves nothing of its machine here", () =>
   await b.over();
   const kept = path.join(b.dataRoot, "data", "machines", MACHINE);
   const here = () => fs.readdirSync(kept, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name.replace(b.chat.id, "chat"));
-  await b.waitForTruthy(() => here().length === 2 && here().includes("chat.json"), "the memory and the note where it came from");
+  await b.waitForTruthy(() => here().length === 2 && here().includes("chat.json") && !here().includes("chat.json.new"), "the memory and the note where it came from");
   await b.call("DELETE", `/api/chats/${b.chat.id}`);
   assert.deepEqual(here(), []);
+}));
+
+test("a chat that is deleted for good while its things are on their way home leaves nothing either", () => withChatThere("claude", async (b) => {
+  await b.send("First");
+  await b.reached(1);
+  const stands = b.machine.standsAt(1);
+  b.open(1);
+  await b.waitForTruthy(() => stands.reached(), "they are on their way");
+  await b.call("DELETE", `/api/chats/${b.chat.id}`);
+  stands.on();
+  await b.machine.forgotten();
+  await b.call("GET", "/api/machines/copies");
+  assert.deepEqual(fs.readdirSync(path.join(b.dataRoot, "data", "machines", MACHINE), { recursive: true }).filter((n) => n.includes(b.chat.id)), []);
 }));
 
 test("a file for a process that waits for its background work goes there first", () => withChatThere("claude", async (b) => {

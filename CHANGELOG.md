@@ -22,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 - A chat that comes back from a machine into its folder on the server no longer replaces a file there that Git ignores by one of the same name it brings. The folder stays as it
   is, and the chat hears where its work stands.
+- A chat that is deleted for good while the end of its last turn is on its way home from a machine leaves nothing behind on the server. A note about its files there stayed.
 - A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
   this end is missing, and what arrives later no longer replaces the newer memory of the chat.
 - The deploy tool no longer takes an iPad within reach for the iPhone to install on. It says that no iPhone is connected instead of failing in the build.

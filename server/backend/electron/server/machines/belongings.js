@@ -223,13 +223,14 @@ async function home(chatId, inst) {
     }
     if (recordOf(machineId, chatId)?.files === "out") {
       const { came, left } = await bringOutputs(inst, chatId);
+      if (!store.getChat(chatId)) return; // deleted for good meanwhile: nothing of it is written down any more
       if (left && recordOf(machineId, chatId)?.left !== left) {
         store.addMessage(chatId, "hint", T`${left} files of the outputs on ${nameOf(machineId)} were not fetched: at most ${BELONGINGS.outputs} files and 1 GB come at a time.`);
       }
       note(machineId, chatId, { files: still(), left });
       if (came) sse(chatId, { type: "harness", subtype: "outputs", count: came });
     }
-    note(machineId, chatId, { at, told: false });
+    if (store.getChat(chatId)) note(machineId, chatId, { at, told: false });
   } catch (e) {
     console.warn(`[machine] ${machineId}: what belongs to chat ${chatId} did not come home: ${e?.message || e}`);
     // A stopped machine says so itself, and that is why the turn is over.
