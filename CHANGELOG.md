@@ -20,7 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A chat that works in a copy on a machine can go on on the server when that machine is away: "Go on on the server" in the menu of its place, with a default and
   the times per project on its "Instances" tab. After five minutes without a connection, and only if there is something to do, the chat goes on with the state
   fetched last. When the machine has been back for two minutes, the chat returns to its copy with its commits and open changes; what had not been fetched from
-  there stands beside it as a branch. The agent and the history say every move. Without the choice a chat waits, as before.
+  there stands beside it as a branch. The agent and the history say every move, and name what was made on the server and does not travel (ignored files, stashes).
+  A chat you put on the server yourself stays there. Without the choice a chat waits, as before; with it, the waiting line says when it goes on on the server.
 - Work in a copy on a machine is also fetched every few minutes during a long turn, commits and open changes, and only when something has changed.
 - A project can be renamed, on the web and in the iOS app: "Rename" in the menu of its row. Its folder keeps the name it was made with. Every open window and
   device shows the new name without a reload, an open agenda and the sheet that moves a chat too. A name of blanks and invisible characters alone is none.
@@ -74,6 +75,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - An agent that creates a skill in a project whose name two projects of the workspace have is told so, with their ids; the skill went into the first of them.
 - Stopping the agents of a connected Mac, or ending what a chat runs there, no longer says that everything has ended while a program that keeps handing itself on goes on.
   On Linux this was put right before.
+- A turn on the server no longer waits for a machine whose connection broke while the end of the chat's last turn was being fetched from it. The agent is told that
+  this end is missing, and what arrives later no longer replaces the newer memory of the chat.
 
 ## [0.20.0] - 2026-12-28
 
