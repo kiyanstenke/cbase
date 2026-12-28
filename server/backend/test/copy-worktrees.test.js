@@ -59,6 +59,7 @@
 //   runs/agents.js              closing path also finds worktrees under copy-worktrees/ (places.find)                 ⇒ (5) red
 //   providers/agent-runtime.js  rootFor does not pass the identifier on (worktreeRoot(null))                          ⇒ (2) (7) red
 //   runs/git-post-work.js       postWorkFile: the same file for main and copy                                         ⇒ (3) red
+//                               postWorkEnter keeps `asGiven`                                                         ⇒ (3) red
 //                               limitFor: always the main's root                                                      ⇒ (3) red
 //                               jobError: always the main's limit                                                     ⇒ (3) red
 //                               a copy's repo question not in the container (`const copy = false`)                    ⇒ (3) red
@@ -380,13 +381,14 @@ test("(3) Post-work per identifier: file and chain of the copy, the limit is its
     // 1. The copy stands: the job goes into THE COPY'S FILE, the worktree stays, no git anywhere.
     dockerDo(fd, "stop", names.copy);
     fs.writeFileSync(o.log, "");
-    const r = await worktreeTeardown(copy, job(dirK, "cbase/agent-k1"));
+    const r = await worktreeTeardown(copy, { ...job(dirK, "cbase/agent-k1"), asGiven: true });
     assert.equal(r.postWork, true, JSON.stringify(r));
     const file = postWorkFile("p1", "copy-k1");
     assert.equal(path.basename(file), "p1.copy-k1.jsonl");
     assert.equal(path.relative(location.root, file).split(path.sep)[0], "..", `NOT in the project's runtime folder: ${file}`);
     assert.equal(fs.existsSync(postWorkFile("p1")), false, "the main's file stays empty");
     assert.deepEqual(fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((z) => JSON.parse(z).worktrees[0].dir), [dirK]);
+    assert.equal("asGiven" in JSON.parse(fs.readFileSync(file, "utf8")), false, "that nobody has changed its files is said of now, not of the next start");
     assert.ok(fs.existsSync(dirK), "the worktree stays until the start");
     assert.deepEqual(callsValue(o).map(desc), [], "no git — neither in B nor in the main");
 

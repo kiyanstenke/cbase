@@ -18,7 +18,7 @@
 //                                `{ stands: true }`
 //   worktreeWorkSync(job, ask)   `ask(args)` → the answer
 //   → { changed, error?, stands? }
-//   job = { dir, base?, branch?, deleteBranch?, own?: Set of absolute paths, allUnversioned? }
+//   job = { dir, base?, branch?, deleteBranch?, own?: Set of absolute paths, allUnversioned?, asGiven? }; `asGiven`: rule 1 is answered already
 import path from "node:path";
 
 /** The rows of `status --porcelain -z` as paths (relative to the worktree root); for renames both count. */
@@ -40,18 +40,20 @@ const UNPUSHED = `alias.cbase-unpushed=!d=$(git rev-parse --absolute-git-dir)/mo
 find "$d" -type f -name HEAD | while read -r h; do g=\${h%/HEAD}; [ -f "$g/config" ] || continue; \
 git --git-dir="$g" rev-list -n 1 HEAD --exclude='refs/tags/*' --exclude='refs/remotes/*' --all --reflog --not --remotes --tags || echo unreadable; done`;
 
-function* questions({ dir, base = "", branch = "", deleteBranch = Boolean(branch), own = new Set(), allUnversioned = false }) {
+function* questions({ dir, base = "", branch = "", deleteBranch = Boolean(branch), own = new Set(), allUnversioned = false, asGiven = false }) {
   const failed = (what, r) => ({ changed: true, error: `${what} ${dir}: ${r.err}` });
-  const status = yield ["status", "--porcelain", "-z", `--untracked-files=${allUnversioned ? "all" : "normal"}`, "--ignore-submodules=none"];
-  if (!status.ok) return failed("status", status);
-  // Without own paths any row counts — some callers hand the output over trimmed, and the first path would then be cut.
-  const work = own.size ? porcelainPaths(status.out).some((p) => !own.has(path.resolve(dir, p.replace(/\/$/, "")))) : status.out.trim() !== "";
-  if (work) return { changed: true };
-  // `status` does not look at a file marked “assume unchanged”; this names every one that differs (and then ends with 1).
-  const marked = yield ["update-index", "--really-refresh"];
-  const differs = [...marked.out.matchAll(/^(.+): needs update$/gm)].map((m) => m[1]);
-  if (!marked.ok && !differs.length) return failed("update-index", marked);
-  if (differs.some((p) => !own.has(path.resolve(dir, p)))) return { changed: true };
+  if (!asGiven) {
+    const status = yield ["status", "--porcelain", "-z", `--untracked-files=${allUnversioned ? "all" : "normal"}`, "--ignore-submodules=none"];
+    if (!status.ok) return failed("status", status);
+    // Without own paths any row counts — some callers hand the output over trimmed, and the first path would then be cut.
+    const work = own.size ? porcelainPaths(status.out).some((p) => !own.has(path.resolve(dir, p.replace(/\/$/, "")))) : status.out.trim() !== "";
+    if (work) return { changed: true };
+    // `status` does not look at a file marked “assume unchanged”; this names every one that differs (and then ends with 1).
+    const marked = yield ["update-index", "--really-refresh"];
+    const differs = [...marked.out.matchAll(/^(.+): needs update$/gm)].map((m) => m[1]);
+    if (!marked.ok && !differs.length) return failed("update-index", marked);
+    if (differs.some((p) => !own.has(path.resolve(dir, p)))) return { changed: true };
+  }
   const modules = yield ["-c", UNPUSHED, "cbase-unpushed"];
   if (!modules.ok) return failed("submodules", modules);
   if (modules.out.trim()) return { changed: true };

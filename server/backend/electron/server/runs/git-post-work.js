@@ -13,7 +13,7 @@
 //
 //   worktreeTeardown(inst, job) → Promise<{ removed, changed, postWork, error: [] }>   never throws
 //     job = { who, worktrees: [{ repo, dir, branch?, base?, deleteBranch? }], allUnversioned?, own?: [path],
-//             links?: [path], folder?, halfCreated? }
+//             links?: [path], folder?, halfCreated?, asGiven? }
 //     1. CHECK (contract: "no cleanup removes a worktree with unsaved changes" — there is no `force` here): per
 //        existing folder `status --porcelain -z` (with `allUnversioned` every unversioned file individually)
 //        without the `own` paths, and commits that only HEAD, the branch to be deleted or the worktree's reflog hold
@@ -322,7 +322,8 @@ function postWorkEnter(inst, job) {
     // What would be dismissed on execution is not entered in the first place (see header).
     const f = jobError(projectId, job, instance);
     if (f) throw new Error(`job outside the instance's worktree root: ${f}`);
-    const row = { v: 1, id: job.id || crypto.randomUUID(), time: Date.now(), ...job };
+    const { asGiven: _, ...later } = job; // seen now: by the next start somebody may have worked in it
+    const row = { v: 1, id: job.id || crypto.randomUUID(), time: Date.now(), ...later };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
     console.warn(`[git-post-work] project container of ${keyOf(projectId, instance)} is stopped — ${job.who || "worktree"} ${list(job.worktrees).map((w) => w.dir).join(", ")} stays until the next start (${file})`);
@@ -353,7 +354,7 @@ async function teardownNow(inst, a, { enter = true, limit = null } = {}) {
     if (r) return r.stands ? stands() : r;
   } else for (const w of worktrees) {
     if (!fs.existsSync(w.dir)) continue;
-    const r = await worktreeWork({ dir: w.dir, base: w.base, branch: w.branch, deleteBranch: Boolean(w.deleteBranch), own, allUnversioned: Boolean(a.allUnversioned) }, (args) => g(w.dir, args));
+    const r = await worktreeWork({ dir: w.dir, base: w.base, branch: w.branch, deleteBranch: Boolean(w.deleteBranch), own, allUnversioned: Boolean(a.allUnversioned), asGiven: Boolean(a.asGiven) }, (args) => g(w.dir, args));
     if (r.stands) return stands();
     if (r.changed) return result({ changed: true, error: r.error ? [r.error] : [] });
   }

@@ -100,7 +100,7 @@ const instanceOf = (projectId) => (projectId ? instanceForProject(String(project
 // from the same instance (workflows/graph-start.js, runs/runtime-location.js) — `info.dir` lies below it, and the
 // post-work (runs/git-post-work.js) checks every row of the copy against EXACTLY this root, never against `worktrees/`.
 // An identifier that cannot be resolved throws (no fallback to the main instance).
-function instanceOfThe(info) {
+export function instanceOfThe(info) {
   if (!info?.identifier) return instanceOf(info?.projectId);
   const inst = instanceFromIdentifier(info.identifier);
   if (!inst) throw new Error(T`The instance ${info.identifier} of this worktree cannot be resolved — no git in the main instance`);
@@ -357,14 +357,14 @@ export async function headsOf(info, inst) {
 }
 
 /** Does a repo of the worktree carry work a removal would destroy? The own copies and links do not count. */
-export async function graphWorktreeChanged(info) {
+export async function graphWorktreeChanged(info, { asGiven = false } = {}) {
   const inst = instanceOfThe(info); // the instance of the copy if `info` carries one
   const own = new Set((info?.own || []).map((e) => path.resolve(e.path)));
   for (const r of info?.repos || []) {
     if (!fs.existsSync(r.target)) continue; // deleted by hand: nothing left to save here
     // `allUnversioned`: every unversioned file individually — otherwise a link in a newly created folder would show up as
     // that folder and fall through the comparison with `own`.
-    const w = await worktreeWork({ dir: r.target, base: r.base, branch: info.branch, own, allUnversioned: true }, (args) => git(r.target, args, inst));
+    const w = await worktreeWork({ dir: r.target, base: r.base, branch: info.branch, own, allUnversioned: true, asGiven }, (args) => git(r.target, args, inst));
     if (w.changed) return true;
   }
   return false;
@@ -374,9 +374,10 @@ export async function graphWorktreeChanged(info) {
  * Removes the worktree. Without `force` only if unchanged (`{ removed: false, changed: true }` otherwise). Never throws.
  * Returns `{ removed, changed, error: [] }`. With an instance it is a teardown job in the project container — ALWAYS
  * checked (`force` has no effect there: no cleanup removes a worktree with unsaved changes), and if the container is
- * down, `postWork: true` (the folder stays until the next start). `halfCreated`: see header.
+ * down, `postWork: true` (the folder stays until the next start). `halfCreated`: see header. `asGiven`: the caller has seen
+ * that its files are those it was filled with (machines/home.js stillGiven): they are nobody's work here, commits are.
  */
-export async function removeGraphWorktree(info, { force = false, halfCreated = false } = {}) {
+export async function removeGraphWorktree(info, { force = false, halfCreated = false, asGiven = false } = {}) {
   const error = [];
   if (!info?.dir) return { removed: false, changed: false, error };
   let inst = null;
@@ -391,12 +392,12 @@ export async function removeGraphWorktree(info, { force = false, halfCreated = f
       own: (info.own || []).map((e) => e.path),
       links: (info.own || []).filter((e) => e.kind === "link").map((e) => e.path),
       folder: info.dir,
-      ...(halfCreated ? { halfCreated: true } : {}),
+      ...(halfCreated ? { halfCreated: true } : {}), ...(asGiven ? { asGiven: true } : {}),
     });
     return { removed: r.removed, changed: r.changed, error: r.error, ...(r.postWork ? { postWork: true } : {}) };
   }
   try {
-    if (!force && !halfCreated && await graphWorktreeChanged(info)) return { removed: false, changed: true, error };
+    if (!force && !halfCreated && await graphWorktreeChanged(info, { asGiven })) return { removed: false, changed: true, error };
   } catch (e) { return { removed: false, changed: true, error: [String(e?.message || e)] }; }
   if (halfCreated) {
     for (const r of info.repos || []) {
@@ -421,6 +422,7 @@ export async function removeGraphWorktree(info, { force = false, halfCreated = f
       if (!fs.existsSync(r.target)) await git(r.root, ["worktree", "prune"]);
       else error.push(`worktree remove ${r.target}: ${rm.err}`);
     }
+    if (halfCreated && !(await git(r.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${info.branch}`])).ok) continue; // it never came to that
     const br = await git(r.root, ["branch", "-D", info.branch]);
     if (!br.ok) error.push(`branch -D ${info.branch} in ${r.root}: ${br.err}`);
   }
