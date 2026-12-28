@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
 ### Added
 
 - "Your machines" in the settings (with a gateway): connect a machine of your own with the code it shows or by a click in the desktop app, choose which
@@ -1454,7 +1456,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/kiyanstenke/cbase/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/kiyanstenke/cbase/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/kiyanstenke/cbase/compare/v0.15.1...v0.16.0
