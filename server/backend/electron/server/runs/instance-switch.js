@@ -109,21 +109,34 @@ const placeInWords = (instance) => {
 };
 /** The silent hint for a chat that changed between a machine and the server, with the old and the new place. `carried`: what came along
  *  (machines/place.js); without it, nothing did. `by`: "agent", it asked for this itself (cbase_machine); "parent" or "start",
- *  the chat that started it or the human who set it up chose where it begins. `ended`: the names of the services that end because it left. */
-export function instanceSwitchHint(instance, { from = null, carried = "", by = "human", ended = [] } = {}) {
+ *  the chat that started it or the human who set it up chose where it begins. `ended`: the names of the services that end because it left.
+ *  "away" and "back": nobody asked, its machine went away or is there again (machines/away.js); `order`: what its cut off turn was working on. */
+const MOVED = {
+  agent: () => "This chat changed its place, as you asked.",
+  away: (from) => `The human's machine "${oneLine(thereOf(from)?.name || "?")}" is not connected, and the human has set this chat to go on on the server then.`,
+  back: (_from, to) => `The human's machine "${oneLine(thereOf(to)?.name || "?")}" is connected again, so this chat went back there, as the human has set it.`,
+  human: () => "The human changed the place of this chat.",
+};
+export function instanceSwitchHint(instance, { from = null, carried = "", by = "human", ended = [], order = "" } = {}) {
   if (by === "parent" || by === "start") {
     const there = thereOf(instance);
     const what = !there ? ". " : there.own ? ". It is a folder of the human: nothing was copied into it, what you change is changed there at once, and nobody fetches it. " : ", in a copy made of its project folder as it was then. ";
     return `${by === "parent" ? "The chat that started you chose this place for you" : "The human chose this place when setting this chat up"}: you work ${placeInWords(instance)}${what}${oneLine(carried)}`.trim();
   }
-  return `${by === "agent" ? "This chat changed its place, as you asked." : "The human changed the place of this chat."} It now works ${placeInWords(instance)}; before, it worked ${placeInWords(from)}. `
+  return `${(MOVED[by] || MOVED.human)(from, instance)} It now works ${placeInWords(instance)}; before, it worked ${placeInWords(from)}. `
     + (carried ? oneLine(carried) : "Nothing was copied: files, commits, installed packages, terminals and services of the old place stay there, and its paths mean nothing here.")
-    + (ended.length ? ` What ran there of the services of the project ends, because no other chat works in that folder: ${ended.map(oneLine).join(", ")}.` : "");
+    + (ended.length ? ` What ran there of the services of the project ends, because no other chat works in that folder: ${ended.map(oneLine).join(", ")}.` : "") + (order ? `\n\n${order}` : "");
 }
-function placeWakeText(instance, from, carried, by, ended) {
+const OPEN_TURN = {
+  agent: "You moved this chat with cbase_machine: go on with its task here, as far as it can be done here.",
+  away: "The turn before this one was cut off when the machine went away: look at the state of the files, then go on with its task here, as far as it can be done here.",
+  back: "Go on with what you left for this place. If nothing is left, say so in one sentence.",
+  human: "The turn before this one was open when the human changed the place: go on with its task here, as far as it can be done here.",
+};
+function placeWakeText(instance, from, carried, by, ended, order) {
   const summary = `This chat now works ${placeInWords(instance)}`;
-  const note = `This is a system notice, not a user reply. ${by === "agent" ? "You moved this chat with cbase_machine" : "The turn before this one was open when the human changed the place"}: go on with its task here, as far as it can be done here.`;
-  return [FINISHED_MARKER, `<task-id>place</task-id>`, `<summary>${xml(summary)}</summary>`, `<result>${xml(instanceSwitchHint(instance, { from, carried, by, ended }))}</result>`,
+  const note = `This is a system notice, not a user reply. ${OPEN_TURN[by] || OPEN_TURN.human}`;
+  return [FINISHED_MARKER, `<task-id>place</task-id>`, `<summary>${xml(summary)}</summary>`, `<result>${xml(instanceSwitchHint(instance, { from, carried, by, ended, order }))}</result>`,
     `<note>${xml(note)}</note>`, "</task-notification>"].join("\n");
 }
 
@@ -144,8 +157,8 @@ export function placeNews(text) {
 }
 
 /** The wake call after cbase_switch_instance (see header). Only the instance's name. */
-export function instanceSwitchWakeText(instance, { from = null, carried = "", by = "human", ended = [] } = {}) {
-  if (thereOf(instance) || thereOf(from)) return placeWakeText(instance, from, carried, by, ended);
+export function instanceSwitchWakeText(instance, { from = null, carried = "", by = "human", ended = [], order = "" } = {}) {
+  if (thereOf(instance) || thereOf(from)) return placeWakeText(instance, from, carried, by, ended, order);
   const name = normal(instance) || MAIN;
   const note = name === MAIN
     ? "This is a system notice, not a user reply. From this turn on everything you start NEW (CLI, file tools, subagents, terminal, browser, services) runs in the main of the project; what ran in the copy before stays there until it ends."

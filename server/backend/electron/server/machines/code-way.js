@@ -1,5 +1,6 @@
 // How the program of the repositories (code-program.js) is run, and how bytes get from one side to the other. A place is `{ inst, cwd }`: `inst` null is
-// this backend's container, an instance its project container, a machine the machine; always through the one start function. With `signal` (AbortSignal) in it, everything that runs for it can be ended.
+// this backend's container, an instance its project container, a machine the machine; always through the one start function. With `signal` (AbortSignal) in it, everything that runs for it can be ended; `low`: on a machine it stands back
+// behind whatever else works there.
 //
 //   ask(place, job)                     → the answer of one job
 //   stream(from, job, to, job2, onBytes) → the answer of `job2`, which reads what `job` writes; nothing of it is kept here
@@ -36,10 +37,11 @@ const inWords = ({ code, text }) => Object.assign(new CodeError(...(code === "GI
     : code === "TOO_LARGE" ? ["CODE_TOO_LARGE", T`This is more than ${Math.round(CODE_LIMITS.pack / 1024 ** 3 * 10) / 10} GB of history or open changes for one repository, more than cbase carries.`]
       : ["CODE_FAILED", text])), { reason: code });
 
-function begin({ inst, cwd, signal = null }) {
+function begin({ inst, cwd, signal = null, low = false }) {
   const cancelled = () => new CodeError("CANCELLED", T("It was ended before it was done."));
   if (signal?.aborted) throw cancelled();
-  const child = inProject(inst, process.execPath, ["-e", PROGRAM, "--"], { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"], ...(inst?.kind === "machine" ? { purpose: "file" } : {}) });
+  const run = [process.execPath, "-e", PROGRAM, "--"], [program, ...args] = low && inst?.kind === "machine" ? ["nice", "-n", "10", ...run] : run;
+  const child = inProject(inst, program, args, { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"], ...(inst?.kind === "machine" ? { purpose: "file" } : {}) });
   const errors = [];
   child.stderr.on("data", (d) => errors.push(d));
   // Cancelled is cancelled now: with its machine away it counts as ended here, and there it ends at the next contact.

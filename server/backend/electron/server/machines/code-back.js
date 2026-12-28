@@ -5,6 +5,7 @@
 //     target      { inst, root }: the project folder in its instance
 //     names       { machine, chat }: of the branches, [a-z0-9-]
 //     bundles     { inst, cwd, root } | null: the folder of the chat for a repository the agent made, which no repository here can take
+//     seen        the look at the copy, if the caller had one just now (`lookThere`)
 //     everything  before a copy goes: also the commits only a reflog there still knows
 //     repos       the new value of machine_copies.repos; the caller writes it down
 //     branches    [{ repo, branch, ref, oid, state:"new"|"moved"|"same", aside, commits }]; `aside`: somebody worked on here under that name, so what
@@ -40,11 +41,14 @@ function checked(s) {
   return s;
 }
 
-export async function codeBack({ copy, machine, copies, target, names, bundles = null, everything = false, told = () => {}, signal = null }) {
+/** What stands in a copy now; it reads with an index of its own and takes no lock, so whoever works there does not notice. */
+export const lookThere = (there, copy, everything = false) => ask(there, { do: "look", root: copy.root, everything, trees: true });
+
+export async function codeBack({ copy, machine, copies, target, names, bundles = null, everything = false, told = () => {}, signal = null, seen: looked = null }) {
   const here = { inst: target.inst, cwd: target.root, signal };
   const there = { ...placeThere(machine, { copyId: copy.id, workspaceId: copy.workspaceId, projectId: copy.projectId }, copies), signal };
   told({ step: "look" });
-  const seen = await ask(there, { do: "look", root: copy.root, everything, trees: true });
+  const seen = looked || await lookThere(there, copy, everything);
   const hidden = hiddenRefs(copy.id);
   const openRef = `refs/heads/machine-open/${names.machine}/${names.chat}`;
   const result = { repos: [], branches: [], open: [], news: [], notes: seen.others.filter((x) => x.reason === "broken").map((x) => ({ kind: "broken", repo: x.rel })) };

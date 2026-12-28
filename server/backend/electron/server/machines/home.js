@@ -2,7 +2,7 @@
 // at the commit it stood at there and with its open changes open again. The project folder stays as it is — a person or another chat works in it — and
 // what the chat did gets there when somebody brings it in (code-back.js bringIn, or the agent itself with Git).
 //
-//   comeHome({ chat, copy, project, inst, given })   → { dir, branch, left, former } or null: nothing was done there, so it goes on where it was before.
+//   comeHome({ chat, copy, project, inst, given, always })   → { dir, branch, left, former } or null: nothing was done there, so it goes on where it was before.
 //       inst   the instance on this server it goes back to; the repositories the copy was made from lie in it
 //       branch the one its work stands on now, in words (runs/own-worktree.js branchNow)
 //       former [{ repo, branch }] branches of this folder the work did not go on from: they stay, and what was committed on them here is not in it
@@ -11,6 +11,7 @@
 //              done, for the project folder may have gone on since. One that does not come whole is an error and leaves nothing behind, and so is one nobody
 //              wants any more when it stands (`still()` throws). Its row says `half` until there is the chat (whoever creates that sets it again without):
 //              what a crash leaves is cleared at the next start (workflows/half-tree.js)
+//       always it gets a folder also where nothing was done, and where nothing was ever fetched: the machine went away and the chat goes on here (away.js)
 //   stillGiven(info) → does this folder hold exactly what was given to its chat (`info.given`)? Then nothing in it is work of that chat
 //
 // ITS FOLDER is that of a child chat with a worktree (workflows/worktree.js, kind "machine"; `store.chatWorktree`), marked `fromMachine`. A chat that has one
@@ -25,16 +26,19 @@ import { dropTree, halfTree } from "../workflows/half-tree.js";
 import { createGraphWorktree, instanceOfThe } from "../workflows/worktree.js";
 import { CodeError, ask, wasAway } from "./code-way.js";
 
+/** The state of a repository of a copy that was fetched last, or what was sent if nothing ever was. */
+export const lastKnown = (e) => (e.head === undefined ? { head: e.base, open: e.sentOpen || null } : { head: e.head, open: e.open || null });
+
 const relOf = (info, r) => r.relPath ?? path.relative(info.dir, r.target).split(path.sep).join("/");
 const innerOf = (rels, rel) => rels.filter((x) => x !== rel && (rel === "" || x.startsWith(`${rel}/`))).map((x) => (rel ? x.slice(rel.length + 1) : x));
 const WHY = {
   changed: "its folder here was changed meanwhile", missing: "its state did not come whole", unfinished: "a merge or rebase is not finished here", locked: "another Git process works here", exists: "files outside Git are in the way",
 };
 
-export async function comeHome({ chat, copy, project, inst, given = null }) {
+export async function comeHome({ chat, copy, project, inst, given = null, always = false }) {
   // As it is there now; one nobody has fetched yet has no `head`.
-  const work = copy.repos.filter((e) => e.head !== undefined && !e.bundle);
-  if (!given && !work.some((e) => e.head !== e.base || (e.open || null) !== e.sentOpen)) return null;
+  const work = copy.repos.filter((e) => !e.bundle && (always || e.head !== undefined)).map((e) => ({ ...e, ...lastKnown(e) }));
+  if (!given && !always && !work.some((e) => e.head !== e.base || (e.open || null) !== e.sentOpen)) return null;
   const left = [], former = [];
   let info = ownTree(chat, inst?.instance || "main"); // the chat itself still works there
   if (info?.shared) info = null;

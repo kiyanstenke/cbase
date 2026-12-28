@@ -27,6 +27,8 @@ import { CodeError, ask, carry, hex, stream, CODE_LIMITS } from "./code-way.js";
 
 const ENV_FILE = /(^|\/)\.env(\.[^/]*)?$/;
 const OF_CBASE = /^refs\/heads\/((machine|machine-open)\/|cbase-machine-)/;
+/** Is this a branch cbase fetched from a machine? */
+export const ofCbase = (ref) => OF_CBASE.test(ref);
 export const hiddenRefs = (copyId) => `refs/cbase/machine/${copyId}`;
 /** The place on a machine before a copy stands there: the seam gets what it needs to reach it, and the scope the machine checks. */
 export const placeThere = (machine, { copyId, workspaceId, projectId }, root) => ({

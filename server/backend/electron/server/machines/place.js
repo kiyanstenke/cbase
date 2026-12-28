@@ -14,6 +14,8 @@
 //                                      agent itself (move.js), which is told so and is woken too when it did not work out
 //   refusedThere(chat, machineId, { folder, endWork })   what speaks against this place now, asked before anything is looked up or anybody is asked: throws
 //   beginInFolder(chat, machineId, measured)   a new chat of an agent begins in a folder there (child-place.js)
+//   bind(chatId, instance, own, o)     the place itself; `o.line` instead of the usual words in the history, `o.goesBack`: it is not chosen by anybody (away.js)
+//   setReturner(fn)                    away.js: fn(copy) brings the chats of this copy back now, because somebody chose its machine
 //   turnStopped(chatId)                its turn was stopped, by a person or by the chat above it (runs/state.js stopRun) → was a move taken back?
 //
 // TO A COPY (a machine without `folder`): `state: "building"` with `copy: { id }`; the chat works on here until the copy stands and moves then
@@ -50,7 +52,7 @@ import { stopGraphStart } from "../workflows/graph-start.js";
 import { stopChat } from "../workflows/stop-chat.js";
 import { letGo } from "./adopt.js";
 import { machineOnline, refusalOf } from "./channel.js";
-import { beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endLeaving, endWith, homeOf, leaveCopy, leavingOf, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
+import { awayCopyOf, beginsHere, beginsIn, branchesOf, cancelCopy, chatLeft, copyOf, endAway, endLeaving, endWith, homeOf, leaveCopy, leavingOf, letWaysGo, namesOf, newCopy, setMover, settle, stillWanted } from "./copies.js";
 import { folderApproved, folderChosen, folderRow } from "./folders.js";
 import { allowed, refusalAt, scopeOf } from "./permission.js";
 
@@ -96,9 +98,9 @@ export function machineForAgent(chat, name = "") {
 
 // ── The switch ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const NAMES = { agent: (z) => z.name || z.description || z.agentId, dynworkflow: (z) => z.name || z.runId, graphWorkflow: (z) => z.name || z.startId, monitor: (z) => z.description || z.taskId };
-const openWorkOf = (chatId) => backgroundWork(chatId).map((z) => ({ kind: z.kind, name: String(NAMES[z.kind]?.(z) || z.kind) }));
+export const openWorkOf = (chatId) => backgroundWork(chatId).map((z) => ({ kind: z.kind, name: String(NAMES[z.kind]?.(z) || z.kind) }));
 
-async function endWorkOf(chat) {
+export async function endWorkOf(chat) {
   const work = backgroundWork(chat.id);
   if (work.some((z) => z.kind === "agent")) stopBackgroundAgents(chat.id, { ofHuman: true });
   for (const z of work) {
@@ -148,11 +150,12 @@ async function stopTurn(chatId, turn) {
 
 /** The place itself: whatever begins from here on, a queued message too, begins there. What a person reads of it is in the language of the interface,
  *  whoever asked for it. `own`: the folder of its own it goes on in here (home.js). → the services that end because this chat leaves their folder */
-function bind(chatId, instance, own = null) {
+export function bind(chatId, instance, own = null, { line = "", goesBack = false } = {}) {
   return inUiLanguage(() => {
     const left = machineCopyOf(store.chatInstance(chatId) || ""), goesOn = waitsForAccount(chatId);
     const ended = left ? endWith(left, chatId) : [];
-    const separator = own?.dir ? `${instanceSeparatorText(instance)} ${T`Its work is in a folder of its own there, on the branch ${own.branch}. The project folder is as it was.`}` : true;
+    if (!goesBack) endAway(awayCopyOf(chatId)?.id, chatId);
+    const separator = line || (own?.dir ? `${instanceSeparatorText(instance)} ${T`Its work is in a folder of its own there, on the branch ${own.branch}. The project folder is as it was.`}` : true);
     chatInstanceSet(chatId, instance, { ofHuman: true, separator });
     if (left) chatLeft(left);
     endChatTerminals(chatId, T("The chat changed its place."));
@@ -163,8 +166,8 @@ function bind(chatId, instance, own = null) {
 }
 /** The agent learns of it: called to its work again if a turn was open (`wake`), otherwise with its next one. `carried`: what came along. `by`: "agent",
  *  it asked for this itself. `ended`: the services that end with its leaving. `later`: only written now, told when the answer is called. */
-export function tellAgent(chatId, instance, { from, wake, carried, by, ended, later = false }) {
-  const text = (wake ? instanceSwitchWakeText : instanceSwitchHint)(instance, { from, carried, by, ended });
+export function tellAgent(chatId, instance, { from, wake, carried, by, ended, order = "", later = false }) {
+  const text = (wake ? instanceSwitchWakeText : instanceSwitchHint)(instance, { from, carried, by, ended, order });
   const tell = () => {
     newsTaken(chatId); // of a place it has left again before a turn began there
     if (wake) wakeWith(chatId, text); else depositHint(chatId, text, { source: "instance-switch" });
@@ -198,7 +201,7 @@ export function turnStopped(chatId) {
   for (const text of newsTaken(chatId)) depositHint(chatId, text, { source: "instance-switch" });
   return [making?.about.by, wish?.by].includes("agent");
 }
-const some = (names) => names.slice(0, 20).join(", ") + (names.length > 20 ? ` and ${names.length - 20} more` : "");
+export const some = (names) => names.slice(0, 20).join(", ") + (names.length > 20 ? ` and ${names.length - 20} more` : "");
 /** What an agent has to know of its copy: the code is there, and what of the project is not. */
 function carriedOut({ about }) {
   const notes = about.notes || [];
@@ -247,6 +250,9 @@ export function beginInFolder(chat, machineId, measured, { carried = "" } = {}) 
   return copy;
 }
 
+let returner = null;
+export function setReturner(fn) { returner = fn; }
+
 const changing = new Set();
 const busyChanging = () => no("MACHINE_PLACE", T("This chat is changing its place already."));
 export function refusedThere(chat, machineId, { folder = false, endWork = false } = {}) {
@@ -273,6 +279,7 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
     if (place === "server") {
       if (before.place === "server") {
         const waited = Boolean(beginsIn(chatId)), making = copyOf(chatId);
+        endAway(awayCopyOf(chatId)?.id, chatId); // it stays: also when its machine is back
         await beginsHere(chatId);
         await cancelCopy(making?.id);
         // It ended its turn to be woken there.
@@ -291,6 +298,15 @@ export async function changePlace(chatId, { place, folder = "", when = "afterTur
         return { chat, place, state: "now" };
       }
       refusedThere(chat, place, { folder: Boolean(folder), endWork });
+      const left = folder ? null : awayCopyOf(chatId);
+      if (left?.machineId === place) {
+        // Into the copy it worked in before its machine went away, with what it did here.
+        const turn = turnOf(chatId);
+        if (turn !== null && when === "now") await stopTurn(chatId, turn);
+        returner(left);
+        return { chat: store.getChat(chatId), place, state: "afterTurn", copy: { id: left.id } };
+      }
+      endAway(left?.id, chatId);
       if (!folder) return await toCopy(chat, place, { when, endWork, by });
       if (!beginsIn(chatId)) await cancelCopy(copyOf(chatId)?.id); // one it is to begin in counts until the folder does: without either it would begin here
     }
@@ -355,6 +371,7 @@ async function backFromCopy(chat, copy, { when, endWork, lastState, to, by }) {
   if (refusal) {
     // Nobody waits for the machine: what runs there ends at its next contact, and what it holds is fetched then.
     if (endWork) await endWorkOf(chat);
+    letWaysGo(copy.id);
     store.changeMachineCopy(copy.id, { dirty: true }); // a person may have written there since the last turn: nobody has looked
     const home = await homeOf(copy.id, chat, to);
     endLeaving(copy.id, chat.id);

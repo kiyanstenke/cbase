@@ -22,6 +22,7 @@
 //   workOn(id)                          what works there now, as this server knows it: [{ purpose, chatId }], a turn that lives here too ("turn")
 //   onWork(fn)                          fn(id) when a process begins or ends there
 //   leftOverOf(id, chatId)              may something an earlier turn of this chat started live on there, and nobody can prove which process it is?
+//   endsThere(id, chatIds)              does a process these chats began still live there? After a move each of them has been told to end, first of all with `welcome`
 //   noted(id)                           the permissions it has noted, by its own word on this connection (Set of ids), or null
 //   turnWorks(id, turn, on)             a turn that lives on this server (OpenRouter) works on that machine, or is over: it stays awake and takes no
 //                                       other version between two of its commands. Told at once, and again with every welcome
@@ -316,6 +317,8 @@ export function workOn(id) {
   return m ? [...[...m.procs.values()].filter((p) => !p.end).map((p) => ({ purpose: p.purpose, chatId: p.chatId })), ...[...m.turns].map(() => ({ purpose: "turn", chatId: null }))] : [];
 }
 export const leftOverOf = (id, chatId) => [...(machines.get(id)?.procs.values() || [])].some((p) => p.unproved && !p.end && p.key.startsWith(`${chatId}:`));
+/** Is something these chats began there still being ended? What nobody can prove to be over (`leftOverOf`) is not waited for. */
+export const endsThere = (id, chatIds) => [...(machines.get(id)?.procs.values() || [])].some((p) => !p.end && !p.unproved && chatIds.some((c) => p.key.startsWith(`${c}:`)));
 export function disconnect(id) {
   const m = machines.get(id);
   if (!m) return;

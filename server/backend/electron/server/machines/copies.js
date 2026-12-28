@@ -14,7 +14,8 @@
 //                                     an error leaves no folder
 //   worksWithin(machineId, root)      does a chat work in a folder of the person at or below `root`?
 //   setMover({ openWork, endWork, backTo, arrive, leave, failed })   place.js: what moves a chat; `about` is handed through to it ({ endWork, wake, by, … })
-//   fetchCode(id, o)                  → { branches, news, notes, fetchedAt }; one at a time per copy. `branches`: all that stands here of it now
+//   fetchCode(id, o)                  `quiet(copy, signal)`: in the middle of a turn (backup.js), the look at the copy or null when nothing has changed; nobody is told of the steps
+//                                     → { branches, news, notes, fetchedAt }; one at a time per copy. `branches`: all that stands here of it now
 //                                     [{ repo, branch, commits, open, aside, state:"new"|"moved"|"same" }], `open`: the one with the open changes
 //   agentWorks(id)                    an agent beside a turn works in this copy → call it when it is over
 //   workOf(chatId)                    → { coming, machine, names } for whoever tells of a chat that works in a copy, else null: `names` of what stands here of its
@@ -22,6 +23,10 @@
 //   bringCode(id, { as, repo })       what was fetched, into the project folder here (code-back.js bringIn); 409 FOLDER_BUSY while an agent works in it
 //   removeCopy(id, { force })         409 COPY_IN_USE · NOT_FETCHED { left } · COPY_LEFT { left }
 //   setServices({ end, leave, names }), onRemoved(fn)   services.js: what ends with a copy
+//   letWaysGo(id)                     what is on its way from or to a machine that is away ends here, as if the connection had said so
+//   worksNow(id), onWorkBegan(fn)     does a turn or an agent work in this copy? · fn(id) when one begins (backup.js)
+//   awayCopyOf(chatId)                the copy whose machine went away while this chat worked in it and that it goes back to by itself (away.js), or null
+//   endAway(id, chatId?)              it does not go back by itself any more: somebody chose
 //   turnBegan, turnEnded, machineIsBack, copiesIdle   what server.js tells
 //   holdCopies(workspaceId), copiesGoOn(workspaceId)   its workspace is being deleted: nothing is carried for its copies · it was not, or it is gone
 //
@@ -84,13 +89,17 @@ const refusedHeld = () => new CodeError(HELD, T("The workspace is being deleted 
 /** `fn(signal)`: carries something for this copy. Whoever deletes its workspace waits for it. */
 async function carries(copy, fn, cancel = new AbortController()) {
   if (held.has(copy.workspaceId)) throw refusedHeld();
-  const way = { workspaceId: copy.workspaceId, cancel, held: false, run: null };
+  const way = { copyId: copy.id, workspaceId: copy.workspaceId, cancel, held: false, away: false, run: null };
   carried.add(way);
   way.run = (async () => {
-    try { return await fn(cancel.signal); } catch (e) { throw way.held ? refusedHeld() : e; } finally { carried.delete(way); }
+    try { return await fn(cancel.signal); } catch (e) { throw way.held ? refusedHeld() : way.away ? refusalOf(copy.machineId) || e : e; } finally { carried.delete(way); }
   })();
   followWork(`ws:${copy.workspaceId}`, way.run, { kill: () => cancel.abort() });
   return way.run;
+}
+/** Nobody waits for a machine that may not come back for hours; what it still sends is asked for anew at its next contact. */
+export function letWaysGo(id) {
+  for (const way of carried) if (way.copyId === id) { way.away = true; way.cancel.abort(); }
 }
 const waysOf = (workspaceId) => [...carried].filter((w) => w.workspaceId === workspaceId);
 export function holdCopies(workspaceId) {
@@ -153,7 +162,9 @@ function removed(id) {
 }
 export function onFetched(fn) { arrivals.add(fn); return () => arrivals.delete(fn); }
 /** The work in this copy is no longer what was fetched last. */
-function soiled(id) { begun.set(id, (begun.get(id) || 0) + 1); store.changeMachineCopy(id, { dirty: true }); }
+const beginnings = new Set();
+export function onWorkBegan(fn) { beginnings.add(fn); return () => beginnings.delete(fn); }
+function soiled(id) { for (const fn of beginnings) fn(id); begun.set(id, (begun.get(id) || 0) + 1); store.changeMachineCopy(id, { dirty: true }); }
 export function turnBegan({ chatId, identifier }) {
   const id = machineCopyOf(instanceNameFromIdentifier(identifier || ""));
   if (id === null || store.getMachineCopy(id)?.kind !== "copy") return;
@@ -182,7 +193,7 @@ export function agentWorks(id) {
     if (!worksNow(id)) void fetchBehind(id);
   };
 }
-const worksNow = (id) => agents.get(id) > 0 || [...worksIn.values()].includes(id);
+export const worksNow = (id) => agents.get(id) > 0 || [...worksIn.values()].includes(id);
 export function workOf(chatId) {
   const copy = store.getMachineCopy(machineCopyOf(store.chatInstance(chatId) || ""));
   if (copy?.kind !== "copy") return null;
@@ -228,9 +239,10 @@ export const copyOf = (chatId) => store.listMachineCopies({ chatId }).find((c) =
 
 export function newCopy(chat, machineId, about = {}) {
   const fromInstance = String(chat.instance || "").startsWith("copy-") ? chat.instance : null;
+  const { whenAway } = (about.from && store.getMachineCopy(machineCopyOf(store.chatInstance(about.from) || ""))?.about) || (chat.projectId ? store.machineProject(chat.projectId) : {});
   const copy = store.createMachineCopy({
     machineId, workspaceId: chat.workspaceId, projectId: chat.projectId, chatId: chat.id, kind: "copy", root: "", fromInstance,
-    about: { ...(about.by === "agent" ? { agent: true } : {}), names: { machine: slug(nameOf(machineId), 30) || "machine", chat: chat.id.slice(0, 8), folder: { project: slug(store.getProject(chat.projectId)?.name, 30) || "project", chat: slug(chat.title, 30) || "chat" } }, ...about },
+    about: { ...(about.by === "agent" ? { agent: true } : {}), ...(whenAway === "server" ? { whenAway } : {}), names: { machine: slug(nameOf(machineId), 30) || "machine", chat: chat.id.slice(0, 8), folder: { project: slug(store.getProject(chat.projectId)?.name, 30) || "project", chat: slug(chat.title, 30) || "chat" } }, ...about },
   });
   void inUiLanguage(() => make(copy.id)); // whoever asked for it: what it says later is for the person
   return store.getMachineCopy(copy.id);
@@ -317,11 +329,16 @@ async function makeIt(id, signal) {
     copy = store.getMachineCopy(id);
     if (copy?.state !== "building" || signal.aborted) return;
     if (!stays()) throw new CodeError("MACHINE_PLACE", T("The place or the project of this chat changed meanwhile."));
+    // Those that worked in one copy before and go into this one together (away.js).
+    const others = (copy.about.with || []).map((x) => store.getChat(x)).filter((c) => c && !c.archivedAt && (c.instance || null) === copy.fromInstance && c.projectId === copy.projectId);
+    const at = others.find((c) => running.has(c.id));
+    if (at) { await waitForRunEnd(at.id, Infinity, () => running.has(at.id) && !signal.aborted); continue; }
     if (running.has(chat.id) || (turnsOver.get(chat.id) || 0) !== mark) continue;
     const open = mover.openWork(chat.id);
     if (open.length) { if (!copy.about.endWork || ended) throw openWork(open); ended = true; continue; }
     store.changeMachineCopy(id, { state: "ready", error: "", root: done.root, caseSensitive: done.caseSensitive, repos: done.repos, about: { ...copy.about, ownTree: source.own, files: done.files, notes: shortened(done.notes) } });
     mover.arrive(chat.id, store.getMachineCopy(id));
+    for (const c of others) mover.arrive(c.id, store.getMachineCopy(id));
     return;
   }
 }
@@ -386,7 +403,7 @@ async function leaveIt(id, chatId) {
 }
 
 /** The folder the chat goes on in here, as far as its work is here (home.js), or null: where it was before. `to`: the instance somebody chose. */
-export function homeOf(id, chat, to) {
+export function homeOf(id, chat, to, { always = false } = {}) {
   const copy = readyCopy(id);
   const target = targetOf(copy);
   const name = target?.inst?.instance || "main";
@@ -394,9 +411,23 @@ export function homeOf(id, chat, to) {
   if (!target || (mover.backTo(chat, copy, to) || "main") !== name) return null;
   return inLine(id, () => carries(copy, async (signal) => {
     try { await containerReady(target.inst, signal); } catch (e) { if (signal.aborted) throw e; return null; } // its work stands on its branches
-    return comeHomeOrNot({ chat, copy: readyCopy(id), project: store.getProject(copy.projectId), inst: target.inst });
+    return comeHomeOrNot({ chat, copy: readyCopy(id), project: store.getProject(copy.projectId), inst: target.inst, always });
   }));
 }
+
+// ── Away and back (away.js) ───────────────────────────────────────────────────────────────────────────────────────────────
+export const awayCopyOf = (chatId) => store.listMachineCopies().find((c) => c.about.away?.chats.includes(chatId)) || null;
+export function endAway(id, chatId = null) {
+  const copy = store.getMachineCopy(id);
+  if (!copy?.about.away) return;
+  const { away, ...about } = copy.about;
+  const chats = chatId === null ? [] : away.chats.filter((c) => c !== chatId);
+  store.changeMachineCopy(id, { about: chats.length ? { ...about, away: { ...away, chats } } : about });
+  broadcast({ type: "machine_away", chats: away.chats });
+  if (!chats.length && copy.state === "ready" && machineOnline(copy.machineId)) goOn([store.getMachineCopy(id)]);
+}
+/** `fn(copy, signal)` in the line of this copy: no fetch comes in between. */
+export const withCopy = (id, fn) => inLine(id, () => carries(readyCopy(id), (signal) => fn(readyCopy(id), signal)));
 
 /** One way from the look at the copy to the folder here: a fetch in between (the end of a turn, another child) would bring a state nobody has looked at. */
 export function codeInto(id, chat, { still, signal: wanted }) {
@@ -473,19 +504,21 @@ const readyCopy = (id) => {
 };
 
 export const fetchCode = (id, o) => inLine(id, () => carries(readyCopy(id), (signal) => fetchIt(id, { ...o, signal })));
-async function fetchIt(id, { all = false, signal }) {
+async function fetchIt(id, { all = false, signal, quiet = null }) {
   const copy = readyCopy(id);
   const no = refusalOf(copy.machineId);
   if (no) throw no;
   const target = targetOf(copy);
   if (!target) throw new CodeError("NOT_FOUND", T("The project of this copy is gone."), { status: 404 });
+  const seen = quiet && await quiet(copy, signal);
+  if (quiet && !seen) return null; // nothing has changed there: nothing here is woken for it
   await containerReady(target.inst, signal);
   const works = worksNow(id), turns = begun.get(id);
   const chat = copy.chatId && store.getChat(copy.chatId);
   const bundles = chat ? { inst: target.inst, cwd: target.root, root: path.join(createOutputLocation(chat.id), "repositories") } : null;
   let result;
   try {
-    result = await again(copy.machineId, () => codeBack({ copy, machine: store.getMachine(copy.machineId), copies: machineRoots(copy.machineId).copies, target, names: copy.about.names, bundles, everything: all, told: teller(id), signal }));
+    result = await again(copy.machineId, () => codeBack({ copy, machine: store.getMachine(copy.machineId), copies: machineRoots(copy.machineId).copies, target, names: copy.about.names, bundles, everything: all, told: quiet ? () => {} : teller(id), signal, seen }));
   } finally { steps.delete(id); }
   const files = new Map(result.news.map((n) => [n.repo, `repositories/${path.basename(n.file)}`]));
   const missed = shortened(result.notes.map((n) => (n.kind === "new-repo" && files.has(n.repo) ? { ...n, file: files.get(n.repo) } : n)));
@@ -544,7 +577,7 @@ function goOn(copies) {
     if (copy.kind !== "copy") continue;
     if (copy.state === "building") { steps.delete(copy.id); void make(copy.id); }
     if (copy.state === "ready" && copy.about.leaving) { for (const chatId of Object.keys(copy.about.leaving)) void leaveCopy(copy.id, { chatId }); continue; }
-    if (copy.state !== "ready" || !copy.dirty || worksNow(copy.id)) continue;
+    if (copy.state !== "ready" || !copy.dirty || worksNow(copy.id) || copy.about.away) continue;
     void fetchBehind(copy.id).then((r) => {
       // Its chat went back with the state it had then: what came now is news to it.
       const chat = copy.chatId && store.getChat(copy.chatId);

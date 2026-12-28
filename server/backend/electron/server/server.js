@@ -166,6 +166,8 @@ import { toolsOf } from "./machines/tools.js";
 import { elsewhere, folderAgain, machineBack, openFolder, outputRootsThere } from "./machines/belongings.js";
 import { accountHere, machinesExpected, wakeAtRunEnds, withMachines } from "./machines/gate.js";
 import { watchUpdates } from "./machines/update.js";
+import { awayAgain, watchAway } from "./machines/away.js";
+import { watchBackups } from "./machines/backup.js";
 import { watchServices } from "./machines/services.js";
 import { languageThere, watchLanguageServers } from "./machines/language.js";
 import { watchSetUps } from "./machines/setup.js";
@@ -1081,7 +1083,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   attachTunnel(server, { fence: upgradeGate, targets: { forIdentifier: instanceTarget, all: instanceTargets } });
   attachBrowserUpgrades(server, { fence: upgradeGate });
   const machinesGo = attachMachines(server, { fence: upgradeGate });
-  const arrivals = [onArrival(machineArrived), onArrival((id) => { void machineBack(id); }), onArrival(trashOn), onArrival(() => { wakeProjectWaiting(); }), watchUpdates(), wakeAtRunEnds(), watchServices(), watchSetUps(), watchLanguageServers()];
+  const arrivals = [onArrival(machineArrived), onArrival((id) => { void machineBack(id); }), onArrival(trashOn), onArrival(() => { wakeProjectWaiting(); }), watchUpdates(), wakeAtRunEnds(), watchServices(), watchSetUps(), watchLanguageServers(), watchAway(), watchBackups()];
   const departuresOff = onDeparture(machineLeft);
   const announcementsOff = announceMachines();
   const fetchedOff = onFetched(settleSoon); // a report that names what a child chat made on a machine waited for it
@@ -1141,6 +1143,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       let resumed = false;
       const restartGrace = setTimeout(() => {
         try { resumeInterruptedWork(); } catch (e) { console.error("[resume] error:", e?.message || e); }
+        // The chats that went on here because their machine was away: what of that move the last server run had not done.
+        try { awayAgain(); } catch (e) { console.error("[machine] moves of the last run:", e?.message || e); }
         // THEN the queue: resumeInterruptedWork has already started the interrupted runs (`running` stands), and their run end
         // takes over their entries itself.
         try { runInputsRestartGrace(); } catch (e) { console.error("[queue] restart grace:", e?.message || e); }

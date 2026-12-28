@@ -6,7 +6,8 @@
 //                      are the machine's own words (NULL = not measured). `chat_id` = who created it; which chats WORK in it is
 //                      `chats.instance = "machine-<id>"`. A row ends as 'removed'; only a 'ready' one can be worked in. `about`: what
 //                      machines/copies.js notes of it (names, files that went along, a move that is under way); `dirty`: work since the last fetch
-//   machine_projects   per project the default machine and the files outside Git that travel along; NULL = never asked, [] = none
+//   machine_projects   per project the default machine and the files outside Git that travel along; NULL = never asked, [] = none. `when_away`: what a new copy
+//                      begins with ('server' or NULL = wait, machines/away.js), `away_minutes` and `back_minutes`: how long that waits, NULL = as the server is set
 //   machine_trust      what a person answered about running what lies in a folder there (lsp/there.js): 'yes' or 'no', no row = never asked or taken back.
 //                      `place`: the folder, of a worktree that of its repository; for the clones cbase made `copies:<project>`, one answer for all of them.
 //                      It goes with the machine, with the project, and that of a folder when no row names the folder any more
@@ -60,7 +61,10 @@ function initMachinesSchema() {
     CREATE TABLE IF NOT EXISTS machine_projects (
       project_id TEXT PRIMARY KEY,
       default_machine TEXT,
-      extra_files TEXT
+      extra_files TEXT,
+      when_away TEXT,
+      away_minutes INTEGER,
+      back_minutes INTEGER
     );
     CREATE TABLE IF NOT EXISTS machine_trust (
       machine_id TEXT NOT NULL,
@@ -90,6 +94,8 @@ function initMachinesSchema() {
       PRIMARY KEY (copy_id, service_id)
     );
   `);
+  const have = new Set(db.prepare("PRAGMA table_info(machine_projects)").all().map((c) => c.name));
+  for (const [name, type] of [["when_away", "TEXT"], ["away_minutes", "INTEGER"], ["back_minutes", "INTEGER"]]) if (!have.has(name)) db.exec(`ALTER TABLE machine_projects ADD COLUMN ${name} ${type}`);
 }
 
 const orNull = (v) => (v === undefined || v === "" ? null : v);
@@ -110,7 +116,7 @@ const COPY = {
   about: json("about"), dirty: ["dirty", (v) => (v ? 1 : 0), (v) => v === 1],
   createdAt: plain("created_at"), updatedAt: plain("updated_at"),
 };
-const PROJECT = { defaultMachine: ["default_machine", orNull, (v) => v], extraFiles: json("extra_files") };
+const PROJECT = { defaultMachine: ["default_machine", orNull, (v) => v], extraFiles: json("extra_files"), whenAway: ["when_away", orNull, (v) => v], awayMinutes: plain("away_minutes"), backMinutes: plain("back_minutes") };
 const SERVICE = { state: plain("state"), data: plain("data"), port: plain("port"), runKey: plain("run_key"), startedAt: plain("started_at") };
 
 function columns(fields, given) {
@@ -216,7 +222,7 @@ const releaseMachineCopies = (chatId) => {
   const idle = idleMachineCopies();
   if (idle.length) queueMicrotask(() => { try { idleCopyObserver?.(idle); } catch (e) { console.error("[machines] idle copies:", e?.message || e); } });
 };
-const idleMachineCopies = () => db.prepare(`SELECT id FROM machine_copies WHERE kind = 'copy' AND state != 'removed' AND chat_id IS NULL
+const idleMachineCopies = () => db.prepare(`SELECT id FROM machine_copies WHERE kind = 'copy' AND state != 'removed' AND chat_id IS NULL AND json_extract(about, '$.away') IS NULL
   AND NOT EXISTS (SELECT 1 FROM chats WHERE instance = 'machine-' || machine_copies.id) ORDER BY rowid`).all().map((r) => r.id);
 
 // ── Trust ────────────────────────────────────────────────────────────────────────
@@ -250,7 +256,7 @@ const dropMachineTrash = (copyId) => db.prepare("DELETE FROM machine_trash WHERE
 
 // ── Projects and services ────────────────────────────────────────────────────────────────────────────────────────────────
 const machineProject = (projectId) => fromRow(PROJECT, { projectId: "project_id" }, db.prepare("SELECT * FROM machine_projects WHERE project_id = ?").get(String(projectId)))
-  || { projectId: String(projectId), defaultMachine: null, extraFiles: null };
+  || { projectId: String(projectId), defaultMachine: null, extraFiles: null, whenAway: null, awayMinutes: null, backMinutes: null };
 const saveMachineProject = (projectId, fields) => { save("machine_projects", { project_id: String(projectId) }, PROJECT, fields); return machineProject(projectId); };
 
 const SERVICE_KEYS = { copyId: "copy_id", serviceId: "service_id" };

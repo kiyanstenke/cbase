@@ -10,6 +10,7 @@
 // this server a typed message waits too (`until`), because the machines come back within seconds.
 // A PLACE belongs to the chat, from the moment its turn is past this gate until that turn is over, also while the machine is away. The agents and
 // commands of the chat take none of their own. Asking and taking is one step: `running` holds the chat already when doRun asks.
+// SET TO GO ON HERE (away.js): then a typed message waits too, for one of the two happens. While such a chat goes back, its next turn waits and begins there.
 // WHAT WAKES a turn that waits: the end of any turn (whichever held the place by then), the machine that comes or says that something about it changed,
 // another number of places (`machineWoken`). The clock of the wait row only stands behind that. Two that wait and one place: the first takes it, and
 // its end wakes the second.
@@ -23,6 +24,7 @@ import { isHalted, rememberHalted } from "../runs/project-lock.js";
 import { onRunEnd, running } from "../runs/state.js";
 import * as store from "../store.js";
 import { leftOverOf, machineOnline } from "./channel.js";
+import { goesOnHere, returnsNow } from "./away.js";
 import { beginsIn } from "./copies.js";
 import { refusalAt, scopeOf } from "./place.js";
 import { UPDATE_LOOK_MS, holdsForUpdate } from "./update.js";
@@ -59,6 +61,8 @@ export function machineLock(chatId, purpose, core = null, now = Date.now()) {
   const machineId = machineOfCopy(name);
   const projectId = chat?.projectId || null;
   if (machineId === null) {
+    const back = purpose === "turn" && !core ? returnsNow(chatId) : "";
+    if (back) return wait(projectId, "back", T`The chat is going back to ${back}. It goes on there.`);
     const copy = chat && !core ? beginsIn(chat.id) : null;
     if (!copy) return null;
     const at = store.getMachine(copy.machineId)?.name || copy.about.gone || "?";
@@ -75,6 +79,7 @@ export function machineLock(chatId, purpose, core = null, now = Date.now()) {
   if (refusal?.code === "MACHINE_OFFLINE") {
     const waits = wait(projectId, "MACHINE_OFFLINE", T`${machine.name} is not connected. The chat goes on as soon as it is.`);
     if (purpose === "agent") return { ...waits, text: refusal.message };
+    if (!core && goesOnHere(chat.id)) return wait(projectId, "MACHINE_OFFLINE", T`${machine.name} is not connected. If it does not come back soon, the chat goes on on the server.`);
     const comes = begun + ARRIVAL_MS;
     return { ...waits, typed: now < comes ? wait(projectId, "MACHINE_OFFLINE", T`${machine.name} is not connected again yet. The chat goes on as soon as it is.`, comes) : error(projectId, refusal) };
   }

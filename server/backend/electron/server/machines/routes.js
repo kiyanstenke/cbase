@@ -25,7 +25,11 @@
 //   GET    /api/projects/:id/machine-files   { files:[{ path, size, secret, chosen }], more, large:[{ path, size }], asked }: the files outside Git, for the dialog before the first copy
 //   POST   /api/machines/copies/:id/fetch · /api/chats/:id/machine/fetch   { branches:[{ repo, branch, commits, open, aside, state }], news, notes, fetchedAt }: by the
 //                                         copy, whoever works in it or nobody; by the chat, the one it works in or worked in last
-//   PUT    /api/projects/:id/machine      { defaultMachine?, extraFiles? }
+//   GET·PUT /api/projects/:id/machine     { defaultMachine?, extraFiles?, whenAway?: "wait"|"server", awayMinutes?, backMinutes? }: what a chat that goes into a copy begins with, and how long
+//                                         a machine is waited for (null: as this server is set)
+//   GET    /api/chats/:id/machine/away    { away: null | { copyId, machine:{ id, name, connected }, whenAway:"wait"|"server", awayMinutes, backMinutes, onServerSince, goingBack } }: what happens
+//                                         when the machine of its copy is away (away.js); null: it works in no copy. `onServerSince`: it is here for that reason
+//   PUT    /api/chats/:id/machine/away    { whenAway } → the same; it holds for every chat in that copy
 //   POST   /api/chats/:id/place           place.js
 //   GET    /api/chats/:id/machine/services   { machine:{ id, name }|null, instance, services:[{ id, name, kind, port, startCommand, …state }] }: the services of its project in the
 //                                         folder it works in (services.js statusThere)
@@ -36,6 +40,7 @@
 //   POST   /api/chats/:id/agent-machine   move.js: the route of the tool cbase_machine, the only one an agent may call
 //
 // EVENT `{ type: "machine", id, connected, stopped, can, slots, setup }` to everybody when one comes, goes or changes.
+// EVENT `{ type: "machine_away", chats }` to everybody when what `machine/away` says of these chats has changed.
 // EVENT `{ type: "machine_services", chatId }` when a service in the folder of this chat begins, listens or ends.
 // EVENT `{ type: "machine_data", chatId }` to everybody when the question about the data in the folder of this chat comes, changes or goes.
 // EVENT `{ type: "machine_run", chatId, reachable, waits, since }` to a chat whose turn works on it, when it goes or comes back, and to whoever begins to listen
@@ -52,6 +57,7 @@ import { broadcast, sse } from "../runtime/sse.js";
 import * as store from "../store.js";
 import { createTerminal } from "../terminal.js";
 import { halted, turnsAway, turnsOn } from "./adopt.js";
+import { awayChoiceOf, awayKnown, awayOf, setWhenAway } from "./away.js";
 import { MACHINE_ID, disconnect, machineOnline, machineRoots, noted, onArrival, onChange, onDeparture, operate, refusalOf } from "./channel.js";
 import { branchesOf, bringCode, fetchCode, leavingOf, machineFiles, machineIsBack, makingLost, onSettled, removeCopy, sizeOfCopy, stepOf } from "./copies.js";
 import { askAgain, chooseData, dataOf } from "./data.js";
@@ -118,6 +124,7 @@ export function known(list) {
     });
     if (m.state === "stopped") { halted(m.id); dropSetUp(m.id); }
     tell(m.id);
+    awayKnown(m.id);
     machineWoken(m.id); // permissions and the number of places came with it
   }
 }
@@ -194,15 +201,19 @@ function trust(copy, said) {
   return { trust: store.machineTrust(copy) };
 }
 
+const PROJECT_FIELDS = ["defaultMachine", "extraFiles", "whenAway", "awayMinutes", "backMinutes"];
+const projectShown = ({ projectId: _, whenAway, ...row }) => ({ ...row, whenAway: whenAway || "wait" });
 function projectSettings(project, b) {
-  const unknown = Object.keys(b).filter((k) => !["defaultMachine", "extraFiles"].includes(k));
-  if (unknown.length) throw fail(400, "BODY", `unknown fields: ${unknown.join(", ")} (allowed: defaultMachine, extraFiles)`);
+  const unknown = Object.keys(b).filter((k) => !PROJECT_FIELDS.includes(k));
+  if (unknown.length) throw fail(400, "BODY", `unknown fields: ${unknown.join(", ")} (allowed: ${PROJECT_FIELDS.join(", ")})`);
+  if (b.whenAway !== undefined && !["wait", "server"].includes(b.whenAway)) throw fail(400, "BODY", "`whenAway` is wait or server");
+  for (const k of ["awayMinutes", "backMinutes"]) if (b[k] !== undefined && b[k] !== null && !(Number.isInteger(b[k]) && b[k] >= 1 && b[k] <= 1440)) throw fail(400, "BODY", `\`${k}\` is a number of minutes from 1 to 1440, or null`);
   const { defaultMachine, extraFiles } = b;
   if (defaultMachine) machineOf(defaultMachine);
   else if (defaultMachine !== undefined && defaultMachine !== null) throw fail(400, "BODY", T("`defaultMachine` is the id of a machine or null."));
   const inside = (f) => typeof f === "string" && f && f.length <= 1000 && !/^([\\/]|[A-Za-z]:)/.test(f) && !f.split(/[\\/]/).some((part) => part === ".." || part === "");
   if (extraFiles !== undefined && extraFiles !== null && !(Array.isArray(extraFiles) && extraFiles.length <= 1000 && extraFiles.every(inside))) throw fail(400, "BODY", T("`extraFiles` is a list of paths inside the project, or null."));
-  return store.saveMachineProject(project.id, b);
+  return projectShown(store.saveMachineProject(project.id, b));
 }
 
 async function answer(ctx) {
@@ -259,12 +270,11 @@ async function answer(ctx) {
     setUp(machine.id, what);
     return [202, {}];
   }
-  if ((hit = /^\/api\/projects\/([0-9a-f-]+)\/machine$/.exec(p)) && m === "PUT") {
-    const b = await readBody(req);
+  if ((hit = /^\/api\/projects\/([0-9a-f-]+)\/machine$/.exec(p)) && (m === "PUT" || m === "GET")) {
+    const b = m === "PUT" ? await readBody(req) : null;
     const project = store.getProject(hit[1]);
     if (!project) throw fail(404, "NOT_FOUND", "project not found");
-    const { defaultMachine, extraFiles } = projectSettings(project, b);
-    return { defaultMachine, extraFiles };
+    return b === null ? projectShown(store.machineProject(project.id)) : projectSettings(project, b);
   }
   if ((hit = /^\/api\/projects\/([0-9a-f-]+)\/machine-files$/.exec(p)) && m === "GET") {
     const project = store.getProject(hit[1]);
@@ -278,6 +288,18 @@ async function answer(ctx) {
     const copy = store.getMachineCopy(machineCopyOf(chat.instance)) || store.listMachineCopies({ chatId: chat.id }).filter((c) => c.kind === "copy" && c.state === "ready").at(-1);
     if (copy?.kind !== "copy") throw fail(409, "MACHINE_PLACE", T("This chat has no copy on a machine whose work could be fetched."));
     return fetchCode(copy.id);
+  }
+  if ((hit = /^\/api\/chats\/([0-9a-f-]+)\/machine\/away$/.exec(p)) && (m === "GET" || m === "PUT")) {
+    const chat = store.getChat(hit[1]);
+    if (!chat) throw fail(404, "NOT_FOUND", "chat not found");
+    if (m === "PUT") {
+      const { whenAway } = (await readBody(req)) || {};
+      if (!["wait", "server"].includes(whenAway)) throw fail(400, "BODY", "`whenAway` is wait or server");
+      const copy = awayChoiceOf(chat);
+      if (!copy) throw fail(409, "MACHINE_PLACE", T("This chat does not work in a copy of its project on a machine."));
+      setWhenAway(copy, whenAway);
+    }
+    return { away: awayOf(chat) };
   }
   if ((hit = /^\/api\/chats\/([0-9a-f-]+)\/machine\/trust$/.exec(p)) && m === "POST") {
     const chat = store.getChat(hit[1]);

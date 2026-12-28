@@ -25,7 +25,11 @@
 //   advance     { repo, inner, head, open, from: { head, open }, branch }   a working folder of ours from one state to another → { state: "done", branch, left? } or
 //                                            { state: "blocked", reason }: it is not at `from` any more, and nothing was written. A branch only goes forward: where
 //                                            `head` does not hold what stands there, the folder changes to a new one (`branch` with a number), `left` names the old;
-//                                            `branch` in the answer: the one it stands on now, null: none
+//                                            `branch` in the answer: the one it stands on now, null: none; `onto`: the branch it is to stand on then, if that
+//                                            loses nothing by it
+//   lacks       { names }                    the programs of these names nobody would find here → { names }
+//   reached     { repo }                     the commits this very folder has stood on → { oids }: what was made in it, and not in another one of the same repository
+//   takeUp      { …advance, refs, was, keep, hidden }   the same in a copy whose chat worked elsewhere meanwhile, with the branches it made or moved there; see there
 //   extras      { root, chosen?, worktrees? }   files outside Git a person may want to take along
 //   sendFiles   { root, files } · takeFiles { root, checksums?, expect?, max? }
 //   pointers    { repo, wants, haves } · lack { repo, oids }   the content of Git LFS that is here · is missing here
@@ -729,7 +733,7 @@ export function codeProgram(require, process) {
    *  would be lost. The files change in one step of git, which looks at all of them before it writes the first.
    *  NO BRANCH LOSES A COMMIT: work that went on beside what stands here (another branch there, a rewritten one) gets a branch of its own, and so does work
    *  in a folder that has none checked out. */
-  function advance({ repo, inner, head, open, from, branch }) {
+  function advance({ repo, inner, head, open, from, branch, onto = null }) {
     const blocked = (reason) => ({ state: "blocked", reason });
     if (unfinishedOf(repo) || git(repo, ["ls-files", "-u", "-z"]).length) return blocked("unfinished");
     if (fs.existsSync(path.resolve(repo, word(repo, ["rev-parse", "--git-path", "index.lock"])))) return blocked("locked");
@@ -750,7 +754,10 @@ export function codeProgram(require, process) {
     const on = maybe(repo, ["symbolic-ref", "-q", "HEAD"]);
     const further = !now || ask(repo, ["merge-base", "--is-ancestor", now, head]).code === 0;
     let left = null;
-    if (on && further) git(repo, ["update-ref", "-m", why, "HEAD", head, now || "0".repeat(head.length)]);
+    const there = onto && onto !== on ? maybe(repo, ["rev-parse", "-q", "--verify", `${onto}^{commit}`]) : null;
+    const change = Boolean(onto && onto !== on && further && (!there || ask(repo, ["merge-base", "--is-ancestor", there, head]).code === 0)
+      && ask(repo, ["update-ref", "-m", why, onto, head, there || "0".repeat(head.length)]).code === 0);
+    if (change) { left = on; git(repo, ["symbolic-ref", "-m", why, "HEAD", onto]); } else if (on && further) git(repo, ["update-ref", "-m", why, "HEAD", head, now || "0".repeat(head.length)]);
     else {
       const made = (oid) => {
         const names = refsOf(repo, "refs/heads").map(([n]) => n);
@@ -768,6 +775,50 @@ export function codeProgram(require, process) {
     ask(repo, ["update-index", "-q", "--refresh"]);
     if (fs.existsSync(path.join(commonDir(repo), "lfs", "objects"))) ask(repo, ["lfs", "checkout"]);
     return done(left);
+  }
+
+  function lacks({ names }) {
+    const ends = path.sep === "\\" ? (process.env.PATHEXT || ".EXE").split(";") : [""], dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+    return { names: names.filter((n) => !/^[\w.+-]+$/.test(n) || !dirs.some((d) => ends.some((e) => fs.existsSync(path.join(d, n + e))))) };
+  }
+  const reached = ({ repo }) => ({ oids: [...new Set((maybe(repo, ["reflog", "show", "--format=%H", "HEAD"]) || "").split("\n").filter(Boolean))].slice(0, 20_000) });
+  /** A copy takes up what its chat did elsewhere: its folder goes from `from` to `head` and `open` (`advance`), and of `refs` [[name, oid]] every branch and tag that is
+   *  not what this side had when they parted (`was` { branch: oid }). A branch both sides moved stays as it is, and the other state stands beside it under
+   *  a name of its own. `keep`: the open changes of this folder are nowhere in what comes, so they get a branch of their own first. `hidden`: the refs under
+   *  which the objects travelled. → { state: "done", branch, left?, kept: [branch], heads: { branch: oid } } or what `advance` says when it is blocked */
+  function takeUp({ repo, refs = [], was = {}, keep = null, hidden = null, ...way }) {
+    const names = () => new Map(refsOf(repo, "refs/heads", "refs/tags").map(([n, oid]) => [n, oid]));
+    const free = (all, wish) => { for (let n = 1; ; n++) { const ref = n === 1 ? wish : `${wish}-${n}`; if (![...all.keys()].some((x) => x === ref || x.startsWith(`${ref}/`) || ref.startsWith(`${x}/`))) return ref; } };
+    const why = "cbase: work done on the server";
+    const make = (ref, oid) => git(repo, ["update-ref", "-m", why, ref, oid, "0".repeat(oid.length)]);
+    const kept = [];
+    if (keep && way.from.open && present(repo, [way.from.open]).length) {
+      const all = names();
+      const has = [...all].find(([n, oid]) => n.startsWith(`refs/heads/${keep}`) && oid === way.from.open); // asked a second time
+      const ref = has ? has[0] : free(all, `refs/heads/${keep}`);
+      if (!has) make(ref, way.from.open);
+      kept.push(ref);
+    }
+    const done = advance({ repo, ...way });
+    if (done.state !== "done") { for (const ref of kept) git(repo, ["update-ref", "-d", ref]); return done; }
+    const out = new Set(git(repo, ["worktree", "list", "--porcelain"]).toString("utf8").split("\n").filter((l) => l.startsWith("branch ")).map((l) => l.slice(7)));
+    const heads = {};
+    for (const [name, oid] of refs) {
+      const all = names(), plain = name.slice(11), branch = name.startsWith("refs/heads/");
+      const now = all.get(name);
+      if (now === oid || (branch && was[plain] === oid) || !present(repo, [oid]).length) continue;
+      if (!branch) { if (!now && free(all, name) === name) make(name, oid); continue; } // a tag that is there already means what it means here
+      let ref = name;
+      if (now) {
+        if (!out.has(name) && (now === was[plain] || ask(repo, ["merge-base", "--is-ancestor", now, oid]).code === 0)) git(repo, ["update-ref", "-m", why, name, oid, now]);
+        else if (ask(repo, ["merge-base", "--is-ancestor", oid, now]).code === 0) continue;
+        else ref = [...all].find(([n, x]) => x === oid && n.startsWith(`${name}-server`))?.[0] || null;
+      }
+      if (!ref || (!now && free(all, name) !== name)) { ref = free(all, `${name}-server`); make(ref, oid); } else if (!now) make(ref, oid);
+      heads[ref.slice(11)] = oid;
+    }
+    if (hidden) forget({ repo, hidden });
+    return { ...done, kept: kept.map((r) => r.slice(11)), heads };
   }
 
   // ── Files outside Git ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -963,7 +1014,7 @@ export function codeProgram(require, process) {
   }
 
   // ── The job ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  const JOBS = { look, clashes, mirror, haves: own, pack, send, had, take, drop, clear, build, settle, note, forget, bring, advance, extras, sendFiles, takeFiles, pointers, lack, fill, left, bundle, rename, size: ({ root }) => ({ size: sizeOf(root) }) };
+  const JOBS = { look, clashes, mirror, haves: own, pack, send, had, take, drop, clear, build, settle, note, forget, bring, advance, lacks, reached, takeUp, extras, sendFiles, takeFiles, pointers, lack, fill, left, bundle, rename, size: ({ root }) => ({ size: sizeOf(root) }) };
   return line().then((text) => {
     const { do: name, ...given } = JSON.parse(text);
     const PATHS = ["root", "repo", "dir", "folder", "file", "mirror"]; // names below the working folder, or whole paths
