@@ -15,6 +15,7 @@
 import { NEXT, readBody, send } from "../runtime/http.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
+import { findProject } from "../agenda/operations.js";
 import { senderOf } from "../communication/sender.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { chatSkills } from "./skill-catalog.js";
@@ -67,9 +68,11 @@ function targetProject(chat, level, projectArg) {
     return focus.id;
   }
   if (!arg) throw new SkillError(400, { error: T("level \"project\" from a workspace chat: name the project (project = name or id).") });
-  const p = projects.find((x) => x.id === arg) || projects.find((x) => x.name === arg) || projects.find((x) => x.name.toLowerCase() === arg.toLowerCase());
-  if (!p) throw new SkillError(404, { error: T`No project "${arg}" in this workspace.` });
-  return p.id;
+  // Two projects may have one name: then it names neither, as in the agenda.
+  const { project, several } = findProject(arg, projects);
+  if (several) throw new SkillError(400, { code: "PROJECT_AMBIGUOUS", error: T`Several projects are called "${arg}" — give the id instead: ${several.map((p) => p.id).join(", ")}` });
+  if (!project) throw new SkillError(404, { error: T`No project "${arg}" in this workspace.` });
+  return project.id;
 }
 
 function inSet(chat, id) {

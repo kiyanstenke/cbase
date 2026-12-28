@@ -260,6 +260,22 @@ test("(3) switch per workspace: off ⇒ route 403, no mark in the MCP file, no o
   });
 });
 
+test("(4b) a project skill from a workspace chat: its project by id or name; a name two projects have names neither", async () => {
+  await withAgentsServer(async ({ base, ws }) => {
+    const a = await createProject(base, ws, "Shop"), b = await createProject(base, ws, "Till"), wc = await newChat(base, ws);
+    const create = (project, name) => tool(base, wc.id, { action: "create", level: "project", project, name, description: "d", guide: "g" });
+    assert.equal(store.getSkill((await create("shop", "one")).data.skill.id).projectId, a.id);
+    await request(base, "PATCH", `/api/projects/${b.id}`, { name: "SHOP" });
+    for (const name of ["Shop", "SHOP"]) {
+      const r = await create(name, "two");
+      assert.deepEqual([r.status, r.data.code], [400, "PROJECT_AMBIGUOUS"]);
+      for (const p of [a, b]) assert.ok(r.data.error.includes(p.id), "how to say it");
+    }
+    assert.equal(store.getSkill((await create(b.id, "two")).data.skill.id).projectId, b.id);
+    assert.equal((await create("nowhere", "three")).status, 404);
+  });
+});
+
 test("(4) version/conflict 409, rename, unchanged without an entry, names taken, project skill under a workspace skill's name", async () => {
   await withAgentsServer(async ({ base, ws }) => {
     const p = await createProject(base, ws, "Shop");

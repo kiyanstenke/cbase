@@ -107,7 +107,7 @@ export function findProject(value, projects) {
   const perName = list.filter((p) => p.name && p.name.toLowerCase() === small);
   if (perName.length === 1) return { project: perName[0] };
   const existing = list.length ? list.map((p) => (p.name ? `${p.name} (${p.id})` : p.id)).join(", ") : "(no)";
-  if (perName.length > 1) return { error: `the project name “${v}” is ambiguous — give the id; existing: ${existing}` };
+  if (perName.length > 1) return { several: perName, error: `the project name “${v}” is ambiguous — give the id; existing: ${existing}` };
   return { error: `unknown project “${v}” — existing: ${existing}` };
 }
 

@@ -10,7 +10,7 @@ import { read, replaced } from "./lib/swift-run.mjs";
 const FILES = {
   state: ["Models", "AppState.swift"], stream: ["Chat", "ChatViewModel+Stream.swift"], chat: ["Chat", "ChatView.swift"], machines: ["Chat", "ChatMachines.swift"], sheets: ["Chat", "ChatMachineSheets.swift"], strips: ["Chat", "ChatStrips.swift"],
   bar: ["Chat", "ChatGitBar.swift"], git: ["Code", "GitPane.swift"], job: ["Code", "ScheduledMachine.swift"], dialog: ["Code", "ScheduledDetail.swift"], creation: ["Models", "ScheduledModels.swift"], services: ["Chat", "ChatMachineServices.swift"], answers: ["Chat", "AnswerFiles.swift"], cards: ["Chat", "ChatCards.swift"], approval: ["Chat", "ApprovalCard.swift"], models: ["Models", "Models.swift"], board: ["Chat", "BoardSave.swift"],
-  header: ["Chat", "ChatHeader.swift"], data: ["Chat", "ChatMachineData.swift"], projects: ["Code", "ProjectsPane.swift"],
+  header: ["Chat", "ChatHeader.swift"], agenda: ["Chat", "AgendaSheet.swift"], data: ["Chat", "ChatMachineData.swift"], projects: ["Code", "ProjectsPane.swift"],
   hooks: ["Settings", "AgentHooksSettings.swift"], rules: ["Settings", "HooksExtras.swift"],
   shell: ["Shell", "AppShell.swift"], settings: ["Settings", "SettingsView.swift"], page: ["Settings", "MachinePage.swift"], program: ["Settings", "MachineProgram.swift"], allow: ["Settings", "MachineSheets.swift"], phone: ["Settings", "MachinePhone.swift"], list: ["Settings", "MachinesSettings.swift"], plist: ["Info.plist"],
 };
@@ -27,6 +27,7 @@ const CUTS = {
   "the lines stand under the header, before the wait": [(s) => /ChatMachineStrip\(model: model, store: state\.machines\)\n\s+ChatLimitStrip/.test(s.chat), "chat", "                ChatMachineStrip(model: model, store: state.machines)\n", ""],
   "a turn that waits for a machine names it, not a limit": [has("strips", "Text(forMachine(wait) ?? wait.limitText)", "if forMachine(wait) == nil {"), "strips", "Text(forMachine(wait) ?? wait.limitText)", "Text(wait.limitText)"],
   "the sheets of the place hang on the chat's model": [has("chat", ".modifier(ChatMachines(model: model, store: state.machines))"), "chat", "        .modifier(ChatMachines(model: model, store: state.machines))\n", ""],
+  "an open sheet and an open agenda call a project as it is called now": [(s) => has("sheets", "private var project: Project? { model.projects(in: state).first {")(s) && has("machines", "let project = model.projects(in: state).first {")(s) && has("agenda", "Text(model.projects(in: state).first { $0.id == project.id }?.name ?? project.name)")(s), "sheets", "model.projects(in: state)", "model.workspace.projects"],
   "a draft becomes a chat with the yes, before the move": [(s) => { const a = s.sheets.indexOf("try await model.ensureServerChat()"), b = s.sheets.indexOf("PlaceWish(place: machineId"); return a > 0 && a < b; }, "sheets", "                    try await model.ensureServerChat()\n", ""],
   "git there goes through the chat, never through the project": [(s) => has("bar", "apiBase: machine ? MachineRules.base(chatId ?? \"\") :")(s) && has("git", 'apiBase.hasPrefix("/api/projects/") || apiBase.hasPrefix("/api/chats/") ? instance')(s), "git", ' || apiBase.hasPrefix("/api/chats/")', ""],
   "so do the files an answer names": [has("answers", "if let base = machineBase {"), "answers", "if let base = machineBase {", "if let base: String? = nil {"],

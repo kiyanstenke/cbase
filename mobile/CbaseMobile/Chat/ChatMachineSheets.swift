@@ -61,6 +61,7 @@ private final class Move: ObservableObject {
 }
 
 struct ChatMoveSheet: View {
+    @EnvironmentObject private var state: AppState
     @ObservedObject var model: ChatViewModel
     @ObservedObject var store: MachinesStore
     let machineId: String
@@ -76,7 +77,7 @@ struct ChatMoveSheet: View {
     @StateObject private var signIn = MachineSigning()
 
     /// nil: a chat without a project has nothing to copy, it works in a folder.
-    private var project: Project? { model.workspace.projects.first { $0.id == model.chat.projectId } }
+    private var project: Project? { model.projects(in: state).first { $0.id == model.chat.projectId } }
     private var byFolder: Bool { inFolder || project == nil }
     private var name: String { store.name(machineId) }
 

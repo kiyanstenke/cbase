@@ -20,7 +20,8 @@
 // (debounced 250 ms) for the hits in the archive; the active tree is searched in the client (lib/agenda.ts searchSteps).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadAgenda, loadAgendaArchive, subscribeGlobalEvents, type Agenda, type AgendaKeeperTrouble, type AgendaArchiveEntry, type AgendaArchiveHit, type AgendaStep } from "@/lib/api";
-import { agendaFromEvent, effectiveAgenda, toggleFold, foldKey, doneKey, readDeviations, readShowDone, type AgendaDeviations, type AgendaRow } from "@/lib/agenda";
+import { agendaFromEvent, effectiveAgenda, withProjectNames, toggleFold, foldKey, doneKey, readDeviations, readShowDone, type AgendaDeviations, type AgendaRow } from "@/lib/agenda";
+import { projectRenamedOf } from "@/lib/project-renamed";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Event = Record<string, any>;
@@ -56,7 +57,8 @@ export function useAgenda(chatId: string | null): AgendaState {
       loadAgenda(chatId)
         .then((s) => {
           if (chatRef.current !== chatId) return;
-          setState((z) => ({ agenda: effectiveAgenda(z.agenda, s.agenda, chatId), loaded: true, keepsAgenda: s.keepsAgenda, keeper: s.keeper, error: "" }));
+          const names = new Map((s.agenda?.steps ?? []).flatMap((p) => (p.project ? [[p.project.id, p.project.name] as const] : [])));
+          setState((z) => ({ agenda: withProjectNames(effectiveAgenda(z.agenda, s.agenda, chatId), names), loaded: true, keepsAgenda: s.keepsAgenda, keeper: s.keeper, error: "" }));
         })
         // Failed is not empty: an already shown state stays, plus the error; the next reconnect asks again.
         .catch((e: unknown) => {
@@ -71,7 +73,11 @@ export function useAgenda(chatId: string | null): AgendaState {
     };
     listeners.add(listen);
     load();
-    const off = subscribeGlobalEvents((evt) => { if (evt.type === "outer_loop" && evt.state !== "running" && String(evt.chatId ?? "") === chatId) load(); });
+    const off = subscribeGlobalEvents((evt) => {
+      if (evt.type === "outer_loop" && evt.state !== "running" && String(evt.chatId ?? "") === chatId) load();
+      const renamed = projectRenamedOf(evt);
+      if (renamed) setState((z) => ({ ...z, agenda: withProjectNames(z.agenda, new Map([[renamed.projectId, renamed.name]])) }));
+    });
     return () => { listeners.delete(listen); off(); };
   }, [chatId]);
 

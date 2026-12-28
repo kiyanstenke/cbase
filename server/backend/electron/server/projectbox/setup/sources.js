@@ -36,6 +36,7 @@
 // `from` occurs in the archive is checked only by the SETUP helper after the upload (`PLAN_MATCHES_NOT`, ./procedure.js) — the client
 // reader is no anchor of trust, and before the upload there is no archive.
 import { T } from "../../i18n.js";
+import { projectName } from "../../projects/name.js";
 import { checkCloneDetail } from "./clone.js";
 import { codeRepoError, nameError, relPath, under, uploadPath } from "./rules.js";
 
@@ -92,9 +93,8 @@ export function checkCreation(body) {
   if (pathDetail !== undefined && String(pathDetail).trim() !== "") {
     return no("PATH_IN_OPS", T("In server mode the server assigns the project folder — send without “path”."));
   }
-  const name = typeof nameRaw === "string" ? nameRaw.trim() : "";
-  if (!name) return no("NAME_MISSING", T("Name required"));
-  if (/[\u0000-\u001f\u007f]/.test(name)) return no("NAME_MISSING", T("The name contains a control character."));
+  const named = projectName(nameRaw), name = named.name;
+  if (!name) return no(named.code, named.error);
   if (!Array.isArray(sourcesRaw)) {
     return no("SOURCES_MISSING", T("This app version still creates projects without a container — please update the app."));
   }

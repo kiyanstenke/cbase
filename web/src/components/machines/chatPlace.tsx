@@ -137,7 +137,9 @@ export function useChatPlace({ workspace, projectId, activeChat, turn, provider,
     setSheet((s) => (s?.of === of ? { ...s, of: id, chatId: id } : s));
     return id;
   };
-  const open = sheet?.of === of ? sheet : null;
+  const mine = sheet?.of === of ? sheet : null;
+  // The sheet keeps the project it was opened for, under the name that has now.
+  const open = mine && { ...mine, project: mine.project && (workspace.projects.find((p) => p.id === mine.project!.id) ?? mine.project) };
   const goal = waiting ? listed?.find((m) => m.id === waiting.machineId) : undefined;
   return {
     on, rows, scope,

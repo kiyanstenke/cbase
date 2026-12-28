@@ -7,10 +7,6 @@ extension ChatViewModel {
         !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !quotes.isEmpty
     }
 
-    var project: Project? {
-        workspace.projects.first(where: { $0.id == chat.projectId })
-    }
-
     /// Is a subagent working right now? Drives the dot on the header button. Two kinds:
     /// FOREGROUND is a subagent call in the history without a result; BACKGROUND
     /// (run_in_background) gets its result IMMEDIATELY ("Async agent launched") and never shows up

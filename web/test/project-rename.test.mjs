@@ -4,6 +4,8 @@
 //   (2) refused by the server: the form stays, with the reason and what was typed
 //   (3) renamed elsewhere (`project_renamed`): the breadcrumb of the entered project follows without a reload, and so does what this browser remembers
 //   (4) renamed while nobody listened: the lists read after a new connection bring it
+//   (6) an open agenda shows the new name on its points: at the event, and after a break of the stream although the agenda itself has no new revision; so
+//       does an open sheet that moves a chat: machines-chat.test.mjs ("called now"). In the app both read the list of now: ios-machines-wired.test.mjs
 //   (5) the permissions of a machine name the project too: machines-settings.test.mjs ("renamed")
 // The server: server/backend/test/project-rename.test.js. Counter-tests: each sabotage is caught by its check.
 //
@@ -98,8 +100,27 @@ const missed = run(async (s, b) => {
 const stale = run(async (s, b) => {
   await b.until(() => s.switcher() === "shop", "the name of the list, not the one from before");
 }, { tab: "vars", entered: { id: "p1", name: "a former name" } });
+const agenda = async (replace) => {
+  const b = await bench({ entry: 'export { AgendaPanel } from "@/components/chat/AgendaPanel"; export { agendaEvent } from "@/components/chat/chatAgenda";', replace });
+  const step = (id, project) => ({ id, parent: null, depth: 0, text: `Point ${id}`, note: "", status: "open", subitems: 0, done: 0, total: 0, project, createdAt: 1, changedAt: 1, doneAt: null });
+  let name = "shop";
+  try {
+    b.on("GET", /^\/api\//, () => ({ status: 404, json: { error: "not found" } }));
+    b.on("GET", /^\/api\/chats\/A\/agenda$/, () => ({ keepsAgenda: true, keeper: null, agenda: { chatId: "A", version: 3, title: "Plan", description: "", archived: 0, changedAt: 1, steps: [step("a", { id: "p1", name }), step("b", { id: "p2", name: "notes" }), step("c", null)] } }));
+    b.render(b.h(b.M.AgendaPanel, { t: (s) => s, chatId: "A" }));
+    const labels = () => [...b.doc.querySelectorAll("[data-agenda-project]")].map((x) => x.textContent).join();
+    await b.until(() => labels() === "shop,notes", "the agenda");
+    b.stream("/api/events").emit({ type: "project_renamed", workspaceId: "w1", projectId: "p1", name: "source code" });
+    await b.settle();
+    assert.equal(labels(), "source code,notes");
+    name = "third"; // while nobody listened
+    b.M.agendaEvent({ type: "harness", subtype: "connected" });
+    await b.until(() => labels() === "third,notes", "the name of now");
+  } finally { await b.close(); }
+};
 
 cases(test, assert, {
+  "(6) an open agenda": [agenda, [{ "components/chat/chatAgenda.ts": [["if (renamed) setState(", "if (false) setState("]] }, { "components/chat/chatAgenda.ts": [["withProjectNames(effectiveAgenda(z.agenda, s.agenda, chatId), names)", "effectiveAgenda(z.agenda, s.agenda, chatId)"]] }]],
   "(1) renamed in the menu of its row": [renamed, [
     { [FORM]: [["name: next }) });", "name }) });"]] }, { [FORM]: [["!!next && !long && next !== project.name && !busy", "!busy"]] }, { [FORM]: [["[...next].length > PROJECT_NAME_MAX", "next.length > PROJECT_NAME_MAX"]] },
     { [FORM]: [["    if (!ready) return;\n", ""]] }, { [FORM]: [["      onRenamed({ projectId: project.id, name: next });\n", ""]] }, { [PAGE]: [["    changeOverview((o) => ({ ...o, projects: renamedIn(o.projects, r) }));\n", ""]] },

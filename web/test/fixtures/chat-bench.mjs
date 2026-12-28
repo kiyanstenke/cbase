@@ -61,9 +61,9 @@ async function start(replace, { chats = {}, projects = [], gateway = false, prep
       if (more) s.connected(id, more);
       await b.settle();
     },
-    /** The same ChatPane for another workspace, as the header's switch does it: not mounted anew. */
-    mountWorkspace: (id) => b.render(b.h(b.M.GatewayContext.Provider, { value: gateway ? { user: { username: "ada", role: "user" }, logout() {}, info: {} } : null },
-      b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id, name: "WS", path: "/w", createdAt: 1, projects } })))),
+    /** The same ChatPane for another workspace, as the header's switch does it, or with its projects as they are `now`: not mounted anew. */
+    mountWorkspace: (id, now = projects) => b.render(b.h(b.M.GatewayContext.Provider, { value: gateway ? { user: { username: "ada", role: "user" }, logout() {}, info: {} } : null },
+      b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id, name: "WS", path: "/w", createdAt: 1, projects: now } })))),
     mount: async () => {
       s.mountWorkspace("w1");
       await b.until(() => /Chat A/.test(text()) && /Chat B/.test(text()), "the chat list");

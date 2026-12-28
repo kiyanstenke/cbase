@@ -183,6 +183,12 @@ export function effectiveAgenda(old: Agenda | null, fresh: Agenda | null, chatId
   return fresh.version > old.version ? fresh : old;
 }
 
+/** The same agenda with the names its projects have now: a project that is renamed is no new revision of the agenda. Nothing new: the same object. */
+export function withProjectNames(agenda: Agenda | null, now: ReadonlyMap<string, string>): Agenda | null {
+  const other = (p: AgendaStep) => p.project !== null && now.has(p.project.id) && now.get(p.project.id) !== p.project.name;
+  return agenda?.steps.some(other) ? { ...agenda, steps: agenda.steps.map((p) => (other(p) ? { ...p, project: { ...p.project!, name: now.get(p.project!.id)! } } : p)) } : agenda;
+}
+
 /** The agenda from an event of the chat stream — only `harness/agenda` of this chat, otherwise null. */
 export function agendaFromEvent(evt: Record<string, unknown> | null | undefined, chatId: string): Agenda | null {
   if (!evt || evt.type !== "harness" || evt.subtype !== "agenda") return null;

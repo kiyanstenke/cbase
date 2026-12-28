@@ -83,6 +83,7 @@ extension ChatViewModel {
 
 /// What every view of a chat needs of the machines: the folders, read with every chat that is opened, and the sheets of its place.
 struct ChatMachines: ViewModifier {
+    @EnvironmentObject private var state: AppState
     @ObservedObject var model: ChatViewModel
     @ObservedObject var store: MachinesStore
     /// "Allow" leads on to the move: signed here, it still has to reach the machine, which then says that it holds. Until this machine can be chosen
@@ -120,7 +121,7 @@ struct ChatMachines: ViewModifier {
         }
     }
     private var wishes: [GrantWish] {
-        let project = model.workspace.projects.first { $0.id == model.chat.projectId }
+        let project = model.projects(in: state).first { $0.id == model.chat.projectId }
         return (project.map { [GrantWish(kind: "project", ref: $0.id, name: $0.name)] } ?? []) + [GrantWish(kind: "workspace", ref: model.workspace.id, name: model.workspace.name)]
     }
 }

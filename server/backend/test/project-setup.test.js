@@ -214,6 +214,7 @@ test("(1) POST in server mode: 400 with code, and nothing is created — no fold
       [{ name: "Old", path: path.join(wsPath, "old") }, "PATH_IN_OPS"],
       [{ name: "Old", path: path.join(wsPath, "old"), sources: [] }, "PATH_IN_OPS"],
       [{ name: "  ", sources: [] }, "NAME_MISSING"],
+      [{ name: "\u200b\u202e", sources: [] }, "NAME_MISSING"],
       [{ name: "No sources" }, "SOURCES_MISSING"],
       [{ name: "Zip", sources: [{ kind: "zip", target: "" }] }, "MAPPING"], // zip accepted, the mapping is mandatory
       [{ name: "Clone", sources: [{ kind: "clone", target: "k" }] }, "ONLY_HTTPS"], // clone accepted, without `clone` no address

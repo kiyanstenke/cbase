@@ -16,6 +16,7 @@ import { findFilesByName as findFilesThere } from "../files-in-copy.js";
 import { machineOfChat } from "../runs/instance.js";
 import { refusalThere } from "../runtime/onMachine.js";
 import { ensureUserBrowser } from "../browsers.js";
+import { projectName } from "../projects/name.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
@@ -275,7 +276,7 @@ export async function tailWorkspaceRoutes(ctx) {
           if (!projPath && managedPathsOn() && projNameIn) projPath = managedPath(ws.path, projNameIn);
           if (!projPath) return send(res, 400, { error: T("Path required") });
           try { fs.mkdirSync(projPath, { recursive: true }); } catch (e) { return send(res, 400, { error: T("Cannot create path: ") + String(e.message || e) }); }
-          const proj = store.addProject(wid, { id: crypto.randomUUID(), name: String(b.name || "").trim() || path.basename(projPath), path: path.resolve(projPath), createdAt: Date.now() });
+          const proj = store.addProject(wid, { id: crypto.randomUUID(), name: projectName(b.name).name || path.basename(projPath), path: path.resolve(projPath), createdAt: Date.now() });
           // Trigger the services scan (fire-and-forget) — only when the folder is not empty.
           try { if (fs.readdirSync(proj.path).length > 0) runServicesScan(proj); } catch {}
           return send(res, 201, proj);

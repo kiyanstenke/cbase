@@ -649,6 +649,7 @@ export const DE = {
   "No open agent core in this chat — the subagent is gone.": "Kein offener Agenten-Kern in diesem Chat — der Subagent ist fort.",
   "No outer-loop agent available on this chat": "Kein Outer-Loop-Agent, der auf diesem Chat verfügbar ist",
   "No ports given": "keine Ports angegeben",
+  "Several projects are called \"{}\" — give the id instead: {}": "Mehrere Projekte heißen „{0}“ — gib stattdessen die ID an: {1}",
   "No project \"{}\" in this workspace.": "Kein Projekt „{0}“ in diesem Workspace.",
   "No read permission": "Keine Leseberechtigung",
   "No renameable symbol at this position": "Kein umbenennbares Symbol an dieser Stelle",

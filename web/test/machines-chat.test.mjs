@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { cases } from "./fixtures/chat-bench.mjs";
 import { held } from "./fixtures/component-bench.mjs";
 import { FOLDER, MENU, MOVE, PLACE, PROGRAM, allowed, at, inCopy } from "./fixtures/machines-chat-bench.mjs";
-import { CHECKS, ownMachine } from "./fixtures/machines-world.mjs";
+import { CHECKS, SHOP, ownMachine } from "./fixtures/machines-world.mjs";
 
 const PATCHED = { id: "A", workspaceId: "w1", projectId: "p1", folderId: null, title: "Chat A", effort: "medium", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 };
 
@@ -319,6 +319,17 @@ cases(test, assert, {
   }, { chats: {}, more: (b, w) => { w.checks.m1 = { ...CHECKS, permissions: [{ id: "documents", state: "unasked" }] }; b.on("POST", /^\/api\/chats$/, () => ({ id: "B", workspaceId: "w1", projectId: null, folderId: null, title: "", model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude", contextTokens: 0, goal: "", contextSummary: "", createdAt: 1, updatedAt: 1 })); } }),
   [...[["mayBeAsked(checks, reading || path)", "mayBeAsked(checks, path)"], ["(reading || busy || at?.path !== path)", "reading"], ["(reading || busy || at?.path !== path) && ", ""]].map((one) => ({ [FOLDER]: [one] })),
     { "lib/machines.ts": [['p.id === id && p.state === "unasked"', "p.id === id"]] }, { [MOVE]: [["{!project && <p", "{project && <p"]] }]],
+
+  "machines at a chat: the open sheet calls the project as it is called now": [at(async (s, w, h) => {
+    await s.go("A");
+    await h.menu();
+    await h.press('[data-chat-machine="m1"]');
+    const way = () => h.q('[data-machine-way="copy"]')?.textContent ?? "";
+    await h.b.until(() => /In a copy of front/.test(way()), "its name");
+    s.mountWorkspace("w1", SHOP.projects.map((p) => (p.id === "p1" ? { ...p, name: "source code" } : p)));
+    await h.b.settle();
+    assert.match(way(), /In a copy of source code/);
+  }), { [PLACE]: [["(workspace.projects.find((p) => p.id === mine.project!.id) ?? mine.project)", "mine.project"]] }],
 
   "machines at a chat: without a machine and without copies there is no choice": [at(async (s, w, h) => {
     await s.go("A");

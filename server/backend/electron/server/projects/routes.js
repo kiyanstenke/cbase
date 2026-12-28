@@ -43,6 +43,7 @@ import { serviceCwd, startServiceChat } from "./coding-jobs.js";
 import { running } from "../runs/state.js";
 import { dynWorkflowProjectRoutes } from "../dynworkflows/routes.js";
 import { projectDelete } from "../projectbox/erase.js";
+import { projectName } from "./name.js";
 import { projectInstanceField } from "../projectbox/names.js";
 import { copiesOf } from "../projectbox/services.js";
 import { instanceForProject } from "../runs/instance.js";
@@ -354,12 +355,11 @@ export async function itemProjectRoutes(ctx) {
         if (sub === "" && m === "GET") return send(res, 200, proj);
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
-          const name = typeof b.name === "string" ? b.name.trim() : "";
+          const { name, code, error } = projectName(b.name);
           // The same as at the creation (projectbox/setup/sources.js): two projects may have one name, a control character is refused. Only the name
           // changes: the folder, the name in the network and the containers were made with the first one and keep it.
           const no = (code, error) => send(res, 400, { code, error });
-          if (!name) return no("NAME_MISSING", T("Name required"));
-          if (/[\u0000-\u001f\u007f]/.test(name)) return no("NAME_MISSING", T("The name contains a control character."));
+          if (code) return no(code, error);
           if ([...name].length > PROJECT_NAME_MAX) return no("NAME_LONG", T`The name of a project has at most ${PROJECT_NAME_MAX} characters.`);
           const renamed = store.renameProject(pid, name);
           if (name !== proj.name) broadcast({ type: "project_renamed", workspaceId: proj.workspaceId, projectId: pid, name });

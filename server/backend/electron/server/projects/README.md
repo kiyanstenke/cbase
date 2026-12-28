@@ -25,7 +25,8 @@
 
 **The name of a project** is a label, the id its key: `PATCH /api/projects/:id { name }` changes it and sends `project_renamed` to every client. The folder and the
 name `<slug>.cbase` in the network were made with the first name and keep it. By name only what a person or an agent types is looked up, among the names of
-that moment (`cbase-project`, the project of an agenda point). A permission on a connected machine shows on that machine the name it was given under.
+that moment (`cbase-project`, the project of an agenda point or of a new skill); a name that two projects have is refused there, with the ids. What counts as a
+name: `name.js`. A permission on a connected machine shows on that machine the name it was given under.
 
 **Routes (`routes.js`):** in `ROUTES` (`server.js`): `projectListRoutes` (`/api/project-context/schema`,
 `/api/context-suggestions/pending`, `/api/context-index[/reindex]`, `/api/projects`), `serviceGlobalRoutes`

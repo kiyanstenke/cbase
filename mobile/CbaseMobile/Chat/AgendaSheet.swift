@@ -712,7 +712,8 @@ struct AgendaSheet: View {
                 .accessibilityIdentifier("chat-agenda-step-\(p.id)")
             }
             if p.depth == 0, let project = p.project, !project.name.isEmpty {
-                Text(project.name)
+                // The name of now: a project that is renamed is no new revision of the agenda.
+                Text(model.projects(in: state).first { $0.id == project.id }?.name ?? project.name)
                     .font(.caption2)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
