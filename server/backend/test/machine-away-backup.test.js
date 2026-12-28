@@ -11,7 +11,7 @@ const cameHere = (b, name, text) => waitForTruthy(() => git(b.project, "for-each
   .some((ref) => { try { return git(b.project, "show", `${ref}:${name}`) === text; } catch { return false; } }), `${name} is here`);
 /** The next look has ended: a new one is planned. */
 const looked = (b) => waitForTruthy(() => b.clock.waits().some((ms) => ms >= BACKUP_MS), "the next look is planned");
-const looks = (b) => b.machine.frames().filter((f) => f.t === "start" && JSON.stringify(f).includes("look")).length;
+const looks = (b) => b.machine.frames().filter((f) => f.t === "start").length; // while its turn stands at the gate nothing else starts anything there
 
 test("commits and open changes of a turn that still runs are fetched, without a trace in the folder there, and with them the chat goes on when the machine goes", () => withAway(async (b) => {
   await b.say("Work");

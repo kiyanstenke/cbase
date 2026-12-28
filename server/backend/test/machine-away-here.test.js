@@ -137,6 +137,7 @@ test("nothing was done here: the copy stays exactly as it is, also with work the
 test("away once more: the same folder here takes up what was done there since, and a branch the agent changed to goes along", () => withAway(async (b) => {
   const home = await b.cutOff();
   git(home, "checkout", "-qb", "feature");
+  git(home, "mv", "b.txt", "B.txt"); // one file on a disk that does not tell the two apart, and nothing in the way
   const feature = commit(home, "f.txt", "1\n");
   b.server.open(1);
   await b.over();

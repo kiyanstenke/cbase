@@ -66,7 +66,7 @@ test("stopped while its machine is away: there is nothing to do any more, so not
 test("archived here: it stays in the archive and on the server", () => withAway(async (b) => {
   await b.cutOff();
   await b.finish();
-  const r = await b.ask("POST", `/api/chats/${b.here.id}/archive`, {});
+  const r = await b.ask("PUT", `/api/chats/${b.here.id}/archive`, { archived: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   await stays(b);
 }));
@@ -100,8 +100,8 @@ test("a message typed while it goes back begins there, and the stop of a turn he
   await b.say("Queued meanwhile");
   await b.ask("POST", `/api/chats/${b.here.id}/stop`, {});
   await b.back();
-  if (b.orders().length < 3) await b.say("Go on");
   await b.reached(3);
+  assert.ok(b.orders()[2].text.includes("Queued meanwhile"), b.orders()[2].text);
   assert.equal(b.server.orders().length, 1);
   b.open(3);
   await b.over();

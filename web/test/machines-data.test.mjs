@@ -166,7 +166,17 @@ cases(test, assert, {
   }, two), { [ROW]: [["{error && <div", "{false && <div"]] }],
 
   "machines, project: with one machine there is nothing to choose": [row(async (b) => {
-    await b.settle();
-    assert.equal(Boolean(b.doc.querySelector("[data-project-machine]")), false);
-  }, [allowed()]), { [ROW]: [["here.length < 2 && !chosen", "here.length < 1 && !chosen"]] }],
+    await b.until(() => b.doc.querySelector("[data-project-machine-away]"), "only what happens when it is away");
+    assert.doesNotMatch(b.doc.body.textContent, /Machine for agents/);
+  }, [allowed()]), { [ROW]: [["(here.length > 1 || chosen) &&", "(here.length > 0 || chosen) &&"]] }],
+
+  "machines, project: what a new chat does when its machine is away, and after how long": [row(async (b, w) => {
+    const set = async (sel, value) => { const f = await b.until(() => b.doc.querySelector(sel), sel); f.value = value; f.dispatchEvent(new b.w.Event("change", { bubbles: true })); await b.settle(); return f; };
+    assert.equal((await b.until(() => b.doc.querySelector("[data-project-machine-away]"), "the choice")).value, "wait");
+    assert.equal((await set("[data-project-machine-away]", "server")).value, "server");
+    assert.equal((await set('[data-project-machine-minutes="awayMinutes"]', "15")).value, "15");
+    await set('[data-project-machine-minutes="backMinutes"]', "1");
+    await set('[data-project-machine-minutes="backMinutes"]', "");
+    assert.deepEqual(w.project, { whenAway: "server", awayMinutes: 15, backMinutes: null });
+  }, [allowed()]), { [ROW]: [["e.target.value ? Number(e.target.value) : null", "null"]] }],
 });

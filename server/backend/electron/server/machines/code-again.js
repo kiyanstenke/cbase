@@ -33,7 +33,8 @@ export async function codeAgain({ copy, machine, copies, source, homeBranch = nu
     const now = { head: r.head, open: r.open.commit };
     const e = copy.repos.find((x) => x.rel === r.rel);
     const { oids } = await ask(here, { do: "reached", repo: repoAt(here, source.root, r.rel).repo });
-    const refs = movedHere(r, e, homeBranch, new Set(oids));
+    const shared = [e?.base, from[r.rel]?.head, began[r.rel]?.head]; // a branch that only names one of these holds no work of here
+    const refs = movedHere(r, e, homeBranch, new Set(oids.filter((x) => !shared.includes(x))));
     if (same(now, began[r.rel]) && !refs.length) continue;
     if (r.unfinished) throw new CodeError("CODE_UNFINISHED", T`A merge or rebase is not finished in the folder here (${r.rel || source.root}), so the chat stays. End it first.`);
     if (!e || e.head === undefined || (e.bundle && !e.base) || !r.head) return { state: "unfit", reason: "missing", repo: r.rel };

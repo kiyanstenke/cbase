@@ -22,7 +22,7 @@ export const grant = (kind, ref, name, more = {}) => ({ grant: `${kind}-${ref}`,
 export const copyOf = (id, machineId, more = {}) => ({ id, machineId, kind: "copy", projectId: "p1", workspaceId: "w1", root: "/Users/ada/cbase/shop/front", state: "ready", fetchedAt: Date.now() - 600e3, createdAt: 2000, size: 1.2e9, chatId: null, dirty: false, step: null, branches: [], notes: [], missed: [], error: "", chats: [], begins: false, machineName: "Workbench", home: null, trust: null, data: [], ...more });
 
 export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = [SHOP] } = {}) {
-  const w = { own, copies, workspaces, pairings: new Map(), packages: ["darwin-arm64"], can: {}, used: {}, checks: { m1: CHECKS }, defaults: {}, extra: {}, files: null, large: [], setup: null, writes: false, folders: null, refuse: null, seen: [], places: [], data: null, services: null, asked: [], moved: "now", turn: false };
+  const w = { own, copies, workspaces, pairings: new Map(), packages: ["darwin-arm64"], can: {}, used: {}, checks: { m1: CHECKS }, defaults: {}, extra: {}, files: null, large: [], setup: null, writes: false, folders: null, refuse: null, seen: [], places: [], data: null, services: null, away: null, project: { whenAway: "wait", awayMinutes: null, backMinutes: null }, asked: [], moved: "now", turn: false };
   const no = (status, code, error, more = {}) => ({ status, json: { error, code, ...more } });
   const ok = (json) => ({ status: 200, json });
   const scopeOf = (q) => { const p = q.get("projectId"); if (p) return { projectId: p, workspaceId: workspaces.find((x) => x.projects.some((y) => y.id === p))?.id }; const ws = !w.before && q.get("workspaceId"); return ws ? { projectId: null, workspaceId: ws } : null; };
@@ -30,7 +30,7 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
   w.chats = {}; // chat id → { workspaceId, projectId }
   w.answer = (method, address, body) => {
     const u = new URL(address, "http://x"), p = u.pathname, q = u.searchParams;
-    if (!/^\/(gw|api)\/machines|\/place$|\/services\/\d+\/\w+$|\/machine(-files|\/data|\/services|\/fetch)?$/.test(p)) return null;
+    if (!/^\/(gw|api)\/machines|\/place$|\/services\/\d+\/\w+$|\/machine(-files|\/data|\/services|\/fetch|\/away)?$/.test(p)) return null;
     w.seen.push({ method, path: p, body });
     const refused = w.refuse?.(method, p, body);
     if (refused) return refused;
@@ -81,11 +81,17 @@ export function machinesWorld({ own = [ownMachine()], copies = [], workspaces = 
       return method === "DELETE" ? ok({ ok: true }) : { status: 202, json: {} };
     }
     if ((m = /^\/api\/projects\/([^/]+)\/machine$/.exec(p))) {
+      body ??= {};
       if ("defaultMachine" in body) w.defaults[m[1]] = body.defaultMachine;
       if ("extraFiles" in body) w.extra[m[1]] = body.extraFiles;
-      return ok({ defaultMachine: w.defaults[m[1]] ?? null, extraFiles: w.extra[m[1]] ?? null });
+      for (const k of ["whenAway", "awayMinutes", "backMinutes"]) if (k in body) w.project[k] = body[k];
+      return ok({ defaultMachine: w.defaults[m[1]] ?? null, extraFiles: w.extra[m[1]] ?? null, ...w.project });
     }
     if ((m = /^\/api\/projects\/([^/]+)\/machine-files$/.exec(p))) { const e = w.extra[m[1]] ?? null; return w.files ? ok({ files: w.files.map((f) => ({ ...f, chosen: e ? e.includes(f.path) : f.chosen })), more: false, large: w.large, asked: e !== null }) : no(404, "NOT_FOUND", "no route"); }
+    if (/\/machine\/away$/.test(p)) { // `w.away`: null for a chat in no copy; "wait" ends what the server does by itself
+      if (method === "PUT") w.away = { ...w.away, whenAway: body.whenAway, ...(body.whenAway === "wait" ? { onServerSince: null } : {}) };
+      return ok({ away: w.away });
+    }
     if ((m = /^\/api\/chats\/([^/]+)\/place$/.exec(p))) {
       const state = w.turn && body.when === "afterTurn" ? "afterTurn" : w.moved;
       w.places.push({ chat: m[1], ...body });

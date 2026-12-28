@@ -609,6 +609,28 @@ export function codeProgram(require, process) {
     const [tree, ...paths] = parts(r.out);
     return r.code === 0 ? { tree } : { conflicts: [...new Set(paths.map(shown))] };
   }
+  /** [[kind, name]] of what differs between two trees, but for the repositories inside. */
+  function changedIn(repo, one, other) {
+    const listed = parts(git(repo, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", "--ignore-submodules=all", one, other]));
+    return listed.flatMap((x, i) => (i % 2 === 0 ? [[x, listed[i + 1]]] : []));
+  }
+  /** What stands where a new file or its folder has to be, and does not go with this very change (`inTheWay`); the folders that are made for it. Git itself would write
+   *  over an ignored file without a word. A file that only changes the case of its name is itself what stands there. */
+  function standing(repo, changed) {
+    const fold = (name) => shown(name).normalize("NFC").toLowerCase();
+    const goes = new Set(changed.filter(([kind]) => kind === "D").map(([, name]) => name)), folded = new Map([...goes].map((name) => [fold(name), name]));
+    const leaves = (name, s) => { if (goes.has(name)) return true; const other = folded.get(fold(name)), its = other && lstat(at(repo, other)); return Boolean(its && its.ino === s.ino && its.dev === s.dev); };
+    const full = (name) => fs.readdirSync(at(repo, name), { encoding: "latin1", withFileTypes: true }).some((e) => { const x = `${name}/${e.name}`; return e.isDirectory() ? full(x) : !goes.has(x); });
+    const above = (name) => name.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"));
+    const inTheWay = new Set(), made = new Set();
+    for (const [kind, name] of changed) {
+      if (kind !== "A") continue;
+      for (const dir of above(name)) { const s = lstat(at(repo, dir)); if (!s) made.add(dir); else if (!s.isDirectory()) { if (goes.has(dir)) made.add(dir); else inTheWay.add(shown(dir)); } }
+      const s = lstat(at(repo, name));
+      if (s && !leaves(name, s) && (!s.isDirectory() || full(name))) inTheWay.add(shown(name));
+    }
+    return { inTheWay, made, above };
+  }
   function bring(job) {
     const blocked = (reason, paths = []) => ({ state: "blocked", reason, paths });
     const { repo, there, open } = job;
@@ -657,22 +679,11 @@ export function codeProgram(require, process) {
     }
     // Which commit of a repository inside this one is meant goes along only with a commit; in a folder it is that repository's own.
     const links = as === "commit" ? [] : parts(git(repo, ["diff-tree", "-r", "-z", "--no-renames", here, work.tree])).flatMap((l, i, all) => (i % 2 === 0 && / 160000 /.test(` ${l.slice(1)}`) ? [{ path: shown(all[i + 1]), commit: /^0+$/.test(l.split(" ")[3]) ? null : l.split(" ")[3] }] : []));
-    const listed = parts(git(repo, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", "--ignore-submodules=all", here, work.tree]));
-    const changed = listed.flatMap((x, i) => (i % 2 === 0 ? [[x, listed[i + 1]]] : []));
+    const changed = changedIn(repo, here, work.tree);
     if (!changed.length && !next) return links.length ? { ...blocked("submodule", links.map((l) => l.path)), links } : { state: "nothing", paths: [] };
     const paths = changed.map(([, name]) => shown(name));
 
-    // What stands where a new file or its folder has to be, and does not go with this very change.
-    const goes = new Set(changed.filter(([kind]) => kind === "D").map(([, name]) => name));
-    const full = (name) => fs.readdirSync(at(repo, name), { encoding: "latin1", withFileTypes: true }).some((e) => { const x = `${name}/${e.name}`; return e.isDirectory() ? full(x) : !goes.has(x); });
-    const above = (name) => name.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"));
-    const inTheWay = new Set(), made = new Set();
-    for (const [kind, name] of changed) {
-      if (kind !== "A") continue;
-      for (const dir of above(name)) { const s = lstat(at(repo, dir)); if (!s) made.add(dir); else if (!s.isDirectory()) { if (goes.has(dir)) made.add(dir); else inTheWay.add(shown(dir)); } }
-      const s = lstat(at(repo, name));
-      if (s && !goes.has(name) && (!s.isDirectory() || full(name))) inTheWay.add(shown(name));
-    }
+    const { inTheWay, made, above } = standing(repo, changed);
     if (inTheWay.size) return blocked("exists", [...inTheWay].slice(0, LIST_MAX));
     // The index of the new commit, in a file of its own: only the paths that differ between the two commits change in it.
     const own = { GIT_INDEX_FILE: path.join(folder, "index") };
@@ -744,6 +755,7 @@ export function codeProgram(require, process) {
     const done = (left = null) => ({ state: "done", branch: maybe(repo, ["symbolic-ref", "-q", "--short", "HEAD"]), ...(left ? { left: left.replace(/^refs\/heads\//, "") } : {}) });
     if (now === head && mine.commit === open) return done();
     if (now !== from.head || mine.commit !== from.open) return blocked("changed");
+    if (standing(repo, changedIn(repo, mine.tree, treeOf(repo, open || head))).inTheWay.size) return blocked("exists");
     const own = { GIT_INDEX_FILE: path.join(workDir(repo), `advance-${crypto.randomBytes(6).toString("hex")}`) };
     try {
       git(repo, ["read-tree", mine.tree], { env: own });

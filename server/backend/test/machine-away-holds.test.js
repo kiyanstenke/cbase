@@ -42,10 +42,10 @@ test("nobody signed in here: the turn waits for its machine, that is said once, 
   await b.reached(1);
   await b.goes();
   b.clock.pass(AWAY_MS);
-  await waitForTruthy(() => said(b, /niemand angemeldet/) === 1, "it is said");
+  await waitForTruthy(() => said(b, /niemand bei seinem Anbieter/) === 1, "it is said");
   b.clock.pass(AGAIN_MS);
   await stillThere(b);
-  assert.equal(said(b, /niemand angemeldet/), 1);
+  assert.equal(said(b, /niemand bei seinem Anbieter/), 1);
   SIGN_IN.of = async () => true;
   b.clock.pass(AGAIN_MS);
   await b.onServer();
@@ -132,18 +132,35 @@ test("a merge nobody finished here: the chat stays, that is said once, and it go
 }));
 
 test("several repositories: only the one something was done in moves, and the branches of others stay out of it", () => withAway(async (b) => {
-  const home = await b.cutOff();
-  assert.equal(read(home, "lib/l.txt"), "1\n");
-  const lib = commit(`${home}/lib`, "l.txt", "2\n");
-  git(b.project, "branch", "someone-elses");
-  const outer = git(b.dir, "rev-parse", "HEAD");
+  const home = await b.cutOff(`${b.dir}/api`);
+  assert.deepEqual([read(home, "api/b.txt"), read(home, "web/a.txt")], ["fetched\n", "web\n"]);
+  const web = commit(`${home}/web`, "a.txt", "2\n");
+  git(`${b.project}/web`, "branch", "someone-elses");
+  const api = git(`${b.dir}/api`, "rev-parse", "HEAD");
   await b.finish();
   await b.comes();
   b.clock.pass(BACK_MS);
   await b.back();
-  assert.deepEqual([git(`${b.dir}/lib`, "rev-parse", "HEAD"), git(b.dir, "rev-parse", "HEAD"), git(b.dir, "branch", "--show-current")], [lib, outer, "main"]);
-  assert.equal(git(b.dir, "branch", "--list", "someone-elses"), "");
-}, { files: { "a.txt": "1\n", ".gitignore": "installed/\nlib/\n" }, before: (b) => newRepo(`${b.project}/lib`, { "l.txt": "1\n" }) }));
+  assert.deepEqual([git(`${b.dir}/web`, "rev-parse", "HEAD"), git(`${b.dir}/api`, "rev-parse", "HEAD"), git(`${b.dir}/web`, "branch", "--show-current")], [web, api, "main"]);
+  assert.equal(git(`${b.dir}/web`, "branch", "--list", "someone-elses"), "");
+}, { files: null, before: (b) => { for (const n of ["api", "web"]) newRepo(`${b.project}/${n}`, { "a.txt": `${n}\n` }); } }));
+
+test("a submodule has no folder of its own here: the agent hears it, and what was done in it there stays as it is", () => withAway(async (b) => {
+  const inner = commit(`${b.dir}/lib`, "x.txt", "2\n");
+  const home = await b.cutOff();
+  assert.match(b.server.orders()[0].text, /Not brought here: lib/);
+  const oid = commit(home, "here.txt", "1\n");
+  await b.finish();
+  await b.comes();
+  b.clock.pass(BACK_MS);
+  await b.back();
+  assert.deepEqual([git(b.dir, "rev-parse", "HEAD"), git(`${b.dir}/lib`, "rev-parse", "HEAD"), read(b.dir, "lib/x.txt")], [oid, inner, "2\n"]);
+}, { files: null, before: (b) => {
+  newRepo(`${b.root}/lib`, { "x.txt": "1\n" });
+  newRepo(b.project, { "a.txt": "1\n" });
+  git(b.project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", `${b.root}/lib`, "lib");
+  git(b.project, "commit", "-qm", "with lib");
+} }));
 
 test("two chats in one copy leave together into one folder and go back together, also the one that has nothing to do", () => withAway(async (b) => {
   const other = await b.call("POST", "/api/chats", { workspaceId: b.ws.id, projectId: "5a0b", provider: "codex", permissionMode: "bypassPermissions" });

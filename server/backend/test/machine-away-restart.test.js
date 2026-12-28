@@ -23,7 +23,7 @@ const withServer = (run) => withChatThere("claude", async (b) => {
   const instance = await waitForTruthy(at, "its copy stands");
   const id = instance.slice("machine-".length);
   const row = () => { const [r] = b.query("SELECT * FROM machine_copies WHERE id = ?", id); return { ...r, about: JSON.parse(r.about) }; };
-  const home = () => JSON.parse(b.query("SELECT worktree FROM chats WHERE id = ?", chat.id)[0].worktree || "null")?.dir;
+  const home = () => JSON.parse(b.query("SELECT info FROM chat_worktrees WHERE chat_id = ?", chat.id)[0].info).dir;
   await b.call("PUT", `/api/chats/${chat.id}/machine/away`, { whenAway: "server" });
   const say = (text) => b.call("POST", `/api/chats/${chat.id}/message`, { text });
   await say("Work");
@@ -65,6 +65,8 @@ test("the server ends right after the chats were to leave: the next one binds th
   await waitForTruthy(() => b.at() === null && b.row().about.away.state === "here" && !Object.keys(b.row().about.away.owed).length, "the next server has done it");
   await waitForTruthy(() => b.server.orders().length > before, "and the agent goes on");
   assert.ok(b.server.orders().at(-1).text.includes("is not connected"), b.server.orders().at(-1).text);
+  for (let n = 1; n <= 5; n++) b.server.open(n);
+  await b.over();
 }));
 
 test("openrouter: its command there is cut off, the loop goes on here with its own memory, and there again", () => {

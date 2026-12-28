@@ -1,12 +1,13 @@
 // The bench of the chats that go on on the server while their machine is away (machines/away.js), and of the fetches in the middle of a turn (backup.js). `run(b)`: the bench
 // of machine-code-bench.mjs with a copy that stands, and
+// Options: `files` of the one repository, or null: `before(b)` made the project; `choose`: the word it begins with, null for none.
 //   dir, copy()           the folder of the copy as this computer keeps it, its row now
 //   clock                 every wait of minutes: pass(ms) lets them pass; nothing in these tests waits by the clock
 //   choose(word, id?)     PUT machine/away · shown(id?) GET of it
 //   finish()              the first turn here ends
 //   goes() · comes()      the connection breaks, and nobody gets through; it is there again
 //   onServer(id?)           waits until the chat works on the server → its folder there · back(id?) waits until it is in its copy again
-//   cutOff()              one turn there is fetched (b.txt), the second is cut off, and the first turn here stands at its gate → the folder here
+//   cutOff(repo?)         one turn there is fetched (b.txt), the second is cut off, and the first turn here stands at its gate → the folder here
 //   lines(id?)            what the history says about its place
 import assert from "node:assert/strict";
 import { AWAY_MS, BACK_MS, SIGN_IN } from "../electron/server/machines/away.js";
@@ -39,7 +40,8 @@ export const withAway = (run, { files = { "a.txt": "1\n", ".gitignore": "install
   SIGN_IN.of = async () => true;
   try {
     await before(b);
-    const { copy, dir } = await b.copied(files);
+    if (!files) await b.go();
+    const { copy, dir } = files ? await b.copied(files) : await b.ready();
     const row = () => store.getMachineCopy(copy.id);
     const choose = (whenAway, id = b.here.id) => b.ask("PUT", `/api/chats/${id}/machine/away`, { whenAway });
     if (word) assert.equal((await choose(word)).status, 200);
@@ -56,10 +58,10 @@ export const withAway = (run, { files = { "a.txt": "1\n", ".gitignore": "install
       },
       back: (id = b.here.id) => waitForTruthy(() => at(id) === `machine-${copy.id}`, "the chat works in its copy again"),
       lines: (id = b.here.id) => store.listMessages(id).filter((m) => m.role === "hint").map((m) => m.text),
-      async cutOff() {
+      async cutOff(repo = dir) {
         await bench.say("First");
         await b.reached(1);
-        commit(dir, "b.txt", "fetched\n");
+        commit(repo, "b.txt", "fetched\n");
         b.open(1);
         await b.over();
         await waitForTruthy(() => !row().dirty, "the first turn is fetched");

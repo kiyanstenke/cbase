@@ -45,7 +45,8 @@ function WhenAwayRows({ projectId, onError }: { projectId: string; onError: (tex
   const t = useT();
   const row = useRead(`project-machine:${projectId}`, () => projectMachine(projectId));
   const now = row.value;
-  if (!now?.whenAway) return null; // not read, or a server that does not know the choice yet
+  if (!now) return <Unread of={row} name="project-machine-away" />;
+  if (!now.whenAway) return null; // a server that does not know the choice yet
   const change = told(async (body: ProjectMachineBody) => { onError(""); const r = await setProjectMachine(projectId, body); row.change(() => r); }, onError);
   const minutes = (label: string, key: "awayMinutes" | "backMinutes", usual: number) => (
     <label className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
