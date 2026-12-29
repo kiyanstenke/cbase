@@ -32,7 +32,7 @@ import http from "node:http";
 import path from "node:path";
 import test, { mock } from "node:test";
 
-import { ASK_MS, profileLeadsElsewhere } from "../electron/server/browser-lock-profile.js";
+import { ASK_MS, STUCK_MS, profileLeadsElsewhere } from "../electron/server/browser-lock-profile.js";
 import { issueBrowserTicket } from "../electron/server/browser-tickets.js";
 import { act, closeBrowser, ensureUserBrowser, getBrowser, holdForAgent, listBrowsers, lockBrowser, resolveChromium } from "../electron/server/browsers.js";
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
@@ -353,11 +353,11 @@ test("(7) the question ends with the browser and with the page", async () => {
     let n = 0;
     const cdp = {
       ended: () => seen.ended,
-      send: async (method, params) => {
+      send: async (method, params, session) => {
         if (method === "Target.createTarget") { const targetId = `P${++n}`; await create(targetId); return { targetId }; }
         if (method === "Target.attachToTarget") return { sessionId: `S${params.targetId}` };
         seen.asked += 1;
-        return say(seen.asked, seen);
+        return say(seen.asked, seen, session);
       },
     };
     const run = profileLeadsElsewhere(cdp, { opened: (id) => seen.opened.push(id), close: async (id) => { seen.closed.push(id); } });
@@ -380,6 +380,18 @@ test("(7) the question ends with the browser and with the page", async () => {
     for (let i = 0; i < 2; i++) { await settle(); clock.tick(20); }
     assert.deepEqual(await loading.run, nobody);
     assert.equal(loading.seen.asked, 9, "looked again");
+
+    // One page is stuck: either no look at it is answered, or none says anything. A new one is asked beside it, and all four are closed.
+    for (const stuck of [() => new Promise(() => {}), () => nothing]) {
+      const one = line({ say: (n, _seen, session) => (session === "SP1" ? stuck() : clean) });
+      await settle();
+      assert.deepEqual(one.seen.opened, ["P1", "P2", "P3"]);
+      clock.tick(STUCK_MS);
+      for (let i = 0; i < 2; i++) { await settle(); clock.tick(20); }
+      assert.equal(one.seen.opened.length, 4, "a new one is asked"); // before the wait, which would not end without it
+      assert.deepEqual(await one.run, nobody);
+      assert.deepEqual([one.seen.opened, one.seen.closed], [["P1", "P2", "P3", "P4"], ["P1", "P2", "P3", "P4"]]);
+    }
 
     // Never an answer, and one page Chromium opens only after the deadline.
     let late = null;

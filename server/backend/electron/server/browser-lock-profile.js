@@ -34,19 +34,37 @@ const look = (question, round) => `(() => {
   if (here.round < ${round}) { const said = ${question}; here.round = ${round}; said.then((found) => { here.found = found; }, () => { here.round = 0; }); }
   return here.found;
 })()`;
+/** A page that has not answered by then is stuck, and a new one is asked beside it; the next has twice as long. One page in a thousand never answered, however long one
+ * looked (a full run stood still at it), while the browser went on. */
+export const STUCK_MS = 6_000;
+const STUCK = Symbol("stuck");
 const GONE = /session closed|session with given id/i; // the page has ended: it will not answer any more
 async function ask(cdp, page, question, until, opened) {
+  for (let patience = STUCK_MS; !until.over; patience *= 2) {
+    const said = await askPage(cdp, page, question, until, opened, patience);
+    if (said !== STUCK) return said;
+  }
+  return null;
+}
+async function askPage(cdp, page, question, until, opened, patience) {
   const { targetId } = await cdp.send("Target.createTarget", page);
   opened(targetId);
   const { sessionId } = until.over ? {} : await cdp.send("Target.attachToTarget", { targetId, flatten: true }).catch((e) => { if (cdp.ended()) throw e; return {}; }); // closed already
-  for (let n = 0; sessionId && !until.over; n++) {
-    const r = await cdp.send("Runtime.evaluate", { expression: look(question, 1 + Math.floor(n / AGAIN)), returnByValue: true }, sessionId)
-      .catch((e) => { if (cdp.ended()) throw e; return { gone: GONE.test(e.message) }; }); // otherwise the page is still loading
-    if (Array.isArray(r?.result?.value)) return r.result.value;
-    if (r.gone) break;
-    await new Promise((go) => { setTimeout(go, LOOK_MS); });
-  }
-  return null;
+  let timer = null;
+  const tired = new Promise((r) => { timer = setTimeout(r, patience, STUCK); });
+  try {
+    for (let n = 0; sessionId && !until.over; n++) {
+      const asked = cdp.send("Runtime.evaluate", { expression: look(question, 1 + Math.floor(n / AGAIN)), returnByValue: true }, sessionId)
+        .catch((e) => { if (cdp.ended()) throw e; return { gone: GONE.test(e.message) }; }); // otherwise the page is still loading
+      asked.catch(() => {}); // the browser may end when nobody waits for this one any more
+      const r = await Promise.race([asked, tired]); // the look itself may stay without an answer
+      if (r === STUCK) return STUCK;
+      if (Array.isArray(r?.result?.value)) return r.result.value;
+      if (r.gone) break;
+      await new Promise((go) => { setTimeout(go, LOOK_MS); });
+    }
+    return null;
+  } finally { clearTimeout(timer); }
 }
 
 /**
@@ -59,7 +77,7 @@ export async function profileLeadsElsewhere(cdp, { opened, close, askMs = ASK_MS
   const until = { over: false }, open = [];
   const known = (targetId) => { opened(targetId); if (until.over) void close(targetId); else open.push(targetId); };
   let late = null;
-  const deadline = new Promise((r) => { late = setTimeout(r, askMs, { found: [], warned: [], silent: ["Chrome"] }); });
+  const deadline = new Promise((r) => { late = setTimeout(() => { until.over = true; r({ found: [], warned: [], silent: ["Chrome"] }); }, askMs); });
   try {
     const pages = [["chrome://settings/", PROXY], ["chrome://policy/", POLICIES], [PREFERENCES, WARNINGS]];
     const asked = Promise.all(pages.map(([url, question]) => ask(cdp, { url, background: true }, question, until, known)))

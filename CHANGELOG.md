@@ -31,6 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Fixed
 
 - A server that ended in the middle of the start of a child chat could leave a chat without a task that never began. The chat, its place and its first message are written together now.
+- Filling in a password asks the browser whether its profile leads elsewhere. If one of the pages it asks never answered, filling was refused as "busy" after half a minute. Such a
+  page is replaced by a new one after a few seconds now.
 - A parent chat that is moved to a folder leaves its child chats that stand in another folder where they are; they lost the context files of theirs.
 
 ## [0.22.0] - 2026-12-29

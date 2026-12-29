@@ -129,16 +129,18 @@ function asked(b) {
 }
 
 export async function teamChatRoutes({ req, res, url, m, id, sub, fence }) {
-  if (sub !== "/parent" || (m !== "GET" && m !== "PUT")) return NEXT;
-  const b = m === "PUT" ? await readBody(req) : {};
-  if (fence || MARKS.some((k) => url.searchParams.has(k) || (b && typeof b === "object" && Object.hasOwn(b, k)))) {
-    return send(res, 403, { error: "Only the person puts a chat under another one. An agent can propose it to the person, or start a chat of its own with cbase_child_chat." });
+  if (sub === "/parent" && (m === "GET" || m === "PUT")) {
+    const b = m === "PUT" ? await readBody(req) : {};
+    if (fence || MARKS.some((k) => url.searchParams.has(k) || (b && typeof b === "object" && Object.hasOwn(b, k)))) {
+      return send(res, 403, { error: "Only the person puts a chat under another one. An agent can propose it to the person, or start a chat of its own with cbase_child_chat." });
+    }
+    const chat = store.getChat(id);
+    if (!chat) return send(res, 404, { error: "chat not found" });
+    if (m === "GET") return send(res, 200, teamView(chat));
+    try { return send(res, 200, { chat: withFamily(setParent(chat, asked(b))) }); } catch (e) {
+      if (!Number.isInteger(e?.status)) throw e;
+      return send(res, e.status, { error: e.message, code: e.code });
+    }
   }
-  const chat = store.getChat(id);
-  if (!chat) return send(res, 404, { error: "chat not found" });
-  if (m === "GET") return send(res, 200, teamView(chat));
-  try { return send(res, 200, { chat: withFamily(setParent(chat, asked(b))) }); } catch (e) {
-    if (!Number.isInteger(e?.status)) throw e;
-    return send(res, e.status, { error: e.message, code: e.code });
-  }
+  return NEXT;
 }
