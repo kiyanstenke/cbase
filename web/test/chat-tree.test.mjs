@@ -65,6 +65,10 @@ const CHECKS = {
     assert.equal(new Set(ids).size, ids.length, "every chat at most once");
     assert.equal(ids.length, SEED.length, "no chat vanishes");
   },
+  places(m) {
+    const at = m.chatPlaces(SEED);
+    assert.equal(SEED.map((c) => `${c.id}:${at.get(c.id).id}`).join(" "), "c1:p x:x gg:p c2:p y:y g1:p o:o p:p s:s a:a b:b", "the topmost chat above it in the list; an orphan and a cycle stand where they are");
+  },
   collapse(m) {
     const rows = m.chatTree(SEED, new Set(["p"]));
     assert.equal(shape(rows), "x:0:0:+ y:0:0:+ o:0:0:+ p:0:2:- s:0:0:+ a:0:1:+ b:1:0:+", "a collapsed parent hides ALL descendants, keeps its row");
@@ -163,7 +167,7 @@ const TEXT = {
 const has = (text, needle, what) => assert.ok(text.includes(needle), `${what}: \`${needle}\` is missing`);
 const WIRING = {
   list(t) {
-    has(t.pane, "buildSections(looseChats, focusProjectId ? \"recent\" : sortMode, workspace.projects, treeCollapsed)", "sections are nested with the collapsed set");
+    has(t.pane, "buildSections(looseChats, focusProjectId ? \"recent\" : sortMode, workspace.projects, treeCollapsed, places)", "sections are nested with the collapsed set");
     has(t.pane, "chatTree(inside, treeCollapsed).map((r) => renderRow(r, active))", "folder chats are nested");
     has(t.pane, "{sec.rows.map((r) => renderRow(r, active))}", "sections render their rows");
     has(t.pane, "sections.flatMap((sec) => sec.rows.map((r) => r.chat))", "the rail follows the nested order");
@@ -214,6 +218,8 @@ test("every new UI string has a German pair", () => {
 
 // ── The sabotages ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const SABOTAGES = {
+  "a child stands where its own folder is": { mod: "tree", old: "seen.add(up.id);\n            at = up;", fresh: "seen.add(up.id);", catches: "places" },
+  "a cycle stands elsewhere": { mod: "tree", old: "return [c.id, c];", fresh: "return [c.id, at];", catches: "places" },
   "child after its parent only in input order": { mod: "tree", old: "if (p && p !== c.id && present.has(p)) {", fresh: "if (false) {", catches: "tree" },
   "depth not capped": { mod: "tree", old: "depth: Math.min(level, CHAT_TREE_MAX_DEPTH)", fresh: "depth: level", catches: "tree" },
   "orphan dropped": { mod: "tree", old: "        else\n            roots.push(c);", fresh: "        else if (!p)\n            roots.push(c);", catches: "tree" },
@@ -231,7 +237,7 @@ const SABOTAGES = {
   "archive: failed precheck silent about children": { mod: "archive", old: "if (v == null)\n        return t(\"Child chats, if any, go to the archive with it.\");", fresh: "if (v == null)\n        return \"\";", catches: "archiving" },
 };
 const SOURCE_SABOTAGES = {
-  "sections not nested with the collapsed set": { file: "pane", old: "workspace.projects, treeCollapsed)", fresh: "workspace.projects)", catches: "list" },
+  "sections not nested with the collapsed set": { file: "pane", old: "workspace.projects, treeCollapsed, places)", fresh: "workspace.projects)", catches: "list" },
   "folder chats flat": { file: "pane", old: "chatTree(inside, treeCollapsed).map((r) => renderRow(r, active))", fresh: "inside.map((c) => renderRow({ chat: c, depth: 0, children: 0, expanded: true }, active))", catches: "list" },
   "rail in flat order": { file: "pane", old: "sections.flatMap((sec) => sec.rows.map((r) => r.chat))", fresh: "sections.flatMap((sec) => sec.chats)", catches: "list" },
   "collapsed set not remembered": { file: "pane", old: "localStorage.setItem(CHAT_TREE_COLLAPSED_KEY, JSON.stringify([...next]))", fresh: "void next", catches: "list" },

@@ -4,6 +4,7 @@
 //     that run here through `web/src/lib/chat-tree.ts` compiled with tsc:
 //     - `ChatTree.rows` equals `chatTree` row by row (chat, level, children, expanded) for several collapsed sets: children directly
 //       below the parent, two visible levels, an orphan, a self-reference and a cycle on the top level;
+//     - `ChatTree.places` equals `chatPlaces` (below whom a chat in another folder stands);
 //     - `ChatTree.descendants` equals `chatDescendants` (as sets);
 //     - `ChatTree.deleteRequest` equals `chatDeletePath` for the plain DELETE and both choices;
 //     - `ChatTree.hasChildren` equals `hasChildrenError` (a number, an unreadable number = unknown, another code = no match);
@@ -59,6 +60,7 @@ const shape = (rows) => rows.map((r) => `${r.chat.id}:${r.depth}:${r.children}:$
 function webLines() {
   const out = [];
   SEEDS.forEach((seed, si) => COLLAPSED.forEach((set, ci) => out.push(`R\t${si}.${ci}\t${shape(WEB.chatTree(seed, new Set(set)))}`)));
+  SEEDS.forEach((seed, si) => out.push(`W\t${si}\t${seed.map((c) => `${c.id}:${WEB.chatPlaces(seed).get(c.id).id}`).join(" ")}`));
   for (const [si, id] of DESC) out.push(`D\t${si}.${id}\t${WEB.chatDescendants(SEEDS[si], id).sort().join(",")}`);
   for (const ch of CHOICES) out.push(`P\t${ch ?? "plain"}\t${WEB.chatDeletePath("c-1", ch)}`);
   ERRORS.forEach(([code, n], i) => {
@@ -92,6 +94,10 @@ do {
             out("${name}", "R\\t\\(si).\\(ci)\\t" + rows.joined(separator: " "))
         }
     }
+    for (si, seed) in seeds.enumerated() {
+        let places = ${name}.places(seed)
+        out("${name}", "W\\t\\(si)\\t" + seed.map { "\\($0.id):\\(places[$0.id]?.id ?? "nil")" }.joined(separator: " "))
+    }
     for (si, id) in [${DESC.map(([si, id]) => `(${si}, ${lit(id)})`).join(", ")}] {
         out("${name}", "D\\t\\(si).\\(id)\\t" + ${name}.descendants(seeds[si], of: id).sorted().joined(separator: ","))
     }
@@ -119,6 +125,8 @@ const SWIFT_SABOTAGES = [
   ["a placed chat counted as a child", ".filter { !placed.contains($0.id) }", ""],
   ["collapse ignored", "let expanded = !collapsed.contains(c.id)", "let expanded = true"],
   ["cycle vanishes", "for c in chats where !placed.contains(c.id) { walk(c, 0) }", ""],
+  ["a child stands in its own folder", "                up = one.parentChatId.flatMap { byId[$0] }\n", "                up = nil\n"],
+  ["in a cycle another chat says where it stands", "else { at = c; break }", "else { break }"],
   ["collapsed descendants lifted to the top", "                for k in below { hide(k) }\n", ""],
   ["grandchildren not counted", "stack.append(contentsOf: kids[k] ?? [])", "_ = k"],
   ["wrong query name", "URLQueryItem(name: \"children\", value: $0.rawValue)", "URLQueryItem(name: \"child\", value: $0.rawValue)"],

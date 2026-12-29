@@ -1,6 +1,7 @@
 // "Add to a team…" and "Take out of the team" in the menu of a chat (components/chat/TeamSheet.tsx, ChatListRows.tsx), the REAL list and sheet in the ChatPane
 // (fixtures/chat-bench.mjs); the test answers for the server. Not proven here: how it looks.
 //   menu    a chat that stands alone can be added, one in a team changed and taken out; the chat of a scheduled job and the child chat of a workflow offer neither
+//   list    a child in another folder than its parent stands below that one, there and only there
 //   sheet   exactly the chats the server names, searched by title and project; role and wake go along, nothing is sent before a chat is chosen; the list is read anew
 //   change  a chat in a team: only the settings, under the parent it has
 //   refusal the server's reason, and no form; an older server is said; an error stands as a line and what was typed stays
@@ -103,7 +104,22 @@ const fails = at(TEAM, async (b, { answers, sent }) => {
   assert.equal(sent.length, 1);
 });
 
+/** A child in another folder keeps it and stands below its parent, once: in the folder of the parent, or among the loose chats. */
+const listed = run(async (s, b) => {
+  b.on("GET", /^\/api\/chat-folders\?/, () => ["f1", "f2"].map((id) => ({ id, name: `Folder ${id}`, workspaceId: "w1", projectId: null, createdAt: 1 })));
+  b.on("GET", /^\/api\/chats\?/, () => [chat("p1", { folderId: "f1" }), chat("k1", { folderId: "f2", parentChatId: "p1", wakeMode: "each" }), chat("p2"), chat("k2", { folderId: "f2", parentChatId: "p2", wakeMode: "each" })]);
+  await b.until(() => b.stream("/api/events"), "the event stream");
+  b.stream("/api/events").emit({ type: "chat_meta", chatId: "p1" });
+  for (const f of ["f1", "f2"]) b.click(await b.until(() => [...b.doc.querySelectorAll('[title="Folder"]')].find((x) => x.textContent.includes(`Folder ${f}`)), f));
+  await b.until(() => /Its chats stand below their parent chats/.test(b.doc.body.textContent), "why the other folder shows none");
+  const at = (id) => [...b.doc.querySelector("aside").querySelectorAll(`[data-tooltip-row="${id}"]`)].map((x) => x.dataset.treeDepth);
+  await b.until(() => at("k1").length, "the child in the folder of its parent");
+  assert.deepEqual(["p1", "k1", "p2", "k2"].map(at), [["0"], ["1"], ["0"], ["1"]]);
+});
+
 cases(test, assert, {
+  "list: a child in another folder stands below its parent, once": [listed, { [LIST]: [["places.get(c.id)?.folderId === folderId", "c.folderId === folderId"]] }],
+  "list: and not where its folder is": [listed, { [LIST]: [["!known.has(places.get(c.id)?.folderId ?? \"\")", "!known.has(c.folderId ?? \"\")"]] }],
   "menu: who is offered what": [offers, { [ROWS]: [["{!chat.job && (chat.wakeMode || !chat.parentChatId) && (", "{(chat.wakeMode || !chat.parentChatId) && ("]] }],
   "sheet: searched, chosen, sent with role and wake": [adds, { [SHEET]: [["setChatTeam(chatId, { parentId, role: role.trim(), wake })", "setChatTeam(chatId, { parentId, wake })"]] }],
   "sheet: the list is read anew": [adds, { [LIST]: [["onSaved={() => { loadList().catch(console.error); }} />", "onSaved={() => {}} />"]] }],
@@ -111,5 +127,5 @@ cases(test, assert, {
   "out: sent, and a refusal is said": [leaves, { [LIST]: [["setChatTeam(c.id, { parentId: null }), (e) => alert(e))", "setChatTeam(c.id, { parentId: null }), () => {})"]] }],
   "refusal: the reason instead of the form": [refused, { [SHEET]: [["{team && !team.refusal && (\n        <div", "{team && (\n        <div"]] }],
   "refusal: an older server": [older, { [API]: [["}, (e) => { if (missing(e)) return null; throw e; });\n/** `parentId: null`", "});\n/** `parentId: null`"]] }],
-  "an error stands as a line, what was typed stays": [fails, { [SHEET]: [["{error && <p role=\"alert\"", "{false && <p role=\"alert\""]] }],
+  "an error stands as a line, what was typed stays": [fails, { [SHEET]: [["{error && <div data-team-error", "{false && <div data-team-error"]] }],
 });

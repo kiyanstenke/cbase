@@ -4,9 +4,9 @@
 // A chat whose `parentChatId` names another chat is that chat's CHILD (a chat a coding agent started, or the child chat of a graph
 // workflow's background run). In the list it stands slightly indented DIRECTLY below its parent, whatever its age or the sort order
 // (spec KC5); a chevron on the parent collapses its children (remembered per chat on this device, default expanded). Two levels of
-// indentation are visible; deeper descendants stay on the second. A child whose parent is not in the SAME list (filtered by the
-// search, another section, another folder, archived) stands as a normal top-level row: a child never vanishes because its parent is
-// not shown.
+// indentation are visible; deeper descendants stay on the second. A child in another folder or project than its parent keeps that
+// place and still stands below its parent, there and only there (`chatPlaces`). One whose parent is not in the SAME list (filtered by
+// the search, another section, archived) stands as a normal top-level row: a child never vanishes because its parent is not shown.
 //
 // Deleting a parent asks: delete the child chats too, or keep them (they move up one level). The server is the truth about the
 // children: `DELETE /api/chats/:id` without `children` answers 409 `{ code: "HAS_CHILDREN", children: n }` for a chat with descendants,
@@ -74,6 +74,24 @@ export function chatTree<C extends ChatTreeNode>(chats: readonly C[], collapsed:
   // A cycle (a → b → a) has no root inside `chats`: its chats would vanish. They stand as top-level rows instead.
   for (const c of chats) if (!placed.has(c.id)) walk(c, 0);
   return rows;
+}
+
+/**
+ * Chat id → the chat whose folder and project say where in the list it stands: the topmost one above it that is in `chats`, or itself.
+ * In a cycle every chat stands where it is.
+ */
+export function chatPlaces<C extends ChatTreeNode>(chats: readonly C[]): Map<string, C> {
+  const byId = new Map(chats.map((c) => [c.id, c]));
+  return new Map(chats.map((c) => {
+    const seen = new Set<string>();
+    let at = c;
+    for (let up: C | undefined = c; up; up = byId.get(up.parentChatId ?? "")) {
+      if (seen.has(up.id)) return [c.id, c];
+      seen.add(up.id);
+      at = up;
+    }
+    return [c.id, at];
+  }));
 }
 
 /** The descendants of `id` the list knows (children, grandchildren, …). Archived descendants are not in it: the server counts. */

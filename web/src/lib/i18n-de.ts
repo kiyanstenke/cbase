@@ -4654,6 +4654,7 @@ export const DE: Record<string, string> = {
   "When all are done": "Wenn alle fertig sind",
   "Its own board rests while it is in a team and is there again afterwards.": "Sein eigenes Board ruht, solange er in einem Team ist, und ist danach wieder da.",
   "This server is too old for this. It has to be updated first.": "Dieser Server ist dafür zu alt. Er muss zuerst aktualisiert werden.",
+  "Its chats stand below their parent chats.": "Seine Chats stehen unter ihren übergeordneten Chats.",
   "Role of this chat": "Rolle dieses Chats",
   "Add role": "Rolle hinzufügen",
   "For example: You only review, you change no code.": "Zum Beispiel: Du prüfst nur, du änderst keinen Code.",

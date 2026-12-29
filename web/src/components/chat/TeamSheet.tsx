@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { field, ghost, Loading, Modal, ModalTitle, primary, ROW_INSIDE, Search, Segments, SELECTED, Unread } from "@/components/CbKit";
+import { field, ghost, Hint, Loading, Modal, ModalTitle, primary, ROW_INSIDE, Search, Segments, SELECTED, Unread } from "@/components/CbKit";
 import { CheckIcon } from "@/components/chat/ChatIcons";
 import { useDiscard } from "@/components/useDiscard";
 import { CHAT_ROLE_MAX, loadChatTeam, setChatTeam, type ChatWakeMode } from "@/lib/api";
@@ -81,7 +81,7 @@ export function TeamSheet({ chatId, title, projects, onClose, onSaved }: {
           {team.ownBoard && <p data-team-board className="text-[12.5px] leading-relaxed text-dim">{t("Its own board rests while it is in a team and is there again afterwards.")}</p>}
         </div>
       )}
-      {error && <p role="alert" data-team-error className="mt-3 text-[12.5px] text-danger [overflow-wrap:anywhere]">{error}</p>}
+      {error && <div data-team-error className="mt-3"><Hint tone="danger">{error}</Hint></div>}
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" className={ghost} onClick={close}>{stop ? t("Close") : t("Cancel")}</button>
         {team && !team.refusal && (

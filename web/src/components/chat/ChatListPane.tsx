@@ -33,7 +33,7 @@ import { dateLocale } from "@/lib/i18n";
 import { chatWorking, type WorkflowChats } from "@/lib/workflow-chats";
 import { contextFilesSentence } from "@/lib/archive";
 import { forgetArtifactDrafts } from "@/lib/artifact-draft";
-import { CHAT_TREE_COLLAPSED_KEY, chatTree, parseCollapsed, toggleCollapsed, type ChatTreeRow } from "@/lib/chat-tree";
+import { CHAT_TREE_COLLAPSED_KEY, chatPlaces, chatTree, parseCollapsed, toggleCollapsed, type ChatTreeRow } from "@/lib/chat-tree";
 
 // The chat list of the Coding chat: the WHOLE left side as ONE fragment: the docked list (`<aside>`, animated width), the rail of
 // the collapsed list (expand with hover preview, new chat) and the preview as a floating overlay, plus the three sheets that
@@ -246,14 +246,17 @@ export function ChatListPane(props: ChatListPaneProps) {
   // The archive view: the header button toggles the column, the normal list shows none of it.
   const [archiveOpen, setArchiveOpen] = useState(false);
   // … and everything that is in no (visible) folder stays in the normal sections.
+  // A child chat stands below its parent wherever that one stands; its own folder keeps it (the folder view shows it there), the list does not show it twice.
+  const places = useMemo(() => chatPlaces(scopedChats), [scopedChats]);
   const looseChats = useMemo(() => {
     const known = new Set(visibleFolders.map((f) => f.id));
-    return scopedChats.filter((c) => !c.folderId || !known.has(c.folderId));
-  }, [scopedChats, visibleFolders]);
+    return scopedChats.filter((c) => !known.has(places.get(c.id)?.folderId ?? ""));
+  }, [scopedChats, visibleFolders, places]);
+  const listedIn = (folderId: string) => scopedChats.filter((c) => places.get(c.id)?.folderId === folderId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   // In project focus there is only one project, so grouping by project makes no sense.
   const sections = useMemo(
-    () => buildSections(looseChats, focusProjectId ? "recent" : sortMode, workspace.projects, treeCollapsed),
-    [looseChats, sortMode, focusProjectId, workspace.projects, treeCollapsed],
+    () => buildSections(looseChats, focusProjectId ? "recent" : sortMode, workspace.projects, treeCollapsed, places),
+    [looseChats, sortMode, focusProjectId, workspace.projects, treeCollapsed, places],
   );
   // The rail of the collapsed list: the same rows in the same order (children below their parent), without sections.
   const railChats = useMemo(() => sections.flatMap((sec) => sec.rows.map((r) => r.chat)), [sections]);
@@ -598,7 +601,7 @@ export function ChatListPane(props: ChatListPaneProps) {
                 </button>
               )}
               {visibleFolders.map((folder) => {
-                const inside = folderChats.get(folder.id) ?? [];
+                const inside = listedIn(folder.id);
                 const expanded = openFolders.has(folder.id);
                 return (
                   <div key={folder.id}>
@@ -618,7 +621,7 @@ export function ChatListPane(props: ChatListPaneProps) {
                     {expanded && (
                       <div className="pl-[26px]">
                         {inside.length === 0 ? (
-                          <div className="px-2.5 py-1.5 text-[13px] text-dim">{t("Folder is empty")}</div>
+                          <div className="px-2.5 py-1.5 text-[13px] text-dim">{folderChats.has(folder.id) ? t("Its chats stand below their parent chats.") : t("Folder is empty")}</div>
                         ) : (
                           chatTree(inside, treeCollapsed).map((r) => renderRow(r, active))
                         )}

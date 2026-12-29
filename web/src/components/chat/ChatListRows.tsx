@@ -29,12 +29,14 @@ interface Section {
 }
 
 // The sections in their order, each nested by `chatTree`: a child stands below its parent within the SAME section; a child whose
-// parent stands in another section (pinned alone, another project) is a top-level row of its own section.
-function buildSections(chats: Chat[], mode: "recent" | "project", projects: Project[], collapsed: ReadonlySet<string> = new Set()): Section[] {
-  return sortSections(chats, mode, projects).map((sec) => ({ ...sec, rows: chatTree(sec.chats, collapsed) }));
+// parent stands in another section (pinned alone) is a top-level row of its own section. `places` (chatPlaces): by project a child
+// stands in the section of the chat above it.
+function buildSections(chats: Chat[], mode: "recent" | "project", projects: Project[], collapsed: ReadonlySet<string> = new Set(), places: ReadonlyMap<string, Chat> = new Map()): Section[] {
+  return sortSections(chats, mode, projects, places).map((sec) => ({ ...sec, rows: chatTree(sec.chats, collapsed) }));
 }
 
-function sortSections(chats: Chat[], mode: "recent" | "project", projects: Project[]): Omit<Section, "rows">[] {
+function sortSections(chats: Chat[], mode: "recent" | "project", projects: Project[], places: ReadonlyMap<string, Chat> = new Map()): Omit<Section, "rows">[] {
+  const projectOf = (c: Chat) => (places.get(c.id) ?? c).projectId;
   const byDate = (a: Chat, b: Chat) => b.updatedAt - a.updatedAt;
   const pinnedFirst = (a: Chat, b: Chat) => Number(b.pinned) - Number(a.pinned) || byDate(a, b);
 
@@ -53,10 +55,10 @@ function sortSections(chats: Chat[], mode: "recent" | "project", projects: Proje
   const secs: Omit<Section, "rows">[] = [];
   const known = new Set(projects.map((p) => p.id));
   for (const p of projects) {
-    const cs = chats.filter((c) => c.projectId === p.id).sort(pinnedFirst);
+    const cs = chats.filter((c) => projectOf(c) === p.id).sort(pinnedFirst);
     if (cs.length) secs.push({ key: p.id, label: p.name, chats: cs });
   }
-  const none = chats.filter((c) => !c.projectId || !known.has(c.projectId)).sort(pinnedFirst);
+  const none = chats.filter((c) => !known.has(projectOf(c) ?? "")).sort(pinnedFirst);
   if (none.length) secs.push({ key: "none", label: "No project", chats: none });
   return secs;
 }
