@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-29
+
 ### Added
 
 - A chat that starts a child chat can name another project of the same workspace for it (`project` of `cbase_child_chat`, the name or the id), also if it has no project
@@ -1607,7 +1609,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/kiyanstenke/cbase/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/kiyanstenke/cbase/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...v0.20.0
