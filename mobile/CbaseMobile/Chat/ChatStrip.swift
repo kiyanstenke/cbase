@@ -167,7 +167,7 @@ enum CbHintMass {
 enum CbHintTone {
     /// No state, just information.
     case quiet
-    /// It is running (accent, like the running hexagon).
+    /// It is running (accent, like the running mark).
     case running
     /// It is waiting — orange, muted.
     case waiting

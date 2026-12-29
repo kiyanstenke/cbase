@@ -62,7 +62,7 @@ private struct ThinkingRow: View {
 // ── One edge for every timeline row ───────────────────────────────
 // Answer, summary row, thinking row, subagent mark and the run indicator's text all start at the timeline edge
 // (13 pt); there is no icon column. A state shows only through word, colour and light effect (`ChatShimmer`); the
-// hexagon of the run and metrics rows sits with its box at the edge (`ChatRowSymbol` in ChatRunStatus.swift).
+// mark of the run and metrics rows sits with its box at the edge (`ChatRowSymbol` in ChatRunStatus.swift).
 
 // ── Tool rows in the timeline ───────────────────────────────────────────────────
 // Consecutive tool calls are folded by `groupToolCalls` into ONE row ("Ran 8 commands"); a single call gets the same
@@ -379,7 +379,7 @@ private struct AgentRow: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var pulse = false
 
-        // accent is the house tint (`.tint`, accent), like the hexagon of the run indicator.
+        // accent is the house tint (`.tint`, accent), like the mark of the run indicator.
         private var color: AnyShapeStyle {
             switch state.tone {
             case .accent: return AnyShapeStyle(.tint)

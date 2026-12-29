@@ -47,7 +47,7 @@ export type Block =
   | { kind: "error"; text: string };
 
 // There is no icon column before history rows: every row starts at the edge of the answer text. The working display and the
-// metrics row carry their hexagon in a 1-em box (chat/RunDisplay.tsx), the agent bar's dot has its own shell (components/AgentBar.tsx).
+// metrics row carry their mark in a 1-em box (chat/RunDisplay.tsx), the agent bar's dot has its own shell (components/AgentBar.tsx).
 
 // Canonical tool names (providers/contract.js) → display name. `apply_patch` is the name under which Codex file changes
 // arrive — without this entry it would show raw.
@@ -176,8 +176,8 @@ export type { NativeTask } from "@/lib/task-list";
 // Fixed bar above the composer while the list is RELEVANT — i.e. at least one item is open. When all are done it disappears (as
 // in the CLI). Only the open items are shown, no count of the done ones: they would push the actual work out of long lists. Rows carry the task id as key — with the index everything flickered on ticking.
 const NATIVE_TASKS_SHOWN = 5;
-// `running`: a turn is at work. An open item outlives the turn (an agent that waits for a timer until tomorrow), and one endless
-// animation keeps a window drawing all day; so the ring turns only then and stands still otherwise, like the hexagon of the work row.
+// `running`: the chat is at work, also while its agent waits for something it started. An open item outlives that (a timer until tomorrow); then the ring stands still.
+// A window nobody works in stops it as every other movement (lib/at-rest.ts).
 export function NativeTaskBar({ tasks, running }: { tasks: NativeTask[]; running: boolean }) {
   const t = useT();
   const open = tasks.filter((task) => task.status !== "completed");
@@ -194,7 +194,7 @@ export function NativeTaskBar({ tasks, running }: { tasks: NativeTask[]; running
           <div key={task.id} className="flex items-start gap-2 cb-cs-12-5">
             {active ? (
               // The item in work: a short arc turning on a faint ring (as iOS TaskActiveSpinner). A transform only — no
-              // pulse, which repaints every frame; with reduced motion, and while no turn runs, it stands still.
+              // pulse, which repaints every frame; with reduced motion, and while the chat is not at work, it stands still.
               <svg viewBox="0 0 16 16" fill="none" role="img" aria-label={t("In progress")} data-task-active
                 className={`mt-[3px] h-3.5 w-3.5 shrink-0 text-accent ${running ? "motion-safe:animate-spin" : ""}`} style={{ animationDuration: "0.9s" }}>
                 <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeOpacity=".22" strokeWidth="1.75" />

@@ -21,7 +21,8 @@
 // own tabs before the page sees the key; there Left/Right in the bar is the way, in the desktop client both work.
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "@/lib/api";
-import { BoardIcon, FolderIcon, CbIcon, MessageIcon, svg } from "@/components/chat/ChatIcons";
+import { BoardIcon, FolderIcon, MessageIcon, svg } from "@/components/chat/ChatIcons";
+import { WorkLamp } from "@/components/WorkMark";
 import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
@@ -204,13 +205,13 @@ export function ChatTabBar({ t, tabs, chatName, noBoard = false }: { t: T; tabs:
           data-chat-tab="chat"
           data-chat-character={character ?? ""}
         >
-          {/* The speech bubble in front; the same marks as the chat list stand in ITS place: running -> turning hexagon, new
-              reply -> glowing one; an open question/approval pulses. */}
+          {/* The speech bubble in front; the same marks as the chat list stand in ITS place: running -> the lamp flashes, new
+              reply -> it burns; an open question/approval -> it burns in amber. */}
           <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center ${character ? "text-accent" : chatActive ? "text-fg/80" : "text-dim"}`}>
             {character === "running" ? (
-              <span className="inline-flex animate-[spin_2.6s_linear_infinite]"><CbIcon size={13} /></span>
+              <WorkLamp state="works" />
             ) : character ? (
-              <span className={`inline-flex drop-shadow-[0_0_4px_currentColor] ${character === "question" ? "animate-pulse" : ""}`}><CbIcon size={13} filled /></span>
+              <span className={`inline-flex ${character === "question" ? "text-warn" : ""}`}><WorkLamp state="lit" /></span>
             ) : (
               <MessageIcon size={14} />
             )}

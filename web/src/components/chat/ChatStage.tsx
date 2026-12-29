@@ -795,9 +795,9 @@ export function ChatStage(props: ChatStageProps) {
             </Fragment>
           ); })}
           </SkillToolWorkspace.Provider>
-          {/* The work row (chat/RunIndicator.tsx) as in Claude Code: turning hexagon at the text edge, runtime and tokens, the pill "N running
+          {/* The work row (chat/RunIndicator.tsx) as in Claude Code: moving mark at the text edge, runtime and tokens, the pill "N running
               tasks", the status word. The work itself only in thinking/tool phases; hidden while visible answer text arrives. In the WAIT
-              PHASE (and after the turn, as long as something runs in the background) only the resting hexagon and the pill stand: it says
+              PHASE (and after the turn, as long as something runs in the background) only the resting mark and the pill stand: it says
               what is being waited for. */}
           <RunDisplay
             word={statusPair.run}
@@ -857,7 +857,7 @@ export function ChatStage(props: ChatStageProps) {
         )}
         {/* The agent's task list (the CLI's own Task* tools): the technical step sequence of the running job. Stays here instead of
             moving with the history. */}
-        {activeId && <NativeTaskBar tasks={nativeTasks} running={busy && !waiting} />}
+        {activeId && <NativeTaskBar tasks={nativeTasks} running={busy || waiting} />}
         {/* Dock, strips and input field as ONE unit: the jump arrow hangs on its top edge (`bottom-full`) and thus stands above the
             strips, not on them. */}
         <div className="relative flex w-full flex-col">

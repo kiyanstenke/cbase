@@ -75,9 +75,9 @@ test("hidden: the history skips the call, the bar reads it", () => {
   assert.match(blocks, /!isTaskCall\(bl\) &&/, "task calls never join a summary row");
   const stage = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatStage.tsx"), "utf8");
   assert.match(stage, /nativeTaskList\(/, "the stage feeds the bar");
-  assert.match(stage, /<NativeTaskBar tasks=\{nativeTasks\} running=\{busy && !waiting\} \/>/, "and says whether a turn is at work");
+  assert.match(stage, /<NativeTaskBar tasks=\{nativeTasks\} running=\{busy \|\| waiting\} \/>/, "and says whether the chat is at work");
   const swift = (f) => fs.readFileSync(path.join(webDir, "..", "mobile", "CbaseMobile", "Chat", f), "utf8");
-  assert.match(swift("ChatComposer.swift"), /NativeTaskBar\(tasks: model\.nativeTasks, running: model\.busy && !model\.waiting\)/, "iOS too");
+  assert.match(swift("ChatComposer.swift"), /NativeTaskBar\(tasks: model\.nativeTasks, running: model\.busy \|\| model\.waiting\)/, "iOS too");
   assert.match(swift("ChatToolRows.swift"), /TimelineView\(\.animation\(paused: reduceMotion \|\| !running\)\)/, "and its ring stands still then");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_list", [])), true);
 });

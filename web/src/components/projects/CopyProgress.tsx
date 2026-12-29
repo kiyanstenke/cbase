@@ -13,6 +13,7 @@
 //     in the warning color instead of naming a remaining time.
 import { useEffect, useRef, useState } from "react";
 import type { ProgressDetail } from "@/lib/api";
+import { endless } from "@/lib/at-rest";
 
 type Translator = (key: string, params?: Record<string, string | number>) => string;
 
@@ -64,7 +65,7 @@ function Band() {
     let quiet = false;
     try { quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false; } catch { quiet = false; }
     if (quiet || !el || typeof el.animate !== "function") { setStill(true); return; }
-    const run = el.animate([{ transform: "translateX(-100%)" }, { transform: "translateX(300%)" }], { duration: 1600, iterations: Infinity, easing: "ease-in-out" });
+    const run = endless(el, [{ transform: "translateX(-100%)" }, { transform: "translateX(300%)" }], { duration: 1600, easing: "ease-in-out" });
     return () => run.cancel();
   }, []);
   return still

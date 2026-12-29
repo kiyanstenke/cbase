@@ -156,9 +156,9 @@ enum RunningTasks {
         case hex, time, pill, word
     }
 
-    /// The parts of the run row in the original's order: [hexagon] "12s · 5k tokens" [pill] "Thinking…".
+    /// The parts of the run row in the original's order: [mark] "12s · 5k tokens" [pill] "Thinking…".
     /// `running`: `HistoryState.runRowVisible`; `time`: the run start is known. Without a run but with tasks:
-    /// only hexagon (resting) and pill. Empty = no row.
+    /// only mark (resting) and pill. Empty = no row.
     static func rowsParts(running: Bool, time: Bool, tasks: Int) -> [Part] {
         if !running && tasks <= 0 { return [] }
         var parts: [Part] = [.hex]

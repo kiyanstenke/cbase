@@ -4,7 +4,8 @@ import { type Chat, type ChatFolder, type Project, normChatJob } from "@/lib/api
 import { useT } from "@/lib/i18n";
 import { NotifyMarker } from "@/components/NotifySheet";
 import { chatMarker } from "@/lib/notify";
-import { BoardIcon, BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, FolderSolidIcon, ForkIcon, CbIcon, KebabIcon, PencilIcon, PinIcon, TrashIcon } from "@/components/chat/ChatIcons";
+import { BoardIcon, BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, FolderSolidIcon, ForkIcon, KebabIcon, PencilIcon, PinIcon, TrashIcon } from "@/components/chat/ChatIcons";
+import { WorkLamp } from "@/components/WorkMark";
 import { ArchiveEntry } from "@/components/ArchiveEntry";
 import { ic, MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
 import type { TooltipHandles, TooltipButtonHandles } from "@/components/chat/ChatTooltip";
@@ -124,15 +125,11 @@ function ChatRow({
     const inner = innerRef.current;
     if (inner) { inner.style.transition = "transform 0.35s ease"; inner.style.transform = "translateX(0)"; }
   };
-  // Running → spinning hexagon; finished, unread reply → glowing hexagon.
+  // Running → the lamp flashes; finished, unread reply → it burns steadily.
   const indicator = running ? (
-    <span className="inline-flex animate-[spin_2.6s_linear_infinite]" data-row-running>
-      <CbIcon size={13} />
-    </span>
+    <span className="inline-flex" data-row-running><WorkLamp state="works" /></span>
   ) : (
-    <span className="inline-flex drop-shadow-[0_0_4px_currentColor]">
-      <CbIcon size={13} filled />
-    </span>
+    <span className="inline-flex"><WorkLamp state="lit" /></span>
   );
   return (
     <div

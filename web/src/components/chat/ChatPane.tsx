@@ -91,9 +91,9 @@ export function ChatPane({
   const focusProject = workspace.projects.find((p) => p.id === focusProjectId) ?? null;
   const [projectSel, setProjectSel] = useState("");
   const { chats, setChats, folders, listsRead, loadFolders, loadList } = useChatLists(wsId);
-  // Sidebar hexagon: running chats (spins) and chats with a finished, unread reply (glows).
+  // Sidebar lamp: running chats (flashes) and chats with a finished, unread reply (burns).
   const [runningChats, setRunningChats] = useState<Set<string>>(() => new Set());
-  // Chats with an open dynamic workflow (runs outside the turn, `runningChats` does not know it); the list's hexagon spins then
+  // Chats with an open dynamic workflow (runs outside the turn, `runningChats` does not know it); the list's lamp flashes then
   // too (lib/workflow-chats.ts).
   const [workflowChats, setWorkflowChats] = useState<WorkflowChats>(NO_WORKFLOW_CHATS);
   const [unreadChats, setUnreadChats] = useState<Set<string>>(() => new Set());
@@ -497,7 +497,7 @@ export function ChatPane({
     return () => window.removeEventListener("focus", onFocus);
   }, [loadList]);
 
-  // Global event stream: keeps the sidebar hexagons of ALL chats live (spins during a run; glows on a finished, unread reply).
+  // Global event stream: keeps the sidebar lamps of ALL chats live (flashes during a run; burns on a finished, unread reply).
   // Runs once, across chats. When a run of ANOTHER chat in this list ends, it reloads the list (batched, 300 ms): the server sets
   // `updatedAt` only at the end of the turn, and the row's tooltip (chat/ChatTooltip.tsx) would otherwise show the time from
   // before next to "New reply". The open chat reloads itself on its `run_done` (onEvent). `chatsRef`: the stream runs once and
@@ -776,7 +776,7 @@ export function ChatPane({
       } else if (evt.subtype === "limit_wait") {
         // Run parked at the usage limit, or free again (null): the strip → aroundEvent. The gate intercepted the START: there is no
         // run, hence no `run_started` and no `run_done`. `busy` drops here, on the same condition that `send()` set it under;
-        // otherwise the hexagon spins until someone reloads the page. Any row says so, not only the credit gate's: the server names one
+        // otherwise the lamp flashes until someone reloads the page. Any row says so, not only the credit gate's: the server names one
         // only while nothing runs in the chat, and a project whose container is not ready holds a start the same way.
         if (evt.wait && startPendingRef.current) {
           startPendingRef.current = false;

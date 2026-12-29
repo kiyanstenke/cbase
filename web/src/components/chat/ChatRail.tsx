@@ -3,10 +3,10 @@
 // The chats in the rail of the collapsed list: one button per chat with its shortcut (lib/chat-shortcut.ts), in list order (same
 // sections, no folders). Hover shows the SAME tooltip card as a list row, from the same store (the button carries
 // `data-tooltip-row`, the card sits to its right). Click opens, right-click opens the row menu. The open chat is filled (`edge`,
-// like the row); a working chat shows the spinning hexagon, an unread one the glowing one, as a mark at the button's bottom right.
+// like the row); a working chat shows the flashing lamp, an unread one the burning one, as a mark at the button's bottom right.
 import type { Chat } from "@/lib/api";
 import { chatShortcut } from "@/lib/chat-shortcut";
-import { CbIcon } from "@/components/chat/ChatIcons";
+import { WorkLamp } from "@/components/WorkMark";
 import type { TooltipHandles } from "@/components/chat/ChatTooltip";
 
 export function RailChats({ chats, activeId, working, unread, handles, onOpen, onMenu, visible }: {
@@ -49,9 +49,9 @@ export function RailChats({ chats, activeId, working, unread, handles, onOpen, o
             {(running || fresh) && (
               <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full bg-bg text-accent">
                 {running ? (
-                  <span className="inline-flex animate-[spin_2.6s_linear_infinite]" data-row-running><CbIcon size={9} /></span>
+                  <span className="inline-flex" data-row-running><WorkLamp size={6} state="works" /></span>
                 ) : (
-                  <span className="inline-flex drop-shadow-[0_0_4px_currentColor]"><CbIcon size={9} filled /></span>
+                  <WorkLamp size={6} state="lit" />
                 )}
               </span>
             )}

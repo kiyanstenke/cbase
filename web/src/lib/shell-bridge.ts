@@ -22,6 +22,9 @@ export type CbaseShell = {
   // menu or a step (radio item); it returns the unsubscribe function.
   setTextSize?: (stage: string) => void;
   onTextSize?: (cb: (command: unknown) => void) => () => void;
+  // Since the client of 0.23.1: whether the WINDOW of the app has the focus, at once and at every change; returns the unsubscribe function. The page cannot tell itself: the app's
+  // own browser is a view beside it that takes the focus (lib/at-rest.ts).
+  onWindowFocus?: (cb: (focused: unknown) => void) => () => void;
   // The desktop app's own version (`app.getVersion()`, channel `cbase:app-version`), client only. Missing in an older
   // client — then the settings say "unknown" for the desktop app, never a guessed number.
   appVersion?: () => Promise<unknown>;

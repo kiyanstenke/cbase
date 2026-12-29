@@ -220,7 +220,7 @@ extension ChatViewModel {
             // both, including the event. So take the bubble away.
             if let echo, response.queued == true || response.injected == true { dropEcho(echo) }
             // PARKED: the chat waits at the usage limit or the credit gate, the message sits BEHIND the parked
-            // continuation in the queue — nobody is working on it, and `busy` would be a lie: the hexagon
+            // continuation in the queue — nobody is working on it, and `busy` would be a lie: the lamp
             // would spin for nothing, since a `run_started` only comes with the reset. The stream
             // has no objection — it reports `running: false` for a parked chat, and a
             // reply bubble (`streamOpen`) does not exist without a process. The limit strip and the

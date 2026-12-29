@@ -919,7 +919,7 @@ struct MobileChatView: View {
         // run runs.
         //
         // In the WAITING phase (and after the turn while something runs in the background) the work rests: the row then
-        // shows only [hexagon] [pill "N running tasks"] — the pill says what is waited for. Whether work runs lives ONCE in
+        // shows only [mark] [pill "N running tasks"] — the pill says what is waited for. Whether work runs lives ONCE in
         // `HistoryState`, which parts in `RunningTasks` (both bound to the web).
         let runningTasks = model.runningTasks
         if !RunningTasks.rowsParts(running: HistoryState.runRowVisible(busy: model.busy, waiting: model.waiting), time: model.runStartedAt != nil, tasks: runningTasks.item.count).isEmpty {

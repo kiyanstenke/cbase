@@ -220,14 +220,13 @@ test("Z13: the run row asks `HistoryState.runRowVisible` — exception named, wi
 // ── Z14: Reduce Motion and no TimelineView ──
 // Every `.onAppear` that kicks off an animation (`= true`) must stand under `reduceMotion`.
 // Limit: this is a statement about the source text — XCUITest cannot reliably toggle Reduce Motion.
-// Counter-test: `.onAppear { spinning = true }` without the condition in `RunIndicator`.
+// Counter-tests: `.onAppear { pulse = true }` without the condition in `AgentRow`; `!reduceMotion` taken out of the lamp or the mark (Kit/WorkMark.swift).
 function nudges(r) {
   return [...r.matchAll(/\.onAppear\s*\{/g)].map((m) => block(r, m.index, ".onAppear")).filter((b) => /=\s*true/.test(b));
 }
 test("Z14: light effect, rotation and pulse respect Reduce Motion — every kick-off stands under the condition", () => {
   const cases = [
     ["Chat/ChatShimmer.swift", "struct ChatShimmer"],
-    [RUN_STATUS, "struct RunIndicator"],
     [TOOL_ROWS, "struct AgentRow"],
   ];
   for (const [rel, header] of cases) {
@@ -237,6 +236,12 @@ test("Z14: light effect, rotation and pulse respect Reduce Motion — every kick
     assert.ok(a.length >= 1, `${header}: no animation kick-off found in .onAppear — shape changed? Move the guard`);
     for (const b of a) assert.match(b, /!\s*reduceMotion/, `${header}: a kick-off in .onAppear is not under !reduceMotion: {${b.trim()}}`);
   }
+  // The signs of work move by phases and not by a kick-off: each asks before it draws the moving one.
+  const signs = swift("Kit/WorkMark.swift");
+  assert.match(body2(signs, "struct WorkLamp", "WorkMark.swift"), /case \.works where !reduceMotion:/);
+  assert.match(body2(signs, "struct WorkMark:", "WorkMark.swift"), /if moves, !reduceMotion \{\s*PhaseAnimator/);
+  assert.equal([...signs.matchAll(/haseAnimator\(/g)].length, 2, "a third one: does it ask too?");
+  assert.doesNotMatch(signs, /\bTimelineView\b|repeatForever\(/);
   const shimmer = body2(swift("Chat/ChatShimmer.swift"), "struct ChatShimmer", "ChatShimmer.swift");
   assert.ok(!/\bTimelineView\b/.test(swift("Chat/ChatShimmer.swift")), "ChatShimmer: no TimelineView (it re-evaluated the body per frame)");
   assert.match(shimmer, /reduceMotion\s*\{\s*content\.foregroundStyle\(\.primary\)/, "ChatShimmer: under Reduce Motion the sentence stands in .primary");

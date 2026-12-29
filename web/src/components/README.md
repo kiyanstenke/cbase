@@ -108,7 +108,7 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
   `chat/chatDynTree.ts`; only `chat/ChatRightSidebar` passes it) it renders `chat/DynWorkflowTree`; the empty sentence appears
   only if `carriesWorkflow` (`lib/dyn-tree.ts`) says `false` explicitly (`null` means "not loaded yet", not "no workflow").
 - `chat/RunDisplay.tsx` (activity display and metrics row; ONE component for the Coding chat) sits with its ingredients
-  (`verbFor`/`fmtTokens` from `chat/ChatCatalog.tsx`, `CbIcon` from `chat/ChatIcons.tsx`); cycle guard
+  (`verbFor`/`fmtTokens` from `chat/ChatCatalog.tsx`, the sign of work from `WorkMark.tsx`); cycle guard
   `web/test/import-cycles.test.mjs`. There is no icon column in front of the history rows; every row starts at the text edge.
 
 ### Background Tasks (right rail, tab "Background Tasks")
@@ -176,9 +176,10 @@ chats.find(…) ?? archiveChat`, `?chat=`, preselection and `cbase-open-chat` go
 | `chat/chatModelChoice.ts`, `chat/chatBackground.ts`, `chat/chatArchive.ts`, `chat/chatDynTree.ts` | hooks: provider lists, preselection of the next chat, effective model, level and `pickEffort`, `ultracode`, `effortForCreation`; wait phase, the five wait states, their setters from the stream and the agents derived from it; metadata of an archived open chat, archive/restore, `openTarget` for every path by id, recheck every 15 s; the state of the progress tree of ONE Coding chat |
 | `chat/ChatCatalog.tsx` | slash commands (`SLASH_COMMANDS`, `SLASH_RE`, `slashCommandLen`, `withSlashGlow`), aliases (`MODEL_ALIAS`, `MODE_ALIAS`), the model fallback (`CLAUDE_MODELS`, `CODEX_MODELS`, `modelsFor`, `contextWindowFor`), `PERM_MODES`, `STATUS_WORDS`/`verbFor`, `fmtTokens` (the ONLY version for the chat; the agent bar has its own format in `lib/agents.ts`), `fmtRunTime`, `artifactUrl`, `artifactNameFromTitle`, sidebar keys, `SORTINGS`, `greeting`, `IDEAS` |
 | `chat/ChatBubbleRow.tsx` | pasted text as an attachment (`PASTE_*`, `isLargePaste`, `pastedFileName`, `pastedPreviews`, `PastedTextCard`), `ChatSkeleton`, `BubbleRow` (the metrics row via `MetricRow` BEFORE the actions, event rows without padding of their own and with `data-event`, `memo` with its own comparison `sameRow`: the map `agentStates` is compared via `bubblesKey`, so only rows whose subagents change state repaint) |
-| `chat/RunDisplay.tsx` | `RunDisplay` (spinning hexagon in a 1 em box at the text edge, `data-run-hex`; status word, run time, tokens; whether it shows is decided by `runDisplayVisible`, `waiting` is required) and `MetricRow` (`data-metric-row`, `data-metric-hex`); the second ticks in the parent |
+| `chat/RunDisplay.tsx` | `RunDisplay` (moving mark in a 1 em box at the text edge, `data-run-hex`; status word, run time, tokens; whether it shows is decided by `runDisplayVisible`, `waiting` is required) and `MetricRow` (`data-metric-row`, `data-metric-hex`); the second ticks in the parent |
 | `chat/ChatListRows.tsx` | the rows of the chat list: `Section`, `buildSections`, `ChatRow`, `FolderRow`, `FolderMenu`, `ChatMenu`, `MenuItem`; imported only from `chat/ChatListPane.tsx`; `ChatMenu` and `FolderMenu` carry the `ArchiveEntry` (`data-chat-archive`, `data-folder-archive`) |
-| `chat/ChatIcons.tsx` | `svg` (default 15) and the inline icons of the Coding chat; `CbIcon` also takes `size="1em"` |
+| `WorkMark.tsx`, `AtRest.tsx` | `WorkLamp` (lists, runs of all chats) and `WorkMark` (the chat itself): the signs that something works; a window nobody works in stands still and grey (`lib/at-rest.ts`) |
+| `chat/ChatIcons.tsx` | `svg` (default 15) and the inline icons of the Coding chat |
 | `ModelChoice.tsx` | THE one model picker with search (see the file header); computation in `lib/model-search.ts`; guard `web/test/model-search.test.mjs` (nobody builds model rows themselves, no second search field, every place uses the component) |
 
 Nothing is exported from `ChatPane.tsx` except `ChatPane` itself, otherwise component and helpers would import each other.

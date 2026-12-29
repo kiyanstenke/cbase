@@ -1126,6 +1126,8 @@
     "style-has.test.mjs",
     "css-one-rule-per-class.test.mjs",
     "flat-css.test.mjs",
+    "at-rest.test.mjs",
+    "work-mark.test.mjs",
     "streams.test.mjs",
     "stream.test.mjs",
     "tab-bar.test.mjs",

@@ -259,6 +259,30 @@
    clip them. Whoever builds an element that deliberately protrudes measures the overhang instead of taking 4 px as "enough". */
 .cb-contain-bleed { margin-inline: -4px; padding-inline: 4px; }
 
+/* ── Signs of work (components/WorkMark.tsx) ────
+   The lamp: two short flashes, then dark for a while; only `opacity`. */
+.cb-lamp { display: inline-block; flex: none; border-radius: 9999px; background: currentColor; }
+.cb-lamp[data-work-lamp="out"] { opacity: 0.35; }
+.cb-lamp[data-work-lamp="lit"] { box-shadow: 0 0 6px color-mix(in srgb, currentColor 70%, transparent); }
+@keyframes cb-lamp { 0%, 7%, 14%, 21%, 100% { opacity: 0.22; } 2%, 5%, 16%, 19% { opacity: 1; } }
+.cb-lamp[data-work-lamp="works"] { box-shadow: 0 0 6px color-mix(in srgb, currentColor 80%, transparent); animation: cb-lamp 1.5s linear infinite; }
+/* The mark: its arc, and the wave in two positions. Without `d` in the style (Safari) only the block goes to and fro. Reduced motion: block below. */
+:root {
+  --cb-work-arc: path("M442 115C428 99 411 86 393 75C374 65 354 57 334 52C313 47 291 46 270 48C249 50 228 55 208 63C189 71 170 82 154 96C138 109 123 126 112 144C100 161 92 181 86 202C81 222 78 244 79 265C80 286 84 307 92 327C99 347 109 366 122 383C135 400 151 415 168 427C186 439 205 449 225 455C245 462 267 465 288 465C309 465 330 465 351 465C372 465 394 465 415 465C436 465 457 465 478 465");
+  --cb-work-crest: path("M34 300C43 325 53 350 62 367C71 385 80 395 90 395C99 395 108 385 117 367C126 350 136 325 145 300C154 275 164 250 173 233C182 215 191 205 200 205C210 205 219 215 228 233C237 250 247 275 256 300C265 325 275 350 284 367C293 385 302 395 312 395C321 395 330 385 339 367C348 350 358 325 367 300C376 275 386 250 395 233C404 215 413 205 422 205C432 205 441 215 450 233C459 250 469 275 478 300");
+  --cb-work-trough: path("M34 300C43 275 53 250 62 233C71 215 80 205 90 205C99 205 108 215 117 233C126 250 136 275 145 300C154 325 164 350 173 367C182 385 191 395 200 395C210 395 219 385 228 367C237 350 247 325 256 300C265 275 275 250 284 233C293 215 302 205 312 205C321 205 330 215 339 233C348 250 358 275 367 300C376 325 386 350 395 367C404 385 413 395 422 395C432 395 441 385 450 367C459 350 469 325 478 300");
+}
+.cb-work { overflow: visible; flex: none; }
+.cb-work-block { transform-box: fill-box; transform-origin: center; }
+@keyframes cb-work-to-and-fro { 0%, 8%, 100% { transform: none; } 44%, 60% { transform: translateX(-150px); } }
+.cb-work[data-work-mark="wave"] .cb-work-block { animation: cb-work-to-and-fro 3s cubic-bezier(0.6, 0, 0.3, 1) infinite; }
+@supports (d: path("M0 0H1")) {
+  @keyframes cb-work-wave { 0%, 8%, 100% { d: var(--cb-work-arc); stroke-width: 93px; } 28%, 60% { d: var(--cb-work-crest); stroke-width: 84px; } 44%, 76% { d: var(--cb-work-trough); stroke-width: 84px; } }
+  @keyframes cb-work-wave-block { 0%, 8%, 100% { transform: none; } 28% { transform: translate(0, -190px); } 44%, 76% { transform: translate(-180px, -240px); } 60% { transform: translate(-361px, -190px); } }
+  .cb-work[data-work-mark="wave"] .cb-work-arc { animation: cb-work-wave 3s cubic-bezier(0.6, 0, 0.3, 1) infinite; }
+  .cb-work[data-work-mark="wave"] .cb-work-block { animation-name: cb-work-wave-block; }
+}
+
 /* The code map while it loads or indexes (CodemapLoading in components/codemap/CodemapView.tsx): a small layered graph whose
    arrows draw one after another (each path has pathLength 1) while its boxes light up in turn, on a 2.4 s loop; the indexing bar
    slides while the file count is unknown. Only stroke-dashoffset, opacity and transform animate. */
@@ -298,6 +322,8 @@
   .cb-cm-level-in, .cb-cm-level-out, .cb-cm-level-fade { animation: none; }
   /* The light effect of a running row: no band, readable text. Only `animation: none` would leave a half-lit, frozen band. */
   .cb-shimmer { animation: none; background: none; color: var(--color-fg); }
+  .cb-lamp[data-work-lamp="works"] { animation: none; }
+  .cb-work[data-work-mark] .cb-work-block, .cb-work[data-work-mark] .cb-work-arc { animation: none; }
   /* Hide the send button's one-shot overlays entirely: with animation:none they would stay, since only their animationend event removes them. */
   .cb-send-ripple, .cb-send-wake, .cb-send-spark { display: none; }
   /* Switch off height/layout transitions too (also the shape morph of the send button). */
@@ -1437,3 +1463,13 @@ textarea {
 
 /* The cbase mark (component CbaseLens): dark letter on a light ground, light letter on a dark ground. */
 :root[data-theme="dark"] .cb-lens-on-light, :root:not([data-theme="dark"]) .cb-lens-on-dark { display: none; }
+
+/* ── At rest: nobody works in this window (lib/at-rest.ts) ────
+   Every animation WITHOUT end stands still, and the accent turns grey, a chosen one too (`#cb-accent` in lib/accent.ts weighs `:root:root`). Amber, red and green stay: they ask
+   for something. By class and not `*`: something that fades in once would stay invisible in a window that is seen. web/test/at-rest.test.mjs holds the list complete. */
+:root[data-at-rest] :is([class*="animate-"], .cb-shimmer, .cb-send-dot, .cb-ultra-flow, .cb-ultra-text, .cb-ultra-puls, .cb-ultra-spark, .cb-cm-edge, .cb-cm-node, .cb-cm-slide, .cb-cm-spin, .cb-cm-pulse, .cb-lamp, .cb-work-block, .cb-work-arc),
+:root[data-at-rest] .cb-qi-progress::before { animation-play-state: paused !important; }
+:root:root:root[data-at-rest] { --color-accent: #6b7078; --color-accent-soft: #eceef1; }
+:root:root:root[data-at-rest][data-theme="dark"] { --color-accent: #8b8f96; --color-accent-soft: #2c2e31; }
+/* Paused between two flashes it would be almost out, and lit it would say "new reply": a ring. */
+:root[data-at-rest] .cb-lamp[data-work-lamp="works"] { animation: none; background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }

@@ -222,7 +222,7 @@ private struct ChatsOverviewList: View {
                     .padding(.bottom, 6)
 
                 // Rows instead of cards (see `ChatFolderViews.swift`): the list sits 6 pt from the
-                // edge, every row pads 10 pt — hexagon, folder arrow and section heads thus stand
+                // edge, every row pads 10 pt — lamp, folder arrow and section heads thus stand
                 // on the same line as the page title (16 pt).
                 ToldLine(told: model.changes)
                     .padding(.horizontal, 16)

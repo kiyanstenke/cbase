@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A window nobody works in stands still: on the web and in the desktop app every endless animation is paused as soon as the window loses the focus, and the accent colour turns grey until it is
+  back. What waits for you stays amber. The desktop app has to be this version or newer; an older one goes on as before. On iOS the system does this itself.
+
+### Changed
+
+- The turning hexagon is gone. In the chat list, the tabs and at the top right a lamp flashes twice, as on an aircraft, while a chat works; it burns steadily when there is a new reply, and in amber
+  in the tab and at the top right when something waits for you. In the chat itself the mark of cbase unrolls to a wave while the agent works, also while something loads. On the web and on iOS.
+- The ring at the task an agent works on turns as long as the chat is at work, also while the agent waits for something it started.
+
 ## [0.23.0] - 2026-12-29
 
 ### Added

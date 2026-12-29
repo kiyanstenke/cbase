@@ -210,8 +210,8 @@ struct BootSplashView: View {
 }
 
 /// The mark INSIDE the app is always the lens — never the app-icon tile: its dark ground
-/// belongs on the home screen, not in a light view. `HexagonMark` remains alongside,
-/// but is something else: an ink-colored symbol for run states.
+/// belongs on the home screen, not in a light view.
+/// What says that something works is `WorkMark`, the same figure drawn.
 struct CbaseLogo: View {
     var size: CGFloat = 32
 
@@ -229,24 +229,14 @@ private struct LoadingScreen: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            HexagonMark()
+            WorkMark(moves: true)
                 .frame(width: 42, height: 42)
-                .foregroundStyle(.tint)
-                .symbolEffect(.rotate, options: .repeat(.continuous))
             Text(title)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CbColor.ground)
-    }
-}
-
-struct HexagonMark: View {
-    var body: some View {
-        Image(systemName: "hexagon")
-            .resizable()
-            .scaledToFit()
     }
 }
 

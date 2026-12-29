@@ -381,7 +381,7 @@ final class AppState: ObservableObject {
     // ── Live state (global SSE stream) ──
     @Published var runningChats: Set<String> = []
     /// Chats with an open dynamic workflow, the runIds per chat: the workflow runs outside the turn, `runningChats` does not know it,
-    /// yet the chat list's hexagon spins. Twin of web/src/lib/workflow-chats.ts (guard web/test/workflow-chats.test.mjs): initial
+    /// yet the chat list's lamp flashes. Twin of web/src/lib/workflow-chats.ts (guard web/test/workflow-chats.test.mjs): initial
     /// state `dynWorkflows`, then the event `dyn_workflow` with `open`.
     @Published var workflowChats: [String: Set<String>] = [:]
     @Published var unreadChats: Set<String> = []

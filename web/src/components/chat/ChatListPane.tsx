@@ -83,9 +83,9 @@ export type ChatListPaneProps = {
   scopedChats: Chat[]; // chats in scope, filtered by the search (ChatPane: the folder view reads them too)
   visibleFolders: ChatFolder[];
   folderChats: Map<string, Chat[]>;
-  runningChats: Set<string>; // hexagon spins (global event stream)
-  workflowChats: WorkflowChats; // hexagon also spins while a dynamic workflow is open (lib/workflow-chats.ts)
-  unreadChats: Set<string>; // hexagon glows
+  runningChats: Set<string>; // lamp flashes (global event stream)
+  workflowChats: WorkflowChats; // lamp also flashes while a dynamic workflow is open (lib/workflow-chats.ts)
+  unreadChats: Set<string>; // lamp burns
   listSearch: string; // the search filters scopedChats, hence ChatPane's state
   setListSearch: React.Dispatch<React.SetStateAction<string>>;
   sortOpen: boolean; // sort dropdown; the global popover closer reads it

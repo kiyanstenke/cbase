@@ -1,5 +1,5 @@
 // Which chats currently have an open dynamic workflow — for the chat list's working indicator. A dynamic workflow runs OUTSIDE
-// the turn: the global stream's `running` does not know it, and the hexagon stood still while it computed.
+// the turn: the global stream's `running` does not know it, and the lamp stayed out while it computed.
 //
 // The only source is the global stream /api/events: its initial state carries `dynWorkflows: [{ chatId, runId }]` (runtime/sse.js),
 // afterwards the event `dyn_workflow` `{ chatId, runId, open }` reports start and end of every run (dynworkflows/run.js

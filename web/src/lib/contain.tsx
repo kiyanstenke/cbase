@@ -245,7 +245,7 @@ export function Contained({
   // `cb-contain-bleed` belongs to the lock, not to the caller: the paint containment of
   // `content-visibility` clips at the padding box. Four pixels of air on both sides
   // make the cut edge the VISIBLE edge again — explanation in globals.css. The reason
-  // (the 15-px hexagon in the 7-px column) is gone; with the history without dots
+  // (the 15-px mark in the 7-px column) is gone; with the history without dots
   // there is no symbol column before the rows at all. The air stays as a reserve for glyphs and
   // elements that overhang the edge.
   return (

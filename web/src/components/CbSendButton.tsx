@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { endless } from "@/lib/at-rest";
 
 // Send button as a slightly rounded hexagon — and in stop mode as a real stop sign: both outlines are ONE <path> with the same
 // point count (the hexagon doubles its top and bottom vertex), the change runs as a CSS transition of the `d` property
@@ -71,10 +72,7 @@ export function CbSendButton({
       if (spinAnim.current) return; // already running (e.g. stopping switch)
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       el.getAnimations().forEach((a) => a.cancel());
-      spinAnim.current = el.animate(
-        [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-        { duration: SPIN_MS, iterations: Infinity, easing: "linear" }
-      );
+      spinAnim.current = endless(el, [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: SPIN_MS, easing: "linear" });
     } else if (spinAnim.current) {
       const angle = ((Number(spinAnim.current.currentTime ?? 0) % SPIN_MS) / SPIN_MS) * 360;
       spinAnim.current.cancel();

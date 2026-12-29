@@ -16,6 +16,7 @@ import type { SignedIn } from "@/lib/vault/sign-in";
 import { memory } from "@/lib/vault/memory";
 import { vault } from "@/lib/vault/vault";
 import { pickVersionInfo, type VersionInfo } from "@/lib/about";
+import { WorkMark } from "@/components/WorkMark";
 
 export { useGateway };
 export type { GatewayUser };
@@ -106,11 +107,5 @@ function EnvStarting() {
   );
 }
 
-// Spinning hexagon — the same shape language as the run indicator of the chat sidebar.
-function CbSpinner() {
-  return (
-    <svg width="34" height="34" viewBox="0 0 24 24" className="animate-spin text-accent" style={{ animationDuration: "1.6s" }} aria-hidden>
-      <path d="M12 2l8.66 5v10L12 22l-8.66-5V7L12 2z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-    </svg>
-  );
-}
+// The mark of cbase, which moves: the same sign as in a chat that works.
+const CbSpinner = () => <span className="inline-flex text-accent"><WorkMark size={34} moves /></span>;

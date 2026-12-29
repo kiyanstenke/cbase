@@ -126,9 +126,9 @@ export function pillsText(t: RunningTasks): { key: string; n: number } | null {
 
 export type RowsPart = "hex" | "time" | "pill" | "word";
 
-/** The parts of the working row in the order of the model (Claude Code): [hexagon] "12s · 4.8k tokens" [pill] "Pondering…". `running`:
+/** The parts of the working row in the order of the model (Claude Code): [mark] "12s · 4.8k tokens" [pill] "Pondering…". `running`:
  *  the working indicator is shown; `time`: the start of the run is known. Without a
- *  running turn but with tasks: only hexagon (resting) and pill. Empty = no row. */
+ *  running turn but with tasks: only mark (resting) and pill. Empty = no row. */
 export function rowsParts(z: { running: boolean; time: boolean; tasks: number }): RowsPart[] {
   if (!z.running && z.tasks <= 0) return [];
   const parts: RowsPart[] = ["hex"];

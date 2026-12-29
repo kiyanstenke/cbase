@@ -260,7 +260,7 @@ struct NewChatDraft: Equatable {
 /// A chat row, for the "Recent chats" page AND the left drawer (both in `ChatsOverviewPane.swift`).
 ///
 /// In the language of the Claude app's sidebar: no card; the place paints the surface, and only when the row is selected
-/// or pressed (`ChatRowStyle`); the title in primary text, below it ONE short, muted meta line. The hexagon stays as a
+/// or pressed (`ChatRowStyle`); the title in primary text, below it ONE short, muted meta line. The lamp stays as a
 /// run marker, but small; it carries color only when the chat is running or has unread content.
 struct ChatRow: View {
     let chat: Chat
@@ -289,17 +289,7 @@ struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ZStack {
-                HexagonMark()
-                    .frame(width: 14, height: 14)
-                    .foregroundStyle(running || unread ? Color.accentColor : CbColor.textMuted.opacity(0.6))
-                    .symbolEffect(.rotate, options: running ? .repeat(.continuous) : .nonRepeating)
-                if unread && !running {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 4.5, height: 4.5)
-                }
-            }
+            WorkLamp(state: running ? .works : unread ? .lit : .out)
             .frame(width: 18)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -324,7 +314,7 @@ struct ChatRow: View {
                     if let job = chat.job {
                         jobClock(job)
                     }
-                    // What a child chat reported; while it works the hexagon says that.
+                    // What a child chat reported; while it works the lamp says that.
                     if let report = ReportWords.rowReport(parent: chat.parentChatId, report: chat.report, running: running) {
                         ReportSign(report: report)
                             .accessibilityIdentifier("chat-report-\(chat.id)")

@@ -290,6 +290,10 @@ ipcMain.handle("cbase:window-button", onlyOf("server", (ev, action) => {
 // which the web shows as "unknown". Guard: client/test/shell-client.test.mjs.
 ipcMain.handle("cbase:app-version", onlyOf("server", () => app.getVersion(), () => null));
 
+// Whether the window of the page has the focus (preload.cjs → cbaseShell.onWindowFocus): one nobody works in stands still, web/src/lib/at-rest.ts. The page cannot tell itself, for the
+// native browser is a view beside it that takes the focus while the window keeps it.
+ipcMain.handle("cbase:window-focused", onlyOf("server", (ev) => BrowserWindow.fromWebContents(ev.sender)?.isFocused() ?? null, () => null));
+
 // Every window that shows the UI: the main one, and what it opens (Electron passes the handlers of a window on to no child).
 function guardWindow(win) {
   // Popups: same origin (e.g. /gw/admin) as a child window; everything foreign goes to the browser — allowed schemes only.
@@ -307,6 +311,7 @@ function guardWindow(win) {
     openExternally(url, "Navigation");
   });
   win.webContents.on("did-create-window", (child) => guardWindow(child));
+  for (const ev of ["focus", "blur"]) win.on(ev, () => { if (!win.isDestroyed()) win.webContents.send("cbase:window-focus", ev === "focus"); });
 }
 
 function createWindow() {

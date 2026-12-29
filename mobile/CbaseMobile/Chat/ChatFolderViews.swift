@@ -117,7 +117,7 @@ struct ChatFolderRow: View {
                 .frame(width: 12)
 
             // The arrow shows the state — the folder symbol stays the same and only serves to
-            // distinguish it from a chat row (which carries the hexagon). Muted like the symbols
+            // distinguish it from a chat row (which carries the lamp). Muted like the symbols
             // of the Claude sidebar; in the accent only while a chat inside is running.
             Image(systemName: "folder.fill")
                 .font(.symbol(compact ? 13 : 14))
@@ -155,7 +155,7 @@ struct ChatFolderRow: View {
 /// Guide line to the left of the chats of an open folder — it makes visible that
 /// the indented rows belong to THIS folder. It is structure, not state: muted like the
 /// folder symbol (in the otherwise colorless lists an accent line would be the only
-/// colored element, whether something ran inside or not). The run is shown by folder symbol and hexagon.
+/// colored element, whether something ran inside or not). The run is shown by folder symbol and lamp.
 struct ChatFolderChildren<Content: View>: View {
     let compact: Bool
     @ViewBuilder var content: Content

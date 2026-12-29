@@ -97,8 +97,8 @@ frame (cells are recycled), and apply the threshold PER push, not over the sum.
 
 ### Smaller chat rules
 
-- **The run indicator is a line, not a card:** hexagon that rotates while the run is open (the rotation hangs on a `@State` flipped
-  once in `onAppear`, never on a value that changes during the run — it would reset every second), no horizontal inset, vertical
+- **The run indicator is a line, not a card:** the mark of cbase, which moves while the run is open (`Kit/WorkMark.swift`; a `phaseAnimator`, never
+  an animation on a value that changes during the run — it would begin anew every second), no horizontal inset, vertical
   padding of 10 pt like the user bubble. Without a surface its accessibility frame is the union of its text lines; compare gaps TEXT to
   TEXT.
 - **Wait phase:** when a turn ends with background work open the server sends `run_waiting`; reasons in rank order: `monitors`,

@@ -3,7 +3,7 @@ import SwiftUI
 // ── Not read is not empty ──────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // "No … yet" is a statement about the server and needs its answer. A list whose first load is on its way or has failed holds a
-// `FirstLoad` beside it and shows `CbUnread` in its place: the hexagon, or the reason with "Try again". Once read, a later failure takes
+// `FirstLoad` beside it and shows `CbUnread` in its place: the mark, or the reason with "Try again". Once read, a later failure takes
 // nothing away; its reason belongs to the page.
 
 struct FirstLoad: Equatable {

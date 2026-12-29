@@ -301,14 +301,13 @@ private struct AssistantMessageView: View {
                 }
             }
             if let summary = item.summary {
-                // The metrics row after the run: hexagon at the edge in the same box as the run indicator, 6 pt behind it the
+                // The metrics row after the run: the sign of work at the edge in the same box as the run indicator, 6 pt behind it the
                 // sentence — at the level of the tool rows (15 pt) and before the action bar. Coding conversations draw it
                 // HERE.
                 HStack(alignment: .firstTextBaseline, spacing: ChatRowSymbol.gap) {
-                    // The same hexagon as the run indicator (`RowsHexagon`, the web's figure) — its ink starts at that of the
-                    // text. The BOX is measured, as there.
-                    RowsHexagon()
-                        .foregroundStyle(.tint.opacity(0.75))
+                    // The sign of the run indicator, still. The BOX is measured, as there.
+                    WorkMark(share: ChatRowSymbol.markShare)
+                        .opacity(0.75)
                         .accessibilityHidden(true)
                         .chatRowSymbol(identifier: "chat-metric-hex")
                     Text(verbatim: metricText(summary))

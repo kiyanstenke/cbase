@@ -12,6 +12,7 @@ import { readActiveScope, rememberWorkspace } from "@/lib/active-scope";
 import { elapsed } from "@/lib/agents";
 import { instancesAddress, showInstances } from "@/lib/project-jump";
 import { CopyProgressBar, OverrunHint, restSet, stateSet } from "@/components/projects/CopyProgress";
+import { WorkLamp } from "@/components/WorkMark";
 
 // "Active runs" in the header: one place that shows on EVERY page what keeps the machine busy — running chats (with workflow step,
 // background agents, wait reason) and workflows with an open question. The run history in the Workflows tab tells afterwards what was;
@@ -22,7 +23,7 @@ import { CopyProgressBar, OverrunHint, restSet, stateSet } from "@/components/pr
 // additionally polled on a timer (closed, the counter is enough).
 //
 // COPIES BEING CREATED: the field `copies` of the same answer (runs/routes.js — a copy belongs to no chat and is therefore no entry in
-// `items`). They count in the pill's number and spin the hexagon; `counts` stays the count of the RUNS (the chat list's short info reads
+// `items`). They count in the pill's number and make the lamp flash; `counts` stays the count of the RUNS (the chat list's short info reads
 // it). In the sheet a section "Copies" under the runs: project · copy, the state ("waiting in the queue", "Step 3 of 6 · Second clone",
 // during start "· Stage 2/3"), a thin bar (determinate with an estimated share, otherwise indeterminate), "about 4 min left" only with
 // an estimate, and "takes longer than last time" when the step overruns its model (form and words: projects/CopyProgress.tsx). A click
@@ -182,10 +183,10 @@ export function ActiveRunsPill() {
             : "text-dim hover:bg-hover hover:text-fg"
         }`}
       >
-        <span className={count ? (needsMe ? "text-warn" : "inline-flex animate-[spin_2.6s_linear_infinite]") : "inline-flex opacity-60"}>
-          <CbIcon size={14} filled={needsMe && total > 0} />
+        <span className={`grid size-3.5 place-items-center ${count && needsMe ? "text-warn" : ""}`}>
+          <WorkLamp state={count === 0 ? "out" : needsMe ? "lit" : "works"} />
         </span>
-        {/* Zero stays silent: without a run (and without a copy being created) only the hexagon shows. */}
+        {/* Zero stays silent: without a run (and without a copy being created) only the lamp shows, out. */}
         {count > 0 && <span className="text-[12px] font-semibold tabular-nums">{count}</span>}
       </button>
 
@@ -339,9 +340,3 @@ function StatusPoint({ point, pulse }: { point: string; pulse: boolean }) {
     </span>
   );
 }
-
-const CbIcon = ({ size = 15, filled = false }: { size?: number; filled?: boolean }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden>
-    <path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5L12 2.5z" />
-  </svg>
-);

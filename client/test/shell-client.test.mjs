@@ -186,7 +186,7 @@ test("preload: setTheme only for the server origin, in the same branch as the wi
   assert.ok(shell, "the server origin gets no cbaseShell");
   // Plus the app's text size (`setTextSize`/`onTextSize`, client only).
   // Plus the desktop app's version (`appVersion`, Settings → About), and the doors to the vault window (`vault.open`) and to the one for this machine (`machine`).
-  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "machine", "onTextSize", "setTextSize", "setTheme", "vault", "windowClose", "windowMinimize", "windowZoom"]);
+  assert.deepEqual(Object.keys(shell).sort(), ["appVersion", "machine", "onTextSize", "onWindowFocus", "setTextSize", "setTheme", "vault", "windowClose", "windowMinimize", "windowZoom"]);
   shell.setTheme("dark");
   assert.deepEqual(server.sent.at(-1), ["send", "cbase:theme", "dark"], "setTheme does not send via \"cbase:theme\"");
   // The connect page (file://) and a foreign origin do not see the bridge.
@@ -1030,6 +1030,7 @@ const CHANNELS = {
   handle: {
     "cbase:window-button": ["server", ["close"], false],
     "cbase:app-version": ["server", [], null],
+    "cbase:window-focused": ["server", [], null],
     "cbase:ports:list": ["server", [], []],
     // Port 0 is invalid: a handler WITHOUT the check would answer "invalid port" and bind nothing.
     "cbase:ports:forward": ["server", [0, 0, null], { error: "foreign sender" }],
@@ -1168,6 +1169,24 @@ test("About: cbaseShell.appVersion reaches app.getVersion() through the real pre
     // The connect page (file://) never sees the bridge at all.
     const connect = loadPreload(CLIENT_PRELOAD, { location: { protocol: "file:", origin: "null" }, serverUrl: GATEWAY });
     assert.equal(connect.exposed.cbaseShell?.appVersion, undefined);
+  } finally {
+    world.cleanUp();
+  }
+});
+
+// A window nobody works in stands still (web/src/lib/at-rest.ts). Counter-tests: the two listeners in guardWindow taken out => red; the preload not asking at the beginning => red.
+test("the page hears whether its window has the focus: at the beginning and at every change", async () => {
+  const { world, win } = await startClient();
+  try {
+    const told = () => win.webContents.sent.filter(([channel]) => channel === "cbase:window-focus").map(([, focused]) => focused);
+    assert.equal(await world.calls("cbase:window-focused", win), true);
+    win.blur();
+    assert.deepEqual([told(), await world.calls("cbase:window-focused", win)], [[false], false]);
+    win.focus();
+    assert.deepEqual(told(), [false, true]);
+    const page = loadPreload(CLIENT_PRELOAD, { location: { protocol: "http:", origin: GATEWAY }, serverUrl: GATEWAY });
+    page.exposed.cbaseShell.onWindowFocus(() => {});
+    assert.deepEqual(page.sent.at(-1), ["invoke", "cbase:window-focused"]);
   } finally {
     world.cleanUp();
   }

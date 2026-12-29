@@ -43,13 +43,6 @@ const CaretDown = () => svg(<path d="M6 9l6 6 6-6" />, 13);
 const PlusIcon = () => svg(<><path d="M12 5v14" /><path d="M5 12h14" /></>, 20);
 // Collapse/compact (arrows pointing inward).
 const CompressIcon = () => svg(<><path d="M4 9l4 0 0-4" /><path d="M20 9l-4 0 0-4" /><path d="M4 15l4 0 0 4" /><path d="M20 15l-4 0 0 4" /></>, 13);
-// Hexagon (cbase) for the hero greeting, the header and, with `size="1em"`, the working indicator and the figures line
-// (chat/RunDisplay.tsx): there it grows with the text.
-const CbIcon = ({ size = 28, filled = false }: { size?: number | string; filled?: boolean }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden>
-    <path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5L12 2.5z" />
-  </svg>
-);
 const PulseIcon = () => svg(<path d="M22 12h-4l-3 8-6-16-3 8H2" />, 15);
 const HistoryIcon = ({ size = 15 }: { size?: number } = {}) => svg(<><path d="M3 3v5h5" /><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" /><path d="M12 7v5l4 2" /></>, size);
 
@@ -80,4 +73,4 @@ const SpinnerIcon = ({ size = 13 }: { size?: number }) => (
     <path d="M21 12a9 9 0 0 0-9-9" />
   </svg>
 );
-export { BoardIcon, BubblePlusIcon, CaretDown, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleSkipIcon, CircleStopIcon, CircleXIcon, CompressIcon, FileIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSolidIcon, ForkIcon, GaugeIcon, CbIcon, HistoryIcon, KebabIcon, MessageIcon, PanelCloseIcon, PanelOpenIcon, PencilIcon, PinIcon, PlusIcon, PulseIcon, RestartIcon, SearchIcon, ShieldIcon, SkipForwardIcon, SpinnerIcon, StopSquareIcon, TrashIcon, WindowIcon, XIcon, svg };
+export { BoardIcon, BubblePlusIcon, CaretDown, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleSkipIcon, CircleStopIcon, CircleXIcon, CompressIcon, FileIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSolidIcon, ForkIcon, GaugeIcon, HistoryIcon, KebabIcon, MessageIcon, PanelCloseIcon, PanelOpenIcon, PencilIcon, PinIcon, PlusIcon, PulseIcon, RestartIcon, SearchIcon, ShieldIcon, SkipForwardIcon, SpinnerIcon, StopSquareIcon, TrashIcon, WindowIcon, XIcon, svg };

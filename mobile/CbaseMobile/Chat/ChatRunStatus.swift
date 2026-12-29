@@ -5,21 +5,21 @@ import UIKit
 /// directly above the composer.
 ///
 /// It carries NO surface and no border: it is a row of the history like an answer,
-/// not a card in it. The hexagon with its box sits at the EDGE of the history, where the text
+/// not a card in it. The sign with its box sits at the EDGE of the history, where the text
 /// of every answer begins — word and bracket follow 6 pt behind. The font is that of the tool
 /// rows above (`.subheadline`, 15 pt).
 ///
 /// As in Claude Code, the row on the stage of both conversations carries the running tasks:
-/// [hexagon] "12s · 5k tokens" [pill "3 running tasks"] "Tinkering…". Which parts show is computed
+/// [sign of work] "12s · 5k tokens" [pill "3 running tasks"] "Tinkering…". Which parts show is computed
 /// by `RunningTasks.rowsParts` (bound to the web): without running work but with tasks — the wait
-/// phase, a background agent after the turn — only the RESTING hexagon and the pill; it says what
+/// phase, a background agent after the turn — only the RESTING sign and the pill; it says what
 /// is being waited for. The pill's content is in its sheet (`RunningTasksSheet`), which the
 /// chat root presents (a cell presents nothing).
 ///
 /// Without `laufende` the wait-phase form stays: there the parts do NOT all sit in one row —
 /// label, detail and the hint "you can keep writing" would exceed the width and each wrap on its
 /// own. The first row carries label + detail (the detail truncates), the hint sits below. The
-/// hexagon stands centered on the FIRST row (`ChatRowSymbol`).
+/// sign stands centered on the FIRST row (`ChatRowSymbol`).
 struct RunIndicator: View {
     let waiting: Bool
     let monitors: [String]
@@ -31,38 +31,19 @@ struct RunIndicator: View {
     let outputTokens: Int
     /// The running tasks (`ChatViewModel.runningTasks`) — set on the stage (`nil` is the wait-phase form).
     var runningTasks: RunningTasks.Result? = nil
-    /// Is the WORK running (`HistoryState.runRowVisible`)? Without it hexagon and word rest, the pill stays.
+    /// Is the WORK running (`HistoryState.runRowVisible`)? Without it sign and word rest, the pill stays.
     var running: Bool = true
     /// Tap on the pill (`ChatTimelineStage.onShowTasks`).
     var onPill: (() -> Void)? = nil
     @State private var now = Date()
-    /// Is the hexagon rotating? Flipped ONCE on appearing — the animation
-    /// below then repeats by itself and keeps running in Core Animation without
-    /// SwiftUI having to do anything per frame. What matters is that the value stays untouched afterwards: the
-    /// row is reconfigured on every token (runtime, token counter), and if the
-    /// animation hung on that, it would reset every second.
-    @State private var spinning = false
-    /// Under Reduce Motion `spinning` is never set — the hexagon stands still.
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: ChatRowSymbol.gap) {
-            // The identifier sits on the BOX, not on the rotating image: the hull of a rotated
-            // square is up to 41 % wider, its edge would wander with the angle — the box is what is
-            // measured, and it stands still (like `data-run-hex` on the web). An identifier on a
-            // stack AROUND the image is not enough: its frame is the hull of its content (measured
-            // 18.4 × 19.1 instead of 15 × 15) — hence its own, unrotated element in the box.
-            // At rest it carries the same ink as that of the metrics row (0.75) — paler looked smaller.
-            // When the work rests (wait phase), the hexagon rests and steps back; `spinning` follows `running`, and without
-            // rotation no animation runs (nil) — a repeated return to 0° would otherwise keep rotating backwards.
-            RowsHexagon()
-                .foregroundStyle(running ? AnyShapeStyle(.tint) : AnyShapeStyle(.tint.opacity(0.75)))
-                .rotationEffect(.degrees(spinning ? 360 : 0))
-                .animation(spinning ? .linear(duration: 1.6).repeatForever(autoreverses: false) : nil, value: spinning)
+            // The identifier sits on the BOX and not on what moves in it: the box is what is measured, and it stands still (like
+            // `data-run-hex` on the web). At rest it carries the same ink as that of the metrics row (0.75).
+            WorkMark(moves: running, share: ChatRowSymbol.markShare)
+                .opacity(running ? 1 : 0.75)
                 .accessibilityHidden(true)
                 .chatRowSymbol(identifier: "chat-run-hex")
-                .onAppear { if !reduceMotion && running { spinning = true } }
-                .onChange(of: running) { _, fresh in spinning = fresh && !reduceMotion }
             if let runningTasks {
                 // Wrap instead of truncate: if the row does not fit in the column (125 % text size,
                 // "at least 3 running tasks" with a long time), the word moves to a second row instead of shrinking to "…".
@@ -217,49 +198,23 @@ struct RunIndicator: View {
     }
 }
 
-/// The hexagon of the run and metrics rows — the same figure as `RowsHexIcon` on the web
-/// (`web/src/components/chat/RunDisplay.tsx`, path `M12 2l8.66 5v10L12 22l-8.66-5V7L12 2z`): corners on the circumscribed
-/// circle of radius 10 around the center of a 24 grid, stroke 2.2, round corners; the corner list is bound to the web path
-/// by `web/test/running-tasks.test.mjs`. The figure fills the box and stays centered on its middle (it rotates without wobble).
-///
-/// Why not the SF symbol `hexagon` (`HexagonMark`, stays for the loading view and lists): measured in the simulator, its ink
-/// begins 0.875 pt into the 15 pt box, the first letter of an answer (system font 17 pt) at 1.5 pt — the hexagon stood
-/// 0.625 pt BEFORE the text edge, at text size 125 % 0.5 pt. The symbol fills its box more than a letter fills its
-/// line. On the circumscribed circle of radius 10 the ink begins at 0.093 em (1.375 pt): −0.125 pt or +0.125 pt, under one device pixel.
-struct RowsHexagon: Shape {
-    /// The corners in the 24 grid, clockwise from the top tip — the web path, point by point.
-    static let corners: [(CGFloat, CGFloat)] = [(12, 2), (20.66, 7), (20.66, 17), (12, 22), (3.34, 17), (3.34, 7)]
-    static let stroke: CGFloat = 2.2
-
-    func path(in rect: CGRect) -> Path {
-        let e = min(rect.width, rect.height) / 24
-        let ox = rect.midX - 12 * e, oy = rect.midY - 12 * e
-        var outline = Path()
-        for (i, (x, y)) in Self.corners.enumerated() {
-            let point = CGPoint(x: ox + x * e, y: oy + y * e)
-            if i == 0 { outline.move(to: point) } else { outline.addLine(to: point) }
-        }
-        outline.closeSubpath()
-        // The stroke as a surface: so it grows with the box (text size), and `foregroundStyle` colors it like a symbol.
-        return outline.strokedPath(StrokeStyle(lineWidth: Self.stroke * e, lineJoin: .round))
-    }
-}
-
 /// The symbol at the front of the run display and of the metrics row after the run: a square box whose edge length
 /// follows the font size of the row — by the SAME computation as `.chatFont(.subheadline)`:
 /// the Dynamic Type curve of `.subheadline` (15 pt at category L), also for the app's text size. The box
-/// sits at the edge of the history; the hexagon's side air inside it (`RowsHexagon`) is that
+/// sits at the edge of the history; the sign's side air inside it (`markShare`) is that
 /// of a letter — its ink begins where that of the text begins (the box is measured anyway,
 /// as on the web: it is reproducible).
 ///
 /// Vertically the box is centered on the FIRST text row next to it: its middle lies as far
 /// above the baseline as the middle between ascender and descender of the system font
 /// (≈ 0.36 × font size, practically half the cap height). Over the baseline rather than over
-/// `.center`, because the wait-phase form has TWO rows — `.center` would put the hexagon between
+/// `.center`, because the wait-phase form has TWO rows — `.center` would put the sign between
 /// them.
 struct ChatRowSymbol: ViewModifier {
     /// Gap symbol → text, like that of the other symbol rows in the history.
     static let gap: CGFloat = 6
+    /// The sign of work in its box: its ink begins 0.09 of the font size inside, where that of a letter begins.
+    static let markShare: CGFloat = 0.94
     /// Middle between ascender and descender above the baseline, as a share of the font size.
     static let middleOverBaseline: CGFloat = {
         let font = UIFont.systemFont(ofSize: 100)
@@ -290,6 +245,6 @@ struct ChatRowSymbol: ViewModifier {
 }
 
 extension View {
-    /// Box of the hexagon in run display and metrics row (see `ChatRowSymbol`).
+    /// Box of the sign in run display and metrics row (see `ChatRowSymbol`).
     func chatRowSymbol(identifier: String? = nil) -> some View { modifier(ChatRowSymbol(identifier: identifier)) }
 }

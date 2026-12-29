@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AtRest } from "@/components/AtRest";
 import { ComposingGuard } from "@/components/ComposingGuard";
 import { TopNav } from "@/components/TopNav";
 import { PromptProvider } from "@/components/Prompts";
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: ACCENT_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: CHAT_FONT_INIT_SCRIPT }} />
         <ComposingGuard />
+        <AtRest />
         <BootSplash />
         {/* ⌘+ / ⌘− / ⌘0 in the client: BEFORE the GatewayGate so the text size gets the keys during login and environment
             start too (else only zoom would work there). Renders only the pill. */}

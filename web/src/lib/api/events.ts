@@ -19,7 +19,7 @@ const eventSubs = new Set<(evt: GlobalEvent) => void>();
 //
 // Remembering alone is not enough: the connection lives as long as ANY consumer holds it, and the
 // header (runs pill) holds it on every page, so the remembered "init" would age for hours and a
-// late subscriber would get that stale snapshot (a spinning hexagon for a finished chat, none for
+// late subscriber would get that stale snapshot (a flashing lamp for a finished chat, none for
 // a new one). So the state is KEPT CURRENT: every run/browsers event updates it, and a late
 // subscriber gets the CURRENT state instead of an old photo.
 let lastInit: GlobalEvent | null = null;

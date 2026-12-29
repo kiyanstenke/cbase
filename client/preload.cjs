@@ -44,6 +44,13 @@ if (location.protocol === "file:") {
       setTheme: (mode) => ipcRenderer.send("cbase:theme", mode),
       setTextSize: (stage) => ipcRenderer.send("cbase:textSize", stage),
       onTextSize: (cb) => listeners("cbase:text-size-command", cb),
+      // Whether the window has the focus: once at the beginning and at every change (client/main.js "cbase:window-focused").
+      onWindowFocus: (cb) => {
+        let told = false; // a change that came first is newer than the answer
+        const off = listeners("cbase:window-focus", (focused) => { told = true; cb(focused); });
+        void ipcRenderer.invoke("cbase:window-focused").then((focused) => { if (!told) cb(focused); }, () => {});
+        return off;
+      },
       // The desktop app's version for Settings → About (`app.getVersion()`). Its PRESENCE is the version switch: an older
       // client lacks it, and the web shows "unknown" for the desktop app.
       appVersion: () => ipcRenderer.invoke("cbase:app-version"),

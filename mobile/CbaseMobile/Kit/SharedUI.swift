@@ -409,17 +409,15 @@ struct ChatLoadingSkeleton: View {
     }
 }
 
-/// Centered loading state with a rotating hexagon (app signature).
+/// Centered loading state with the sign of work, which changes its shape.
 struct CbLoading: View {
     var label: String?
     var compact = false
 
     var body: some View {
         VStack(spacing: 11) {
-            HexagonMark()
+            WorkMark(moves: true)
                 .frame(width: compact ? 20 : 30, height: compact ? 20 : 30)
-                .foregroundStyle(.tint)
-                .symbolEffect(.rotate, options: .repeat(.continuous))
             if let label {
                 Text(label)
                     .font(.caption)
