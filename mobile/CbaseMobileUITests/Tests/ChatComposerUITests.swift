@@ -84,7 +84,7 @@ final class ChatComposerUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(
             app.buttons["Stop answering"].waitForExistence(timeout: 15),
             "The run must stand, or nothing queues"
@@ -254,7 +254,7 @@ final class ChatComposerUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Discuss the plan")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let card = app.descendants(matching: .any).matching(identifier: "ask-card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 25), "The question card is missing")
@@ -854,7 +854,7 @@ final class ChatComposerUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("First message")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         XCTAssertTrue(
             app.buttons["Stop answering"].waitForExistence(timeout: 15),
@@ -1021,7 +1021,7 @@ final class ChatComposerUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Three questions")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let card = app.descendants(matching: .any).matching(identifier: "ask-card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 25), "The question card is missing")
@@ -1175,7 +1175,7 @@ final class ChatComposerUITests: CbaseUITestBase {
         // ── Sending discards it — and it does not come back on reopening ──
         composer.tap()
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(app.buttons["Stop answering"].waitForExistence(timeout: 15), "The run did not start")
         XCTAssertTrue(
             waitUntil(timeout: 5) { (composer.value as? String)?.contains(marker) != true },

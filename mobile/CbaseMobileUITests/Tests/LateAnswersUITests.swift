@@ -335,7 +335,7 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 20))
         composer.tap()
         composer.typeText("Discuss the plan")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         let option = app.buttons.matching(identifier: "ask-option-0-1").firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 25), "The question card is missing")
         XCTAssertTrue(scrollUntilHittable(app, option))

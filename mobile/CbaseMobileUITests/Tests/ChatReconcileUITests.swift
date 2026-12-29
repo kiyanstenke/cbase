@@ -56,7 +56,7 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
         composer.tap()
         composer.typeText("Stream please")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         return app
     }
 
@@ -154,7 +154,7 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
         composer.tap()
         composer.typeText("Stream please")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let response = textsWith(app, "Stream-part-01").firstMatch
         XCTAssertTrue(response.waitForExistence(timeout: 15), "The stream run did not arrive")
@@ -439,7 +439,7 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
         composer.tap()
         composer.typeText("The first text")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(waitForFixture(timeout: 10) {
             self.fixtureJSON(server + "/fixture/message-held")?["arrived"] as? String == "The first text"
         }, "The message did not arrive")
@@ -469,7 +469,7 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
         composer.tap()
         composer.typeText("The very first text")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(waitForFixture(timeout: 15) {
             self.fixtureJSON(server + "/fixture/message-held")?["arrived"] as? String == "The very first text"
         }, "The message did not arrive")
@@ -482,7 +482,7 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertTrue(textsWith(app, "The container is restarting.").firstMatch.waitForExistence(timeout: 10), "The reason is not in the draft")
         XCTAssertTrue(waitUntil(timeout: 8) { composer.value as? String == "The very first text" }, "Not in the field: \(String(describing: composer.value))")
         attach(app, "Back in the draft")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(app.buttons["Stop answering"].waitForExistence(timeout: 15), "The second try did not start a turn")
         openDraft()
         XCTAssertTrue(composer.waitForExistence(timeout: 15))

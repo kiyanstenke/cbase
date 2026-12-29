@@ -204,7 +204,7 @@ class CbaseUITestBase: XCTestCase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         // First the evidence of the waiting phase (comes 900 ms after the start in the fixture), THEN the
         // checks — before that, "Tinkering…" would rightly stand.
@@ -1045,6 +1045,26 @@ class CbaseUITestBase: XCTestCase {
             Thread.sleep(forTimeInterval: 0.3)
         }
         return false
+    }
+
+    /// Sends what stands in the composer. `typeText` puts the software keyboard away for a moment and it comes back: the
+    /// button rides with it, and a tap at its old place sends nothing.
+    func tapSend(_ app: XCUIApplication) {
+        waitForSendAtRest(app)
+        app.buttons["chat-send"].firstMatch.tap()
+    }
+
+    /// The button has stood in one place for five looks; the keyboard is away for about three of them.
+    func waitForSendAtRest(_ app: XCUIApplication) {
+        let button = app.buttons["chat-send"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "The send button is missing")
+        var place = CGRect.null, still = 0
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            let now = button.frame
+            still = now == place ? still + 1 : 0
+            place = now
+            return still >= 4
+        }, "The send button does not come to rest")
     }
 
     /// Counterpart of `waitForExistence`: waits until an element has DISAPPEARED.

@@ -33,6 +33,7 @@ final class ChatStageUITests: CbaseUITestBase {
         XCTAssertTrue(app.staticTexts["Verlauf Antwort 22"].waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("run")
+        waitForSendAtRest(app)
         // The anchor lies BEFORE the tap: after `tap()` XCUITest waits for the app to be idle,
         // and an anchor afterwards would lie LATER than the arrival of the message in the
         // fixture — from which the run's duration counts. Under load it drifted the wrong way:
@@ -40,7 +41,7 @@ final class ChatStageUITests: CbaseUITestBase {
         // the tap itself in window width (1–2 probes; the attachment "Run window" carries the
         // tap duration per run) and lies guaranteed before the arrival.
         let sent = Date()
-        app.buttons["chat-send"].tap()
+        app.buttons["chat-send"].firstMatch.tap()
         let tapDuration = Date().timeIntervalSince(sent)
 
         let display = app.descendants(matching: .any).matching(identifier: "chat-run-indicator").firstMatch
@@ -121,7 +122,7 @@ final class ChatStageUITests: CbaseUITestBase {
         XCTAssertTrue(app.staticTexts["Verlauf Antwort 8"].waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Display")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let hits = app.descendants(matching: .any).matching(identifier: "chat-run-indicator")
         XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 25), "The run indicator is missing")
@@ -286,7 +287,7 @@ final class ChatStageUITests: CbaseUITestBase {
         XCTAssertTrue(app.staticTexts["Verlauf Antwort 22"].waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Slide in")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(
             app.staticTexts["Slide in"].waitForExistence(timeout: 20),
             "The sent message does not appear in the history"
@@ -462,7 +463,7 @@ final class ChatStageUITests: CbaseUITestBase {
         XCTAssertTrue(app.staticTexts["Verlauf Antwort 1"].waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Short")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(
             app.staticTexts["Short"].waitForExistence(timeout: 20),
             "The sent message does not appear in the history"
@@ -964,7 +965,7 @@ final class ChatStageUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Groups")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         // The run: the collective row appears open, then the turn ends and it collapses.
         let group = app.staticTexts

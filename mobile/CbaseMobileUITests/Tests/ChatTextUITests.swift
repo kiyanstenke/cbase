@@ -385,7 +385,7 @@ final class ChatTextUITests: CbaseUITestBase {
         // Do not measure the keyboard movement before sending.
         Thread.sleep(forTimeInterval: 1.5)
         let prior = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(app.staticTexts["Test drive"].waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 3.0)
         let after = (try? String(contentsOfFile: out, encoding: .utf8)) ?? "(no File)"

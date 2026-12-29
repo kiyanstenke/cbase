@@ -72,7 +72,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let contains: (String) -> XCUIElement = { text in
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -181,7 +181,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         // The dot itself is a shape INSIDE the button and not graspable for XCUITest. It becomes
         // measurable via the value of the button it hangs on — for that `HeaderButton` needs a line:
@@ -277,7 +277,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let marker = app.buttons["chat-agent-row"].firstMatch
         XCTAssertTrue(marker.waitForExistence(timeout: 25), "The subagent's marker is missing in the history")
@@ -667,7 +667,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         // The old place is empty.
         XCTAssertFalse(
@@ -830,7 +830,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let button = app.buttons["chat-agents"]
         XCTAssertTrue(button.waitForExistence(timeout: 20), "The subagent button is missing in the chat header")
@@ -931,7 +931,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Go")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let button = app.buttons["chat-agents"]
         XCTAssertTrue(button.waitForExistence(timeout: 20), "The subagent button is missing in the chat header")
@@ -1378,7 +1378,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 25), "The composer is missing")
         composer.tap()
         composer.typeText("Pending")
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         // ── Counter-test: in the running turn it runs ──
         // Searched via the LABEL: the first `chat-tool-row` of the run is the task list (TodoWrite,
@@ -1565,13 +1565,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Edge")
-        // The button rides up with the keyboard; a tap at its old place sends nothing.
-        var before = CGRect.null
-        _ = waitUntil(timeout: 5) {
-            defer { before = app.buttons["chat-send"].frame }
-            return app.keyboards.firstMatch.exists && app.buttons["chat-send"].frame == before
-        }
-        app.buttons["chat-send"].tap()
+        tapSend(app)
 
         let response = app.staticTexts["Erste Antwort."]
         XCTAssertTrue(response.waitForExistence(timeout: 20), "The streamed text did not arrive")

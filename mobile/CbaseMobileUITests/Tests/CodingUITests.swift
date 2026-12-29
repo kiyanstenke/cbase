@@ -278,7 +278,7 @@ final class CodingUITests: CbaseUITestBase {
         composer.tap()
         composer.typeText("Short run")
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 5))
-        app.buttons["chat-send"].tap()
+        tapSend(app)
         XCTAssertTrue(app.buttons["Stop answering"].waitForExistence(timeout: 20), "The run did not start")
         XCTAssertTrue(
             app.buttons["Stop answering"].waitForNonExistence(timeout: 90),
