@@ -254,6 +254,7 @@ function dropBoardEntry(id) {
 /** The chats of every tree whose board has an entry outside the trash (a Set of ids), for the chat lists: ONE query. */
 function chatsWithBoard() {
   return new Set(db.prepare(`WITH RECURSIVE t(id) AS (SELECT root_id FROM board_entries WHERE deleted_at IS NULL
+      AND root_id NOT IN (SELECT id FROM chats WHERE parent_chat_id IS NOT NULL AND ${NOT_GRAPH_CHILD})
     UNION SELECT c.id FROM chats c JOIN t ON c.parent_chat_id = t.id WHERE c.${NOT_GRAPH_CHILD}) SELECT id FROM t`).all().map((r) => r.id));
 }
 

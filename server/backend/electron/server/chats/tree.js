@@ -209,6 +209,22 @@ export function memberStarted(parentId, childId) {
   if (running) running.members[childId] = own;
 }
 
+/** A person put chats together or apart (./team.js) and `chatId` hears of it by a hint: its digest does not say it again. `change`: old members → new ones. */
+function knows(chatId, change) {
+  const before = store.familyOf(chatId);
+  const reportId = before.seenMembers ? before.seenReportId : newestId(store.lastReports(treeMembers(chatId).map((m) => m.chat.id)));
+  store.setSeen(chatId, { reportId, members: change({ ...before.seenMembers }) });
+  const running = carried.get(chatId);
+  if (running) running.members = change({ ...running.members });
+}
+/** `chatId` knows that `otherId` is in its tree. */
+export const memberCame = (chatId, otherId) => knows(chatId, (m) => ({ ...m, [otherId]: { t: store.getChat(otherId)?.title || "", a: 0 } }));
+/** It knows of nobody any more who is not in its tree: the hint said that it left the others, or that one left it. */
+export function membersLeft(chatId) {
+  const here = new Set(treeMembers(chatId).map((m) => m.chat.id));
+  knows(chatId, (m) => Object.fromEntries(Object.entries(m).filter(([id]) => here.has(id))));
+}
+
 /** Only the main run of a coding chat is told what happens around it. */
 export const hasDigest = (chat, toolset = "") => !toolset && chat?.kind === "normal" && !chat.specialRole;
 

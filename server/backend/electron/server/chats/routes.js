@@ -82,6 +82,7 @@ import { airlockChatRoutes } from "../toolchain/airlock-routes.js";
 import { userBrowserChatRoutes, closeChatBrowser } from "../devtools/user-browser.js";
 import { outputsChatRoutes } from "./outputs-routes.js";
 import { childChatRoutes } from "./child-routes.js";
+import { teamChatRoutes } from "./team.js";
 import { boardChatRoutes } from "../board/routes.js";
 
 export async function chatFolderRoutes(ctx) {
@@ -386,6 +387,7 @@ export async function chatRoutes(ctx) {
           dynWorkflowChatRoutes, // library of the dynamic workflows (tools _list/_save)
           communicationChatRoutes, // agent communication (cbase_agents_list)
           childChatRoutes, // an agent's child chats: start, list, stop (tool cbase_child_chat, ./child-routes.js)
+          teamChatRoutes, // a person puts the chat under another one or takes it out: /parent (./team.js)
           boardChatRoutes, // the board of the chat's tree: /agent-board (tool cbase_board), /board… (web and iOS)
           outerLoopChatRoutes, // /outer-loop… (analysis route behind the chat analysis tool, chat info)
           agendaChatRoutes, // agenda per coding chat: GET/PUT /agenda (tools cbase_agenda, cbase_agenda_write; the rail)

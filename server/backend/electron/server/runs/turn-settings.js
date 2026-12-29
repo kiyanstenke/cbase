@@ -1,4 +1,4 @@
-// The settings of the chat's row a turn was started with: provider and which account of it (the choice of the workspace), model, permission mode, effort level, goal and role. They are fixed in
+// The settings of the chat's row a turn was started with: provider and which account of it (the choice of the workspace), model, permission mode, effort level, goal, role, and how it reports as a child chat. They are fixed in
 // the process — its flags, its instructions —, and the process outlives the turn (background work, a queue handed over at the `result`).
 // If the person changes one meanwhile, the next message must not go into that process: it would run with the old model, or with
 // full access in a chat that shows plan mode. Like another instance (./instance.js turnInstanceDifferent): the wait phase yields, the
@@ -24,7 +24,7 @@ export function settingsOf(chatId) {
   const c = store.getChat(chatId);
   if (!c) return "";
   const goal = c.goalPaused ? "" : String(c.goal || "").trim();
-  return JSON.stringify([c.provider || "", c.model || "", c.permissionMode || "", c.effort || "", goal, store.familyOf(chatId).role, accountAt({ chatId, workspaceId: c.workspaceId, provider: providerForChat(c) })]);
+  return JSON.stringify([c.provider || "", c.model || "", c.permissionMode || "", c.effort || "", goal, store.familyOf(chatId).role, accountAt({ chatId, workspaceId: c.workspaceId, provider: providerForChat(c) }), ...(c.parentChatId ? [store.familyOf(chatId).wakeMode] : [])]);
 }
 export const pinSettings = (chatId, settings) => { pinned.set(chatId, settings); };
 export const releaseSettings = (chatId) => { pinned.delete(chatId); };

@@ -6,7 +6,7 @@
 //     (`child_chat_id`); the column only names its orchestrator. It is in no chat list, in no folder, never forked.
 //     `store.graphStartOfChild` and `chats/genus.js:isChildChat` keep meaning exactly this kind.
 //   · the child chat an AGENT started (chats/child-chats.js, MCP cbase_child_chat) — a full coding chat in the parent's
-//     folder, shown indented under it. Only the column links it.
+//     folder, shown indented under it. Only the column links it. The same is a chat a PERSON put under another one (chats/team.js).
 //
 // THE ARCHIVE RULE LIVES IN THE DATABASE (like the folder rule, store/chats.js initArchiveSchema): "an active chat has no
 // archived ancestor". Two triggers keep it:
@@ -108,6 +108,22 @@ function childChatsMoveUp(chatId) {
   return db.prepare("UPDATE chats SET parent_chat_id = ? WHERE parent_chat_id = ?").run(parent, String(chatId ?? "")).changes;
 }
 
+/**
+ * A person puts a chat under another one (chats/team.js). The write itself asks whether both are there, active and in one workspace, and whether the new parent
+ * stands below the chat: over EVERY link upwards, those of graph runs too. What it owed and had not delivered was meant for the old parent and is over
+ * (as chat_family_detached does it for one that leaves for good). → written?
+ */
+function chatUnder(chatId, parentId) {
+  const written = db.prepare(`WITH RECURSIVE a(id) AS (SELECT :parent UNION SELECT c.parent_chat_id FROM chats c JOIN a ON c.id = a.id WHERE c.parent_chat_id IS NOT NULL)
+    UPDATE chats SET parent_chat_id = :parent WHERE id = :chat AND archived_at IS NULL AND id NOT IN (SELECT id FROM a)
+      AND EXISTS (SELECT 1 FROM chats p WHERE p.id = :parent AND p.archived_at IS NULL AND p.workspace_id = chats.workspace_id)`).run({ chat: String(chatId), parent: String(parentId) }).changes > 0;
+  if (written) {
+    db.prepare("UPDATE chat_family SET owes = 0 WHERE chat_id = ? AND owes = 1").run(String(chatId));
+    db.prepare("UPDATE chat_reports SET due = 0 WHERE chat_id = ? AND delivered_at IS NULL AND due IS NOT 0").run(String(chatId));
+  }
+  return written;
+}
+
 /** The descendants that went into the archive together with a chat archived at `archivedAt` (the same timestamp). */
 function descendantsArchivedWith(chatId, archivedAt) {
   if (archivedAt == null) return [];
@@ -151,4 +167,4 @@ function deleteChatWorktree(chatId) {
   db.prepare("DELETE FROM chat_worktrees WHERE chat_id = ?").run(String(chatId ?? ""));
 }
 
-export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, chatsInWorktree, worktreesWithoutChat, deleteChatWorktree };
+export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, chatUnder, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, chatsInWorktree, worktreesWithoutChat, deleteChatWorktree };

@@ -279,6 +279,7 @@
     "chat-tree-mixed.test.js",
     "chat-tree-project.test.js",
     "chat-tree-sibling.test.js",
+    "chat-team.test.js",
     "chat-fork-providers.test.js",
     "turn-settings.test.js",
     "unanswered-turn.test.js",

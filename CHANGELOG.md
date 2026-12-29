@@ -17,7 +17,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   made from it. Nothing of the folder, the branch and the open changes of the chat that starts it goes along, and the answer says so. A fork into another project is refused.
 - A child chat can start another chat beside itself (`sibling` of `cbase_child_chat`). The new chat belongs to the same parent chat and reports there, and the parent chat is told at once
   who started it, with which role and task. Place, model and permissions are those of the chat that starts it.
+- You can put a chat that exists under another chat of the same workspace, with a role and with when its reports wake that chat, and take it out again: "Add to a team…" and
+  "Take out of the team" in the menu of a chat, on the web and on iOS. The chat keeps its history, model, place, permissions and project and brings its child chats. The agents hear
+  it in front of their next turn; nobody is woken for it. A board the chat had of its own rests while it is in a team and is there again afterwards. Not for the chat of a scheduled
+  job, the child chat of a workflow or a chat in the archive, and no agent can do it.
 - HTTP API: `POST /api/chats/:id/child-chats` takes `project` and `sibling`, and its answer names `project` and `parent`. A delivered report can carry the state `started`.
+- HTTP API: `GET /api/chats/:id/parent` says under which chats a chat can be put, `PUT` with `parentId`, `role` and `wake` does it (`parentId: null` takes it out).
 
 ## [0.22.0] - 2026-12-29
 

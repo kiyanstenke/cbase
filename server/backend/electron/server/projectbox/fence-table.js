@@ -273,6 +273,9 @@ export const FENCE_TABLE = Object.freeze([
   // another project of the same workspace that is named, as a message reaches a chat there (chat-agent-send): in that project's own container,
   // with what is allowed there. List and stop only reach descendants of `:chat` (chats/child-chats.js).
   Z("chat-child-chats", ["GET", "POST"], "/api/chats/:chat/child-chats/**", "allowed", MCP),
+  Z("chat-parent", "*", "/api/chats/:chat/parent", "rejected", {
+    reason: "only the person puts an existing chat under another one or takes it out again",
+    withoutMcp: "“Add to a team” in the menu of a chat (web and iOS)" }),
   // The board of the tree `:chat` is in (MCP cbase_board, board/routes.js): the main agent of `:chat` acts. Like a message to another chat it
   // reaches the whole tree, also chats of other instances. The routes under /board stand for the PERSON.
   Z("chat-agent-board", "POST", "/api/chats/:chat/agent-board", "allowed", MCP),
