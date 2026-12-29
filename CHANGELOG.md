@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-29
+
 ### Added
 
 - A window nobody works in stands still: on the web and in the desktop app every endless animation is paused as soon as the window loses the focus, and the accent colour turns grey until it is
@@ -1620,7 +1622,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/kiyanstenke/cbase/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/kiyanstenke/cbase/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/kiyanstenke/cbase/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...v0.21.0
