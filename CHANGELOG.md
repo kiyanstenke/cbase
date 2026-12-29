@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- The lamp of a working chat blinks once a second, softly, instead of flashing twice.
+- The mark of cbase in a working chat turns into a wave, a knot and a ribbon in space and back again. Where there is more room, at the start, while something loads and in an empty chat, it goes
+  through seven shapes, among them a double helix, a wound ring and a globe. It stands still in a window nobody works in and with reduced motion. On the web and on iOS;
+  there it goes through the shapes once in an empty chat and then rests, to spare the battery.
+
+### Fixed
+
+- iOS: in a task list that stands in the history the item an agent works on turns a ring while the turn runs; it stood still.
+
 ## [0.23.1] - 2026-12-29
 
 ### Added

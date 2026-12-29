@@ -274,7 +274,7 @@ private struct ToolBlockRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 ToolGroupRow(blocks: [block], label: block.toolLabel, live: live)
                 // At the edge like every row — the indent belonged to the icon column.
-                TodoListView(todos: todos)
+                TodoListView(todos: todos, running: live)
             }
             .padding(.vertical, 3)
         } else {
@@ -559,39 +559,54 @@ struct NativeTaskBar: View {
     static let radius: CGFloat = 20
 }
 
-/// The mark of the item in work: a short arc turning on a faint ring. Driven by the clock (`TimelineView`), so it keeps its
-/// pace across re-renders and does not animate the row's position; with Reduce Motion, and while no turn runs, it stands still.
+/// The mark of the item in work: a short arc turning on a faint ring. By phases, so the system turns it and no view is computed per frame; with Reduce Motion, and while
+/// the chat is not at work, it stands still.
 struct TaskActiveSpinner: View {
     let running: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion || !running)) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
-            ZStack {
-                Circle().stroke(Color.accentColor.opacity(0.22), lineWidth: 1.75)
-                Circle()
-                    .trim(from: 0, to: 0.3)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
-                    .rotationEffect(.degrees(reduceMotion || !running ? 0 : turn * 360))
+        Group {
+            if running, !reduceMotion {
+                PhaseAnimator([0.0, 1.0]) { ring($0) } animation: { $0 == 1 ? .linear(duration: 0.9) : nil }
+            } else {
+                ring(0)
             }
-            .padding(1)
         }
+        .padding(1)
         .accessibilityElement()
         .accessibilityLabel(L("in progress"))
+    }
+
+    private func ring(_ turn: Double) -> some View {
+        ZStack {
+            Circle().stroke(Color.accentColor.opacity(0.22), lineWidth: 1.75)
+            Circle()
+                .trim(from: 0, to: 0.3)
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                .rotationEffect(.degrees(turn * 360))
+        }
     }
 }
 
 private struct TodoListView: View {
     let todos: [ToolTodo]
+    /// The turn that wrote the list still runs: the item in work turns the ring of `NativeTaskBar`.
+    let running: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(todos) { todo in
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: symbol(for: todo))
-                        .foregroundStyle(color(for: todo))
-                        .frame(width: 15)
+                    Group {
+                        if todo.status == "in_progress" {
+                            TaskActiveSpinner(running: running).frame(width: 14, height: 14).padding(.top, 1)
+                        } else {
+                            Image(systemName: todo.status == "completed" ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(todo.status == "completed" ? Color.green : Color.secondary)
+                        }
+                    }
+                    .frame(width: 15)
                     Text(todo.status == "in_progress"
                         ? (todo.activeForm?.isEmpty == false ? todo.activeForm! : todo.content)
                         : todo.content)
@@ -604,18 +619,6 @@ private struct TodoListView: View {
         }
         .padding(9)
         .background(CbColor.elevated, in: RoundedRectangle(cornerRadius: 9))
-    }
-
-    private func symbol(for todo: ToolTodo) -> String {
-        todo.status == "completed"
-            ? "checkmark.square.fill"
-            : todo.status == "in_progress" ? "circle.inset.filled" : "square"
-    }
-
-    private func color(for todo: ToolTodo) -> Color {
-        todo.status == "completed"
-            ? .green
-            : todo.status == "in_progress" ? .accentColor : .secondary
     }
 }
 

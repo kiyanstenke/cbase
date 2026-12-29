@@ -1565,6 +1565,12 @@ final class ChatRowsUITests: CbaseUITestBase {
         XCTAssertTrue(composer.waitForExistence(timeout: 25))
         composer.tap()
         composer.typeText("Edge")
+        // The button rides up with the keyboard; a tap at its old place sends nothing.
+        var before = CGRect.null
+        _ = waitUntil(timeout: 5) {
+            defer { before = app.buttons["chat-send"].frame }
+            return app.keyboards.firstMatch.exists && app.buttons["chat-send"].frame == before
+        }
         app.buttons["chat-send"].tap()
 
         let response = app.staticTexts["Erste Antwort."]

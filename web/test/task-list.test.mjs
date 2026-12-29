@@ -78,7 +78,8 @@ test("hidden: the history skips the call, the bar reads it", () => {
   assert.match(stage, /<NativeTaskBar tasks=\{nativeTasks\} running=\{busy \|\| waiting\} \/>/, "and says whether the chat is at work");
   const swift = (f) => fs.readFileSync(path.join(webDir, "..", "mobile", "CbaseMobile", "Chat", f), "utf8");
   assert.match(swift("ChatComposer.swift"), /NativeTaskBar\(tasks: model\.nativeTasks, running: model\.busy \|\| model\.waiting\)/, "iOS too");
-  assert.match(swift("ChatToolRows.swift"), /TimelineView\(\.animation\(paused: reduceMotion \|\| !running\)\)/, "and its ring stands still then");
+  assert.match(swift("ChatToolRows.swift"), /if running, !reduceMotion \{\s*PhaseAnimator/, "and its ring stands still then");
+  assert.match(swift("ChatToolRows.swift"), /TodoListView\(todos: todos, running: live\)/, "the list in the history turns the same ring, as long as its turn runs");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_list", [])), true);
 });
 

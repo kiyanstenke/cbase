@@ -108,4 +108,4 @@ function EnvStarting() {
 }
 
 // The mark of cbase, which moves: the same sign as in a chat that works.
-const CbSpinner = () => <span className="inline-flex text-accent"><WorkMark size={34} moves /></span>;
+const CbSpinner = () => <span className="inline-flex text-accent"><WorkMark size={64} moves /></span>;

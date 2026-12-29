@@ -201,7 +201,7 @@ struct BootSplashView: View {
 
     private var lockup: some View {
         HStack(spacing: 14) {
-            CbaseLogo(size: 62)
+            WorkMark(moves: true).frame(width: 62, height: 62)
             Text("cbase")
                 .cbFont(42, weight: .bold)
                 .foregroundStyle(.primary)
@@ -230,7 +230,7 @@ private struct LoadingScreen: View {
     var body: some View {
         VStack(spacing: 18) {
             WorkMark(moves: true)
-                .frame(width: 42, height: 42)
+                .frame(width: 64, height: 64)
             Text(title)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

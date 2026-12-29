@@ -417,7 +417,7 @@ struct CbLoading: View {
     var body: some View {
         VStack(spacing: 11) {
             WorkMark(moves: true)
-                .frame(width: compact ? 20 : 30, height: compact ? 20 : 30)
+                .frame(width: compact ? 20 : 44, height: compact ? 20 : 44)
             if let label {
                 Text(label)
                     .font(.caption)

@@ -756,13 +756,12 @@ struct MobileChatView: View {
     /// (`keyboardHeight`). It lies BEHIND the stage and takes no taps; the project choice is a row in the composer's strip
     /// stack.
     ///
-    /// Like the start page of the Claude app: the lens above the greeting (like the star there — the lens stays blue, the
-    /// logo rule forbids recolouring it), the greeting one step muted, in the system font (`cbTitle(.greeting)`). The
+    /// Like the start page of the Claude app: the mark above the greeting (like the star there), turning through its shapes; the greeting one step muted, in the system font (`cbTitle(.greeting)`). The
     /// identifier sits on the TEXT (the test looks for `staticTexts["chat-empty-greeting"]`) — on the stack it would
     /// override the children.
     private var emptyGreeting: some View {
         VStack(spacing: 14) {
-            CbaseLogo(size: 36)
+            WorkMark(moves: true, once: true).frame(width: 64, height: 64)
             Text(ChatComposer.greeting())
                 .cbTitle(.greeting)
                 .foregroundStyle(CbColor.textSecondary)

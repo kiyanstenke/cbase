@@ -17,7 +17,7 @@ const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.tsx?$/.t
 test("(1) the rule knows every class whose animation has no end", () => {
   const rule = css.slice(css.indexOf(":root[data-at-rest] :is("), css.indexOf("animation-play-state: paused !important"));
   const endless = [...css.matchAll(/([^{}]+)\{[^{}]*animation:[^;}]*\binfinite\b[^{}]*\}/g)].flatMap((m) => m[1].split(",")).map((s) => s.trim().split(/[\s>]+/).at(-1).match(/\.[\w-]+/)[0]);
-  assert.ok(endless.length >= 14, `the instrument: ${endless.length}`);
+  assert.ok(endless.length >= 13, `the instrument: ${endless.length}`);
   for (const name of new Set(endless)) assert.ok(new RegExp(`\\${name}(?![\\w-])`).test(rule), `${name} goes on moving`);
   // Those of Tailwind are paused as one; so each that is written out must be one without end, or what fades in once would stay invisible.
   assert.ok(rule.includes('[class*="animate-"]'));
@@ -69,4 +69,27 @@ test("(4) in the app its window counts, and an app that does not say it never re
   tell(true);
   assert.equal(app.marks.size, 0);
   assert.equal((await load({ focus: false, shell: {} })).marks.size, 0);
+});
+
+test("(5) what is drawn picture by picture stands still with the window, in the colours of rest, and goes on where it was", async () => {
+  let next = null, id = 0, ended = 0;
+  globalThis.requestAnimationFrame = (f) => { next = f; return ++id; };
+  globalThis.cancelAnimationFrame = () => { if (next) ended++; next = null; };
+  const { mod, go } = await load(), seen = [];
+  const picture = (ms) => { const f = next; next = null; f(ms); };
+  const end = mod.everyPicture((s) => seen.push(Math.round(s * 1000)));
+  assert.deepEqual(seen, [0], "the first at once");
+  const start = performance.now();
+  picture(start + 40); picture(start + 50); picture(start + 80);
+  assert.equal(seen.length, 3, "one within 30 ms of the last is left out");
+  go(false);
+  assert.deepEqual([next, seen.length, seen.at(-1)], [null, 4, seen.at(-2)], "once more, with the time it stopped at");
+  go(true);
+  assert.ok(next, "and on");
+  picture(performance.now() + 5000);
+  assert.ok(seen.at(-1) - seen.at(-2) <= 100, "a gap is no time");
+  end();
+  assert.equal(next, null);
+  go(false);
+  assert.equal(seen.length, 5, "ended");
 });

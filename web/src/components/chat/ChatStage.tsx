@@ -56,6 +56,7 @@ import { contextDisplay, contextTitleText } from "@/lib/context-display";
 import { ArchiveEntry } from "@/components/ArchiveEntry";
 import { OuterLoopChatSheet } from "@/components/outerloop/OuterLoopChatSheet";
 import { SkillToolWorkspace } from "@/components/SkillToolCard";
+import { WorkMark } from "@/components/WorkMark";
 import { ChatTabBar, ChatTabTitle } from "@/components/chat/ChatTabBar";
 import { ChatCodeArea } from "@/components/chat/ChatCodeArea";
 import type { ChatTabsState } from "@/components/chat/chatTabs";
@@ -850,6 +851,7 @@ export function ChatStage(props: ChatStageProps) {
             JSX would greet everyone with the same foreign name. Guard: the private-name scan of tools/check/cleanliness.mjs. */}
         {empty && (
           <div className="cb-tab-enter mb-7 flex flex-col items-center px-4 text-center">
+            {!archived && <span className="mb-6 text-accent"><WorkMark size={72} moves /></span>}
             <h1 className="text-[28px] font-medium tracking-[-0.02em]">{t(greeting())}</h1>
             {/* In the archive nothing invites writing. */}
             {archived && <p className="mt-3 text-[13.5px] leading-relaxed text-dim">{t("This chat is archived.")}</p>}
