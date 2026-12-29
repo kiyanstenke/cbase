@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { T } from "../electron/server/i18n.js";
 import * as store from "../electron/server/store.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import { MODEL, PROVIDERS, plan, withProviders } from "./chat-tree-harness.mjs";
@@ -51,7 +52,7 @@ for (const [n, p] of PROVIDERS.entries()) test(`(1) ${p}: a child in another pro
     const turn = turns().findLast((t) => t.p === other && t.text.includes("PLAN="));
     const seen = `${turn.system || ""}${turn.text}`;
     assert.ok(seen.includes(beta.path) && !seen.includes(alpha.path), "its instructions are those of its own project");
-    assert.deepEqual((await reports(lead.id)).map((r) => [r.address, r.state, r.text]), [[`chat:${kid.id}`, "done", "IN-BETA"]]);
+    assert.deepEqual((await reports(lead.id)).map((r) => [r.address, r.state, r.text]), [[`chat:${kid.id}`, "done", `IN-BETA\n${T`Project: ${"Beta"} — its paths and branches are those of that project.`}`]]);
   }
 }));
 

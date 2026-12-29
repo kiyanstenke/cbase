@@ -6,23 +6,26 @@
 //                                  `ownBoard`: it stands alone and has a board with something on it, which rests while it is in a team
 //   PUT /api/chats/:id/parent   { parentId: "<id>" | null, role?, wake? } → 200 { chat }; null = it stands alone again. `role` missing: it keeps the one it has;
 //                                  `wake` missing: "each" for a new parent. The parent it has already: only role and wake are changed
-// ONLY THE PERSON. No tool leads here; the fence of a project container and the marks of a run are refused like at the board (../board/routes.js).
+// FOR THE PERSON, as the board's routes are (../board/routes.js): no tool leads here, and the fence of a project container and the marks of a run are refused. An agent with a shell outside
+// a project container can reach the route without a mark all the same: like there, that is not held.
 //
-// THE CHAT KEEPS history, model, place, permissions and project, and brings its own child chats. In the lists a family stands together, so inside one project it goes into the
-// folder of its new parent, with its child chats, as a moved parent takes its own along (./routes.js).
+// THE CHAT KEEPS history, model, permissions, project and its place, the folder with its context files too, and brings its own child chats, which keep theirs. The lists show it
+// below its parent wherever that one stands (web/src/lib/chat-tree.ts chatPlaces).
 // WHO CANNOT, on either side: the chat of a scheduled job, the child chat of a workflow, one in the archive, one of another workspace, and a parent that stands below the chat
 // (store.chatUnder asks that in the write).
 // FROM WHEN. The tree counts at once: whatever a chat reports from now on, in the middle of a turn too, goes to the new parent. What it had reported before goes to the old one
 // (./child-reports.js leavesFamily), and it owes nobody anything: a debt begins with the first message or task of the new parent. The agents, the chat's own and that of the old and
 // the new parent, hear it in front of their next turn (../runs/hints.js): nobody is woken. What stands in the instructions, how it reports and its role, counts from its next turn on.
-// THE BOARD is that of the topmost chat. One the chat had of its own rests meanwhile, untouched, and is there again when it stands alone: put together, its rules would count for
-// everybody. As long as something there waits for the person it cannot go, for nobody could answer. On the board it leaves its tasks become free (../board/wakes.js freeLeavers).
+// THE BOARD is that of the topmost chat. One the chat had of its own rests meanwhile and is there again when it stands alone: put together, its rules would count for
+// everybody. What the chats that go work on among themselves goes with them, there and back (../board/change.js tasksGoAlong); any other task they have on the board they leave
+// becomes free (../board/wakes.js freeLeavers). As long as something of theirs waits there for the person the chat cannot go, neither in nor out: nobody could answer.
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { T } from "../i18n.js";
 import * as store from "../store.js";
 import { broadcast } from "../runtime/sse.js";
 import { depositHint } from "../runs/hints.js";
 import { quotable } from "../board/board-message.js";
+import { tasksGoAlong } from "../board/change.js";
 import { HUMAN } from "../board/rules.js";
 import { leavesFamily, settleSoon } from "./child-reports.js";
 import { roleSavable } from "./child-chats.js";
@@ -45,14 +48,17 @@ const waitsForPerson = (rootId) => store.boardAsks(rootId).length > 0 || store.b
 function refusalFor(chat) {
   const why = outside(chat);
   if (why) return why;
-  return !isAgentChild(chat) && waitsForPerson(chat.id) ? ["BOARD_WAITS", T("Something on the board of this chat still waits for you. Answer it first: the board rests while the chat is in a team.")] : null;
+  if (!isAgentChild(chat)) return waitsForPerson(chat.id) ? ["BOARD_WAITS", T("Something on the board of this chat still waits for you. Answer it first: the board rests while the chat is in a team.")] : null;
+  const going = new Set(withBelow(chat.id));
+  return store.boardAsks(treeRoot(chat.id)).some((a) => going.has(a.chatId)) ? ["BOARD_WAITS", T("On the board this chat, or a chat below it, still waits for your answer. Answer it first: the question would be gone with the chat.")] : null;
 }
+const withBelow = (id) => [id, ...store.chatDescendantIds(id, { archive: "including" })];
 const parentOf = (chat) => (isAgentChild(chat) ? store.getChat(chat.parentChatId) : null);
 const hasOwnBoard = (chat) => !isAgentChild(chat) && store.chatsWithBoard().has(chat.id);
 
 export function teamView(chat) {
   const refusal = refusalFor(chat), family = store.familyOf(chat.id);
-  const below = new Set([chat.id, ...store.chatDescendantIds(chat.id, { archive: "including" })]);
+  const below = new Set(withBelow(chat.id));
   const chats = refusal ? [] : store.listChats(chat.workspaceId, { onlyWithMessage: true })
     .filter((c) => !below.has(c.id) && c.id !== chat.parentChatId && !outside(c) && canHaveBoard(c.id))
     .sort((a, b) => b.updatedAt - a.updatedAt).map(({ id, title, projectId, updatedAt }) => ({ id, title, projectId: projectId || null, updatedAt }));
@@ -68,7 +74,7 @@ function tell(chat, { from, to, rests }) {
   if (to) {
     depositHint(chat.id, `The person put this chat under the chat ${named(to)}, which is its parent chat from now on.${past} What you know, your place, your permissions and your project stay as they were. `
       + `That asks nothing of you yet: go on with what the person gave you. What the parent chat asks of you comes as a message, and you report to it with cbase_child_chat, action 'report'. The board of its tree is yours too (cbase_board).`
-      + `${role ? " Your role stands in your instructions." : ""}${rests ? " The board this chat had of its own rests meanwhile: its tasks and rules do not count here." : ""}`, SOURCE);
+      + `${role ? " Your role stands in your instructions." : ""}${rests ? " The board this chat had of its own rests meanwhile: what stands there does not count here. The tasks you and your child chats were working on came along to the board of this tree, under the same keys." : ""}`, SOURCE);
     depositHint(to.id, `The person put the chat ${named(chat)} under this one: it is a child chat of this chat from now on, with a history of its own${below ? ` and ${below} child chat${below > 1 ? "s" : ""} below it` : ""}.${role ? ` Its role: ${quotable(role).slice(0, 300)}` : ""} `
       + `It has no task from you yet. Write to it with cbase_agent_send; what it reports comes here by itself.`, SOURCE);
   } else {
@@ -86,13 +92,13 @@ export function setParent(chat, { parentId, role, wake }) {
   if ((from?.id || null) === parentId) { settings(); changed(chat.id); return store.getChat(chat.id); }
 
   const to = parentId === null ? null : store.getChat(parentId);
+  const why = refusalFor(chat);
+  if (why) throw no(409, ...why);
   if (parentId !== null) {
-    const why = refusalFor(chat);
-    if (why) throw no(409, ...why);
     if (!to || to.workspaceId !== chat.workspaceId) throw no(404, "UNKNOWN_CHAT", T("This workspace has no such chat."));
     const its = outside(to) || (canHaveBoard(to.id) ? null : ["WORKFLOW", T("The chat of a workflow belongs to the chat that started it.")]);
     if (its) throw no(409, ...its);
-    if (to.id === chat.id || store.chatDescendantIds(chat.id, { archive: "including" }).includes(to.id)) throw no(409, "CYCLE", T("That chat belongs to this one already."));
+    if (to.id === chat.id || withBelow(chat.id).includes(to.id)) throw no(409, "CYCLE", T("That chat belongs to this one already."));
   }
   const rests = hasOwnBoard(chat), before = treeRoot(chat.id);
   leavesFamily(chat);
@@ -100,9 +106,7 @@ export function setParent(chat, { parentId, role, wake }) {
     if (to ? !store.chatUnder(chat.id, to.id) : !store.updateChat(chat.id, { parentChatId: null })) throw no(409, "CYCLE", T("That chat belongs to this one already."));
     settings();
     if (to && wake === undefined) store.setWakeMode(chat.id, "each");
-    if (to && to.projectId === chat.projectId && (to.folderId || null) !== (chat.folderId || null)) {
-      for (const id of [chat.id, ...store.chatDescendantIds(chat.id, { archive: "including" })]) if ((store.getChat(id).projectId || null) === (chat.projectId || null)) store.updateChat(id, { folderId: to.folderId || null });
-    }
+    tasksGoAlong(withBelow(chat.id), before, treeRoot(chat.id));
     membersLeft(chat.id);
     if (from && treeRoot(from.id) !== treeRoot(chat.id)) membersLeft(from.id);
     if (to) { memberCame(chat.id, to.id); memberCame(to.id, chat.id); }

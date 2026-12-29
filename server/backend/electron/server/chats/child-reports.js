@@ -61,6 +61,7 @@ import { readMessage } from "../runs/message-marker.js";
 import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
+import { depositHint } from "../runs/hints.js";
 import { folderOnMachine } from "../runs/instance-switch.js";
 import { machineNameOf, workOnMachine } from "../runs/machine-run.js";
 import { branchNow, ownWorktree } from "../runs/own-worktree.js";
@@ -68,8 +69,8 @@ import { waitsForPerson } from "../runs/logins.js";
 import { owedTurn } from "../runs/next-turn.js";
 import { pendingPermissions } from "../runs/permissions.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
-import { isAgentChild } from "./genus.js";
-import { SILENT, STARTED, before } from "./report-message.js";
+import { isAgentChild, treeRoot } from "./genus.js";
+import { SILENT, STARTED, before, reportLine } from "./report-message.js";
 import { AGENT_STATES, REPORT_REFS_MAX, REPORT_REF_MAX, REPORT_TEXT_MAX, WAKING, reportEntry, reportsThatCount } from "./report-states.js";
 import { boardChange, boardRef, reportTask } from "../board/change.js";
 import { quotable } from "../board/board-message.js";
@@ -79,7 +80,7 @@ import { HUMAN, entryId, entryKey } from "../board/rules.js";
 import { boardReader } from "../board/view.js";
 import { boardAsksChild, boardParts, boardPartsDelivered, boardTurnOver, freeLeavers, tasksOwed, waitsOnOthers } from "../board/wakes.js";
 import { HINTS, refusal } from "../board/wording.js";
-import { memberStarted, treeDepth } from "./tree.js";
+import { digestMark, memberStarted, treeDepth } from "./tree.js";
 import { wakesHuman, wakesProgress } from "./tree-notice.js";
 import { recheckUnread, wakeChat } from "./wake.js";
 
@@ -156,6 +157,10 @@ function reportOnBoard(chat, report, named) {
   }
   if (!no) return result;
   if (id === null) return plain(); // the board cannot be written right now (its root is in the archive): the report still counts
+  const there = ["UNKNOWN_ENTRY", "NOT_YOURS"].includes(no.code) ? store.boardEntry(id) : null;
+  if (there && there.rootId !== treeRoot(chat.id) && (there.assignee === chat.id || store.boardLog(id).some((r) => ["assign", "freed"].includes(r.kind) && [r.detail.from, r.detail.to].includes(chat.id)))) { // a person took this chat elsewhere meanwhile
+    return { ...plain(), entry: null, hint: `${name} stands on the board of a tree this chat no longer belongs to, so nothing moved there. The report itself counts.` };
+  }
   if (no.code === "NOT_YOURS") return refused(409, `${name} is not a task of this chat. Nothing was reported — take it first, or report without \`entry\`.`, "entry");
   if (no.code === "ARCHIVED") return refused(409, "The board of this tree is in the archive — read only. Report without `entry`.", "entry");
   return inEnglish(() => refusal(no.code, no.d));
@@ -269,14 +274,19 @@ export function parentStopped(childId) {
 }
 /**
  * A child is about to leave its family for good (a move by a person, its deletion): what waits for its siblings, or for the end of its
- * running turn, goes to the parent now — afterwards nothing leads there any more.
+ * running turn, goes to the parent now — afterwards nothing leads there any more. A parent whose turn a server end cut off has it in its queue, behind that
+ * turn. The report of a child that wakes nobody stood only in the digest: what the parent has not read there it reads in front of its next turn.
  */
 export function leavesFamily(child) {
   if (!isAgentChild(child)) return;
   const never = store.familyOf(child.id).wakeMode === "never";
   const waiting = reportsThatCount(store.openReports(child.id)).filter((r) => WAKING.has(r.state) && (r.due || !never));
   const parent = store.getChat(child.parentChatId);
-  if (!parent || parent.archivedAt || interrupted(parent.id)) return;
+  if (!parent || parent.archivedAt) return;
+  const last = never ? store.lastReport(child.id) : null;
+  if (last && last.id > Math.max(store.familyOf(parent.id).seenReportId, digestMark(parent.id)?.reportId ?? 0)) {
+    depositHint(parent.id, `The last report of the chat "${quotable(child.title) || "Chat"}" (chat:${child.id}), which belonged to this one until now:\n${inEnglish(() => reportLine(reportPart(child, last)))}`, { source: "last-report" });
+  }
   boardTurnOver(child.id);
   const { reports, board } = notGiven(parent, { reports: waiting, board: boardParts(parent.id), silent: [] });
   if ((!reports.length && !board.length) || !wakes(parent, [...reports.map((r) => reportPart(child, r)), ...board])) return;
@@ -456,6 +466,10 @@ function settleChat(parentId, read) {
 /** Its work in a copy on a machine, unless the chat above works in the same one. */
 const workElsewhere = (chat) => (store.chatInstance(chat.parentChatId) === chat.instance ? null : workOnMachine(chat.id));
 function place(chat) {
+  const project = chat.projectId && chat.projectId !== store.getChat(chat.parentChatId)?.projectId ? store.getProject(chat.projectId)?.name : "";
+  return { ...(project ? { project } : {}), ...folderOfWork(chat) };
+}
+function folderOfWork(chat) {
   const { names, machine } = workElsewhere(chat) || {};
   const away = Boolean(machineNameOf(chat.parentChatId));
   if (names) return { came: names, machine, away };

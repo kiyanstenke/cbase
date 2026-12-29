@@ -760,12 +760,12 @@ export async function coreChatRoutes(ctx) {
           if (fields.parentChatId === null) leavesFamily(chat);
           let updated = store.updateChat(id, ultracodeFollowUp(chat, fields));
           // A moved chat takes its agent-started descendants into the new folder (they would otherwise hang under a parent
-          // the folder view does not show). Only those of the same project scope — the folder rule above applies to them too;
-          // one of another project keeps its folder.
+          // the folder view does not show). Only those of the same project scope — the folder rule above applies to them too —
+          // that stood in the same folder: one of another project, or that a person took in with a place of its own (./team.js), keeps it.
           if (folderMoved) {
             for (const k of store.chatDescendantIds(id, { archive: "including" })) {
               const kc = store.getChat(k);
-              if (kc && (kc.projectId || null) === (updated.projectId || null)) store.updateChat(k, { folderId: fields.folderId || null });
+              if (kc && (kc.projectId || null) === (updated.projectId || null) && (kc.folderId || null) === (chat.folderId || null)) store.updateChat(k, { folderId: fields.folderId || null });
             }
           }
           // If the project switched mid-turn, the turn carries the marker — the next turn learns where that one ran

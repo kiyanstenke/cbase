@@ -87,7 +87,7 @@ export function versionsOf(log, ctx) {
   const detail = ({ kind, detail: { asked, instead, start, ...d } }) => (kind === "assign" || kind === "freed" ? { ...d, from: whoOrNull(d.from, ctx.members), to: whoOrNull(d.to, ctx.members) } : d); // without what only the server reads
   return {
     versions: newest.filter((r) => r.text !== null).map((r) => ({ version: r.version, at: r.at, by: by(r), words: wordsOf(r), title: r.title, text: r.text, ...(r.replyN === null ? {} : { replyN: r.replyN }) })),
-    events: newest.filter((r) => r.text === null).map((r) => ({ at: r.at, by: by(r), kind: r.kind, detail: detail(r) })),
+    events: newest.filter((r) => r.text === null && r.kind !== "moved").map((r) => ({ at: r.at, by: by(r), kind: r.kind, detail: detail(r) })),
   };
 }
 /** What every writing answers with. `woken`: actors. */

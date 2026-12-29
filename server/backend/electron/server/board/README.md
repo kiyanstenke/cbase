@@ -54,7 +54,9 @@ the last assignee, and one that is opened again takes back the `free` of the tas
 stays says title and text as they are when it is read. The person's word falls only if the person took it back, and stays as the person wrote
 it: it reaches the chat it was said to although a chat reworded or deleted it, and although that chat was moved out of the tree. A target whose turn a server end cut off is told after that turn is taken up again.
 
-A chat that a person puts under another one (`../chats/team.js`) works on the board of its new tree; a board of its own rests meanwhile, untouched.
+A chat that a person puts under another one (`../chats/team.js`) works on the board of its new tree; a board of its own rests meanwhile.
+The unfinished tasks the chats that go work on among themselves go with them under the same key (`tasksGoAlong`, log row `moved`), and come back with them; a question of theirs to the
+person has to be answered before.
 A chat that leaves the tree for good (moved, taken out, deleted) loses its unfinished tasks (`freed`, by the server), its open questions and what it
 followed; the archive changes nothing. A finished task keeps its name; opened again it is free like the others.
 

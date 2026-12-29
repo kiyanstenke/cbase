@@ -43,7 +43,7 @@
   `archiveOpenWork`: a child's open work holds the parent), delete (`?children=delete|detach`, 409 `HAS_CHILDREN`) and folder
   moves in `routes.js`. Guard `server/backend/test/child-chats.test.js`.
 - **A person puts a chat under another one** (`team.js` → `teamChatRoutes`): `GET /api/chats/:id/parent` (where it can go) and `PUT` `{ parentId | null, role?, wake? }`. It becomes a child
-  chat like any other and brings its own; no tool of an agent leads there. What counts from when, and what becomes of its board: the header of the file. Guard `server/backend/test/chat-team.test.js`.
+  chat like any other and brings its own, and keeps its folder. No tool of an agent leads there; whoever reaches the route from a shell outside a project container without the marks of a run is not held, as at the board. What counts from when, and what becomes of its board: the header of the file. Guard `server/backend/test/chat-team.test.js`.
 - **Reports of child chats and what wakes the parent** (`child-reports.js`, its header is the rule book; states in
   `report-states.js`, rows in `../store/chat-family.js`): the end of a child's turn alone is NOT reported. A child reports with
   `cbase_child_chat` action `report`; the last report of a turn, on tasks of the board the last one per entry, is delivered when that turn is over (`turnEvents`, `runOver`),

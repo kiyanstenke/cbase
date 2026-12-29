@@ -10,11 +10,11 @@
 //       `chats` lists exactly those that are possible
 //   (5) only the person: the fence, the marks of a run; no tool names the route
 //   (6) a board of its own rests and is there again; with a question in it the chat cannot go
-//   (7) shapes: a company grows from single chats, three levels deep; a chat without a project under one with; inside a project the family stands in one folder
+//   (7) shapes: a company grows from single chats, three levels deep; a chat without a project under one with
 //
 // Counter-tests (sabotage ⇒ red): the hints left out => (1); a wake in their place => (1); settingsOf without the wake mode => (2); leavesFamily not called => (2); the debt left by
 // chatUnder => (2); settleSoon left out => (3); the circle not asked in chatUnder => (4); `outside` not asked for the parent => (4); marks not asked => (5); chatsWithBoard over a
-// board that rests => (6); the folder not taken along => (7); memberCame not called for the parent => (7)
+// board that rests => (6); memberCame not called for the parent => (7)
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
 
 import assert from "node:assert/strict";
@@ -188,7 +188,7 @@ test("(7) a company grows from single chats; projects and folders", () => withPr
   assert.equal((await put(ctx, area, top.id)).status, 200);
   assert.equal((await put(ctx, free, team.id, { role: "Reads" })).status, 200);
   assert.deepEqual(await treeOf(ctx, free), [[top.id, 0], [area.id, 1], [team.id, 2], [free.id, 3]]);
-  assert.deepEqual([area, team, free].map((c) => [store.getChat(c.id).folderId, store.getChat(c.id).projectId]), [[folder.id, project.id], [folder.id, project.id], [null, null]]);
+  assert.deepEqual([area, team, free].map((c) => [store.getChat(c.id).folderId, store.getChat(c.id).projectId]), [[null, project.id], [null, project.id], [null, null]], "each keeps its place");
   await write(free.id, [["report", "done", "READ"], ["say", "x"]]);
   await waitForQuiet();
   assert.deepEqual((await reports(team.id)).map((r) => r.text), ["READ"]);

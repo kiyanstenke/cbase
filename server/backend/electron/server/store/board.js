@@ -371,6 +371,17 @@ const boardLeavers = () => db.prepare(`WITH RECURSIVE
     up(root, chat, at) AS (SELECT root, chat, chat FROM p UNION SELECT u.root, u.chat, c.parent_chat_id FROM up u JOIN chats c ON c.id = u.at WHERE c.parent_chat_id IS NOT NULL AND c.${NOT_GRAPH_CHILD})
   SELECT root AS rootId, chat AS chatId FROM p WHERE NOT EXISTS (SELECT 1 FROM up JOIN chats c ON c.id = up.at WHERE up.root = p.root AND up.chat = p.chat AND up.at = p.root)
     AND root IN (SELECT id FROM chats WHERE archived_at IS NULL) ORDER BY root, chat`).all();
+/** Entries with all that hangs on them go to another board. Its version is above both: what somebody had read of them still counts. */
+function moveBoardEntries(ids, from, to) {
+  const version = Math.max(boardVersion(from), boardVersion(to)) + 1;
+  for (const id of ids) {
+    db.prepare("UPDATE board_entries SET root_id = ? WHERE id = ?").run(String(to), Number(id));
+    for (const table of ["board_replies", "board_asks", "board_log", "board_follows", "board_wakes"]) db.prepare(`UPDATE ${table} SET root_id = ? WHERE entry_id = ?`).run(String(to), Number(id));
+  }
+  nextBoardVersion(from);
+  db.prepare("INSERT INTO boards (root_id, version) VALUES (?, ?) ON CONFLICT(root_id) DO UPDATE SET version = excluded.version").run(String(to), version);
+  return version;
+}
 /** What a chat that left asks and follows there is over. → how many questions. */
 function dropBoardPerson(rootId, chatId) {
   db.prepare("DELETE FROM board_follows WHERE root_id = ? AND chat_id = ?").run(String(rootId), String(chatId));
@@ -401,6 +412,6 @@ export {
   initBoardSchema, boardTransaction, boardVersion, nextBoardVersion, addBoardEntry, boardEntry, boardEntries, boardTasksOf, changeBoardEntry, takeBoardEntry, dropBoardEntry, chatsWithBoard,
   addBoardReply, boardReply, boardReplies, changeBoardReply, boardReplyCounts, addBoardAsk, boardAsks, boardAsksOf, dropBoardAsks,
   addBoardLog, boardLog, boardLogRow, boardLogSince, newestBoardLog, boardWordingAt, setBoardFollow, boardFollowsOf, boardFollowers,
-  addBoardWake, releaseBoardWakes, boardWakesHeldBy, boardLastWord, boardPersonSpoke, openBoardWakes, boardLeavers, dropBoardPerson, boardTargetsDue, boardWakesDelivered, dropBoardWakes, boardWokenFor, boardSeen, setBoardSeen,
+  addBoardWake, releaseBoardWakes, boardWakesHeldBy, boardLastWord, boardPersonSpoke, openBoardWakes, boardLeavers, moveBoardEntries, dropBoardPerson, boardTargetsDue, boardWakesDelivered, dropBoardWakes, boardWokenFor, boardSeen, setBoardSeen,
   boardRefused, setBoardRefused,
 };

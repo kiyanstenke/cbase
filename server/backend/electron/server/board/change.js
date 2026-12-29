@@ -23,7 +23,7 @@ import * as store from "../store.js";
 import { broadcast } from "../runtime/sse.js";
 import { lastTurnBegan } from "../runs/human-input.js";
 import { runWaiting, running } from "../runs/state.js";
-import { canHaveBoard, isAgentChild } from "../chats/genus.js";
+import { canHaveBoard, isAgentChild, treeRoot } from "../chats/genus.js";
 import { REPORT_REFS_MAX, REPORT_TEXT_MAX, WAKING, reportEntry } from "../chats/report-states.js";
 import { BOARD_CAP, HUMAN, REASONS, SYSTEM, afterProblem, answerTargets, boardTooFull, effective, entryKey, isStale, reach, restored, tagKey, wordsByAfter } from "./rules.js";
 import { boardEvent, cut } from "./wire.js";
@@ -396,6 +396,36 @@ export function reportTask(b, id, { state, text, refs }) {
   if (state !== "working" && store.boardReplies(id).length < BOARD_CAP.replies) addReply(b, id, { text, refs }, { kind: "report", state });
   store.addReport(b.actor, { state, text, refs: [boardRef(id), ...refs] });
   return now;
+}
+
+/**
+ * A person takes `chatIds` from the tree of `from` into that of `to` (../chats/team.js), in the transaction of the caller: the unfinished tasks they work on among themselves go
+ * along, with all that was said there and under the same key, so whoever reports on one still finds it. Of a board of their own that is every task somebody has, with what stands
+ * before it. Elsewhere it is what one of them wrote and gave to one of them; a task of the others stays, and becomes free. What once came from a board of their own (log row
+ * `moved`) goes back to it, the finished ones too.
+ */
+export function tasksGoAlong(chatIds, from, to) {
+  if (from === to) return;
+  const going = new Set(chatIds), own = going.has(from);
+  const byId = new Map(store.boardEntries(from).map((e) => [e.id, e]));
+  const along = new Set();
+  const origins = new Map(); // of what came here from a board of their own
+  const goes = (e) => {
+    if (!e || along.has(e.id) || !isOpenTask(e)) return;
+    along.add(e.id);
+    for (const id of e.after) goes(byId.get(id));
+  };
+  for (const e of byId.values()) {
+    if (own) { if (going.has(e.assignee)) goes(e); continue; }
+    const origin = store.boardLog(e.id).findLast((r) => r.kind === "moved")?.detail.origin;
+    if (going.has(origin) && !e.deletedAt && (!e.assignee || going.has(e.assignee)) && (isOpenTask(e) || origin === to)) { origins.set(e.id, origin); along.add(e.id); }
+    else if (isOpenTask(e) && [e.author, e.assignee, e.assignedBy].every((id) => going.has(id))) along.add(e.id);
+  }
+  if (!along.size) return;
+  const version = store.moveBoardEntries([...along], from, to);
+  for (const id of along) store.addBoardLog({ rootId: to, entryId: id, version, kind: "moved", actor: SYSTEM, actorName: "", at: Date.now(), detail: { origin: origins.get(id) ?? from } });
+  // The board of one's own is that of nobody now: whoever still looks at it is in the tree of the other one.
+  store.afterCommit(() => { for (const id of new Set([from, to].map(treeRoot))) broadcast(boardEvent(readBoard(id))); });
 }
 
 /** These chats are no longer in the tree: their unfinished tasks are free, their questions and what they follow is over. By the server. */

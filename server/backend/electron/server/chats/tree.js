@@ -138,7 +138,9 @@ const mark = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
  * What one line says of a chat, without what is in `held`. `quoted` collects the words it does say: `c<chat id>` → its title and `o<chat id>` →
  * its role, both as a mark that changes with them, and `r<report id>` → the chat of a report, whose words never change.
  */
-function words(held) {
+function words(held, reader) {
+  // Of a chat in another project its paths mean something else than here.
+  const ofProject = (id) => { const p = store.getChat(id)?.projectId; return p && p !== reader.projectId ? ` (project "${oneLine(store.getProject(p)?.name, 60)}")` : ""; };
   const quoted = {};
   const say = (key, value, text, otherwise) => { if (held[key] === value) return otherwise; quoted[key] = value; return text; };
   return {
@@ -147,7 +149,7 @@ function words(held) {
     /** Of a chat that is gone there is no address. */
     gone: (id, title) => (title ? say(`c${id}`, mark(title), `"${oneLine(title, 60)}"`, "a chat (words left out)") : '"Chat"'),
     role: (id) => { const role = store.familyOf(id).role; return role ? say(`o${id}`, mark(role), ` — role: ${oneLine(role, 100)}`, "") : ""; },
-    report: (r) => say(`r${r.id}`, r.chatId, `${r.state}: ${oneLine(r.text, DIGEST_TEXT)}${r.refs.length ? ` [${oneLine(r.refs.join(", "), 120)}]` : ""}`,
+    report: (r) => say(`r${r.id}`, r.chatId, `${r.state}: ${oneLine(r.text, DIGEST_TEXT)}${r.refs.length ? ` [${oneLine(r.refs.join(", "), 120)}]` : ""}${ofProject(r.chatId)}`,
       `${r.state} (words left out). To read it: cbase_agents_list ${JSON.stringify({ view: "chat", chatId: r.chatId })}`),
   };
 }
@@ -188,7 +190,7 @@ export function digestForgotten(chatId) {
 const standOf = (members, chat, reports, held) => members.filter(({ chat: c }) => c.id !== chat.id && !c.archivedAt).map(({ chat: c }) => {
   const r = reports.get(c.id);
   const comes = r && !r.deliveredAt && c.parentChatId === chat.id && comesByItself(c, r); // as a message of its own
-  const { quoted, name, role, report } = words(held);
+  const { quoted, name, role, report } = words(held, chat);
   const who = `- ${name(c.id, c.title)} — `;
   if (r && !comes) return { line: `${who}${report(r)}`, report: r, quoted };
   return { line: `${who}${c.id === chat.parentChatId ? "the parent chat of this one" : "no report yet"}${role(c.id)}`, quoted };
@@ -244,19 +246,19 @@ export function treeDigest(chat, toolset = "", { held = {} } = {}) {
   for (const { chat: c } of forgotten ? [] : members) {
     const r = reports.get(c.id);
     if (!r || r.id <= before.seenReportId || (c.parentChatId === chat.id && comesByItself(c, r))) continue;
-    const { quoted, name, report } = words(held);
+    const { quoted, name, report } = words(held, chat);
     rows.push({ line: `- ${name(c.id, c.title)} — ${report(r)}`, report: r, quoted });
   }
   for (const { chat: c } of forgotten ? [] : members) {
     if (c.id === chat.id) continue;
     const old = before.seenMembers[c.id];
-    const { quoted, name, role } = words(held);
+    const { quoted, name, role } = words(held, chat);
     if (!old && !c.archivedAt) rows.push({ line: `- new: ${name(c.id, c.title)}${role(c.id)}`, quoted });
     else if (old && Boolean(c.archivedAt) !== Boolean(old.a)) rows.push({ line: `- ${c.archivedAt ? "archived" : "back from the archive"}: ${name(c.id, c.title)}`, quoted });
   }
   for (const [id, old] of Object.entries(before.seenMembers)) {
     if (now.members[id]) continue;
-    const { quoted, gone } = words(held);
+    const { quoted, gone } = words(held, chat);
     rows.push({ line: `- ${store.getChat(id) ? "left the tree" : "deleted"}: ${gone(id, old.t)}`, quoted });
   }
   if (!rows.length) {

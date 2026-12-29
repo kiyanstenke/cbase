@@ -1,7 +1,7 @@
 // The text of a delivered report (./child-reports.js). Without the data layer: web/test/chat-report-binding.test.mjs builds messages with it
 // and reads them as the clients do.
 //
-// A part: `{ chatId, title, state, text, refs, branch?, dir?, came?, machine?, folder?, away? }`, `away`: the chat it goes to works on a machine itself, `state` one of WAKING (./report-states.js), SILENT or STARTED.
+// A part: `{ chatId, title, state, text, refs, project?, branch?, dir?, came?, machine?, folder?, away? }`, `project`: its name, if it is not that of the chat it goes to, `away`: the chat it goes to works on a machine itself, `state` one of WAKING (./report-states.js), SILENT or STARTED.
 
 import { T } from "../i18n.js";
 import { buildMessage } from "../runs/message-marker.js";
@@ -28,6 +28,7 @@ const titleOf = (s) => oneLine(s).replace(/chat:/gi, "chat ");
 function details(p) {
   return [
     ...(p.refs.length ? [`${T("References")}: ${p.refs.join(", ")}`] : []),
+    ...(p.project ? [T`Project: ${oneLine(p.project)} — its paths and branches are those of that project.`] : []),
     ...(p.branch ? [p.away ? T`Branch: ${p.branch}, on the server — not in your folder: this chat reaches it when it works on the server.` : T`Branch: ${p.branch} (${p.dir}) — merge it if your task needs that.`] : []),
     ...(p.came ? [p.away ? T`Its work on ${p.machine} stands on the server as: ${p.came} — not in your folder: this chat reaches it when it works on the server.` : T`Its work on ${p.machine} stands here as: ${p.came} — merge it if your task needs that.`] : []),
     ...(p.folder ? [T`It works on ${p.machine} in ${p.folder}: what it changed is there, nothing of it comes here.`] : []),
@@ -48,7 +49,7 @@ export function messageOf(parts) {
     const newest = holds.find((p) => NEEDS.has(p.state)) ?? said[0];
     const older = said.filter((p) => p !== newest);
     return buildMessage({ from: newest.title, kind: "report", address: `chat:${newest.chatId}`, state: newest.state === SILENT ? "" : newest.state,
-      text: [[newest.state === SILENT ? unreported(newest) : newest.text, ...details(newest)].join("\n"), ...older.map((p) => [p.state === SILENT ? unreported(p) : holds.includes(p) ? beside(p) : earlier(p), ...details({ ...p, branch: "", came: "" })].join("\n"))].join("\n\n") });
+      text: [[newest.state === SILENT ? unreported(newest) : newest.text, ...details(newest)].join("\n"), ...older.map((p) => [p.state === SILENT ? unreported(p) : holds.includes(p) ? beside(p) : earlier(p), ...details({ ...p, project: "", branch: "", came: "" })].join("\n"))].join("\n\n") });
   }
   return buildMessage({ from: T`${ids.size} child chats`, kind: "report", address: "",
     text: parts.map(reportLine).join("\n") });

@@ -159,7 +159,7 @@ function newsFor(me, rows, { woken, onTheWay, said, coming }) {
       if (byWake ? waking.has(change(r)) : !isSaid(r)) pending.push([r.entryId, r.id]);
       continue;
     }
-    if (r.kind === "pin" || r.kind === "unpin") continue;
+    if (["pin", "unpin", "moved"].includes(r.kind)) continue;
     if (["status", "assign"].includes(matter(r)) && last.get(`${r.entryId} ${matter(r)}`) !== r.id) continue;
     news.set(r.entryId, [...(news.get(r.entryId) || []), r]);
   }
