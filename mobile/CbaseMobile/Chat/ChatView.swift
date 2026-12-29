@@ -12,6 +12,7 @@ struct MobileChatView: View {
     @StateObject private var model: ChatViewModel
     @State private var showingSettings = false
     @State private var showingRename = false
+    @State private var showingTeam = false
     @State private var showingDelete = false
     /// Deleting a chat with child chats: the shared question (`childDeleteQuestion`).
     @State private var childDelete: ChildDeleteAsk?
@@ -196,6 +197,10 @@ struct MobileChatView: View {
         }
         .sheet(isPresented: $showingSettings) {
             ChatSettingsSheet(model: model)
+                .cbSheet(.whole)
+        }
+        .sheet(isPresented: $showingTeam) {
+            ChatTeamSheet(chat: listed, projects: model.projects(in: state), client: model.client) { Task { await state.chatList?.load() } }
                 .cbSheet(.whole)
         }
         .sheet(isPresented: $agendaSheet, onDismiss: openRememberedChat) {
@@ -651,6 +656,7 @@ struct MobileChatView: View {
             }
         }
         .disabled(model.isDraft)
+        teamMenu
         Divider()
         // Archive: the precheck comes AFTER the tap — a run, a question, a queue then say why not.
         Button(L("Archive"), systemImage: "archivebox") {
@@ -665,6 +671,29 @@ struct MobileChatView: View {
             askDelete()
         }
         .disabled(model.isDraft || model.busy)
+    }
+
+    /// The chat as the list has it: who its parent is changes there with the event, and only the list carries the scheduled job.
+    private var listed: Chat { state.chatList?.chats.first { $0.id == model.chat.id } ?? model.chat }
+
+    /// Not for the chat of a scheduled job and the child chat of a workflow (a parent, but no wake mode).
+    @ViewBuilder
+    private var teamMenu: some View {
+        let chat = listed
+        if chat.job == nil, chat.wakeMode != nil || (chat.parentChatId ?? "").isEmpty {
+            Button(chat.wakeMode == nil ? L("Add to a team…") : L("Change the team…"), systemImage: "person.2") { showingTeam = true }
+                .disabled(model.isDraft)
+                .accessibilityIdentifier("chat-team")
+        }
+        if chat.wakeMode != nil {
+            Button(L("Take out of the team"), systemImage: "person.2.slash") {
+                Task {
+                    do { try await ChatTeamSheet.send(ChatTeamChange(parentId: nil), chat.id, model.client) } catch { model.addError(error.localizedDescription) }
+                    await state.chatList?.load()
+                }
+            }
+            .accessibilityIdentifier("chat-team-out")
+        }
     }
 
     private func move(to projectId: String?) async {

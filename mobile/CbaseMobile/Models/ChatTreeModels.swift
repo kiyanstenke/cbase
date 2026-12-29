@@ -138,3 +138,34 @@ enum ReportWords {
         }
     }
 }
+
+/// `GET /api/chats/:id/parent`: under which chats a chat can be put, the newest first. `refusal`: why it can be put nowhere, already translated, "" = it can.
+struct ChatTeam: Decodable, Equatable, Sendable {
+    struct Parent: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let projectId: String?
+    }
+    let parentId: String?
+    let wake: ChatWakeMode
+    let role: String
+    /// A board of its own that rests while it is in a team.
+    let ownBoard: Bool
+    let refusal: String
+    let chats: [Parent]
+}
+
+/// `PUT` of the same route. `parentId` is always sent: `null` takes the chat out, and it keeps its role then.
+struct ChatTeamChange: Encodable, Equatable, Sendable {
+    var parentId: String?
+    var role: String?
+    var wake: ChatWakeMode?
+
+    private enum CodingKeys: String, CodingKey { case parentId, role, wake }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(parentId, forKey: .parentId)
+        try c.encodeIfPresent(role, forKey: .role)
+        try c.encodeIfPresent(wake, forKey: .wake)
+    }
+}

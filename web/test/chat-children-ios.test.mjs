@@ -6,6 +6,7 @@
 //   (3) Settings/TreeWakeNoticeSection.swift: only 0 to 500 is sent, the last number arrives last, a refused one goes back
 //   (4) by source: the chat lists show the sign and are read again when the server says so, a tap on a member closes the sheet first, a
 //       refused role leaves the form open; every word has its German, the same as on the web
+//   (1b) the team of a chat: the answer is read, and "take out" sends `parentId: null` (an encoder leaves a nil out by itself, and the server refuses a change without the field)
 // Counter-tests: each sabotage (on a copy) is caught by its check. In the app: `ChildChatsUITests`. The cards: agents-message-binding.test.mjs.
 // macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -92,6 +93,17 @@ test("(1) counter-tests: each sabotage is caught", () => caught(MODELS, WORDS, s
   ["case \"silent\": return", "case \"quiet\": return"],
   ["case \"started\": return", "case \"begun\": return"],
 ]));
+
+const TEAM_EXPECTED = { out: '{"parentId":null}', put: '{"parentId":"p","role":"","wake":"all"}', team: "nil|never|R|true||a:p1,b:nil" };
+const teamRun = (models) => runSwift({ ...JSON_FILES, "Models.swift": models }, main(`
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    out["out"] = String(data: try encoder.encode(ChatTeamChange(parentId: nil)), encoding: .utf8)
+    out["put"] = String(data: try encoder.encode(ChatTeamChange(parentId: "p", role: "", wake: .all)), encoding: .utf8)
+    let t = try JSONDecoder().decode(ChatTeam.self, from: Data(#"{"parentId":null,"wake":"never","role":"R","ownBoard":true,"refusal":"","chats":[{"id":"a","title":"A","projectId":"p1","updatedAt":2},{"id":"b","title":"","projectId":null,"updatedAt":1}]}"#.utf8))
+    out["team"] = [t.parentId ?? "nil", t.wake.rawValue, t.role, "\\(t.ownBoard)", t.refusal, t.chats.map { "\\($0.id):\\($0.projectId ?? "nil")" }.joined(separator: ",")].joined(separator: "|")`));
+test("(1b) the team of a chat: read, and sent with its parent, null too", () => assert.deepEqual(teamRun(MODELS), TEAM_EXPECTED));
+test("(1b) counter-test: a nil left out", () => caught(MODELS, TEAM_EXPECTED, teamRun, [["try c.encode(parentId, forKey: .parentId)", "try c.encodeIfPresent(parentId, forKey: .parentId)"]]));
 
 const CHAT_EXPECTED = { full: "done|You review.|all|c", older: "nil||nil|c", unknown: "nil||nil|c", null: "nil||nil|c", again: "done|You review.|all|c" };
 const chatRun = (chat) => runSwift({ ...JSON_FILES, "Models.swift": MODELS, "Chat.swift": chat }, main(`
