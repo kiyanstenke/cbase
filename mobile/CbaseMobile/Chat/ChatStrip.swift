@@ -221,7 +221,7 @@ extension View {
 }
 
 /// An error in the history of a conversation — the form of the hints: red symbol, text in
-/// primary type on `elevated`. The kit building block `InlineError` (red text on a red-tinted surface)
+/// primary type on `elevated`. The kit building block `InlineError` (the same without a surface)
 /// stays for the other pages.
 struct ChatErrorRow: View {
     let message: String

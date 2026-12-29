@@ -95,7 +95,7 @@ export function UsageLimit() {
       {/* The waiting list: STATE ("these runs are stuck right now"), hence above the toggles. Without waiting runs it is
           not there at all — the overview counts them, an empty box would be mere noise here. */}
       {!!waiting?.length && (
-        <div className="cb-kit-pane cb-kit-pane-warn mb-5 rounded-2xl p-4" data-usage-waitlist>
+        <div className="cb-kit-pane mb-5 rounded-2xl p-4" data-usage-waitlist>
           <p className="text-[13px] font-semibold">{t("Waiting for a reset")}</p>
           <ul className="mt-1.5 space-y-0.5">
             {waiting.map((w) => (

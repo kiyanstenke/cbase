@@ -75,11 +75,7 @@ struct WorkflowSettings: View {
                                 Text(k.title)
                                 Spacer(minLength: 8)
                                 if k == .general, !problems.isEmpty {
-                                    Text(String(problems.count))
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6).padding(.vertical, 1)
-                                        .background(Color.orange.opacity(0.18), in: Capsule())
-                                        .foregroundStyle(.orange)
+                                    AgentMarker(String(problems.count), tone: .warn)
                                 }
                                 if k == .trigger, active {
                                     Circle().fill(Color.accentColor).frame(width: 7, height: 7)

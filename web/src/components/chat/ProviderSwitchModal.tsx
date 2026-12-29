@@ -24,7 +24,7 @@ export function ProviderSwitchModal({ providerSwitch, switching, switchNoWarn, s
   return (
     <Modal onClose={() => { if (!switching) setProviderSwitch(null); }} width={440} className="p-5" label={t("Switch provider?")} z="z-[60]">
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warn/12 text-warn">
+          <span className="mt-0.5 flex shrink-0 text-warn">
             {svg(<><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></>, 18)}
           </span>
           <div className="min-w-0 flex-1">

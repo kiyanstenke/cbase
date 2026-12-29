@@ -1,7 +1,7 @@
 "use client";
 
 import type { ManagerMcpServer, ToolArea, ToolGroup } from "@/lib/api";
-import { ghostSm, Hint, Empty, Segments } from "@/components/CbKit";
+import { ghostSm, Hint, Empty, Segments, StateMark } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
 
 // The tool choice — ONE component for the tool selection (groups, read level, external MCP servers), so that no second, half form of the
@@ -13,7 +13,8 @@ const hostOf = (url: string) => { try { return new URL(url).host; } catch { retu
 
 // A small mark in a row (approval · writes · unclear).
 function Marker({ children, tone = "dim" }: { children: React.ReactNode; tone?: "dim" | "accent" | "warn" | "ok" | "danger" }) {
-  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent", warn: "bg-warn/15 text-warn", ok: "bg-ok/15 text-ok", danger: "bg-danger/12 text-danger" }[tone];
+  if (tone !== "dim" && tone !== "accent") return <StateMark tone={tone}>{children}</StateMark>;
+  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent" }[tone];
   return <span className={`shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${color}`}>{children}</span>;
 }
 

@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- Messages in a page are a quiet line now, on the web and in the iOS app: text in the normal colour with a small sign in amber, red or green in front, instead of a filled
+  box. Buttons in them are text links. Marks such as "unsaved" or "writes" are a dot beside muted text.
+
 ## [0.22.0] - 2026-12-29
 
 ### Added

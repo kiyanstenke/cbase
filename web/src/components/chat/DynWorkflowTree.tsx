@@ -59,7 +59,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { Chevron } from "@/components/CbKit";
+import { Chevron, Hint } from "@/components/CbKit";
 import {
   CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleSkipIcon, CircleStopIcon, CircleXIcon, HistoryIcon, MessageIcon, RestartIcon, SkipForwardIcon,
   SpinnerIcon, StopSquareIcon,
@@ -217,8 +217,8 @@ export function DynWorkflowCard({ chatId, run, now, choice }: { chatId: string |
               {header.description}
             </p>
           )}
-          {error && <div className="mt-1.5 rounded-md bg-danger/10 px-2 py-1 text-[11px] text-danger">{error}</div>}
-          {header.warning && <div className="mt-1.5 rounded-md bg-warn/10 px-2 py-1 text-[11px] text-warn" data-dynwf-warning>{header.warning}</div>}
+          {error && <div className="mt-1.5"><Hint small tone="danger">{error}</Hint></div>}
+          {header.warning && <div className="mt-1.5" data-dynwf-warning><Hint small tone="warn">{header.warning}</Hint></div>}
           <LogRows header={header} logs={logs} older={older} all={allLogs} onToggle={() => setAllLogs((a) => !a)} />
         </div>
       </div>

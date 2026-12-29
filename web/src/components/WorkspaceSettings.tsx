@@ -258,9 +258,9 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
       </div>
 
       {d.running.length > 0 && (
-        <div className="rounded-xl bg-warn/10 px-3 py-2.5 text-[12.5px]" data-workspace-running>
+        <div className="text-[12.5px]" data-workspace-running><Hint tone="warn">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="font-medium text-warn">{t("This has to end first")}</span>
+            <span className="font-medium">{t("This has to end first")}</span>
             <button type="button" onClick={() => void read.again()} className={ghostSm}>{t("Check again")}</button>
           </div>
           <ul className="space-y-1.5">
@@ -283,7 +283,7 @@ function DeleteWorkspace({ workspace, read, gone, busy, onBusy, onBack, onLeave,
               </li>
             ))}
           </ul>
-        </div>
+        </Hint></div>
       )}
       {d.stops.length + d.terminals > 0 && (
         <div className="text-[13px]" data-workspace-stops>
@@ -420,11 +420,11 @@ function OnlyHere({ work, workspace }: { work: UnsavedWork; workspace: string })
     return <p data-only-here="none">{read ? t("Everything git tracks is committed and pushed.") : t("There is nothing in the folder.")}</p>;
   }
   return (
-    <div className="rounded-xl bg-danger/10 px-3 py-2 text-danger" data-only-here="some">
+    <div data-only-here="some"><Hint tone="danger">
       <div className="font-medium">{t("Only here, lost with the files:")}</div>
       <ul className="mt-0.5 space-y-0.5">
         {rows.map((r) => <li key={r.key}><span className="font-medium">{r.name}</span>{": "}{r.text}</li>)}
       </ul>
-    </div>
+    </Hint></div>
   );
 }

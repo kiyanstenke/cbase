@@ -5,7 +5,7 @@ import {
   outerLoopInventory, outerLoopChat, outerLoopChatActive, outerLoopChatNotes, deleteOuterLoop, subscribeGlobalEvents,
   type OuterLoopInventory, type OuterLoopChatAgent, type OuterLoopChatState, type OuterLoopNote,
 } from "@/lib/api";
-import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle, Unread } from "@/components/CbKit";
+import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle, Unread, StateMark } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { dateLocale, useT } from "@/lib/i18n";
 import type { Room } from "@/lib/modal-room";
@@ -26,7 +26,8 @@ import { fixedName, originName, runError, sourceText, ineffectiveText, stateName
 const time = (ms: number) => new Date(ms).toLocaleString(dateLocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 function Marker({ children, tone = "dim" }: { children: React.ReactNode; tone?: "dim" | "accent" | "warn" }) {
-  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent", warn: "bg-warn/15 text-warn" }[tone];
+  if (tone !== "dim" && tone !== "accent") return <StateMark tone={tone}>{children}</StateMark>;
+  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent" }[tone];
   return <span className={`shrink-0 rounded-full px-1.5 py-[1px] text-[10.5px] font-semibold ${color}`}>{children}</span>;
 }
 

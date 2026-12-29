@@ -133,7 +133,7 @@ export function McpToolsSheet({ server: start, onlyRead = false, onClose, onChan
                   type="button"
                   disabled={onlyRead}
                   onClick={() => save({ markers: toggleMarker(markers, w.name) })}
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${w.card ? "bg-warn/15 text-warn" : "text-dim hover:bg-hover hover:text-fg"}`}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${w.card ? "bg-accent-soft text-accent" : "text-dim hover:bg-hover hover:text-fg"}`}
                   title={w.card ? t("Card before every call — click to remove") : t("No card — click so every call asks first")}
                   aria-pressed={w.card}
                   data-mcp-card={w.card ? "on" : "off"}

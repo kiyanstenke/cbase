@@ -158,10 +158,7 @@ struct CodeInstanceBar: View {
                 }
                 if let h = show {
                     HStack(alignment: .top, spacing: 8) {
-                        Label(text(h), systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        QuietLine(text(h))
                         if held != nil {
                             Button(L("Switch to main")) { releaseAsk = true }
                                 .font(.caption)
@@ -170,8 +167,7 @@ struct CodeInstanceBar: View {
                                 .font(.caption)
                         }
                     }
-                    .padding(10)
-                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+                    .padding(.vertical, 4)
                     .accessibilityIdentifier("code-instance-hint")
                 }
             }

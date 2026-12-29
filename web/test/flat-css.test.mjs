@@ -6,7 +6,9 @@
 //      of a removed glass variable.
 //  (3) Writing on a filled `bg-fg` has a role of its own (`--color-on-fg`), set only at the root of both designs. It used to take the ground
 //      (`text-bg`), which cards and sheets lift to a translucent white in the dark: "Allow" and "Approve" were blank buttons.
-// Counter-tests built in: the old veil rule and the old WorkflowEditor shadow must break (1) and (2).
+//  (4) A state fills no surface (DESIGN.md, `danger`/`warn`): messages are `Hint`/`QuietLine`, marks are `StateMark`/`AgentMarker`. A tint of amber or
+//      red stands only in changed lines of code and on the hover of a destructive button; the bars of the workflow tree are drawn, not written on.
+// Counter-tests built in: the old boxes must break (4), the old veil rule and the old WorkflowEditor shadow must break (1) and (2).
 //
 // Run:  node --test --test-reporter=tap web/test/flat-css.test.mjs
 import { test } from "node:test";
@@ -77,7 +79,34 @@ test("(3) writing on a filled button never takes the ground, and its own role is
   };
   walk(path.join(web, "src"));
   assert.deepEqual(hits, []);
-  assert.ok(uses >= 3, "anchor: nobody uses the role");
+  assert.ok(uses >= 2, "anchor: nobody uses the role");
+});
+
+/** Tinted amber and red surfaces, without the hover of a destructive button. */
+const webTints = (text) => [...text.matchAll(/(?<![\w:-])bg-(?:warn|danger)(?:\/\d+)(?![\w/])/g)].map((m) => m[0]);
+const iosTints = (text) => [...text.matchAll(/(?:Color\.|[( ]\.)(?:orange|yellow|red)\.opacity\(0?\.[0-3]\d*\)/g)].map((m) => m[0].trim());
+
+test("(4) a state fills no surface, on the web and in the iOS app", () => {
+  const found = {};
+  const walk = (dir, ending, tints, root) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full, ending, tints, root);
+      else if (ending.test(e.name)) { const hits = tints(fs.readFileSync(full, "utf8")); if (hits.length) found[path.relative(root, full)] = hits; }
+    }
+  };
+  walk(path.join(web, "src"), /\.tsx?$/, webTints, path.join(web, "src"));
+  const app = path.join(web, "..", "mobile", "CbaseMobile");
+  walk(app, /\.swift$/, iosTints, app);
+  assert.deepEqual(found, {
+    "components/AssistantBlocks.tsx": ["bg-danger/15"], // a removed line
+    "components/GitSidebar.tsx": ["bg-danger/10"], // a removed line
+    "components/chat/DynWorkflowTree.tsx": ["bg-danger/85", "bg-warn/80"], // bars of the time line
+    "Code/GitPane.swift": ["Color.red.opacity(0.09)"], // a removed line
+  });
+  // Counter-test: the boxes as they were.
+  assert.deepEqual(webTints('tone === "warn" ? "bg-warn/15 text-warn" : "hover:bg-danger/10"'), ["bg-warn/15"]);
+  assert.deepEqual(iosTints(".background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))"), ["Color.orange.opacity(0.1)"]);
 });
 
 test("counter-test: the old veil, the old sheet and the old node shadow break the checks", () => {

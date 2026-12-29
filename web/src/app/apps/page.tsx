@@ -9,6 +9,7 @@ import { CopyDelete } from "@/components/projects/InstanceDialogs";
 import {
   Hint, Header, Empty, Menu, MenuEntry, Modal, ModalTitle, Overline, Placeholder, RemoveButton,
   SplitBackButton, SplitPane, Unread, field, ghost, primary, quietDangerSm,
+  StateMark,
 } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
 import { useProjectRenamed } from "@/lib/project-renamed";
@@ -262,11 +263,7 @@ function StatePoint({ running, transition, result: idleWord, holds = false }: { 
 
 // Warning mark on a service: port conflict (only projects without their own container).
 function WarnMarker({ label, title }: { label: string; title?: string }) {
-  return (
-    <span title={title} className="shrink-0 rounded-full bg-warn/15 px-2 py-px text-[10px] font-semibold text-warn">
-      {label}
-    </span>
-  );
+  return <StateMark tone="warn" title={title}>{label}</StateMark>;
 }
 
 // Modal for editing a service's start command (pencil on the service row). Defined at MODULE level (never in the render body:

@@ -1124,12 +1124,7 @@ private struct AppsPageContent: View {
                         .foregroundStyle(.secondary)
                 }
                 if model.inConflict(service) {
-                    Text(L("conflict"))
-                        .cbFont(9, weight: .bold)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.orange.opacity(0.16), in: Capsule())
-                        .foregroundStyle(.orange)
+                    AgentMarker(L("conflict"), tone: .warn)
                 }
                 Spacer(minLength: 4)
                 // While "Starting" shows, the stop sits beside it as soon as there is something to stop: a run held by the start guard would

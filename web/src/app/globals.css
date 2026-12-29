@@ -768,9 +768,20 @@ textarea {
 .cb-flat .cb-kit-pane-accent.cb-kit-pane-hover:hover {
   background: color-mix(in srgb, var(--color-accent) 17%, var(--cb-flat-card));
 }
-.cb-flat .cb-kit-pane-warn {
-  border-color: color-mix(in srgb, var(--color-warn) 40%, transparent);
-  background: color-mix(in srgb, var(--color-warn) 10%, var(--cb-flat-card));
+/* A secondary button inside a message (`Hint`, components/CbKit.tsx) is a text link: in the accent, the destructive one muted until the pointer lies on it. */
+.cb-hint button.border-edge {
+  margin-inline-end: 6px;
+  border-width: 0;
+  background: transparent;
+  padding-inline: 0;
+  font-weight: 600;
+}
+.cb-hint button.border-edge:not([class*="text-danger"]) {
+  color: var(--color-accent);
+}
+.cb-hint button.border-edge:hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 /* The user bubble is no card: a surface without an edge in the accent color at low opacity (09.12.2026: rounder and
    accent-tinted instead of the grey ChatGPT bubble). Real opacity over the reading surface, so the bubble follows the chosen

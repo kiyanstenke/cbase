@@ -212,7 +212,7 @@ export function AgentDialog({
                       );
                     })}
                     {orphaned.map((n) => (
-                      <label key={n} className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-danger/8 px-2.5 py-1.5">
+                      <label key={n} className="flex cursor-pointer items-start gap-2.5 rounded-lg transition-colors hover:bg-hover px-2.5 py-1.5">
                         <input type="checkbox" checked onChange={() => toggleSkill(n, false)} className="mt-0.5 accent-accent" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-mono text-[12.5px]">{n}</span>

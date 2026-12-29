@@ -97,7 +97,7 @@ export function AgentMcpChoiceList({ value, onChange, workspaceId, projectId }: 
                       );
                     })}
                     {selection.filter((n) => !tools.some((w) => w.name === n)).map((n) => (
-                      <label key={n} className="flex cursor-pointer items-start gap-2.5 rounded-md bg-danger/8 px-1.5 py-1">
+                      <label key={n} className="flex cursor-pointer items-start gap-2.5 rounded-md transition-colors hover:bg-hover px-1.5 py-1">
                         <input type="checkbox" checked onChange={() => set(s.id, selection.filter((x) => x !== n))} className="mt-0.5 accent-accent" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-mono text-[12px]">{n}</span>
@@ -116,7 +116,7 @@ export function AgentMcpChoiceList({ value, onChange, workspaceId, projectId }: 
         );
       })}
       {orphaned.map((id) => (
-        <label key={id} className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-danger/8 px-2.5 py-1.5">
+        <label key={id} className="flex cursor-pointer items-start gap-2.5 rounded-lg transition-colors hover:bg-hover px-2.5 py-1.5">
           <input type="checkbox" checked onChange={() => set(id, undefined)} className="mt-0.5 accent-accent" />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-mono text-[12.5px]">{id}</span>

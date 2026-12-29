@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { outerLoopRuns, subscribeGlobalEvents, type OuterLoopAgent, type OuterLoopRun, type OuterLoopSum } from "@/lib/api";
-import { ghost, ghostSm, Hint, Loading, Modal, ModalTitle, Unread } from "@/components/CbKit";
+import { ghost, ghostSm, Hint, Loading, Modal, ModalTitle, Unread, StateMark } from "@/components/CbKit";
 import { dateLocale, useT } from "@/lib/i18n";
 import { triggerKindName, costText, runError, runUpkeepText, tokenShort, stateName, stateTone } from "@/components/outerloop/outerLoopText";
 
@@ -16,7 +16,8 @@ import { triggerKindName, costText, runError, runUpkeepText, tokenShort, stateNa
 // ("Stopped: the chat went back to work", "Postponed: the chat was not quiet" — `runError`, outerLoopText.ts).
 
 function Marker({ children, tone = "dim" }: { children: React.ReactNode; tone?: "dim" | "accent" | "warn" | "ok" | "danger" }) {
-  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent", warn: "bg-warn/15 text-warn", ok: "bg-ok/15 text-ok", danger: "bg-danger/12 text-danger" }[tone];
+  if (tone !== "dim" && tone !== "accent") return <StateMark tone={tone}>{children}</StateMark>;
+  const color = { dim: "bg-edge text-dim", accent: "bg-accent/12 text-accent" }[tone];
   return <span className={`shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${color}`}>{children}</span>;
 }
 

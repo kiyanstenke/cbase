@@ -823,13 +823,22 @@ struct AgentMarker: View {
     }
 
     var body: some View {
-        Text(text)
-            .cbFont(10, weight: .semibold)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(color.opacity(0.14), in: Capsule())
-            .lineLimit(1)
+        // A state is a dot in its colour beside muted text (`StateMark` on the web); only what merely names something is a capsule.
+        if tone == .neutral || tone == .accent {
+            label.foregroundStyle(color)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(color.opacity(0.14), in: Capsule())
+        } else {
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                label.foregroundStyle(CbColor.textMuted)
+            }
+        }
+    }
+
+    private var label: some View {
+        Text(text).cbFont(10, weight: .semibold).lineLimit(1)
     }
 }
 

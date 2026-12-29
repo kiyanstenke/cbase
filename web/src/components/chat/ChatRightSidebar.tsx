@@ -382,12 +382,13 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         // 24 characters: "Copy <24> - this chat" measures about 229 px at 10 px, the button at most 200).
         content: (open) => (
           <>
+            {gitChoice.foreign && <span className="size-1.5 shrink-0 rounded-full bg-warn" aria-hidden />}
             <span className="min-w-0 truncate">{shownLabel}</span>
             {!gitChoice.foreign && <span className="shrink-0">· {t("this chat")}</span>}
             <Chevron open={open} size={11} />
           </>
         ),
-        className: `${INSTANCE_CHOICE_CLASS} ${gitChoice.foreign ? "bg-warn/15 text-warn" : "bg-accent-soft text-accent"}`,
+        className: `${INSTANCE_CHOICE_CLASS} ${gitChoice.foreign ? "bg-hover text-fg" : "bg-accent-soft text-accent"}`,
         data: {
           "data-bar-instance-choice": gitChoice.shownName ?? "main",
           ...(gitChoice.foreign ? { "data-bar-instance-foreign": "1" } : {}),
@@ -416,9 +417,10 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       data-bar-instance-choice={gitChoice.shownName ?? "main"}
       data-bar-instance-foreign="1"
       title={foreignTitle}
-      className="min-w-0 shrink truncate rounded-full bg-warn/15 px-2 py-0.5 text-[10px] font-medium text-warn"
+      className="flex min-w-0 shrink items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-[10px] font-medium text-fg"
     >
-      {shownLabel}
+      <span className="size-1.5 shrink-0 rounded-full bg-warn" aria-hidden />
+      <span className="min-w-0 truncate">{shownLabel}</span>
     </span>
   ) : there ? machineMark(there.copyId, thereName) : copy ? copyMarker(copy) : null;
 
@@ -1028,7 +1030,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
                   data-bar-badge={key}
                   {...(a.foreign ? { "data-bar-badge-foreign": "1" } : {})}
                   aria-hidden
-                  className={`absolute right-0.5 top-0.5 grid min-w-3.5 place-items-center rounded-full px-0.5 text-[9px] font-semibold leading-[14px] ${a.foreign ? "bg-warn text-on-fg" : "bg-accent text-white"}`}
+                  className={`absolute right-0.5 top-0.5 grid min-w-3.5 place-items-center rounded-full px-0.5 text-[9px] font-semibold leading-[14px] ${a.foreign ? "bg-dark text-white" : "bg-accent text-white"}`}
                 >
                   {badge}
                 </span>

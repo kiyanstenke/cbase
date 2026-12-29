@@ -252,23 +252,19 @@ private struct ChatGitSheetContent: View {
         guard let h = bar.hint ?? transient else { return nil }
         return AnyView(
             HStack(alignment: .top, spacing: 8) {
-                Label(ChatGitBar.text(h), systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                QuietLine(ChatGitBar.text(h))
                     .accessibilityIdentifier("chat-git-instance-hint")
                 if bar.hint != nil {
                     Button(L("Dismiss##hide")) { bar.hint = nil }
                         .font(.caption)
                 }
             }
-            .padding(10)
-            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+            .padding(.vertical, 4)
         )
     }
 }
 
-/// The capsule of the choice: the own instance in the accent, a foreign one orange with a warning sign — foreign means git does NOT act where the
+/// The capsule of the choice: the own instance in the accent, a foreign one in the text colour with an orange warning sign — foreign means git does NOT act where the
 /// chat works.
 private struct ChatGitInstanceLabel: View {
     let title: String
@@ -278,7 +274,7 @@ private struct ChatGitInstanceLabel: View {
     var body: some View {
         HStack(spacing: 5) {
             if foreign {
-                Image(systemName: "exclamationmark.triangle.fill").font(.symbol(10, weight: .semibold))
+                Image(systemName: "exclamationmark.triangle.fill").font(.symbol(10, weight: .semibold)).foregroundStyle(.orange)
             }
             Text(title).lineLimit(1)
             if withArrow {
@@ -290,8 +286,8 @@ private struct ChatGitInstanceLabel: View {
         .cbFont(12, weight: .medium)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .foregroundStyle(foreign ? Color.orange : Color.accentColor)
-        .background(foreign ? Color.orange.opacity(0.14) : CbColor.elevated, in: Capsule())
+        .foregroundStyle(foreign ? CbColor.text : Color.accentColor)
+        .background(CbColor.elevated, in: Capsule())
         .fixedSize()
     }
 }

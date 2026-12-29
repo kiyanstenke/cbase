@@ -81,7 +81,7 @@ struct ToldLine: View {
                 Button { told.say("") } label: {
                     Image(systemName: "xmark")
                         .font(.symbol(11, weight: .semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(CbColor.textMuted)
                         .frame(width: 40, height: 34)
                         .contentShape(Rectangle())
                 }
@@ -89,7 +89,6 @@ struct ToldLine: View {
                 .accessibilityLabel(L("Close"))
                 .accessibilityIdentifier("change-failed-close")
             }
-            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
             // Under the fixed line the page scrolls through.
             .background(CbColor.ground, in: RoundedRectangle(cornerRadius: 11))
             .padding(.bottom, 8)
@@ -98,12 +97,8 @@ struct ToldLine: View {
     }
 
     private var words: some View {
-        Label(told.reason, systemImage: "exclamationmark.triangle")
-            .font(.caption)
-            .foregroundStyle(.red)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding([.vertical, .leading], 10)
-            .accessibilityElement(children: .combine)
+        QuietLine(told.reason, tint: .red)
+            .padding(.vertical, 10)
             .accessibilityIdentifier("change-failed")
     }
 }

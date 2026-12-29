@@ -29,7 +29,7 @@ recolour everything below it by redefining a role. Never write a hex value into 
 | `accent` / `accent-soft` | The one signal: selection, focus, link, a running chat | #4d89ff / #1f2d45 |
 | `dark` | The counter-surface: primary button, chosen chip, segment thumb | #333333 |
 | `bubble`, `tool`, `code` | User message, tool rows in the history, code blocks | |
-| `danger`, `warn`, `ok` | States, always as a 10–15 % tinted surface with full-colour text | |
+| `danger`, `warn`, `ok` | States: only a small sign or dot in the colour, beside text in `fg` or `dim`; never a filled surface | |
 | `frame`, `frame-edge`, `frame-hover`, `frame-active` | Header and icon rail in one colour; the page lies in it as a 12 px card | |
 
 The dark palette is the one of the ChatGPT app: ground #121212, reading surface #181818, hairline #2f2f2f, cards #2a2a2a, menus

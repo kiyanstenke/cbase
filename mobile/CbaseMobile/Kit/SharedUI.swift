@@ -280,20 +280,34 @@ struct EmptyPaneState: View {
     }
 }
 
+/// A message in a page, the form of `Hint` on the web: a quiet line without a surface, text in the normal colour, and only the small sign carries
+/// the state. Filled amber and red boxes shouted louder than what they said.
+struct QuietLine: View {
+    let message: String
+    var tint = Color.orange
+
+    init(_ message: String, tint: Color = .orange) {
+        self.message = message
+        self.tint = tint
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(tint)
+            Text(message).foregroundStyle(CbColor.text)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The sign says nothing the text does not: VoiceOver and an identifier meet the text alone, not a "Warning" before it.
+        .accessibilityRepresentation { Text(message) }
+    }
+}
+
 struct InlineError: View {
     let message: String
 
     var body: some View {
-        if !message.isEmpty {
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
-                // The sign says nothing the text does not: VoiceOver and an identifier meet the text alone, not a "Warning" before it.
-                .accessibilityRepresentation { Text(message) }
-        }
+        if !message.isEmpty { QuietLine(message, tint: .red).padding(.vertical, 4) }
     }
 }
 

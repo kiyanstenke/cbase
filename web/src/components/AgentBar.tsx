@@ -52,7 +52,7 @@ import { outputUrl } from "@/lib/api/outputs";
 import type { BackgroundItem } from "@/lib/agents";
 import { useT } from "@/lib/i18n";
 import { Markdown } from "@/components/Markdown";
-import { Chevron } from "@/components/CbKit";
+import { Chevron, Hint } from "@/components/CbKit";
 import { AssistantBlocks, type Block } from "@/components/AssistantBlocks";
 import { TONE_CLASS, type AgentIdentifier } from "@/lib/history-state";
 import { DynWorkflowCard, SymbolButton } from "@/components/chat/DynWorkflowTree";
@@ -290,7 +290,7 @@ export function AgentBar({ chatId, agents, selected, onSelect, workflows, workfl
         </div>
       )}
 
-      {error && <div className="mx-3 mb-1.5 rounded-lg bg-danger/10 px-2.5 py-1.5 text-[11.5px] text-danger">{error}</div>}
+      {error && <div className="mx-3 mb-1.5"><Hint tone="danger">{error}</Hint></div>}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1">
         {/* Two sections. "Running": running subagents and workflows, newest on top, below them the run's background commands and

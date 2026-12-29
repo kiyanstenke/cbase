@@ -313,8 +313,7 @@ function RunDetail({ runId, onClose }: { runId: string; onClose: () => void }) {
 
 // One row of the timeline. Everything long (prompt, result, raw outputs) sits in collapsible
 // <details> — the timeline stays skimmable, the material is one click away.
-// A failed step is a tinted surface (traffic-light rule), not glass: `bg-danger/10` on the element
-// would lose against the unlayered glass rule — hence it carries no glass class at all.
+// A failed step is named in red by its kind; its card is the same as every other.
 function StepRow({ step }: { step: WorkflowRunStep }) {
   const t = useT();
   const k = KIND[step.kind] ?? { label: step.kind, color: "text-fg" };
@@ -332,7 +331,7 @@ function StepRow({ step }: { step: WorkflowRunStep }) {
       : `${t(k.label)}${step.nodeTitle ? `: ${step.nodeTitle}` : ""}`;
 
   return (
-    <div className={`rounded-xl px-3 py-2 ${failed ? "bg-danger/10" : "cb-kit-pane"}`}>
+    <div className="cb-kit-pane rounded-xl px-3 py-2">
       <div className="flex items-center gap-2">
         <span className={`shrink-0 text-[11px] font-semibold uppercase tracking-wide ${failed ? "text-danger" : waiting ? "text-warn" : k.color}`}>{t(k.label)}</span>
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{head}</span>

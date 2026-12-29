@@ -516,7 +516,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   useEffect(() => { onBar?.(bar); }, [bar, onBar]);
   const marks = (f: CodemapFunction) => (
     <>
-      {f.change && <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-medium ${f.change === "new" ? "bg-ok/15 text-ok" : "bg-warn/15 text-warn"}`} data-codemap-change={f.change}>{f.change === "new" ? t("new") : t("changed")}</span>}
+      {f.change && <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-medium ${f.change === "new" ? "text-ok" : "text-warn"}`} data-codemap-change={f.change}>{f.change === "new" ? t("new") : t("changed")}</span>}
       {unused.has(f.id) && <span className="shrink-0 text-[10.5px] italic text-dim" data-codemap-unused>{t("unused?")}</span>}
     </>
   );
@@ -672,7 +672,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   <span className={`min-w-0 truncate font-medium ${muted ? "" : "text-fg"}`}>{n.label}</span>
                   {isEntry && <span className="shrink-0 text-accent" title={t("Entry point")} data-codemap-entry-file><EntryGlyph /></span>}
                   {n.test && <span className="shrink-0 rounded px-1 text-[10px] font-medium uppercase tracking-wide text-dim ring-1 ring-edge" data-codemap-test-chip>{t("Test")}</span>}
-                  {n.changed > 0 && <span className="shrink-0 rounded-full bg-warn/15 px-1.5 text-[10px] font-medium text-warn">{n.changed}</span>}
+                  {n.changed > 0 && <span className="shrink-0 px-0.5 text-[10px] font-semibold text-warn">{n.changed}</span>}
                   {agentAt(n.kind === "file" ? agent?.files.get(n.path) : agentFolder(n.path))}
                   <span className="ml-auto shrink-0 text-[11px] tabular-nums text-dim">{n.kind === "folder" ? "" : n.functions || ""}</span>
                 </div>

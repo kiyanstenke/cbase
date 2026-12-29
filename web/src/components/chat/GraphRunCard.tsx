@@ -38,7 +38,7 @@
 // data-graph-send, data-graph-response-hint, data-graph-response-error, data-graph-more.
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { Chevron } from "@/components/CbKit";
+import { Chevron, Hint } from "@/components/CbKit";
 import { NumberField } from "@/components/NumberField";
 import { SymbolButton } from "@/components/chat/DynWorkflowTree";
 import { SpinnerIcon, StopSquareIcon } from "@/components/chat/ChatIcons";
@@ -147,7 +147,7 @@ export function GraphRunCard({ chatId, run, now, onStop, onResponse }: {
             <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]" title={card.worktree} data-graph-worktree>{card.worktree}</span>
           </div>
         )}
-        {error && <div className="mt-1.5 rounded-md bg-danger/10 px-2 py-1 text-[11px] text-danger" data-graph-error>{error}</div>}
+        {error && <div className="mt-1.5" data-graph-error><Hint small tone="danger">{error}</Hint></div>}
         {/* Without a child chat (deleted by hand, stopped before the start) there is no "Open": nothing to show. */}
         {childChat && (
           <div className="mt-1.5">
@@ -356,11 +356,11 @@ function GraphResponse({ run, form, onResponse }: {
         </div>
       )}
       {hint && (
-        <div className="rounded-md bg-warn/10 px-2 py-1 text-[11px] text-warn" data-graph-response-hint>
-          {t("This is no longer open — someone has already answered (on another device, perhaps). Reloading the state.")}
+        <div data-graph-response-hint>
+          <Hint small tone="warn">{t("This is no longer open — someone has already answered (on another device, perhaps). Reloading the state.")}</Hint>
         </div>
       )}
-      {error && <div className="rounded-md bg-danger/10 px-2 py-1 text-[11px] text-danger" data-graph-response-error>{error}</div>}
+      {error && <div data-graph-response-error><Hint small tone="danger">{error}</Hint></div>}
     </div>
   );
 }

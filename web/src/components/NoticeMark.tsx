@@ -11,7 +11,7 @@ export function NoticeMark({ notice, className }: { notice: Notice; className: s
   const accent = ["question", "review", "login", "trigger", "workflow"].includes(kind);
   return (
     <span data-notice-mark={answered ? "answered" : notice.left ? "left" : kind} className={`mt-0.5 grid shrink-0 place-items-center rounded-full ${className} ${
-      kind === "down" ? "bg-danger/12 text-danger" : notice.left ? "bg-warn/15 text-warn" : answered ? "bg-edge text-dim" : accent ? "bg-accent/15 text-accent" : "bg-ok/15 text-ok"
+      kind === "down" ? "bg-edge text-danger" : notice.left ? "bg-edge text-warn" : answered ? "bg-edge text-dim" : accent ? "bg-accent/15 text-accent" : "bg-ok/15 text-ok"
     }`}>
       {kind === "down" || notice.left ? <AlertIcon /> : answered ? <CheckIcon /> : kind === "review" ? <ReviewIcon /> : kind === "login" ? <KeyIcon />
         : kind === "trigger" || kind === "workflow" ? <BoltIcon /> : kind === "question" ? <AskIcon /> : <CheckIcon />}

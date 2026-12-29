@@ -177,12 +177,12 @@ export function ActiveRunsPill() {
         className={`flex h-8 items-center gap-1 rounded-full px-2 transition-colors ${
           count
             ? needsMe
-              ? "bg-warn/10 text-warn hover:bg-warn/15"
+              ? "text-fg hover:bg-hover"
               : "bg-accent/10 text-accent hover:bg-accent/15"
             : "text-dim hover:bg-hover hover:text-fg"
         }`}
       >
-        <span className={count ? (needsMe ? "" : "inline-flex animate-[spin_2.6s_linear_infinite]") : "inline-flex opacity-60"}>
+        <span className={count ? (needsMe ? "text-warn" : "inline-flex animate-[spin_2.6s_linear_infinite]") : "inline-flex opacity-60"}>
           <CbIcon size={14} filled={needsMe && total > 0} />
         </span>
         {/* Zero stays silent: without a run (and without a copy being created) only the hexagon shows. */}
@@ -258,7 +258,8 @@ function RunRow({ run, stopping, onOpen, onStop }: { run: ActiveRun; stopping: b
           {run.dynWorkflow && <span className={`${marker} bg-accent/10 text-accent`} title={t("Dynamic workflow")}>{run.dynWorkflow.name}</span>}
           {run.workflow?.origin === "trigger" && <span className={`${marker} bg-hover text-dim`}>{t("Trigger")}</span>}
           {run.lockKey && (
-            <span title={t("This run holds the lock {key} — other runs are waiting for it.", { key: run.lockKey })} className={`${marker} bg-warn/15 text-warn`}>
+            <span title={t("This run holds the lock {key} — other runs are waiting for it.", { key: run.lockKey })} className={`${marker} inline-flex items-center gap-1 text-dim`}>
+              <span className="size-1.5 shrink-0 rounded-full bg-warn" aria-hidden />
               {t("locking")}
             </span>
           )}

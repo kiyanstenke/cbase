@@ -8,7 +8,7 @@ import { WorkflowSettings, type WfeProvider } from "@/components/workflow/Workfl
 import { ADDABLE, BADGE_CARD, ENTRY, TYPE, WorkflowBadge, icon } from "@/components/workflow/WorkflowBadge";
 import { Info } from "@/components/workflow/PlaceholderChips";
 import { iconBtn } from "@/components/workflow/workflowForm";
-import { BackButton, Hint, Search, Unread, pillSm } from "@/components/CbKit";
+import { BackButton, Hint, Search, Unread, pillSm, StateMark } from "@/components/CbKit";
 import { NODE_H, NODE_W, branchKey, cycleEdges, pathOf, pointAlong, route, routeToPoint, wire, type OutPort, type Pos, type Rect, type Side } from "@/lib/graph-geometry";
 import { effectiveCaps, nodeModes, nodesOnCycle, checksEffective, type WfRule } from "@/lib/workflow-node-form";
 import { type EditorState, afterSaving, keepUnsaved, savedElsewhere, stepsChanged, takeUnsaved } from "@/lib/workflow-save";
@@ -573,12 +573,12 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
         {problems.length > 0 && (
           <button
             onClick={() => setMetaOpen(true)}
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${problems.some((p) => p.level === "error") ? "bg-danger/15 text-danger" : "bg-warn/15 text-warn"}`}
+            className="shrink-0 rounded-full px-2 py-0.5 transition-colors hover:bg-hover"
           >
-            {problems.length === 1 ? t("1 hint") : t("{n} hints", { n: problems.length })}
+            <StateMark tone={problems.some((p) => p.level === "error") ? "danger" : "warn"}>{problems.length === 1 ? t("1 hint") : t("{n} hints", { n: problems.length })}</StateMark>
           </button>
         )}
-        {dirty && <span className="shrink-0 rounded-full bg-warn/15 px-2 py-0.5 text-[11px] font-semibold text-warn">{t("unsaved")}</span>}
+        {dirty && <StateMark tone="warn">{t("unsaved")}</StateMark>}
         <div className="ml-auto flex items-center gap-1.5">
           {/* Active switch as in n8n — only useful when there is a trigger. */}
           {triggers.length > 0 && (

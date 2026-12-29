@@ -301,7 +301,6 @@ private struct BoardConflictCard: ViewModifier {
             .onAppear(perform: hideKeyboard)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
             // The form scrolls through under it.
             .background(CbColor.ground, in: RoundedRectangle(cornerRadius: 11))
             .padding(.horizontal, 16)

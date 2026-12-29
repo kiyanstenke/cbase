@@ -15,7 +15,7 @@ import { UnsavedArtifacts } from "@/components/UnsavedArtifacts";
 import { useT } from "@/lib/i18n";
 import { useRead } from "@/lib/useRead";
 import { eachFile, filesOf, readableFile, takePicked, type UploadSource } from "@/lib/drop-files";
-import { ghost, Unread } from "@/components/CbKit";
+import { ghost, Unread, Hint } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 
 const svg = (children: React.ReactNode, size = 15) => (
@@ -235,7 +235,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
       </header>
 
       {error && (
-        <div className="mx-6 mb-2 shrink-0 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
+        <div className="mx-6 mb-2 shrink-0"><Hint tone="danger">{error}</Hint></div>
       )}
 
       <Unread of={[contextRead, artifactsRead]} name="folder" className="mx-6 mb-2 shrink-0 px-0" />

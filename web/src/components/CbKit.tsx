@@ -273,7 +273,7 @@ export function Search({
 /**
  * Filter capsule: selected means graphite. A state or origin filter is a neutral choice, not a signal — indigo would otherwise
  * stick to five capsules at once. The count behind it is half the information (how much lies behind each choice); a select
- * list withholds it. `warn` tints an unselected capsule while something waits behind it.
+ * list withholds it. `warn` puts a dot into an unselected capsule while something waits behind it.
  */
 export function FilterChip({ label, n, active, tone = "normal", onClick, title }: {
   label: string;
@@ -291,9 +291,10 @@ export function FilterChip({ label, n, active, tone = "normal", onClick, title }
       aria-pressed={active}
       title={title}
       className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
-        active ? "bg-dark text-white" : warn ? "bg-warn/15 text-warn hover:bg-warn/25" : "bg-bg text-dim hover:bg-hover hover:text-fg"
+        active ? "bg-dark text-white" : "bg-bg text-dim hover:bg-hover hover:text-fg"
       }`}
     >
+      {warn && <span className="size-1.5 shrink-0 rounded-full bg-warn" aria-hidden />}
       {label}
       {n !== undefined && n !== null && <span className={`tabular-nums ${active ? "opacity-70" : ""}`}>{n}</span>}
     </button>
@@ -301,15 +302,32 @@ export function FilterChip({ label, n, active, tone = "normal", onClick, title }
 }
 
 /**
- * State message as a tinted surface with full-color text (traffic-light rule): a state reports itself, it does not demand
- * anything. Every error line used to be bare colored text on the paper background — on a page with twelve lists that got lost.
+ * A message that stands in the page: a quiet line. No surface, text in the normal colour, and only the small sign in front carries the state —
+ * filled amber and red boxes shouted louder than what they said. The sign keeps an error from getting lost between lists. A secondary button in it
+ * is a text link in the accent (`.cb-hint` in globals.css). `small`: inside the cards of the chat rail.
  */
-export function Hint({ tone, children }: { tone: "danger" | "warn" | "ok"; children: React.ReactNode }) {
-  const cls =
-    tone === "danger" ? "bg-danger/10 text-danger"
-    : tone === "warn" ? "bg-warn/15 text-warn"
-    : "bg-ok/15 text-ok";
-  return <div role={tone === "ok" ? "status" : "alert"} className={`rounded-xl px-3 py-2 text-[12px] leading-relaxed [overflow-wrap:anywhere] ${cls}`}>{children}</div>;
+export function Hint({ tone, small = false, children }: { tone: "danger" | "warn" | "ok"; small?: boolean; children: React.ReactNode }) {
+  return (
+    <div role={tone === "ok" ? "status" : "alert"} data-hint={tone} className={`cb-hint flex items-start text-fg [overflow-wrap:anywhere] ${small ? "gap-1.5 text-[11px] leading-normal" : "gap-2 py-1 text-[12px] leading-relaxed"}`}>
+      <svg
+        width={small ? 12 : 14} height={small ? 12 : 14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+        className={`shrink-0 ${small ? "mt-[2px]" : "mt-[3px]"} ${tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ok"}`} aria-hidden
+      >
+        {tone === "ok" ? <path d="M20 6 9 17l-5-5" /> : <><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></>}
+      </svg>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** A state in a row ("unsaved", "approval"): a dot in its colour and muted text, no tinted capsule. */
+export function StateMark({ tone, title, children, ...data }: { tone: "warn" | "danger" | "ok"; title?: string; children: React.ReactNode } & Record<`data-${string}`, string | undefined>) {
+  return (
+    <span title={title} className="inline-flex min-w-0 shrink-0 items-center gap-1 text-[10.5px] font-medium text-dim" {...data}>
+      <span className={`size-1.5 shrink-0 rounded-full ${tone === "danger" ? "bg-danger" : tone === "warn" ? "bg-warn" : "bg-ok"}`} aria-hidden />
+      <span className="truncate">{children}</span>
+    </span>
+  );
 }
 
 /**

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { TriggerView, WorkflowLock, WorkflowProblem, WorkflowRunSettings } from "@/lib/api";
 import { icon } from "@/components/workflow/WorkflowBadge";
 import { fieldFull, fieldDense } from "@/components/workflow/workflowForm";
-import { Hint, Overline, Toggle, Segments, ghostSm, pillSm } from "@/components/CbKit";
+import { Hint, Overline, Toggle, Segments, ghostSm, pillSm, StateMark } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { MAX_FALLBACK, STAGES_FALLBACK, Choice, tokenText, useAutocompactGlobal } from "@/components/Autocompact";
 import { BAR_ACTION_CLASS, BAR_HEADER_CLASS, BAR_TITLE_CLASS, badgeText } from "@/lib/chat-bar";
@@ -522,12 +522,7 @@ export function WorkflowSettings({
         </div>
         <footer className="flex shrink-0 items-center gap-2 border-t border-edge/60 px-4 py-2">
           {dirty && (
-            <span
-              title={t("Changes are saved with \"Save\" in the header bar.")}
-              className="rounded-full bg-warn/15 px-2 py-0.5 text-[11px] font-semibold text-warn"
-            >
-              {t("Unsaved changes")}
-            </span>
+            <StateMark tone="warn" title={t("Changes are saved with \"Save\" in the header bar.")}>{t("Unsaved changes")}</StateMark>
           )}
           <button type="button" onClick={onClose} className={`ml-auto ${pillSm} bg-dark text-white hover:opacity-90`}>{t("Done")}</button>
         </footer>
