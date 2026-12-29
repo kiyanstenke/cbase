@@ -6,10 +6,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
-### Changed
-
-- Messages in a page are a quiet line now, on the web and in the iOS app: text in the normal colour with a small sign in amber, red or green in front, instead of a filled
-  box. Buttons in them are text links. Marks such as "unsaved" or "writes" are a dot beside muted text.
 ### Added
 
 - A chat that starts a child chat can name another project of the same workspace for it (`project` of `cbase_child_chat`, the name or the id), also if it has no project
@@ -26,6 +22,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - The report of a child chat from another project names that project.
 - HTTP API: `POST /api/chats/:id/child-chats` takes `project` and `sibling`, and its answer names `project` and `parent`. A delivered report can carry the state `started`.
 - HTTP API: `GET /api/chats/:id/parent` says under which chats a chat can be put, `PUT` with `parentId`, `role` and `wake` does it (`parentId: null` takes it out).
+
+### Changed
+
+- Messages in a page are a quiet line now, on the web and in the iOS app: text in the normal colour with a small sign in amber, red or green in front, instead of a filled
+  box. Buttons in them are text links. Marks such as "unsaved" or "writes" are a dot beside muted text.
 
 ### Fixed
 
