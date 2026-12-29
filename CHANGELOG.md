@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
 ### Added
 
 - A chat that works in a copy on a machine can go on on the server when that machine is away: "Go on on the server" in the menu of its place, with a default and
@@ -1576,7 +1578,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/kiyanstenke/cbase/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/kiyanstenke/cbase/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kiyanstenke/cbase/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/kiyanstenke/cbase/compare/v0.18.0...v0.19.0
