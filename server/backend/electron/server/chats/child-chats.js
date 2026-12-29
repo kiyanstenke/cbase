@@ -5,7 +5,7 @@
 //   startChildChat(parent, body)   the main agent of a coding chat (communication/sender.js role "coding", the same write
 //                                  permission as `chat:<id>`) creates a child: SAME workspace, project, folder, instance, persona,
 //                                  permissions and browser as the parent; provider, model and effort level too unless `model`/`effort`
-//                                  name others (the rule of cbase_agent, providers/model-choice.js). The task is its first
+//                                  name others (the rule of cbase_agent, providers/model-choice.js). `project` = another project of the workspace, see below. The task is its first
 //                                  message — a `<cbase-message>` from the parent (runs/message-marker.js, address `chat:<parentId>`),
 //                                  so the child knows who asks and can answer —, and it starts at once (KC3). `wake` = when it wakes
 //                                  the parent, `role` = fixed instructions (./tree.js familyPrompt). `fork: true` = a fork of the
@@ -26,6 +26,14 @@
 //                                  last wait everything is asked once more in the tick that creates it: is the turn that asked still on, its chat there and
 //                                  active, the machine allowed, the task of the board free? Whoever says no then, and a crash, leaves no child: only its
 //                                  folder, which goes at once or at the next start (../workflows/half-tree.js).
+//                                  ANOTHER PROJECT (`project`: name or id). What a chat gets by its project it gets by the one in its row; so the child is made
+//                                  as if by a chat without a place in that project (`base`): its main folder, no list folder, the machines allowed for IT.
+//                                  Nothing of the parent's folder, branch and open changes goes along, and the answer says so. A fork cannot: the history and
+//                                  its session belong to the other project.
+//                                  A SIBLING (`sibling: true`): the new chat belongs to the parent of the chat that starts it and reports there. That one
+//                                  is told at once (child-reports.js siblingStarted). Place, project, run values and rights are those of the chat that starts
+//                                  it, and whatever ends the start for that one's own child does so here too; the parent must still be there, active, in its
+//                                  project and its parent. A task of the board counts as given by the parent, for it is the parent that hears of it.
 //   childChatsView(parent)         its DIRECT children with state, newest report, role, model and whether they still owe a result.
 //   stopChildChat(parent, id)      stops the run of one of its descendants (KC11). Archiving and deleting stay the human's.
 //   reportChildChat(child, body)   the other direction: a child reports to its parent. What becomes of it — and that the end of a
@@ -64,7 +72,7 @@ import { turnOf } from "../machines/place.js";
 import { withOpen } from "../runs/git-post-work.js";
 import { machineNameOf } from "../runs/machine-run.js";
 import { folderOnMachine } from "../runs/instance-switch.js";
-import { forkRefusal } from "./genus.js";
+import { forkRefusal, isAgentChild } from "./genus.js";
 import { branchesSession, forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
 import { deleteChatPermanently } from "./erase.js";
@@ -77,7 +85,7 @@ import { breakSystemForms } from "../communication/foreign-text.js";
 import { HUMAN, effective, entryId, entryKey } from "../board/rules.js";
 import { nameOf, readBoard } from "../board/view.js";
 import { refusal } from "../board/wording.js";
-import { parentStopped, reportFromChild } from "./child-reports.js";
+import { parentStopped, reportFromChild, siblingStarted } from "./child-reports.js";
 import { memberStarted, memberState, publicReport, withFamily } from "./tree.js";
 
 // The task: the same cap as a workflow input (16,000 characters). The title: shorter than 60 (KC16).
@@ -86,7 +94,7 @@ export const CHILD_TITLE_MAX = 59;
 // The role: fixed instructions in every turn of the chat.
 export const ROLE_MAX = 2000;
 // The body fields of the start; anything else is a 400 (a typo must not silently become a default).
-const START_FIELDS = ["entry", "task", "title", "fork", "worktree", "wake", "role", "model", "effort", "machine", "folder", "ofProfile", "workflowAgent", "outerLoop"];
+const START_FIELDS = ["entry", "task", "title", "sibling", "project", "fork", "worktree", "wake", "role", "model", "effort", "machine", "folder", "ofProfile", "workflowAgent", "outerLoop"];
 
 const refused = (status, error, reason = "") => ({ status, body: { error, ...(reason ? { reason } : {}) } });
 
@@ -104,8 +112,8 @@ function roleRefusal(parent, b) {
 }
 
 /**
- * Start a child chat. `b` = `{ task, entry?, title?, fork?, worktree?, machine?, folder?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
- * `{ chat, delivery, branch, machine?, folder?, hint, entry? }`. `hold()`: called before somebody is waited for (a card, a fetch) → the signal that ends the wait.
+ * Start a child chat. `b` = `{ task, entry?, title?, sibling?, project?, fork?, worktree?, machine?, folder?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
+ * `{ chat, delivery, branch, machine?, folder?, project?, parent?, hint, entry? }`. `hold()`: called before somebody is waited for (a card, a fetch) → the signal that ends the wait.
  */
 export async function startChildChat(parent, b, { hold = () => new AbortController().signal } = {}) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return refused(400, T("The body is not a JSON object"));
@@ -121,17 +129,25 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   if (b.title !== undefined && typeof b.title !== "string") return refused(400, T("title must be text"), "title");
   const title = typeof b.title === "string" ? b.title.trim().replace(/\s+/g, " ") : "";
   if (title.length > CHILD_TITLE_MAX) return refused(400, T`title is too long (shorter than ${CHILD_TITLE_MAX + 1} characters)`, "title");
-  for (const f of ["fork", "worktree"]) {
+  for (const f of ["sibling", "fork", "worktree"]) {
     if (b[f] !== undefined && typeof b[f] !== "boolean") return refused(400, T`${f} must be true or false`, f);
   }
   if (b.wake !== undefined && !store.WAKE_MODES.includes(b.wake)) return refused(400, T`wake must be one of ${store.WAKE_MODES.join(", ")}`, "wake");
   const role = b.role === undefined ? { role: "" } : roleSavable(b.role);
   if (role.error) return refused(400, role.error, "role");
+  const owner = b.sibling === true ? parentOf(parent) : parent;
+  if (!owner) return refused(400, NO_PARENT, "sibling");
+  const id = crypto.randomUUID();
+  const named = projectNamed(parent, b.project);
+  if (named?.refused) return named.refused;
+  const base = named ? { ...parent, id, projectId: named.project.id, folderId: null, instance: null } : parent;
+  if (named && b.fork === true) return refused(400, "fork and another project exclude each other: the history and its session belong to the project of this chat. Start the child without `fork` and write into `task` what it needs to know of the history.", "fork");
+  if (named && !focusedProject(base)) return refused(409, `The folder of the project "${named.project.name}" is not there. No child chat was started.`, "project");
   const run = runValues(parent, b);
   if (run.error) return refused(400, run.error, run.reason);
   const turn = turnOf(parent.id);
   let place = null;
-  try { place = await placeOfChild(parent, b, run.provider); } catch (e) { return noPlace(e); }
+  try { place = await placeOfChild(base, b, run.provider); } catch (e) { return noPlace(e); }
   // The newest part of a session lies on the machine its turn runs on: a fork that begins elsewhere reads the history as text.
   const asText = Boolean(place && machineNameOf(parent.id));
   // A graph run's child chat is not forked (chats/genus.js) — not by an agent either.
@@ -143,13 +159,12 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   }
   const on = entry === null ? null : entryFree(parent, entry);
   if (on?.refused) return on.refused;
-  const project = b.worktree === true ? focusedProject(parent) : null;
-  if (b.worktree === true && !project) return refused(400, T("A separate worktree needs a project — this chat has none. Start without worktree."), "project");
+  const project = b.worktree === true ? focusedProject(base) : null;
+  if (b.worktree === true && !project) return refused(400, T("A separate worktree needs a project — this chat has none. Name one in `project`, or start without worktree."), "project");
 
   // The title: the agent's, or for now the task's first line (the title model renames it afterwards, KC16).
   const interim = title || (task || on.title).split("\n").map((l) => l.trim()).find(Boolean).slice(0, CHILD_TITLE_MAX);
-  const instance = place ? place.instance : parent.instance || null;
-  const id = crypto.randomUUID();
+  const instance = place ? place.instance : base.instance || null;
   // What was true when the call came is asked again behind every wait. → why there is to be no child any more, or null
   let signal = null;
   const gone = () => {
@@ -157,6 +172,11 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
     if (!now || now.archivedAt || now.projectId !== parent.projectId) return refused(409, "This chat was archived, deleted or moved to another project meanwhile. No child chat was started.", "parent");
     // A machine that is away hides the end of the call from this side, so the turn itself is asked too.
     if (signal?.aborted || (turn !== null && (turnOf(parent.id) !== turn || abortedRuns.has(parent.id)))) return refused(409, "The turn that asked for it was ended before the child chat began. None was started.", "parent");
+    if (named && !projectsOf(parent).some((p) => p.id === base.projectId)) return refused(409, `The project "${named.project.name}" was deleted meanwhile. No child chat was started.`, "project");
+    if (owner !== parent) {
+      const above = parentOf(now);
+      if (above?.id !== owner.id || above.archivedAt || above.projectId !== owner.projectId) return refused(409, "The parent chat of this chat was archived, deleted or moved meanwhile, or this chat belongs to another one now. No chat was started.", "sibling");
+    }
     return entry === null ? null : entryFree(parent, entry).refused || null;
   };
   const still = () => { const answer = gone(); if (answer) throw Object.assign(new Error(answer.body.error), { status: answer.status, answer }); };
@@ -164,16 +184,16 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   try {
     if (takesTime(place)) {
       signal = hold();
-      await prepared(place, parent, { id, title: interim, workspaceId: parent.workspaceId, projectId: parent.projectId || null, instance }, { still, signal });
+      await prepared(place, parent, { id, title: interim, workspaceId: parent.workspaceId, projectId: base.projectId || null, instance }, { still, signal });
     } else if (b.worktree === true) {
-      home = ownTree(parent);
-      const inst = machineNameOf(parent.id) ? instanceOfChat(parent) : instanceForProject(project.id, instance || "main");
+      home = ownTree(base);
+      const inst = machineNameOf(base.id) ? instanceOfChat(base) : instanceForProject(project.id, instance || "main");
       if (instance && !inst) throw new CopyLocked(`The copy "${instance}" of the project this chat works in cannot be resolved.`);
       const info = await createGraphWorktree({ startId: id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst, kind: "child", bases: home?.fromMachine ? await headsOf(home, inst) : null, plan: halfTree(id) });
       halfTree(id)(info);
     }
     still();
-    if (place) placeStands(place, parent);
+    if (place) placeStands(place);
   } catch (e) {
     await dropTree(id);
     if (e?.answer) return e.answer;
@@ -184,8 +204,8 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   let child;
   try {
     child = b.fork === true
-      ? forkChat(parent, { child: { id, title: interim, parentChatId: parent.id, run, instance, asText } })
-      : createFresh(parent, id, interim, run, instance);
+      ? forkChat(parent, { child: { id, title: interim, parentChatId: owner.id, run, instance, asText } })
+      : createFresh(base, id, interim, run, instance, owner.id);
   } catch (e) { await dropTree(id); throw e; }
   // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
   store.updateChat(child.id, ultracodeFollowUp(child, { titled: title || !task ? 1 : 0 }));
@@ -198,7 +218,7 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   }
 
   // Also one that is to begin on a machine: if it begins here after all, it does so with the work of its parent.
-  const shared = b.worktree === true ? null : shareTree(parent, child.id);
+  const shared = b.worktree === true || named ? null : shareTree(parent, child.id);
   if (shared && !place) where = T`It works in your folder ${shared.dir}, on your branch ${branchNow(shared)}.`;
 
   // Before its first turn: the turn's instructions name the wake mode and the role.
@@ -206,7 +226,7 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   store.setChatRole(child.id, role.role);
   let given = null;
   if (on) {
-    given = boardChange(parent.id, parent.id, (board) => putOn(board, entry, child.id));
+    given = boardChange(parent.id, parent.id, (board) => putOn(board, entry, child.id, { by: owner.id }));
     if (given.refused) { inUiLanguage(() => deleteChatPermanently(child)); return entryRefused(parent, given.refused); } // somebody was faster
     boardUsed(parent.id);
   }
@@ -217,16 +237,43 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   if (place) begins(place, parent, store.getChat(child.id));
   const text = on ? [task, entryText(parent, entry, CHILD_TASK_MAX - task.length)].filter(Boolean).join("\n\n") : task;
   const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text });
-  const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message" }));
+  const above = owner === parent ? "" : `\n[cbase — this chat belongs to chat:${owner.id}, not to the chat that wrote this: your reports go there. Both can write to you.]`;
+  const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}${above}`, display: block, cause: "message" }));
+  if (owner !== parent) siblingStarted(owner.id, parent, store.getChat(child.id), { role: role.role, task: text });
   if (!title && task) void inUiLanguage(() => maybeAutoTitle(store.getChat(child.id), task, "")).catch(() => {});
   return {
     status: 201,
     body: {
       chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch, ...(place?.machine ? { machine: place.machine.name } : {}), ...(place?.measured ? { folder: place.measured.root } : {}),
-      hint: `${place?.kind === "copy" ? `${T`It begins on ${place.machine.name} as soon as the copy of the project stands there; its commits and open changes come back as branches, which its report names.`} ` : ""}${where ? `${where} ` : ""}${startHint(child.id, b.wake || "each")}`, ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
+      ...(b.project ? { project: { id: base.projectId, name: named?.project.name || store.getProject(base.projectId)?.name || "" } } : {}), ...(owner === parent ? {} : { parent: `chat:${owner.id}` }),
+      hint: `${place?.kind === "copy" ? `${T`It begins on ${place.machine.name} as soon as the copy of the project stands there; its commits and open changes come back as branches, which its report names.`} ` : ""}${where ? `${where} ` : ""}${named ? `${elsewhereHint(parent, named.project)} ` : ""}${owner === parent ? startHint(child.id, b.wake || "each") : siblingHint(child.id, owner)}`, ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
     },
   };
 }
+
+// ── Whose it is, and in which project ──────────────────────────────────────────────────────────────────────────────────────
+const NO_PARENT = "This chat has no parent chat, so there is none a sibling could belong to. Start a child chat of your own (without `sibling`), or propose to the person to put this chat under another one.";
+const parentOf = (chat) => (isAgentChild(chat) ? store.getChat(chat.parentChatId) : null);
+const projectsOf = (chat) => store.getWorkspace(chat.workspaceId)?.projects || [];
+const NAMED_MAX = 50;
+/** `named`: the name or id of a project of this workspace. → null: none was named, or the one `chat` is in; `{ project }`; or `{ refused }` with those there are. */
+function projectNamed(chat, named) {
+  if (named === undefined) return null;
+  if (typeof named !== "string") return { refused: refused(400, "project must be text: the name or id of a project of this workspace", "project") };
+  const wanted = named.trim();
+  if (!wanted) return null;
+  const all = projectsOf(chat);
+  const alike = all.filter((p) => p.name.trim().toLowerCase() === wanted.toLowerCase());
+  const exact = alike.filter((p) => p.name.trim() === wanted);
+  const project = all.find((p) => p.id === wanted) || (exact.length === 1 ? exact[0] : alike.length === 1 ? alike[0] : null);
+  if (project) return project.id === chat.projectId ? null : { project };
+  const from = alike.length ? alike : all;
+  const list = from.slice(0, NAMED_MAX).map((p) => `"${quotable(p.name)}" (id ${p.id})`).join(", ");
+  const text = alike.length ? `Several projects have this name — name the id: ${list}.` : all.length ? `This workspace has no such project. There are: ${list}${from.length > NAMED_MAX ? ` and ${from.length - NAMED_MAX} more (cbase_projects_list)` : ""}.` : "This workspace has no project. Start without `project`.";
+  return { refused: { status: 400, body: { error: text, reason: "project", projects: from.map(({ id, name }) => ({ id, name })) } } };
+}
+const elsewhereHint = (chat, { name }) => `It works in the project "${quotable(name)}", with the accounts, skills, tools and machines allowed there${chat.projectId ? ". Nothing of your folder, your branch and your open changes is there: say in the task or in a message what it needs of them" : ""}.`;
+const siblingHint = (id, owner) => `The chat ${id} runs on its own and belongs to the chat that started yours, "${quotable(owner.title) || "Chat"}" (chat:${owner.id}), which has been told of it: it reports there, not here. It is no child chat of yours: 'list' does not show it and 'stop' does not reach it. You can write to it with cbase_agent_send to "chat:${id}".`;
 
 // ── A child for a task of the board ─────────────────────────────────────────────────────────────────────────────────────
 function entryRefused(parent, r) {
@@ -305,14 +352,14 @@ function noPlace(e) {
   return { status: e.status, body: { error: e.message, reason: "machine", ...(e.code ? { code: e.code } : {}), ...(e.machines ? { machines: e.machines } : {}) } };
 }
 
-// A fresh child: the parent's place, through the ONE ultracode rule.
-function createFresh(parent, id, title, run, instance) {
+// A fresh child: the place of `parent` (or of `base` in another project), through the ONE ultracode rule.
+function createFresh(parent, id, title, run, instance, parentChatId) {
   const now = Date.now();
   return store.createChat(ultracodeFollowUp(null, {
     id, workspaceId: parent.workspaceId, projectId: parent.projectId || null, folderId: parent.folderId || null,
     title, profile: parent.profile, kind: "normal", model: run.model, permissionMode: parent.permissionMode,
     effort: run.effort, ultracode: parent.ultracode, provider: run.provider, browserMode: parent.browserMode,
-    instance, parentChatId: parent.id, createdAt: now, updatedAt: now,
+    instance, parentChatId, createdAt: now, updatedAt: now,
   }));
 }
 
@@ -328,7 +375,7 @@ export function childChatsView(parent, markers = {}) {
       chatId: c.id, title: c.title, address: `chat:${c.id}`,
       state: c.archivedAt ? "archived" : memberState(c),
       report: publicReport(store.lastReport(c.id)), wake: family.wakeMode, owes: family.owes,
-      ...(family.role ? { role: family.role } : {}), provider: providerForChat(c), model: c.model || "",
+      ...(family.role ? { role: family.role } : {}), ...(c.projectId && c.projectId !== parent.projectId ? { project: store.getProject(c.projectId)?.name || c.projectId } : {}), provider: providerForChat(c), model: c.model || "",
       children: store.childChatIds(c.id).length,
       // On a machine a path of this server means nothing.
       ...(wt ? { branch: branchNow(wt), ...(away ? {} : { worktree: wt.dir }) } : {}), ...(machineNameOf(c.id) ? { machine: machineNameOf(c.id) } : {}), ...(folder ? { folder: folder.root } : {}),

@@ -28,19 +28,21 @@ const markers = () => ({
 const childChatTools = [
   {
     name: "cbase_child_chat",
-    description: "Starts, lists or stops child chats (full chats of their own beside yours, shown indented under your chat) and reports to the chat that started yours. "
-      + "'start': `task` is the child's first message and it runs at once — write it completely, the child does not see your history unless `fork: true`. It works in your project and instance, with your provider, model and effort unless you name others. "
-      + "`worktree: true` = an own git worktree and branch: use it when children change code in parallel; you merge the branch only if your task needs that. "
+    description: "Starts, lists or stops child chats (full chats of their own, shown under yours) and reports to your parent chat. "
+      + "'start': `task` is the child's first message and it runs at once — write it completely, the child does not see your history unless `fork: true`. It works in your project and instance, with your provider, model and effort unless you name others; `sibling: true` starts it for your parent chat instead. "
+      + "`worktree: true` = an own git worktree and branch: for children that change code in parallel; merge the branch only if your task needs that. "
       + "A child reports by itself, the end of its turn alone is not reported. Its report arrives here as a message — do not poll. `wake` decides when: each (default) = done, blocked, a question or an error at once; "
-      + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. If your children come to rest without a report, you hear it once (not for never, not after a stop by the human). "
+      + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. Children that come to rest without a report: you hear it once (not for never or a stop by the human). "
       + "Follow-up messages: cbase_agent_send to \"chat:<id>\". 'list': your children with state, last report and whether a result is still due (`owes`). 'stop': stop the run of child `chatId`. "
-      + "'report' (only in a chat another chat started): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts, for each `entry` its own. "
+      + "'report' (only in a chat with a parent chat): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts, for each `entry` its own. "
       + "Use a subagent (cbase_agent) for a bounded side task, a child chat for a separate line of work the human may open, read and continue.",
     inputSchema: obj({
       action: { type: "string", enum: [...CHILD_CHAT_ACTIONS], description: "start | list | stop | report" },
       entry: str("start, optional: the board entry (\"b3\") the child is put on, free or yours; it becomes the child's, and `task` may then be left out. report, optional: the board entry this report moves, \"none\" = none; without it, the one task the parent chat gave you that is in progress or that you had blocked"),
       task: { type: "string", maxLength: 16000, description: "start: the child's first message, the complete task (at most 16,000 characters)" },
       title: { type: "string", maxLength: 59, description: "start, optional: a short title (under 60 characters); without it the chat is titled automatically" },
+      project: str("start, optional: the name or id of another project of this workspace in which the child works, with the accounts, skills, tools and machines allowed there and nothing of your folder, branch or open changes (`worktree`, `machine`, `folder`: from that project). Not with fork. Default: your project"),
+      sibling: { type: "boolean", description: "start, optional, only in a chat that has a parent chat: true = the new chat is no child of yours but belongs to your parent chat, beside you, and reports there; your parent chat is told at once. You get its address and can write to it. Default: false" },
       fork: { type: "boolean", description: "start, optional: true = the child begins with your chat's history (at Codex or another provider than yours as text, cut to what fits). Default: false (only the task)" },
       worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch; needs a project with a repo. Default: false (your instance's folder)" },
       // Only where the human has connected one (the marker of cbase_machine, ../offering.js): nobody else pays for the words.
@@ -73,10 +75,11 @@ const childChatTools = [
         task: typeof a.task === "string" ? a.task : "",
         ...(typeof a.title === "string" && a.title.trim() ? { title: a.title } : {}),
         // Only an explicit true counts.
+        ...(a.sibling === true ? { sibling: true } : {}),
         ...(a.fork === true ? { fork: true } : {}),
         ...(a.worktree === true ? { worktree: true } : {}),
         // An empty text is no choice; anything else goes to the server, which refuses a wrong one.
-        ...Object.fromEntries(["entry", "wake", "role", "model", "effort", "machine", "folder"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
+        ...Object.fromEntries(["entry", "project", "wake", "role", "model", "effort", "machine", "folder"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
         ...markers(),
       });
       // While a person decides about a folder, or code is fetched, the answer has begun already: its no comes as a word in it.

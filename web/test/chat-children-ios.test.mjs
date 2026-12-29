@@ -55,7 +55,7 @@ const swiftWords = (models) => runSwift({ ...JSON_FILES, "Models.swift": models 
     for (i, (parent, r, running)) in ([${ROWS.map(([p, r, run]) => `(${p === null ? "nil" : JSON.stringify(p)}, ${r === null ? "nil" : r}, ${run})`).join(", ")}] as [(String?, Int?, Bool)]).enumerated() {
         out["row \\(i)"] = show(ReportWords.rowReport(parent: parent, report: r.flatMap { report(reports[$0]) }, running: running))
     }
-    for s in ["working", "done", "blocked", "question", "error", "stopped", "silent", "constructor", ""] { out["word \\(s)"] = show(ReportWords.word(raw: s)) }
+    for s in ["working", "done", "blocked", "question", "error", "stopped", "silent", "started", "constructor", ""] { out["word \\(s)"] = show(ReportWords.word(raw: s)) }
     out["word"] = show(ReportWords.word(raw: nil))
     out["max"] = "\\(ReportWords.roleMax)"`));
 
@@ -73,7 +73,7 @@ function webWords() {
     members.forEach((m, j) => { out[`tree ${i}.${j}`] = [m.id, m.title, m.parentChatId ?? "nil", m.state ?? "nil", show(m.report), m.role, String(m.archived), word(WEB.memberWord(m))].join("; "); });
   });
   ROWS.forEach(([parentChatId, r, running], i) => { out[`row ${i}`] = show(WEB.rowReport({ parentChatId, report: r === null ? null : REPORTS[r] }, running)); });
-  for (const s of ["working", "done", "blocked", "question", "error", "stopped", "silent", "constructor", ""]) out[`word ${s}`] = word(WEB.reportWord(s));
+  for (const s of ["working", "done", "blocked", "question", "error", "stopped", "silent", "started", "constructor", ""]) out[`word ${s}`] = word(WEB.reportWord(s));
   out.word = word(WEB.reportWord(undefined));
   out.max = String(WEB.CHAT_ROLE_MAX);
   return out;
@@ -89,7 +89,8 @@ test("(1) counter-tests: each sabotage is caught", () => caught(MODELS, WORDS, s
   ["init(from decoder: Decoder) throws { member = try? ChatTreeMember(from: decoder) }", "init(from decoder: Decoder) throws { member = try ChatTreeMember(from: decoder) }"],
   ["container(keyedBy: CodingKeys.self).decode([Row].self, forKey: .members)", "container(keyedBy: CodingKeys.self).list(.members, Row.self)"],
   ["static let roleMax = 2000", "static let roleMax = 200"],
-  ["raw == \"silent\" ? ", "raw == \"quiet\" ? "],
+  ["case \"silent\": return", "case \"quiet\": return"],
+  ["case \"started\": return", "case \"begun\": return"],
 ]));
 
 const CHAT_EXPECTED = { full: "done|You review.|all|c", older: "nil||nil|c", unknown: "nil||nil|c", null: "nil||nil|c", again: "done|You review.|all|c" };

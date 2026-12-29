@@ -371,15 +371,15 @@ export function takeEntry(b, id) {
 /**
  * `b.actor` starts the chat `childId` for this task (chats/child-chats.js): it must be free or the actor's own. The child reads it in its
  * first message, so it is not woken for it; while the task waits, it stays `open`, and its becoming free wakes the child. What the actor
- * had taken it still owes. → the entry.
+ * had taken it still owes. `by`: the chat the new one reports to, in whose name it has the task. → the entry.
  */
-export function putOn(b, id, childId) {
+export function putOn(b, id, childId, { by = b.actor } = {}) {
   const old = b.entry(id);
   if (old.status === "done") refuse("DONE", { id });
   const { assignee, waitsFor } = b.stands(old);
   if (assignee && assignee !== b.actor && !b.members.get(assignee)?.archived) refuse("TAKEN", { id, who: assignee });
   const status = waitsFor.length ? "open" : "in_progress";
-  const e = b.put(store.changeBoardEntry(id, { assignee: childId, assignedBy: b.actor, status }, b.stamp()));
+  const e = b.put(store.changeBoardEntry(id, { assignee: childId, assignedBy: by, status }, b.stamp()));
   const row = b.log(e, "assign", { detail: { from: old.assignee, to: childId, start: true } });
   if (old.status !== status) b.log(e, "status", { detail: { from: old.status, to: status } });
   b.followed(e, row);

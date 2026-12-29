@@ -104,10 +104,14 @@ enum ReportWords {
         }
     }
 
-    /// The word for a state that came as text (the card of a report); `nil` for none and for one this app does not know. Only there stands
-    /// `silent`: a child that stopped working without a report.
+    /// The word for a state that came as text (the card of a report); `nil` for none and for one this app does not know. Only there stand
+    /// `silent`, a child that stopped working without a report, and `started`, a chat another child has started beside itself.
     static func word(raw: String?) -> StateWord? {
-        raw == "silent" ? StateWord(word: "No report", tone: .quiet) : raw.flatMap(ReportState.init(rawValue:)).map { word($0) }
+        switch raw {
+        case "silent": return StateWord(word: "No report", tone: .quiet)
+        case "started": return StateWord(word: "New", tone: .quiet)
+        default: return raw.flatMap(ReportState.init(rawValue:)).map { word($0) }
+        }
     }
 
     /// The report a row of the chat list shows: only a child's, never while it works (the working indicator wins), and none for the two

@@ -111,7 +111,7 @@ export function familyPrompt(chat, toolset = "") {
   const family = store.familyOf(now.id);
   const parts = [];
   if (reportsToParent(now)) {
-    parts.push("## Child chat\nThe agent of another chat started this chat and gave it its task. It does NOT see your answers and is not told when a turn of yours ends. "
+    parts.push("## Child chat\nThis chat belongs to another chat, its parent chat, and works for it. The agent there does NOT see your answers and is not told when a turn of yours ends. "
       + "Report to it with cbase_child_chat, action 'report': `state` done (the result is there), blocked (you cannot go on), question (you need an answer from it) or working (progress, wakes nobody); "
       + "`text` = one to three sentences with the result; `refs` = paths or addresses of what you made. It is delivered when your turn ends; the last report of a turn counts, for tasks of the board the last one per `entry`. "
       + `${WAKE_SENTENCE[family.wakeMode]} Report before you end the turn in which the task is finished or you cannot go on.`);
@@ -191,10 +191,10 @@ const standOf = (members, chat, reports, held) => members.filter(({ chat: c }) =
   const { quoted, name, role, report } = words(held);
   const who = `- ${name(c.id, c.title)} — `;
   if (r && !comes) return { line: `${who}${report(r)}`, report: r, quoted };
-  return { line: `${who}${c.id === chat.parentChatId ? "the chat that started this one" : "no report yet"}${role(c.id)}`, quoted };
+  return { line: `${who}${c.id === chat.parentChatId ? "the parent chat of this one" : "no report yet"}${role(c.id)}`, quoted };
 });
 
-/** A chat became a member: it and its parent begin with what they know now — neither is told about the other's start. */
+/** A chat became a member: it and its parent (or whoever started it beside itself) begin with what they know now — neither is told about the other's start. */
 export function memberStarted(parentId, childId) {
   const members = treeMembers(childId);
   const reportId = newestId(store.lastReports(members.map((m) => m.chat.id)));

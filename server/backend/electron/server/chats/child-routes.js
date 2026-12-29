@@ -1,8 +1,8 @@
 // Routes of an agent's child chats (./child-chats.js) — the four actions of the MCP tool cbase_child_chat:
-//   POST /api/chats/:id/child-chats                 start   { task, entry?, title?, fork?, worktree?, wake?, role?, model?, effort?, machine?, folder? } → 201 { chat, delivery, branch, machine?, folder?, hint, entry? }
+//   POST /api/chats/:id/child-chats                 start   { task, entry?, title?, sibling?, project?, fork?, worktree?, wake?, role?, model?, effort?, machine?, folder? } → 201 { chat, delivery, branch, machine?, folder?, project?, parent?, hint, entry? }
 //                                                           Where somebody is waited for first (a card, a fetch) the answer is a stream: 200 from the beginning, and a no
 //                                                           is `{ error, … }` in the one line it ends with (as machines/move.js)
-//   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, report, wake, owes, role?, provider, model,
+//   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, report, wake, owes, role?, project?, provider, model,
 //                                                                              children, branch?, worktree?, machine?, folder?, createdAt }] }
 //   POST /api/chats/:id/child-chats/:child/stop     stop    → 200 { ok, stopped }
 //   POST /api/chats/:id/child-chats/report          report  { state, text, refs?, entry? } → 200 { ok, state, note, entry?, notMoved? } — here `:id` is the CHILD

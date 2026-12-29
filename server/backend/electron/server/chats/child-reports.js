@@ -19,6 +19,8 @@
 //   What a child wrote in a copy of the project on a connected machine is named in its report, so the report waits until that work has arrived
 //   here, or cannot (runs/machine-run.js workOnMachine). A parent in the same folder has it anyway and waits for nothing.
 //   No end of the work: steering (the next turn goes on with it) and a usage limit (its turn goes on after the reset).
+//   A chat another child started for the same parent (cbase_child_chat, `sibling`) is a child like any other from its beginning on; the parent hears
+//   at once that it is there (siblingStarted).
 //   THE NET: all children (each/all) rest with everything below them, and one still owes ⇒ the parent is woken ONCE, with what was
 //   held back and the last answer of the silent ones; after that they owe nothing. A silent child whose last word was a MESSAGE to the
 //   parent has been heard: it owes nothing, and nobody is woken a second time.
@@ -67,16 +69,17 @@ import { owedTurn } from "../runs/next-turn.js";
 import { pendingPermissions } from "../runs/permissions.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
 import { isAgentChild } from "./genus.js";
-import { SILENT, before } from "./report-message.js";
+import { SILENT, STARTED, before } from "./report-message.js";
 import { AGENT_STATES, REPORT_REFS_MAX, REPORT_REF_MAX, REPORT_TEXT_MAX, WAKING, reportEntry, reportsThatCount } from "./report-states.js";
 import { boardChange, boardRef, reportTask } from "../board/change.js";
+import { quotable } from "../board/board-message.js";
 import { boardUsed } from "../board/digest.js";
 import { tellPerson } from "../board/person.js";
 import { HUMAN, entryId, entryKey } from "../board/rules.js";
 import { boardReader } from "../board/view.js";
 import { boardAsksChild, boardParts, boardPartsDelivered, boardTurnOver, freeLeavers, tasksOwed, waitsOnOthers } from "../board/wakes.js";
 import { HINTS, refusal } from "../board/wording.js";
-import { treeDepth } from "./tree.js";
+import { memberStarted, treeDepth } from "./tree.js";
 import { wakesHuman, wakesProgress } from "./tree-notice.js";
 import { recheckUnread, wakeChat } from "./wake.js";
 
@@ -278,6 +281,24 @@ export function leavesFamily(child) {
   const { reports, board } = notGiven(parent, { reports: waiting, board: boardParts(parent.id), silent: [] });
   if ((!reports.length && !board.length) || !wakes(parent, [...reports.map((r) => reportPart(child, r)), ...board])) return;
   given(parent, { reports, board, silent: [] });
+}
+
+/** How much of a task and a role a parent is told of a chat somebody else started for it. */
+const TASK_TOLD = 1000, ROLE_TOLD = 300;
+const cutTo = (s, max) => (s.length > max ? `${s.slice(0, max)}…` : s);
+/**
+ * `starter` has started `chat` beside itself, for their parent `ownerId`: that one is told once, like of a report — a message of its own, or added
+ * to one it has not read. If it cannot get one now, its digest names the new chat with its role (./tree.js).
+ */
+export function siblingStarted(ownerId, starter, chat, { role, task }) {
+  const owner = store.getChat(ownerId);
+  if (!owner || owner.archivedAt || interrupted(ownerId)) return;
+  const name = quotable(starter.title) || "Chat";
+  const said = () => [
+    T`The chat "${name}" (${`chat:${starter.id}`}) started this chat beside itself. It belongs to this chat now and reports here, like the child chats this chat starts.`,
+    ...(role ? [T`Role: ${cutTo(role, ROLE_TOLD)}`] : []), T`Task: ${cutTo(task, TASK_TOLD)}`,
+  ].join("\n");
+  inUiLanguage(() => wakes(owner, [{ chatId: chat.id, title: (chat.title || "Chat").trim(), state: STARTED, text: said(), english: inEnglish(said), refs: [], ...place(chat) }], () => memberStarted(ownerId, chat.id)));
 }
 
 const cardsOf = (id) => [...pendingPermissions.values()].filter((p) => p.chatId === id);

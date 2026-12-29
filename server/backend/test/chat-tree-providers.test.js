@@ -154,7 +154,7 @@ for (const p of PROVIDERS) {
       await waitForQuiet();
       await write(a.id, [["say", "child"]]);
       await waitForQuiet();
-      assert.ok(blockOf(turns().at(-1).text)?.startsWith(`- "Lead" (chat:${lead.id}) — the chat that started this one\n- "Bert"`), turns().at(-1).text.slice(0, 600));
+      assert.ok(blockOf(turns().at(-1).text)?.startsWith(`- "Lead" (chat:${lead.id}) — the parent chat of this one\n- "Bert"`), turns().at(-1).text.slice(0, 600));
     });
   });
 

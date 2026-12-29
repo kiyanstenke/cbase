@@ -4,11 +4,12 @@
 //   placeOfChild(parent, { machine, folder, worktree }, provider)   → the plan, or null: where its parent works. Throws every no that is known before anybody waits
 //   prepared(plan, parent, child, { still, signal })   what takes time, before there is a child: the card, the fetch and the folder here. `child`: the fields of its
 //                                  row. `still()` throws when nobody wants it any more. Throws, and nothing is left behind
-//   placeStands(plan, parent)      may it begin on the machine of the plan now? Throws; asked in the tick in which the child is created
+//   placeStands(plan)              may it begin on the machine of the plan now? Throws; asked in the tick in which the child is created
 //   settles(plan, parent, child)   in that tick: the new chat gets its folder → { branch?, hint }
 //   begins(plan, parent, child)    a copy is made for it; before its first message, which then waits for it (gate.js)
 //
-// THE PLAN  `{ kind, instance, machine?, from?, folder? }`; `instance`: the one on this server the child is created in.
+// THE PLAN  `{ kind, instance, scope, machine?, from?, folder? }`; `instance`: the one on this server the child is created in; `scope`: the `parent` it was made for, whose
+// project says which machines are allowed. For a child in another project that is no chat but its place there (chats/child-chats.js `base`): there is no code to carry.
 //   "copy"     its parent works on this server: a copy made from that one's folder (copies.js `about.from`)
 //   "folder"   an existing folder of the person on `machine`. Nothing is copied, nothing comes back, and they are asked every time, on a card in the chat of the parent
 //   "server"   its parent works in a copy on a machine (`from`): what stands there now is fetched, with the open changes, and the child gets a folder of its own
@@ -46,10 +47,10 @@ export async function placeOfChild(parent, { machine: name = "", folder = "", wo
     if (worktree) throw no(400, undefined, "folder and worktree exclude each other: the child works in the folder itself.");
     const machine = machineOfChild(parent, name.trim() || its, provider);
     const real = await folderChosen(machine, folder.trim(), scopeOf({ chat: parent })).catch((e) => {
-      if (e?.ours) e.message += " A child without `machine` and `folder` works in your own folder; the work of another chat comes to you from that chat (cbase_agent_send).";
+      if (e?.ours && store.getChat(parent.id)) e.message += " A child without `machine` and `folder` works in your own folder; the work of another chat comes to you from that chat (cbase_agent_send).";
       throw e;
     });
-    return { kind: "folder", instance, machine, provider, folder: real };
+    return { kind: "folder", instance, scope: parent, machine, provider, folder: real };
   }
   if (server && !at) return null; // it works there itself
   if (!server) {
@@ -61,7 +62,7 @@ export async function placeOfChild(parent, { machine: name = "", folder = "", wo
     throw noFromMachine("MACHINE_PLACE", `You work in a folder of the human on "${its}", not in a copy of the project: cbase carries nothing away from there. Possible are: without \`machine\` the child works in your folder; with \`folder\` it begins in an existing folder of a machine.`);
   }
   const machine = server ? null : machineOfChild(parent, name, provider);
-  return { kind: server ? "server" : at ? "onward" : "copy", instance, machine, provider, from: at?.id };
+  return { kind: server ? "server" : at ? "onward" : "copy", instance, scope: parent, machine, provider, from: at?.id };
 }
 
 /** Does the plan need `prepared`? The call stands open meanwhile. */
@@ -83,9 +84,9 @@ export async function prepared(plan, parent, child, { still, signal }) {
     plan.measured = await folderApproved(plan.machine.id, plan.folder);
     return;
   }
-  plan.home = await codeInto(plan.from, child, { signal, still: (came) => { still(); if (plan.machine) placeStands(plan, parent); if (came) whole(came); } });
+  plan.home = await codeInto(plan.from, child, { signal, still: (came) => { still(); if (plan.machine) placeStands(plan); if (came) whole(came); } });
 }
-export function placeStands(plan, parent) { if (plan.machine) plan.machine = machineStays(parent, plan.machine.id, plan.provider); }
+export function placeStands(plan) { if (plan.machine) plan.machine = machineStays(plan.scope, plan.machine.id, plan.provider); }
 
 const other = (chat, id) => id !== chat.id && !store.getChat(id)?.archivedAt;
 /** The chats beside this one that work in the same folder of a machine, whatever row names it. */
@@ -123,7 +124,7 @@ export function settles(plan, parent, child) {
 }
 
 export function begins(plan, parent, child) {
-  if (plan.kind === "copy") beginOnMachine(child, plan.machine.id, { from: parent.id, by: "parent" });
+  if (plan.kind === "copy") beginOnMachine(child, plan.machine.id, { ...(plan.scope.id === parent.id ? { from: parent.id } : {}), by: "parent" });
   else if (plan.kind === "onward") {
     // From the folder it has here; what of its parent is not in that one it hears with its first turn too.
     const missing = differs(plan.home, "the folder of that chat");

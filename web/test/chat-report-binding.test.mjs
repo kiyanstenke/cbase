@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { messageOf, SILENT } from "../../server/backend/electron/server/chats/report-message.js";
+import { messageOf, SILENT, STARTED } from "../../server/backend/electron/server/chats/report-message.js";
 import { AGENT_STATES, WAKING } from "../../server/backend/electron/server/chats/report-states.js";
 import { T, getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
 import { bundle } from "./fixtures/component-bench.mjs";
@@ -22,7 +22,7 @@ const web = createRequire(import.meta.url)(outfile);
 
 const withLanguage = (lang, check) => { const before = getUiLang(); setUiLang(lang); try { check(); } finally { setUiLang(before); } };
 const part = (id, state, more = {}) => ({ chatId: id, title: `Chat ${id}`, state, text: `Text of ${id}.`, refs: [], ...more });
-const SENT = [...WAKING, SILENT];
+const SENT = [...WAKING, SILENT, STARTED];
 
 test("both sides know the same states, and the web has a word for each it can be sent", () => {
   assert.deepEqual([...web.REPORT_STATES].sort(), [...AGENT_STATES, "error", "stopped"].sort());
