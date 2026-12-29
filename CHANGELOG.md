@@ -18,11 +18,19 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A child chat can start another chat beside itself (`sibling` of `cbase_child_chat`). The new chat belongs to the same parent chat and reports there, and the parent chat is told at once
   who started it, with which role and task. Place, model and permissions are those of the chat that starts it.
 - You can put a chat that exists under another chat of the same workspace, with a role and with when its reports wake that chat, and take it out again: "Add to a team…" and
-  "Take out of the team" in the menu of a chat, on the web and on iOS. The chat keeps its history, model, place, permissions and project and brings its child chats. The agents hear
-  it in front of their next turn; nobody is woken for it. A board the chat had of its own rests while it is in a team and is there again afterwards. Not for the chat of a scheduled
-  job, the child chat of a workflow or a chat in the archive, and no agent can do it.
+  "Take out of the team" in the menu of a chat, on the web and on iOS. The chat keeps its history, model, folder, permissions and project and brings its child chats; in the
+  list it stands below its parent. The agents hear it in front of their next turn; nobody is woken for it. A board the chat had of its own rests while it is in a team and is there
+  again afterwards; the tasks its chats are working on go with them. While a question to you is open on the board, the chat cannot go. Not for the chat of a scheduled job, the child
+  chat of a workflow or a chat in the archive. No tool of an agent does it; an agent with a shell outside a project container could reach the route, like that of the board.
+- If a child chat is to begin on a machine that only the project named for it may use, you are asked on a card, every time.
+- The report of a child chat from another project names that project.
 - HTTP API: `POST /api/chats/:id/child-chats` takes `project` and `sibling`, and its answer names `project` and `parent`. A delivered report can carry the state `started`.
 - HTTP API: `GET /api/chats/:id/parent` says under which chats a chat can be put, `PUT` with `parentId`, `role` and `wake` does it (`parentId: null` takes it out).
+
+### Fixed
+
+- A server that ended in the middle of the start of a child chat could leave a chat without a task that never began. The chat, its place and its first message are written together now.
+- A parent chat that is moved to a folder leaves its child chats that stand in another folder where they are; they lost the context files of theirs.
 
 ## [0.22.0] - 2026-12-29
 

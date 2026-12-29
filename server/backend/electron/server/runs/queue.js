@@ -284,11 +284,14 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     turnComes(id, { prompt, ...next });
     return next;
   });
-  if (!silent) sse(id, { type: "harness", subtype: "user_message", text: display, attachments: attachments || [], ...(systemNotice({ cause, display }) ? { systemNotice: true } : {}) });
-  startRun(chat, prompt, { ...turn, typed: cause === "user" });
-  // A machine that takes no turn now: the wait row has the message, and whoever sent it learns that it waits.
-  if (!running.has(id) && store.getPendingResume(id)?.reason === "machine") return { ok: true, queued: false, injected: false, parked: true };
-  return { ok: true, queued: false, injected: false };
+  let parked = false;
+  store.afterCommit(() => { // in a commit of the caller (chats/child-chats.js) the turn begins behind it, and is taken up again from its row if the server dies in between
+    if (!silent) sse(id, { type: "harness", subtype: "user_message", text: display, attachments: attachments || [], ...(systemNotice({ cause, display }) ? { systemNotice: true } : {}) });
+    startRun(chat, prompt, { ...turn, typed: cause === "user" });
+    // A machine that takes no turn now: the wait row has the message, and whoever sent it learns that it waits.
+    parked = !running.has(id) && store.getPendingResume(id)?.reason === "machine";
+  });
+  return { ok: true, queued: false, injected: false, ...(parked ? { parked: true } : {}) };
 }
 /**
  * A report still waiting in this chat's queue takes up more: `change(report)` → `{ prompt, display, report }`, in place — it keeps its

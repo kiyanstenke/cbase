@@ -4,6 +4,7 @@
 // `initStore` creates the core and then runs the schemas registered in the schema registry (`runSchemata`); WHICH
 // ones is decided by the registration list at the end of the facade `store.js` — `db.js` knows no topic file.
 
+import { AsyncResource } from "node:async_hooks";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runSchemata } from "./schema.js";
@@ -40,6 +41,7 @@ const DB_BUSY_MS = () => {
 // What stands outside the database goes along: `onRollback(undo)` takes back what was changed in memory (the queue of a chat, runs/state.js),
 // `afterCommit(fn)` tells others only what really stands (an event to the clients). Both belong to the transaction they are called in, a nested
 // one hands them on to its outer one; outside of any there is nothing to take back, and `fn` runs at once.
+// `fn` runs in the context of whoever called afterCommit (the language, i18n.js), not in that of the outermost transaction.
 let transactionDepth = 0;
 const along = []; // per open transaction: { undo, after }
 function inOneTransaction(fn) {
@@ -67,7 +69,7 @@ function inOneTransaction(fn) {
   }
 }
 const onRollback = (undo) => { along.at(-1)?.undo.push(undo); };
-const afterCommit = (fn) => { if (along.length) along.at(-1).after.push(fn); else fn(); };
+const afterCommit = (fn) => { if (along.length) along.at(-1).after.push(AsyncResource.bind(fn)); else fn(); };
 // It is written: whatever goes wrong in telling does not undo that.
 const tell = (fn) => { try { fn(); } catch (e) { console.error("[store] told after the commit:", e?.message || e); } };
 

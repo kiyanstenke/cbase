@@ -232,7 +232,8 @@ scheduled job a person sets up there (`machine` of `POST …/scheduled`). It sta
 the chat above: nothing it was to do there is done here instead, unless somebody chooses its place anew. That holds when the machine is removed meanwhile too: the row of
 the copy stays, without a machine (`makingLost`), and a copy a chat is to begin in is never dismissed (409 `COPY_IN_USE`).
 
-**Where else may a child begin?** (`child-place.js`) In an existing `folder` there: the card stands in the chat of the parent, and there is no child before the yes, so a
+**Where else may a child begin?** (`child-place.js`) On a machine the project of the child may use. If the project of the chat that starts it may not, the person is asked on a card, every
+time, also in a chat that runs without asking (`askForMachine`): a project named by an agent opens nothing the person has not opened to that agent. In an existing `folder` there: the card stands in the chat of the parent, and there is no child before the yes, so a
 no, a deadline or a machine that went away leaves none. And for a parent that works in a copy itself on the server (`machine: "server"`) or on another machine: what stands in its copy
 now is fetched in the middle of its turn, the child gets a folder of its own here with it (`given` in `home.js`, also where nothing was done, and only whole), and a
 copy elsewhere is made from that folder. So nothing goes from one machine to the other but over this server. The way back ends here too: no work of a child gets into the

@@ -70,18 +70,33 @@ export function machinesFor(chat) {
 }
 
 // ── move ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** What the person is told of a child that is to work where its project may and the project of the chat that starts it may not (child-place.js `asks`). */
+const opened = (machine, project) => T`Its project “${project}” may use ${machine.name}, the project of the chat that starts it may not.`;
 /** The word of the person for this folder, or an error. `child`: the title of a new child chat of this one, which is to work there (child-place.js). */
-export async function askForFolder(chat, machine, folder, signal, { child = null } = {}) {
+export function askForFolder(chat, machine, folder, signal, { child = null, project } = {}) {
+  return askPerson(chat, signal, {
+    tool: child === null ? "cbase_machine" : "cbase_child_chat", input: { machine: machine.name, folder, ...(child === null ? {} : { title: child }), ...(project ? { project } : {}) },
+    description: () => T`Work in ${folder} on ${machine.name}? Nothing is copied, what the agent changes is changed there at once.` + (child === null ? "" : ` ${T`This is for a new child chat: “${child}”.`}`) + (project ? ` ${opened(machine, project)}` : ""),
+    refused: (why) => no(403, "FOLDER_REFUSED", `The human did not allow this folder: ${why}. ${child === null ? "The chat stays where it is." : "No child chat was started."}`),
+  });
+}
+/** The same for a machine the project of the chat that starts the child may not use. */
+export function askForMachine(chat, machine, signal, { child, project }) {
+  return askPerson(chat, signal, {
+    tool: "cbase_child_chat", input: { machine: machine.name, project, title: child },
+    description: () => `${T`Start the new child chat “${child}” on ${machine.name}?`} ${opened(machine, project)}`,
+    refused: (why) => no(403, "MACHINE_REFUSED", `The project of this chat may not use "${machine.name}", so the human was asked, and did not allow it: ${why}. No child chat was started.`),
+  });
+}
+async function askPerson(chat, signal, { tool, input, description, refused }) {
   const minutes = Math.round(CARDS_DEADLINE_MS() / 60_000);
   const card = new AbortController();
   const further = () => card.abort(signal.reason);
   signal.addEventListener("abort", further, { once: true });
   const clock = setTimeout(() => card.abort(Object.assign(new Error(`The human has not answered within ${minutes} minutes.`), { deadline: true })), CARDS_DEADLINE_MS());
   try {
-    const description = inUiLanguage(() => T`Work in ${folder} on ${machine.name}? Nothing is copied, what the agent changes is changed there at once.` + (child === null ? "" : ` ${T`This is for a new child chat: “${child}”.`}`));
-    const tool = child === null ? "cbase_machine" : "cbase_child_chat";
-    const said = await requestPermission(chat.id, { toolName: `mcp__cbase__${tool}`, input: { machine: machine.name, folder, ...(child === null ? {} : { title: child }) }, airlock: { server: "cbase", tool, description, writing: true }, signal: card.signal });
-    if (said?.behavior !== "allow") throw no(403, "FOLDER_REFUSED", `The human did not allow this folder: ${said?.message || "declined"}. ${child === null ? "The chat stays where it is." : "No child chat was started."}`);
+    const said = await requestPermission(chat.id, { toolName: `mcp__cbase__${tool}`, input, airlock: { server: "cbase", tool, description: inUiLanguage(description), writing: true }, signal: card.signal });
+    if (said?.behavior !== "allow") throw refused(said?.message || "declined");
   } finally { clearTimeout(clock); signal.removeEventListener("abort", further); }
 }
 

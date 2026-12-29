@@ -1,7 +1,7 @@
 // Where a child chat begins that an agent starts (chats/child-chats.js, fields `machine` and `folder` of cbase_child_chat). move.js has what holds for every
 // place an agent names; here is what a CHILD needs beyond it: the code of the chat that starts it, or the word of the person for a folder of theirs.
 //
-//   placeOfChild(parent, { machine, folder, worktree }, provider)   → the plan, or null: where its parent works. Throws every no that is known before anybody waits
+//   placeOfChild(parent, { machine, folder, worktree }, provider, { starter })   → the plan, or null: where its parent works. Throws every no that is known before anybody waits
 //   prepared(plan, parent, child, { still, signal })   what takes time, before there is a child: the card, the fetch and the folder here. `child`: the fields of its
 //                                  row. `still()` throws when nobody wants it any more. Throws, and nothing is left behind
 //   placeStands(plan)              may it begin on the machine of the plan now? Throws; asked in the tick in which the child is created
@@ -15,6 +15,8 @@
 //   "server"   its parent works in a copy on a machine (`from`): what stands there now is fetched, with the open changes, and the child gets a folder of its own
 //              here with it (home.js `given`)
 //   "onward"   the same, and from that folder a copy on another machine: nothing goes from one machine to the other but over this server
+// `asks`: the machine is allowed for the project of the child, and not for that of the chat that starts it (`starter`). Naming a project must not open to an agent what the person
+// has not opened to it, so they are asked, every time, like about a folder; a folder asks anyway, and its card says so too.
 // A parent in a folder of the person has nothing cbase may carry away: no fetch ever reads there. Its child shares the folder, or names one.
 //
 // NO CHILD WITHOUT A PLACE. Whoever says no, a deadline, a folder that is not there, a machine that is away, a parent that was stopped: an error for the parent,
@@ -30,13 +32,18 @@ import { treeStands } from "../workflows/half-tree.js";
 import { CodeError } from "./code-way.js";
 import { codeInto } from "./copies.js";
 import { folderApproved, folderChosen } from "./folders.js";
-import { SERVER, askForFolder, beginOnMachine, machineOfChild, machineStays } from "./move.js";
-import { backOnServer, beginInFolder, scopeOf, stayedOf } from "./place.js";
+import { SERVER, askForFolder, askForMachine, beginOnMachine, machineOfChild, machineStays } from "./move.js";
+import { allowed, backOnServer, beginInFolder, scopeOf, stayedOf } from "./place.js";
 
 const no = (status, code, text) => Object.assign(new Error(text), { status, code });
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export async function placeOfChild(parent, { machine: name = "", folder = "", worktree = false }, provider) {
+export async function placeOfChild(parent, wish, provider, { starter = parent } = {}) {
+  const plan = await placeOf(parent, wish, provider);
+  if (plan?.machine && allowed(plan.machine, scopeOf({ chat: starter })) !== "yes") plan.asks = store.getProject(parent.projectId)?.name || "";
+  return plan;
+}
+async function placeOf(parent, { machine: name = "", folder = "", worktree = false }, provider) {
   for (const [field, value] of Object.entries({ machine: name, folder })) if (typeof value !== "string") throw no(400, undefined, `${field} must be text`);
   if (!name.trim() && !folder.trim()) return null;
   const at = store.getMachineCopy(machineCopyOf(machineNameOfChat(parent.id))), its = at ? store.getMachine(at.machineId)?.name || "?" : "";
@@ -66,7 +73,7 @@ export async function placeOfChild(parent, { machine: name = "", folder = "", wo
 }
 
 /** Does the plan need `prepared`? The call stands open meanwhile. */
-export const takesTime = (plan) => Boolean(plan) && plan.kind !== "copy";
+export const takesTime = (plan) => Boolean(plan) && (plan.kind !== "copy" || plan.asks !== undefined);
 
 const placeOfRepo = (repo) => (repo ? ` (${repo})` : "");
 const ENDS = { merge: "`git merge --abort`", rebase: "`git rebase --abort`", "cherry-pick": "`git cherry-pick --abort`", revert: "`git revert --abort`" };
@@ -79,10 +86,14 @@ function whole({ notes }) {
 
 export async function prepared(plan, parent, child, { still, signal }) {
   if (plan.kind === "folder") {
-    await askForFolder(parent, plan.machine, plan.folder, signal, { child: child.title });
+    await askForFolder(parent, plan.machine, plan.folder, signal, { child: child.title, project: plan.asks });
     still();
     plan.measured = await folderApproved(plan.machine.id, plan.folder);
     return;
+  }
+  if (plan.asks !== undefined) {
+    await askForMachine(parent, plan.machine, signal, { child: child.title, project: plan.asks });
+    if (plan.kind === "copy") return;
   }
   plan.home = await codeInto(plan.from, child, { signal, still: (came) => { still(); if (plan.machine) placeStands(plan); if (came) whole(came); } });
 }

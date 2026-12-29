@@ -270,7 +270,7 @@ export function newCopy(chat, machineId, about = {}) {
     machineId, workspaceId: chat.workspaceId, projectId: chat.projectId, chatId: chat.id, kind: "copy", root: "", fromInstance,
     about: { ...(about.by === "agent" ? { agent: true } : {}), ...(whenAway === "server" ? { whenAway } : {}), names: { machine: slug(nameOf(machineId), 30) || "machine", chat: chat.id.slice(0, 8), folder: { project: slug(store.getProject(chat.projectId)?.name, 30) || "project", chat: slug(chat.title, 30) || "chat" } }, ...about },
   });
-  void inUiLanguage(() => make(copy.id)); // whoever asked for it: what it says later is for the person
+  store.afterCommit(() => { void inUiLanguage(() => make(copy.id)); }); // whoever asked for it: what it says later is for the person
   return store.getMachineCopy(copy.id);
 }
 

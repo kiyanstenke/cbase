@@ -56,8 +56,9 @@ test("which machine is allowed says the project of the child, not that of the ch
   await only(BOOKS);
   assert.equal((await start(b, { machine: "MacBook" })).body.code, "MACHINE_NOT_ALLOWED");
   assert.deepEqual(b.children(), []);
-  const r = await start(b, { project: "Books", machine: "MacBook" });
-  assert.equal(r.status, 201, JSON.stringify(r.body));
-  await waitForTruthy(() => store.getChat(r.body.chat.id).instance, "its copy stands");
+  const r = await start(b, { project: "Books", machine: "MacBook" }); // allowed there, not here: the person is asked (machine-team.test.js), and without a turn nobody can be
+  assert.deepEqual([r.body.code, b.children()], ["MACHINE_REFUSED", []], JSON.stringify(r.body));
+  await only(b.now().projectId);
+  assert.equal((await start(b, { machine: "MacBook" })).status, 201);
   await b.rest();
 }));

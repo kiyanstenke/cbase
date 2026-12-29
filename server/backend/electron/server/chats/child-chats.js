@@ -75,7 +75,6 @@ import { folderOnMachine } from "../runs/instance-switch.js";
 import { forkRefusal, isAgentChild } from "./genus.js";
 import { branchesSession, forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
-import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 import { quotable } from "../board/board-message.js";
 import { boardChange, putOn } from "../board/change.js";
@@ -147,7 +146,7 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
   if (run.error) return refused(400, run.error, run.reason);
   const turn = turnOf(parent.id);
   let place = null;
-  try { place = await placeOfChild(base, b, run.provider); } catch (e) { return noPlace(e); }
+  try { place = await placeOfChild(base, b, run.provider, { starter: parent }); } catch (e) { return noPlace(e); }
   // The newest part of a session lies on the machine its turn runs on: a fork that begins elsewhere reads the history as text.
   const asText = Boolean(place && machineNameOf(parent.id));
   // A graph run's child chat is not forked (chats/genus.js) — not by an agent either.
@@ -200,55 +199,61 @@ export async function startChildChat(parent, b, { hold = () => new AbortControll
     if (place) return noPlace(e);
     return refused(400, T`The worktree could not be created: ${String(e?.message || e).slice(0, 400)}`, e?.reason === "repo" ? "repo" : "worktree");
   }
-  // Nothing waits from here on.
-  let child;
-  try {
-    child = b.fork === true
+  // Nothing waits from here on, and all of it is ONE commit: the row of the child, its place, what it owes, and its first message with the turn that is to come. A server that
+  // dies in the middle leaves no chat without a task that never begins, and whatever fails takes everything back.
+  try { return store.inOneTransaction(() => childBegins()); } catch (e) {
+    await dropTree(id);
+    if (e?.answer) return e.answer;
+    throw e;
+  }
+
+  function childBegins() {
+    const child = b.fork === true
       ? forkChat(parent, { child: { id, title: interim, parentChatId: owner.id, run, instance, asText } })
       : createFresh(base, id, interim, run, instance, owner.id);
-  } catch (e) { await dropTree(id); throw e; }
-  // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
-  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title || !task ? 1 : 0 }));
+    // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
+    store.updateChat(child.id, ultracodeFollowUp(child, { titled: title || !task ? 1 : 0 }));
 
-  let branch = null, where = "";
-  if (place) ({ branch = null, hint: where } = settles(place, parent, store.getChat(child.id)));
-  else if (b.worktree === true) {
-    ({ branch } = treeStands(id));
-    if (home?.fromMachine) where = T`Its branch begins at the last commit of your folder ${home.dir}; what is open there is not in it.`;
+    let branch = null, where = "";
+    if (place) ({ branch = null, hint: where } = settles(place, parent, store.getChat(child.id)));
+    else if (b.worktree === true) {
+      ({ branch } = treeStands(id));
+      if (home?.fromMachine) where = T`Its branch begins at the last commit of your folder ${home.dir}; what is open there is not in it.`;
+    }
+
+    // Also one that is to begin on a machine: if it begins here after all, it does so with the work of its parent.
+    const shared = b.worktree === true || named ? null : shareTree(parent, child.id);
+    if (shared && !place) where = T`It works in your folder ${shared.dir}, on your branch ${branchNow(shared)}.`;
+
+    // Before its first turn: the turn's instructions name the wake mode and the role.
+    store.setWakeMode(child.id, b.wake || "each");
+    store.setChatRole(child.id, role.role);
+    let given = null;
+    if (on) {
+      given = boardChange(parent.id, parent.id, (board) => putOn(board, entry, child.id, { by: owner.id }));
+      if (given.refused) throw Object.assign(new Error("the task is taken"), { answer: entryRefused(parent, given.refused) }); // somebody was faster
+      boardUsed(parent.id);
+    }
+    // A task that waits for others is no result yet: with its turn for it (`free`) comes the debt (../board/wakes.js boardPartsDelivered).
+    if (!waitsOnOthers(store.getChat(child.id))?.comes) store.setOwes(child.id);
+    memberStarted(parent.id, child.id);
+    // Before its first message: that one finds that it has to wait (machines/gate.js).
+    if (place) begins(place, parent, store.getChat(child.id));
+    const text = on ? [task, entryText(parent, entry, CHILD_TASK_MAX - task.length)].filter(Boolean).join("\n\n") : task;
+    const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text });
+    const above = owner === parent ? "" : `\n[cbase — this chat belongs to chat:${owner.id}, not to the chat that wrote this: your reports go there. Both can write to you.]`;
+    const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}${above}`, display: block, cause: "message" }));
+    if (owner !== parent) siblingStarted(owner.id, parent, store.getChat(child.id), { role: role.role, task: text });
+    if (!title && task) store.afterCommit(() => { void inUiLanguage(() => maybeAutoTitle(store.getChat(child.id), task, "")).catch(() => {}); });
+    return {
+      status: 201,
+      body: {
+        chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch, ...(place?.machine ? { machine: place.machine.name } : {}), ...(place?.measured ? { folder: place.measured.root } : {}),
+        ...(b.project ? { project: { id: base.projectId, name: named?.project.name || store.getProject(base.projectId)?.name || "" } } : {}), ...(owner === parent ? {} : { parent: `chat:${owner.id}` }),
+        hint: `${place?.kind === "copy" ? `${T`It begins on ${place.machine.name} as soon as the copy of the project stands there; its commits and open changes come back as branches, which its report names.`} ` : ""}${where ? `${where} ` : ""}${named ? `${elsewhereHint(parent, named.project)} ` : ""}${owner === parent ? startHint(child.id, b.wake || "each") : siblingHint(child.id, owner)}`, ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
+      },
+    };
   }
-
-  // Also one that is to begin on a machine: if it begins here after all, it does so with the work of its parent.
-  const shared = b.worktree === true || named ? null : shareTree(parent, child.id);
-  if (shared && !place) where = T`It works in your folder ${shared.dir}, on your branch ${branchNow(shared)}.`;
-
-  // Before its first turn: the turn's instructions name the wake mode and the role.
-  store.setWakeMode(child.id, b.wake || "each");
-  store.setChatRole(child.id, role.role);
-  let given = null;
-  if (on) {
-    given = boardChange(parent.id, parent.id, (board) => putOn(board, entry, child.id, { by: owner.id }));
-    if (given.refused) { inUiLanguage(() => deleteChatPermanently(child)); return entryRefused(parent, given.refused); } // somebody was faster
-    boardUsed(parent.id);
-  }
-  // A task that waits for others is no result yet: with its turn for it (`free`) comes the debt (../board/wakes.js boardPartsDelivered).
-  if (!waitsOnOthers(store.getChat(child.id))?.comes) store.setOwes(child.id);
-  memberStarted(parent.id, child.id);
-  // Before its first message: that one finds that it has to wait (machines/gate.js).
-  if (place) begins(place, parent, store.getChat(child.id));
-  const text = on ? [task, entryText(parent, entry, CHILD_TASK_MAX - task.length)].filter(Boolean).join("\n\n") : task;
-  const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text });
-  const above = owner === parent ? "" : `\n[cbase — this chat belongs to chat:${owner.id}, not to the chat that wrote this: your reports go there. Both can write to you.]`;
-  const delivery = inUiLanguage(() => deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}${above}`, display: block, cause: "message" }));
-  if (owner !== parent) siblingStarted(owner.id, parent, store.getChat(child.id), { role: role.role, task: text });
-  if (!title && task) void inUiLanguage(() => maybeAutoTitle(store.getChat(child.id), task, "")).catch(() => {});
-  return {
-    status: 201,
-    body: {
-      chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch, ...(place?.machine ? { machine: place.machine.name } : {}), ...(place?.measured ? { folder: place.measured.root } : {}),
-      ...(b.project ? { project: { id: base.projectId, name: named?.project.name || store.getProject(base.projectId)?.name || "" } } : {}), ...(owner === parent ? {} : { parent: `chat:${owner.id}` }),
-      hint: `${place?.kind === "copy" ? `${T`It begins on ${place.machine.name} as soon as the copy of the project stands there; its commits and open changes come back as branches, which its report names.`} ` : ""}${where ? `${where} ` : ""}${named ? `${elsewhereHint(parent, named.project)} ` : ""}${owner === parent ? startHint(child.id, b.wake || "each") : siblingHint(child.id, owner)}`, ...(given ? { entry: { id: entryKey(entry), status: given.result.status } } : {}),
-    },
-  };
 }
 
 // ── Whose it is, and in which project ──────────────────────────────────────────────────────────────────────────────────────
