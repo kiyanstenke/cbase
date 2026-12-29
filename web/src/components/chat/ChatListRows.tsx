@@ -6,7 +6,7 @@ import { NotifyMarker } from "@/components/NotifySheet";
 import { chatMarker } from "@/lib/notify";
 import { BoardIcon, BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, FolderSolidIcon, ForkIcon, CbIcon, KebabIcon, PencilIcon, PinIcon, TrashIcon } from "@/components/chat/ChatIcons";
 import { ArchiveEntry } from "@/components/ArchiveEntry";
-import { MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
+import { ic, MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
 import type { TooltipHandles, TooltipButtonHandles } from "@/components/chat/ChatTooltip";
 import { ReportSign } from "@/components/chat/ReportSign";
 import { rowReport } from "@/lib/chat-report";
@@ -401,6 +401,9 @@ function BellSmallIcon() {
   );
 }
 
+const TeamIcon = () => ic(<><circle cx="12" cy="5" r="2.5" /><circle cx="5.5" cy="19" r="2.5" /><circle cx="18.5" cy="19" r="2.5" /><path d="M12 7.5V12M5.5 16.5V12h13v4.5" /></>);
+const LeaveTeamIcon = () => ic(<><circle cx="6" cy="12" r="2.5" /><path d="M12 12h9M17 8l4 4-4 4" /></>);
+
 // ── Context menu of the chat row: glass (`cb-pop`), icons left, shortcuts right ──
 function ChatMenu({
   chat,
@@ -417,6 +420,8 @@ function ChatMenu({
   onMoveToFolder,
   onDelete,
   onNotify,
+  onTeam,
+  onLeaveTeam,
   onArchived,
 }: {
   chat: Chat;
@@ -433,6 +438,9 @@ function ChatMenu({
   onMoveToFolder: (c: Chat, folderId: string | null) => void;
   onDelete: (c: Chat) => void;
   onNotify: (c: Chat) => void;
+  /** "Add to a team…", and the way out for a chat that is in one. */
+  onTeam: (c: Chat) => void;
+  onLeaveTeam: (c: Chat) => void;
   /** Archive: reload the list after archiving. */
   onArchived: () => void;
 }) {
@@ -540,6 +548,11 @@ function ChatMenu({
             </div>
           </div>
         </div>
+        {/* The team: not for the chat of a scheduled job and the child chat of a workflow (a parent, but no wake mode). */}
+        {!chat.job && (chat.wakeMode || !chat.parentChatId) && (
+          <MenuItem icon={<TeamIcon />} label={chat.wakeMode ? t("Change the team…") : t("Add to a team…")} onClick={() => { onClose(); onTeam(chat); }} />
+        )}
+        {chat.wakeMode && <MenuItem icon={<LeaveTeamIcon />} label={t("Take out of the team")} onClick={() => { onClose(); onLeaveTeam(chat); }} />}
         {/* Archive: pre-check on display, reasons in grey below, only an open question allows it. */}
         <ArchiveEntry target={{ kind: "chat", id: chat.id, parentChatId: chat.parentChatId, board: chat.board }} icon prior={onClose} after={onArchived} />
         <MenuSeparator />

@@ -135,7 +135,7 @@ test("(4) (5) who cannot, on either side, and who may not", () => withProviders(
   for (const [to, want] of [[chat, "CYCLE"], [child, "CYCLE"], [low, "CYCLE"], [job, "SCHEDULED"], [flow, "WORKFLOW"], [under, "WORKFLOW"], [past, "ARCHIVED"]]) assert.deepEqual(await code(chat, to), [409, want], to.title);
   assert.deepEqual(await code(chat, foreign), [404, "UNKNOWN_CHAT"]);
   assert.deepEqual(await code(job, lead), [409, "SCHEDULED"]);
-  assert.deepEqual(await code(flow, lead), [409, "WORKFLOW"]);
+  for (const to of [lead, null]) assert.deepEqual(await code(flow, to), [409, "WORKFLOW"]);
   assert.equal((await put(ctx, past, lead.id)).status, 409);
   for (const body of [{}, { parentId: "" }, { parentId: 5 }, { parentId: lead.id, wake: "maybe" }, { parentId: lead.id, role: 5 }, { parentId: lead.id, model: "x" }]) assert.equal((await call("PUT", `/api/chats/${chat.id}/parent`, body)).status, 400, JSON.stringify(body));
   // The write itself says no, whoever asked before it.

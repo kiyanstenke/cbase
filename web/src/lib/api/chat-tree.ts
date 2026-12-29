@@ -59,6 +59,33 @@ const missing = (e: unknown): boolean => (e as { httpStatus?: unknown } | null)?
 export const loadChatTree = (chatId: string): Promise<ChatTreeMember[]> =>
   api<unknown>(`/api/chats/${encodeURIComponent(chatId)}/tree`).then(normChatTree, (e) => { if (missing(e)) return []; throw e; });
 
+// ── A person puts a chat under another one, or takes it out ─────────────────────────────────────
+
+export const CHAT_WAKE_MODES = ["each", "all", "never"] as const satisfies readonly ChatWakeMode[];
+/** `chats`: those it can be put under, the newest first; `refusal`: why it can be put nowhere, already translated, "" = it can. */
+export interface ChatTeam {
+  parentId: string | null;
+  wake: ChatWakeMode;
+  role: string;
+  /** A board of its own that rests while it is in a team. */
+  ownBoard: boolean;
+  refusal: string;
+  chats: { id: string; title: string; projectId: string | null }[];
+}
+const teamPath = (chatId: string) => `/api/chats/${encodeURIComponent(chatId)}/parent`;
+/** `null` = this server does not have the route. */
+export const loadChatTeam = (chatId: string): Promise<ChatTeam | null> => api<unknown>(teamPath(chatId)).then((raw) => {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(r.chats)) throw new Error("/parent: unexpected response");
+  return {
+    parentId: str(r.parentId) || null, wake: oneOf(CHAT_WAKE_MODES, r.wake) ?? "each", role: str(r.role), ownBoard: r.ownBoard === true, refusal: str(r.refusal),
+    chats: (r.chats as Record<string, unknown>[]).filter((c) => str(c?.id)).map((c) => ({ id: str(c.id), title: str(c.title), projectId: str(c.projectId) || null })),
+  };
+}, (e) => { if (missing(e)) return null; throw e; });
+/** `parentId: null` takes it out; it keeps its role then. */
+export const setChatTeam = (chatId: string, team: { parentId: string | null; role?: string; wake?: ChatWakeMode }) =>
+  api<unknown>(teamPath(chatId), { method: "PUT", body: JSON.stringify(team) });
+
 // ── Notice when chats keep waking each other ────────────────────────────────────────────────────
 // After how many automatic wake-ups in one tree without progress the person is told; 0 = never.
 

@@ -880,6 +880,7 @@
     "chat-rail.test.mjs",
     "chat-scrollbar.test.mjs",
     "chat-tabs.test.mjs",
+    "chat-team.test.mjs",
     "chat-tree-ios-binding.test.mjs",
     "chat-tree.test.mjs",
     "chat-children-ios.test.mjs",

@@ -14,13 +14,14 @@ import { SORTINGS } from "@/components/chat/ChatCatalog";
 import { ChatMenu, ChatRow, FolderMenu, FolderRow, buildSections } from "@/components/chat/ChatListRows";
 import { ArchiveView } from "@/components/ArchiveView";
 import { ArchiveIcon } from "@/components/ArchiveEntry";
-import { folderArchivePrecheck, type ActiveRun } from "@/lib/api";
+import { folderArchivePrecheck, setChatTeam, type ActiveRun } from "@/lib/api";
 import { RailChats } from "@/components/chat/ChatRail";
 import { ChatTooltipCard, useRowsTooltip, type TooltipContent } from "@/components/chat/ChatTooltip";
 import { patchChat } from "@/components/chat/chatPatch";
 import { told } from "@/lib/told";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import { placeText, lastActivity, stateSet } from "@/lib/chat-tooltip";
+import { TeamSheet } from "@/components/chat/TeamSheet";
 import { useBoardFate, type FateChat } from "@/components/chat/BoardFate";
 import { rowReport } from "@/lib/chat-report";
 import { useMachineNames } from "@/lib/machines-store";
@@ -136,6 +137,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   const [menu, setMenu] = useState<{ chat: Chat; x: number; y: number } | null>(null);
   // A chat's notification sheet: five three-way toggles, hence a sheet.
   const [notifyFor, setNotifyFor] = useState<Chat | null>(null);
+  const [teamFor, setTeamFor] = useState<Chat | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ folder: ChatFolder; x: number; y: number } | null>(null);
   // Chat list collapsible. Read the initial state DIRECTLY from storage (lazy init) so the list does not flash open briefly on
   // navigation (e.g. Apps → Workspaces) and then animate shut. Mounting in the final state fires no CSS transition.
@@ -355,7 +357,7 @@ export function ChatListPane(props: ChatListPaneProps) {
   // The row tooltip (components/chat/ChatTooltip.tsx): ONE store for dock and preview, outside React, so hovering does not
   // re-render the list. While a menu or the notification sheet is open, none appears: it would sit exactly where the ⋯ menu opens.
   const machineNames = useMachineNames(chats.map((c) => c.instance));
-  const short = useRowsTooltip(Boolean(menu || folderMenu || notifyFor));
+  const short = useRowsTooltip(Boolean(menu || folderMenu || notifyFor || teamFor));
   const tooltipContent = (id: string, runs: ActiveRun[] | null, now: number, fresh: ChatFresh | null): TooltipContent | null => {
     const c = chats.find((x) => x.id === id);
     if (!c) return null;
@@ -819,8 +821,14 @@ export function ChatListPane(props: ChatListPaneProps) {
           onMoveToFolder={moveToFolder}
           onDelete={deleteChat}
           onNotify={(c) => setNotifyFor(c)}
+          onTeam={(c) => setTeamFor(c)}
+          onLeaveTeam={(c) => void told(() => setChatTeam(c.id, { parentId: null }), (e) => alert(e))().then(() => loadList()).catch(console.error)}
           onArchived={() => { loadList().catch(console.error); }}
         />
+      )}
+
+      {teamFor && (
+        <TeamSheet chatId={teamFor.id} title={teamFor.title || t("New chat")} projects={workspace.projects} onClose={() => setTeamFor(null)} onSaved={() => { loadList().catch(console.error); }} />
       )}
 
       {notifyFor && (

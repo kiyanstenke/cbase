@@ -82,6 +82,7 @@ export function setParent(chat, { parentId, role, wake }) {
   const from = parentOf(chat);
   const settings = () => { if (role !== undefined) store.setChatRole(chat.id, role); if (wake !== undefined) store.setWakeMode(chat.id, wake); };
   const changed = (...ids) => { for (const id of new Set(ids)) broadcast({ type: "chat_meta", chatId: id }); };
+  if (parentId === null && isChildChat(chat) && !from) throw no(409, ...outside(chat));
   if ((from?.id || null) === parentId) { settings(); changed(chat.id); return store.getChat(chat.id); }
 
   const to = parentId === null ? null : store.getChat(parentId);
