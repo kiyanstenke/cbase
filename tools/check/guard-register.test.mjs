@@ -186,8 +186,8 @@ test("a test that skips itself away from macOS stands in the register by its tit
   let read = 0;
   for (const rel of files.filter((f) => !f.startsWith("server/backend/") && !raw.onlyMacOS.files.includes(f))) {
     const text = fs.readFileSync(path.join(REPO, rel), "utf8");
-    const byName = /^const skip = [^\n]*process\.platform/m.test(text);
-    for (const [, title, own] of text.matchAll(/^test\("((?:[^"\\]|\\.)*)", \{ skip(: [^}\n]*process\.platform[^}\n]*)? \}/gm)) {
+    const byName = /^const skip = [^\n]*(?:process\.platform|os\.type\(\))/m.test(text);
+    for (const [, title, own] of text.matchAll(/^test\("((?:[^"\\]|\\.)*)", \{ skip(: [^}\n]*(?:process\.platform|os\.type\(\))[^}\n]*)? \}/gm)) {
       if (!own && !byName) continue;
       read++;
       if (!known.has(`${rel} ${JSON.parse(`"${title}"`)}`)) missing.push(`${rel}: ${title}`);

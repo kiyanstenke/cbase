@@ -122,6 +122,11 @@ const freePort = () => new Promise((res) => {
   const s = net.createServer();
   s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => res(port)); });
 });
+// A port on which nobody answers, and it stays so: a free one can be taken by a test that runs beside this one, and its server then passes for a healthy backend.
+const mutePort = () => new Promise((res) => {
+  const s = net.createServer((c) => c.destroy()).unref();
+  s.listen(0, "127.0.0.1", () => res(s.address().port));
+});
 const inspectJson = (id, port) => JSON.stringify([{
   Id: id, State: { Running: true }, NetworkSettings: { Ports: { "7718/tcp": [{ HostPort: String(port) }] } },
 }]);
@@ -141,7 +146,7 @@ test("a container replaced during the wait is NOT removed but adopted", async ()
   const healthy = http.createServer((req, res) => { res.statusCode = req.url === "/api/health" ? 200 : 404; res.end(); });
   await new Promise((r) => healthy.listen(0, "127.0.0.1", r));
   const newPort = healthy.address().port;
-  const deadPort = await freePort();
+  const deadPort = await mutePort();
   // First: the old container whose port nobody serves anymore.
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("old-id", deadPort));
   // In the middle of the wait "the deploy" replaces the container: same name, new id, new port.
@@ -156,7 +161,7 @@ test("a container replaced during the wait is NOT removed but adopted", async ()
 
 test("a really dead container is removed by ID, never by name", async () => {
   reset();
-  const deadPort = await freePort();
+  const deadPort = await mutePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("old-id", deadPort));
   // The restart "succeeds" (run), but the successor gets no host port — so the call ends at once with an error instead of
   // after 90 s of waiting; only WHAT was removed is checked.
@@ -184,7 +189,7 @@ const PROJECT_STOP = "sh -c own() { e=; for i in $1; do " +
 
 test("an unhealthy B — first stop the project containers via exec, then rm -f by id; the new B with --stop-timeout 60", async () => {
   reset();
-  const deadPort = await freePort();
+  const deadPort = await mutePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("unhealthy-id", deadPort));
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
   await assert.rejects(containers.ensureRunning("u-s15"), { reason: /no host port/ });
@@ -345,7 +350,7 @@ function checkCap(warnings, container) {
 
 test("if the exec stop hangs (inner dockerd stuck), ensureRunning returns anyway — with the cap message", async () => {
   await withHangingExec(async (warnings) => {
-    const deadPort = await freePort();
+    const deadPort = await mutePort();
     fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("hangs-id", deadPort));
     fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
     await assert.rejects(containers.ensureRunning("u-hangs"), { reason: /no host port/ });
@@ -457,7 +462,7 @@ test("counter-test: the old order (stop -t 60 before marker and script) lets the
 
 test("ensureRunning (unhealthy B) sets the marker via `exec -u root` BEFORE the script and the rm -f; the marker is atomic, belongs to root and carries epoch ms", async () => {
   reset();
-  const deadPort = await freePort();
+  const deadPort = await mutePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("unhealthy-rp94", deadPort));
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
   await assert.rejects(containers.ensureRunning("u-rp94-ens"), { reason: /no host port/ });
@@ -920,7 +925,7 @@ test("a creation without GW_RUNTIME carries -e CBASE_USER_ID=<id> exactly once, 
 test("busy is not broken: a running B without an answer gets 503 and stays — replaced only after the duration in a row", async () => {
   const prior = process.env.GW_UNHEALTHY_REPLACE_MS;
   reset();
-  const deadPort = await freePort();
+  const deadPort = await mutePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("busy-id", deadPort));
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
   try {

@@ -1782,6 +1782,11 @@
         "file": "web/test/slash.test.mjs",
         "title": "iOS builds quotes in the same form — Swift executed: every quoted line, also after CRLF, and the server reads no mention in it",
         "reason": "runs quoteBlock/withQuotes from Chat/ChatViewModel+Quotes.swift with xcrun swift: the toolchain exists only on macOS; the other tests of the file run everywhere"
+      },
+      {
+        "file": "web/test/work-mark.test.mjs",
+        "title": "(1c) the iOS app reckons the same pictures",
+        "reason": "compiles Kit/WorkFigure.swift with xcrun swiftc and compares its numbers with those of the web: the toolchain exists only on macOS; the other tests of the file run everywhere"
       }
     ]
   }
