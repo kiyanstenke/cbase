@@ -231,7 +231,7 @@ function orderOf(chat) {
   const row = store.getActiveRun(chat.id);
   if (!row?.prompt) return "";
   if (providerForChat(chat) === "openrouter") return "";
-  const said = store.listMessages(chat.id).filter((m) => m.role === "assistant" && m.ts >= row.startedAt).map((m) => m.text).join("\n\n");
+  const said = store.messagesOf(chat.id, ["assistant"], { since: row.startedAt }).map((m) => m.text).join("\n\n");
   return `This is what you were working on; your memory may not have it:\n\n${row.prompt.slice(0, ORDER_MAX)}${said ? `\n\nAnd this is the last of what you had said meanwhile:\n\n${said.slice(-SAID_MAX)}` : ""}`;
 }
 const owedTo = (c) => { const turn = cutOffThere(c.id); return { turn, order: turn ? orderOf(c) : "", work: openWorkOf(c.id).map((w) => w.name) }; };
@@ -488,7 +488,7 @@ function anew(copy, chats, { reason, repo }) {
   for (const c of active(chats)) line(c.id, T`${nameOf(copy)} is connected again. The copy there could not take the state of here, so a new one is made; the old one stays as it is.`);
 }
 /** Did the agent leave something open on its task list? Then it is woken there. */
-const leftSomething = ({ id, archivedAt }) => !archivedAt && (lastTaskList(store.listMessages(id)) || []).some((t) => t.status !== "completed");
+const leftSomething = ({ id, archivedAt }) => !archivedAt && (lastTaskList(store.messagesOf(id, ["tool", "tool_result"], { after: store.newestMessage(id, ["clear"])?.id })) || []).some((t) => t.status !== "completed");
 
 /** The chats of `away.back` are bound to the copy, one after the other; each leaves that list when it has heard of it. A server that ended in the middle goes on here. */
 function arriveThere(id) {

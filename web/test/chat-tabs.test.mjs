@@ -590,7 +590,7 @@ const SOURCE_CHECKS = {
     assert.match(stage, /<ChatTabBar\s+t=\{t\}\s+tabs=\{chatTabs\}/, "the stage does not show the tab bar");
     assert.ok(stage.includes("<ChatCodeArea key={chatTabs.chatKey} t={t} tabs={chatTabs} workspace={workspace} />"), "the code area is not re-mounted per chat");
     assert.ok(stage.includes("if (el) el.inert = codeFront;"), "history and dock stay reachable under the code area");
-    assert.ok(/\{!codeFront && activeId && \(limitWait \|\| wfRun \|\| machinePlace\.on \|\| machinePlace\.moving\) && \(/.test(stage), "the conversation's banners stand above the code");
+    assert.ok(/\{!codeFront && activeId && \(limitWait \|\| wfRun \|\| machinePlace\.on \|\| machinePlace\.moving \|\| machinePlace\.away\?\.now\.onServerSince\) && \(/.test(stage), "the conversation's banners stand above the code");
     const pane = withoutComments(q.pane);
     assert.equal((pane.match(/useChatTabs\(/g) ?? []).length, 1, "ChatPane does not call useChatTabs exactly once");
     assert.match(pane, /^\s{8}chatTabs=\{chatTabs\}$/m, "chatTabs does not go into the stage under its own name");
