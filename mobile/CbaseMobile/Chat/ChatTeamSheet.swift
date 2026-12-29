@@ -33,7 +33,7 @@ struct ChatTeamSheet: View {
             CbForm {
                 if !unread.isEmpty {
                     Section {
-                        plain(L("Could not be loaded: {error}", ["error": unread])).foregroundStyle(.red)
+                        InlineError(message: L("Could not be loaded: {error}", ["error": unread]))
                         Button(L("Try again")) { Task { await load() } }
                     }
                 } else if !stop.isEmpty {
@@ -62,7 +62,7 @@ struct ChatTeamSheet: View {
 
     @ViewBuilder
     private var form: some View {
-        if !error.isEmpty { plain(error).foregroundStyle(.red).accessibilityIdentifier("chat-team-error") }
+        if !error.isEmpty { InlineError(message: error).accessibilityIdentifier("chat-team-error") }
         Section {
             CbSearch(placeholder: L("Search chats…"), text: $query, identifier: "chat-team-search")
             ForEach(shown) { row($0) }

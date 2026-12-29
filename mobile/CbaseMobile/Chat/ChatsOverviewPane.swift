@@ -173,11 +173,8 @@ private struct ChatsOverviewList: View {
 
     /// Chats WITHOUT a (visible) folder — they stand below the folders in the flat list.
     private var looseChats: [Chat] {
-        let known = Set(folders.map(\.id))
-        return chats.filter { chat in
-            guard let id = chat.folderId else { return true }
-            return !known.contains(id)
-        }
+        let known = Set(folders.map(\.id)), places = ChatTree.places(chats)
+        return chats.filter { !known.contains(places[$0.id]?.folderId ?? "") }
     }
 
     /// Is a search running? Then folders are always expanded, otherwise hits hide behind
@@ -249,13 +246,15 @@ private struct ChatsOverviewList: View {
                         if !folders.isEmpty {
                             ChatListSection(title: L("Folders"))
                         }
+                        let places = ChatTree.places(chats)
                         ForEach(folders) { folder in
-                            let inside = chats.filter { $0.folderId == folder.id }
+                            let inside = chats.filter { places[$0.id]?.folderId == folder.id }
+                            let own = chats.filter { $0.folderId == folder.id }.count
                             let expanded = state.openChatFolders.contains(folder.id) || searching
                             VStack(spacing: 2) {
                                 ChatFolderRow(
                                     folder: folder,
-                                    count: inside.count,
+                                    count: own,
                                     expanded: expanded,
                                     projectName: folderProjectName(folder),
                                     active: inside.contains { $0.id == state.selectedChatId },
@@ -280,7 +279,7 @@ private struct ChatsOverviewList: View {
                                     // pad themselves, a gap like between cards would be mere air here.
                                     ChatFolderChildren(compact: true) {
                                         if inside.isEmpty {
-                                            Text(L("Folder is empty"))
+                                            Text(own > 0 ? L("Its chats stand below their parent chats.") : L("Folder is empty"))
                                                 .cbFont(13)
                                                 .foregroundStyle(CbColor.textMuted)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -717,11 +716,8 @@ struct ChatsSidebar: View {
 
     /// Chats WITHOUT a (visible) folder — they stand below the folders in the flat list.
     private var looseChats: [Chat] {
-        let known = Set(folders.map(\.id))
-        return chats.filter { chat in
-            guard let id = chat.folderId else { return true }
-            return !known.contains(id)
-        }
+        let known = Set(folders.map(\.id)), places = ChatTree.places(chats)
+        return chats.filter { !known.contains(places[$0.id]?.folderId ?? "") }
     }
 
     /// Is a search running? Then folders are always expanded, otherwise hits hide behind
@@ -808,13 +804,15 @@ struct ChatsSidebar: View {
                         if !folders.isEmpty {
                             ChatListSection(title: L("Folders"), compact: true)
                         }
+                        let places = ChatTree.places(chats)
                         ForEach(folders) { folder in
-                            let inside = chats.filter { $0.folderId == folder.id }
+                            let inside = chats.filter { places[$0.id]?.folderId == folder.id }
+                            let own = chats.filter { $0.folderId == folder.id }.count
                             let expanded = state.openChatFolders.contains(folder.id) || searching
                             VStack(spacing: 4) {
                                 ChatFolderRow(
                                     folder: folder,
-                                    count: inside.count,
+                                    count: own,
                                     expanded: expanded,
                                     projectName: folderProjectName(folder),
                                     active: inside.contains { $0.id == state.selectedChatId && !state.showingChatOverview },
@@ -837,7 +835,7 @@ struct ChatsSidebar: View {
                                 if expanded {
                                     ChatFolderChildren(compact: true) {
                                         if inside.isEmpty {
-                                            Text(L("Folder is empty"))
+                                            Text(own > 0 ? L("Its chats stand below their parent chats.") : L("Folder is empty"))
                                                 .cbFont(12.5)
                                                 .foregroundStyle(CbColor.textMuted)
                                                 .frame(maxWidth: .infinity, alignment: .leading)

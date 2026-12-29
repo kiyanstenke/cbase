@@ -6,8 +6,9 @@ import Foundation
 // A chat whose `parentChatId` names another chat is that chat's CHILD (a chat a coding agent started, or the child chat of a
 // graph workflow's background run). It stands slightly indented DIRECTLY below its parent, whatever its age or the sort order;
 // a chevron on the parent collapses its children (remembered per chat on this device, `AppState.collapsedChats`, default
-// expanded). Two levels are visible; deeper descendants stay on the second. A child whose parent is not in the same list
-// (search, another section or folder, archived) is a normal top-level row.
+// expanded). Two levels are visible; deeper descendants stay on the second. A child in another folder than its parent
+// keeps it and still stands below its parent, there and only there (`places`). One whose parent is not in the same list (search,
+// another section, archived) is a normal top-level row.
 
 /// What the tree reads on a chat.
 protocol ChatTreeNode {
@@ -40,6 +41,23 @@ enum ChatTree {
     static let indent: Double = 14
     /// The deepest visible level.
     static let maxDepth = 2
+
+    /// Chat id → the chat whose folder says where in the list it stands: the topmost one above it that is in `chats`, or itself. In a
+    /// cycle every chat stands where it is.
+    static func places<C: ChatTreeNode>(_ chats: [C]) -> [String: C] {
+        let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var places: [String: C] = [:]
+        for c in chats {
+            var seen = Set<String>(), at = c, up: C? = c
+            while let one = up {
+                guard seen.insert(one.id).inserted else { at = c; break }
+                at = one
+                up = one.parentChatId.flatMap { byId[$0] }
+            }
+            places[c.id] = at
+        }
+        return places
+    }
 
     /// The list as rows: every chat once, children directly below their parent in the order of `chats`; the children of a
     /// collapsed parent are left out. A parent outside `chats` (or a self-reference, or a cycle) makes the chat a top-level row.

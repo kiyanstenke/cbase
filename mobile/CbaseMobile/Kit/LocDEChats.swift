@@ -61,6 +61,7 @@ let LocDEChats: [String: String] = [
     "Add role": "Rolle hinzufügen",
     "For example: You only review, you change no code.": "Zum Beispiel: Du prüfst nur, du änderst keinen Code.",
     "The role was not saved: {error}": "Die Rolle wurde nicht gespeichert: {error}",
+    "Its chats stand below their parent chats.": "Seine Chats stehen unter ihren übergeordneten Chats.",
     // Putting a chat into a team and taking it out (Chat/ChatTeamSheet.swift)
     "Add to a team…": "In ein Team aufnehmen…",
     "Change the team…": "Team ändern…",
