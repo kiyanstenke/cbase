@@ -397,7 +397,7 @@ export async function routesChat(ctx) {
         "cache-control": "no-cache",
         connection: "keep-alive",
       });
-      res.write(`data: ${JSON.stringify({ type: "init", running: S.running ? [chatId] : [] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "init", running: [...(S.running ? [chatId] : []), ...(S.showcaseRunning ?? [])] })}\n\n`);
       globalStreams.add(res);
       req.on("close", () => globalStreams.delete(res));
       return;

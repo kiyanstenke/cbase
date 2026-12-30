@@ -12,8 +12,10 @@ export const SHOWCASE = process.env.CBASE_FIXTURE_SHOWCASE === "1";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+// The time on the status bar of the pictures (`simctl status_bar … --time 9:41`): what stands in a chat fits to it.
+const CLOCK = new Date().setHours(9, 41, 0, 0);
 
-const row = (role, text, ago) => ({ role, text, ts: Date.now() - ago, attachments: [] });
+const row = (role, text, ago) => ({ role, text, ts: CLOCK - ago, attachments: [] });
 const tool = (id, name, input, ago) => row("tool", JSON.stringify({ id, name, input }), ago);
 const result = (id, text, ago) => row("tool_result", JSON.stringify({ id, result: text, isError: false }), ago);
 
@@ -81,7 +83,7 @@ function mainHistory() {
     row("approval", JSON.stringify({
       requestId: "showcase-approval-0001", toolName: "mcp__preview__deploy_preview", server: "Preview", key: "preview",
       tool: "deploy_preview", description: "Deploy a branch to a temporary preview URL.", writing: true,
-      input: { branch: "fix/checkout-rounding", environment: "preview" }, at: Date.now() - 18 * MIN,
+      input: { branch: "fix/checkout-rounding", environment: "preview" }, at: CLOCK - 18 * MIN,
     }), 18 * MIN),
   ];
 }
@@ -142,25 +144,27 @@ export function applyShowcase() {
   }
   Object.assign(S.chat, {
     title: "Fix the checkout total rounding", provider: "claude", model: "claude-opus-5-5", contextTokens: 41_800,
-    updatedAt: Date.now() - 18 * MIN,
+    updatedAt: CLOCK - 18 * MIN,
   });
-  const titles = [
-    ["Add dark mode to the settings page", 2 * HOUR],
-    ["Explain the project structure", 5 * HOUR],
+  // The first two exist already, the others are added. `true` at the end: this one works.
+  const others = [
+    ["Add dark mode to the settings page", "claude", "claude-sonnet-5", 40 * MIN, projectId, true],
+    ["Explain the project structure", "claude", "claude-sonnet-5", 2 * HOUR, null],
+    ["Speed up the product image loading", "codex", "gpt-5.6-sol", 3 * MIN, projectId, true],
+    ["Write release notes for v1.4.0", "claude", "claude-sonnet-5", 16 * HOUR, null],
+    ["Fix the login test that fails at midnight", "codex", "gpt-5.6-sol", 18 * HOUR, projectId],
+    ["Review the payment webhook handler", "claude", "claude-opus-5-5", 41 * HOUR, projectId],
+    ["Compare three search libraries", "codex", "gpt-5.6-sol", 43 * HOUR, null],
+    ["Plan the move to the new address form", "claude", "claude-opus-5-5", 66 * HOUR, null],
   ];
-  titles.forEach(([title, ago], i) => {
-    if (!extraChats[i]) return;
-    Object.assign(extraChats[i], { title, provider: "claude", model: "claude-sonnet-5", updatedAt: Date.now() - ago, createdAt: Date.now() - ago - HOUR });
+  S.showcaseRunning = [];
+  others.forEach(([title, provider, model, ago, project, works], i) => {
+    const id = `20000000-0000-4000-8000-00000000000${i + 2}`;
+    let chat = extraChats.find((c) => c.id === id);
+    if (!chat) extraChats.push(chat = { ...extraChats[0], id });
+    Object.assign(chat, { title, provider, model, projectId: project, updatedAt: CLOCK - ago, createdAt: CLOCK - ago - HOUR });
+    if (works) S.showcaseRunning.push(id);
   });
-  const more = [
-    ["20000000-0000-4000-8000-000000000004", "Speed up the product image loading", "codex", "gpt-5.6-sol", 26 * HOUR],
-    ["20000000-0000-4000-8000-000000000005", "Write release notes for v1.4.0", "claude", "claude-sonnet-5", 50 * HOUR],
-    ["20000000-0000-4000-8000-000000000006", "Review the payment webhook handler", "claude", "claude-opus-5-5", 74 * HOUR],
-  ];
-  for (const [id, title, provider, model, ago] of more) {
-    if (extraChats.some((c) => c.id === id)) continue;
-    extraChats.push({ ...extraChats[0], id, title, provider, model, updatedAt: Date.now() - ago, createdAt: Date.now() - ago - HOUR });
-  }
   S.seededRawEntries = mainHistory();
   fixtureFiles.splice(0, fixtureFiles.length, ...SHOWCASE_FILES);
 }

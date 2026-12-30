@@ -2,12 +2,12 @@ import XCTest
 
 // App Store screenshots, not a check: walks the app against the fixture gateway in its SHOWCASE mode
 // (`CBASE_FIXTURE_SHOWCASE=1 node mobile/test-fixtures/chat-gateway.mjs`, data in `test-fixtures/chat-gateway/showcase.mjs`)
-// and hangs one full-screen screenshot per place on the run as a kept attachment, named `01-…` to `06-…`.
+// and hangs one full-screen screenshot per place on the run as a kept attachment, named `01-…` to `10-…`.
 //
 // Opt-in twice over: the class skips itself unless the runner carries `TEST_RUNNER_CBASE_SCREENSHOTS=1`, and the tool's full
 // run leaves the class out entirely (`NOT_IN_FULL_RUN` in `tools/check/lib/uitests.mjs`, passed as `-skip-testing`), so the
 // normal run neither slows down nor counts a skip. How to produce and export the set: `mobile/README.md`, "App Store screenshots".
-final class ScreenshotUITests: CbaseUITestBase {
+final class ScreenshotUITests: MachinesUITestBase {
     /// One kept attachment with a file-friendly name (`01-chats` → `01-chats.png` after the export).
     func shoot(_ app: XCUIApplication, _ name: String) {
         // Let springs, fades and the first image decode settle — a screenshot is a still, not a measurement.
@@ -45,12 +45,9 @@ final class ScreenshotUITests: CbaseUITestBase {
             return
         }
 
-        // (1) The workspace's chat overview.
         var app = launchShowcase(server)
-        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25), "The chat overview did not appear")
         let mainChat = app.buttons["overview-chat-\(Self.fixtureChatId)"]
-        XCTAssertTrue(mainChat.waitForExistence(timeout: 10), "The showcase chat is missing from the overview")
-        shoot(app, "01-chats")
+        XCTAssertTrue(mainChat.waitForExistence(timeout: 25), "The showcase chat is missing from the overview")
 
         // (2) + (3) The agent conversation: it opens at its end (the approval card above the composer), then scrolled up to the plan.
         mainChat.tap()
@@ -93,6 +90,38 @@ final class ScreenshotUITests: CbaseUITestBase {
         app.buttons["drawer-settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 12), "The settings sheet did not open")
         shoot(app, "06-settings")
+    }
+
+    /// (1) The chats of the workspace, two of them at work, and (9) + (10) the machines. Without the header blur: nothing stands under it here.
+    func testAppStoreChatsAndMachines() throws {
+        guard ProcessInfo.processInfo.environment["CBASE_SCREENSHOTS"] == "1" else {
+            throw XCTSkip("Screenshots only on request: TEST_RUNNER_CBASE_SCREENSHOTS=1 and the fixture in showcase mode.")
+        }
+        let server = try requireFixture()
+        let mac: [String: Any] = ["os": "darwin", "arch": "arm64", "name": "macOS 27.0"]
+        let signedIn: (String, String) -> [String: Any] = { ["version": $0, "offered": $0, "bytes": 2e8, "signedIn": true, "account": "alex@example.com", "endsAt": $1 == "claude" ? 1_826_000_000_000.0 : NSNull()] }
+        let checks: [String: Any] = [
+            "disk": ["freeBytes": 412e9], "tools": [Any](), "docker": ["running": true, "platform": "linux/arm64"], "permissions": [Any](),
+            "cli": ["claude": signedIn("2.1.354", "claude"), "codex": signedIn("0.179.0", "codex"), "lsp": ["installed": true, "bytes": 1e8]],
+        ]
+        let allowed = [grant("workspace", Self.fixtureWorkspaceId, "Demo")]
+        let app = launchApp(server: server, preparation: {
+            self.machines(server, [
+                "own": [self.machine("m1", "MacBook Pro", ["platform": mac, "version": "0.23.0", "grants": allowed]),
+                        self.machine("m2", "Mac mini", ["platform": mac, "version": "0.23.0", "grants": allowed])],
+                "checks": ["m1": checks, "m2": checks],
+                "copies": [self.copy("c1", "m1", ["root": "/Users/alex/cbase/storefront", "chats": [["id": Self.fixtureChatId, "title": "Fix the checkout total rounding"]]])],
+            ])
+        })
+        dismissSystemAlert()
+        XCTAssertTrue(app.buttons["overview-chat-\(Self.fixtureChatId)"].waitForExistence(timeout: 25), "The showcase chat is missing from the overview")
+        shoot(app, "01-chats")
+        openMachines(app)
+        XCTAssertTrue(element(app, "machine-row-m1").waitForExistence(timeout: 10))
+        shoot(app, "09-machines")
+        press(app, "machine-row-m1")
+        XCTAssertTrue(element(app, "machine-cli-codex").waitForExistence(timeout: 10))
+        shoot(app, "10-machine")
     }
 
     /// (7) A chat at work. LAST, by its name: the switch turns the showcase chat of the running gateway into an empty one.
