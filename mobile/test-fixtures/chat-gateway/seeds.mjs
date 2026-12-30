@@ -1,5 +1,6 @@
 // Histories (seededHistory) and startFixtureRun (the run simulation) of the fixture gateway. German message texts below stay German on purpose: the UI tests match them.
 import { S, approvalRows, clearRun, ASK_QUESTIONS_THREE, ASK_QUESTIONS, chatEvent, globalEvent, chatId, schedule, ASK_REQUEST_ID, publicQueue, messageRows } from "./state.mjs";
+import { startShowcaseRun } from "./showcase.mjs";
 // An answer that DELIBERATELY uses the whole Markdown range. The UI test checks that nothing arrives as raw text (no hashes,
 // dashes, pipes, brackets).
 const MARKDOWN_SHOWCASE = [
@@ -262,6 +263,7 @@ function startFixtureRun(firstText) {
   S.running = true;
   S.runStartedAt = Date.now();
   if (S.runStream) return startStreamRun(firstText);
+  if (S.showcaseWorking) return startShowcaseRun(firstText);
   // Read once at the start of the run: the subagent branch AND the run length hang on it. A run with a subagent stays open
   // long so a test can scroll and check in peace.
   const withSubagent = S.subagentOnce;

@@ -94,4 +94,33 @@ final class ScreenshotUITests: CbaseUITestBase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 12), "The settings sheet did not open")
         shoot(app, "06-settings")
     }
+
+    /// (7) A chat at work. LAST, by its name: the switch turns the showcase chat of the running gateway into an empty one.
+    func testZAppStoreWorkingChat() throws {
+        guard ProcessInfo.processInfo.environment["CBASE_SCREENSHOTS"] == "1" else {
+            throw XCTSkip("Screenshots only on request: TEST_RUNNER_CBASE_SCREENSHOTS=1 and the fixture in showcase mode.")
+        }
+        let server = try requireFixture()
+        // The header blur stays off here: nothing stands under it, and a moving chat would keep XCUITest waiting.
+        let app = launchApp(server: server, preparation: { XCTAssertNotNil(self.fixturePost(server + "/fixture/showcase-working", body: [:])) })
+        dismissSystemAlert()
+        let chat = app.buttons["overview-chat-\(Self.fixtureChatId)"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 25), "The showcase chat is missing from the overview")
+        chat.tap()
+        let composer = app.descendants(matching: .any)["chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 25), "The chat did not open")
+        XCTAssertTrue(app.staticTexts["chat-empty-greeting"].waitForExistence(timeout: 10))
+        shoot(app, "08-start")
+        composer.tap()
+        composer.typeText("Add a dark mode to the settings page. It should follow the system setting.")
+        tapSend(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-run-indicator"].firstMatch.waitForExistence(timeout: 20), "The turn does not run")
+        let grip = app.descendants(matching: .any)["composer-keyboard-grip"]
+        if grip.exists {
+            let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 330)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        // The mark turns through its shapes: the best picture is chosen by hand.
+        for n in 1...6 { shoot(app, "07-working-\(n)") }
+    }
 }

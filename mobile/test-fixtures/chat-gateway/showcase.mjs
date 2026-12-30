@@ -6,7 +6,7 @@
 // does not touch any of them), and `routesShowcase` answers the few routes whose default answer is computed from fixed values
 // (account, usage rings, the project's git and its graph). It stands FIRST in `ROUTERS` and returns `NEXT` when the mode is off.
 // No real names, no company names, no private hosts.
-import { S, NEXT, json, body, workspace, projectId, extraChats, fixtureFiles } from "./state.mjs";
+import { S, NEXT, json, body, workspace, projectId, extraChats, fixtureFiles, chatId, chatEvent, globalEvent, schedule, clearRun } from "./state.mjs";
 
 export const SHOWCASE = process.env.CBASE_FIXTURE_SHOWCASE === "1";
 
@@ -84,6 +84,38 @@ function mainHistory() {
       input: { branch: "fix/checkout-rounding", environment: "preview" }, at: Date.now() - 18 * MIN,
     }), 18 * MIN),
   ];
+}
+
+// The chat AT WORK (`POST /fixture/showcase-working`): an empty chat, and the message sent into it starts a turn that stays open, with a task list and a running group of tools.
+const WORKING_TITLE = "Add dark mode to the settings page";
+export function startShowcaseRun(text) {
+  const say = (content) => chatEvent({ type: "assistant", message: { usage: { input_tokens: 1800, cache_read_input_tokens: 22_000, output_tokens: 640 }, content } });
+  // Text arrives in pieces and only so: the client shows what streams, not the finished message.
+  const tell = (part, tokens) => {
+    chatEvent({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: part } } });
+    chatEvent({ type: "stream_event", event: { type: "message_delta", usage: { output_tokens: tokens } } });
+  };
+  const done = (id, content) => chatEvent({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: false }] } });
+  const use = (id, name, input) => ({ type: "tool_use", id, name, input });
+  const tasks = (states) => ({ tasks: [
+    ["Define the dark theme tokens", "Defining the dark theme tokens"], ["Follow the system setting", "Following the system setting"],
+    ["Check the contrast of every control", "Checking the contrast of every control"], ["Add visual tests", "Adding visual tests"],
+  ].map(([content, activeForm], i) => ({ content, activeForm, status: states[i] })) });
+  chatEvent({ type: "harness", subtype: "user_message", text, attachments: [] });
+  chatEvent({ type: "harness", subtype: "run_started", provider: "claude", resume: false });
+  globalEvent({ type: "run", chatId, running: true });
+  schedule(300, () => {
+    tell("I'll add a dark set of the colour tokens and let the page follow the system. The settings page already reads its colours from `theme.css`, so no component has to change.", 860);
+    say([use("sw-t1", "mcp__cbase__cbase_task_list", tasks(["in_progress", "pending", "pending", "pending"]))]); done("sw-t1", "{\"ok\":true,\"tasks\":4}");
+    say([use("sw-read", "Read", { file_path: "src/settings/theme.css" })]); done("sw-read", ":root { --surface: #ffffff; }");
+    say([use("sw-edit", "Edit", { file_path: "src/settings/theme.css", old_string: "", new_string: "@media (prefers-color-scheme: dark) {\n  :root {\n    --surface: #161616;\n    --text: #f2f0ea;\n    --edge: #2c2c2c;\n  }\n}" })]);
+    done("sw-edit", "The file src/settings/theme.css has been updated.");
+    tell("The tokens are in place and the page switches with the system. Now I check the contrast of every control:\n\n| Control | Light | Dark |\n| --- | ---: | ---: |\n| Body text | 15.8 : 1 | 14.9 : 1 |\n| Secondary text | 5.9 : 1 | 6.4 : 1 |\n| Primary button | 7.2 : 1 | 8.1 : 1 |", 2_140);
+    say([use("sw-t2", "mcp__cbase__cbase_task_list", tasks(["completed", "completed", "in_progress", "pending"]))]); done("sw-t2", "{\"ok\":true,\"tasks\":4}");
+    say([use("sw-a11y", "Bash", { command: "npm run test:contrast" })]); done("sw-a11y", "12 passed");
+    say([use("sw-shot", "Bash", { command: "npm run test:visual" })]);
+  });
+  schedule(600_000, () => { chatEvent({ type: "harness", subtype: "run_done" }); globalEvent({ type: "run", chatId, running: false, answered: true }); clearRun(); });
 }
 
 const SHOWCASE_FILES = [
@@ -255,6 +287,12 @@ const ring = (percent) => ({ percent, resetsAt: null, group: "session", scope: "
 export async function routesShowcase(ctx) {
   const { req, res, url, path, method } = ctx;
     if (!SHOWCASE) return NEXT;
+    if (path === "/fixture/showcase-working" && method === "POST") {
+      S.showcaseWorking = true;
+      S.seededRawEntries = [];
+      Object.assign(S.chat, { title: WORKING_TITLE, contextTokens: 24_400, updatedAt: Date.now() });
+      return json(res, 200, { working: true });
+    }
     if (path === "/gw/info" && method === "GET") {
       return json(res, 200, { gateway: true, version: "1.0", api: { level: 3, oldest: 1 }, setup: false, authenticated: true, user: { username: "demo", role: "admin" } });
     }

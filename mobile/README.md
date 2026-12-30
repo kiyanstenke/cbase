@@ -300,7 +300,8 @@ belong in no Swift file, scheme or git.
 
 **App Store screenshots** (`Tests/ScreenshotUITests.swift`, not part of the full run — the tool passes it as `-skip-testing`, and it
 skips itself without `TEST_RUNNER_CBASE_SCREENSHOTS=1`). It walks the app against the fixture's English showcase data
-(`CBASE_FIXTURE_SHOWCASE=1`, `test-fixtures/chat-gateway/showcase.mjs`) and keeps six attachments, `01-chats` … `06-settings`. On a
+(`CBASE_FIXTURE_SHOWCASE=1`, `test-fixtures/chat-gateway/showcase.mjs`) and keeps six attachments, `01-chats` … `06-settings`;
+a second test adds a chat at work, `07-working-1` … `-6`, one picture per shape of the turning mark. On a
 6.9-inch simulator (iPhone 17 Pro Max: 1320×2868, no alpha):
 
 ```sh
