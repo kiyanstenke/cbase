@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- Web and Mac app: opening the menu of a chat while one of its child chats works no longer ends the whole page with "Application error". The menu says which child chat is still at work.
+
 ## [0.23.2] - 2026-12-29
 
 ### Changed

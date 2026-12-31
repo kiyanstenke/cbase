@@ -212,13 +212,14 @@ export function archiveHint(v: ArchivePrecheck | null | undefined, t: Translator
   const open = v?.open ?? [];
   const rows: string[] = [];
   for (const o of open) {
-    if ("chatId" in o) rows.push(`${o.title || t("Untitled")}: ${o.open.map((g) => g.text).join(" · ")}`);
+    // A locked chat of a folder carries its own reasons. A `chatId` alone does not say that: a reason of a chat names the child chat it comes from.
+    if ("open" in o) rows.push(`${o.title || t("Untitled")}: ${o.open.map((g) => g.text).join(" · ")}`);
     else rows.push(o.text);
   }
   const n = v?.terminals ?? 0;
   return {
     locked: open.length > 0,
-    onlyQuestion: open.length === 1 && !("chatId" in open[0]) && open[0].reason === "question",
+    onlyQuestion: open.length === 1 && !("open" in open[0]) && open[0].reason === "question",
     rows,
     shells: n === 1 ? t("Ends 1 open shell") : n > 1 ? t("Ends {n} open shells", { n }) : "",
   };

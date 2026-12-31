@@ -1,6 +1,7 @@
 // "Add to a team…" and "Take out of the team" in the menu of a chat (components/chat/TeamSheet.tsx, ChatListRows.tsx), the REAL list and sheet in the ChatPane
 // (fixtures/chat-bench.mjs); the test answers for the server. Not proven here: how it looks.
 //   menu    a chat that stands alone can be added, one in a team changed and taken out; the chat of a scheduled job and the child chat of a workflow offer neither
+//   works   the menu of a chat whose child works opens, says why it cannot be archived, and Rename asks for the title
 //   list    a child in another folder than its parent stands below that one, there and only there
 //   sheet   exactly the chats the server names, searched by title and project; role and wake go along, nothing is sent before a chat is chosen; the list is read anew
 //   change  a chat in a team: only the settings, under the parent it has
@@ -43,6 +44,14 @@ const opened = async (b, id, entry, what = "[data-team]") => { await menu(b, id)
 
 const offers = at(TEAM, async (b) => {
   for (const [id, want] of [["a1", ["Add to a team…"]], ["a3", ["Change the team…", "Take out of the team"]], ["a4", []], ["a5", []]]) { assert.deepEqual(await menu(b, id), want, id); await shut(b); }
+});
+const works = at(TEAM, async (b) => {
+  const text = "Child chat “Chat a3”: A run is active";
+  b.on("GET", /^\/api\/chats\/a2\/archive$/, () => ({ archived: false, archivedAt: null, open: [{ reason: "children", chatId: "a3", text }], terminals: 0, children: 1 }));
+  await menu(b, "a2");
+  assert.equal((await b.until(() => q(b, "[data-archive-reason]"), "the reason below Archive")).textContent, text);
+  b.click([...b.doc.querySelectorAll("button")].find((x) => /^Rename/.test(x.textContent.trim())));
+  assert.equal((await b.until(() => q(b, '[role="dialog"] input'), "the new title is asked for")).value, "Chat a2");
 });
 const adds = at(TEAM, async (b, { sent }) => {
   await opened(b, "a1", "Add to a team…");
@@ -121,6 +130,7 @@ cases(test, assert, {
   "list: a child in another folder stands below its parent, once": [listed, { [LIST]: [["places.get(c.id)?.folderId === folderId", "c.folderId === folderId"]] }],
   "list: and not where its folder is": [listed, { [LIST]: [["!known.has(places.get(c.id)?.folderId ?? \"\")", "!known.has(c.folderId ?? \"\")"]] }],
   "menu: who is offered what": [offers, { [ROWS]: [["{!chat.job && (chat.wakeMode || !chat.parentChatId) && (", "{(chat.wakeMode || !chat.parentChatId) && ("]] }],
+  "menu: a chat whose child works": [works, { "lib/archive.ts": [["if (\"open\" in o) rows.push(", "if (\"chatId\" in o) rows.push("]] }],
   "sheet: searched, chosen, sent with role and wake": [adds, { [SHEET]: [["setChatTeam(chatId, { parentId, role: role.trim(), wake })", "setChatTeam(chatId, { parentId, wake })"]] }],
   "sheet: the list is read anew": [adds, { [LIST]: [["onSaved={() => { loadList().catch(console.error); }} />", "onSaved={() => {}} />"]] }],
   "change: under the parent it has": [changes, { [SHEET]: [["changed.parentId ?? team?.parentId ?? null", "changed.parentId ?? null"]] }],

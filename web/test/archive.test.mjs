@@ -126,6 +126,10 @@ test("archiveHint: locked exactly with open work (not with shells); onlyQuestion
   assert.equal(both.onlyQuestion, false, "question AND queue ⇒ no discarding");
   assert.deepEqual(both.rows, [rf.text, ws.text]);
   assert.equal(archiveHint({ open: [rowLine], terminals: 3 }).onlyQuestion, false);
+  // A child chat that works is a reason of its parent and names the child (server chats/archive.js `archiveOpenWork`); it is no locked chat of a folder.
+  const child = { reason: "children", chatId: "c3", text: "Child chat “Build”: A run is active" };
+  assert.deepEqual(archiveHint({ open: [child], terminals: 0 }), { locked: true, onlyQuestion: false, rows: [child.text], shells: "" });
+  assert.deepEqual(archiveHint({ open: [rf, child], terminals: 0 }).rows, [rf.text, child.text]);
   // The folder precheck: per locked chat a row with title; never "only question" (the folder PUT knows no discarding).
   const folder = archiveHint({ open: [{ chatId: "c1", title: "Build", open: [rf] }, { chatId: "c2", title: "", open: [rowLine, ws] }], terminals: 0 });
   assert.equal(folder.locked, true);

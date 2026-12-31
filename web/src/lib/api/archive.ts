@@ -7,7 +7,12 @@ import { API_BASE, api } from "./core.js";
 import type { Chat, ChatFolder } from "./events.js";
 
 /** A reason for open work as the server writes it (`text` is already translated). */
-export interface ArchiveReasonDoc { reason: string; text: string }
+export interface ArchiveReasonDoc {
+  reason: string;
+  text: string;
+  /** On a reason `children`: the child chat whose work is still open. */
+  chatId?: string;
+}
 /** Pre-check on the chat: `GET /api/chats/:id/archive`. */
 export interface ArchivePrecheckChat {
   archived: boolean;
