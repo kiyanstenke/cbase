@@ -1,6 +1,6 @@
 {
   "name": "cbase-client",
-  "version": "0.23.2",
+  "version": "0.23.3",
   "description": "cbase client — desktop app in remote mode (connects to a cbase gateway)",
   "private": true,
   "license": "AGPL-3.0-only",
